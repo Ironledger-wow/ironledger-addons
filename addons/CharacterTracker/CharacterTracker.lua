@@ -423,7 +423,20 @@ local handlers = {
     CRAFT_UPDATE = captureRecipes,
     -- Own auctions (ADR 0048): gate capture on the AH being open; the owner list
     -- streams in and fires AUCTION_OWNED_LIST_UPDATE once loaded — capture then.
-    AUCTION_HOUSE_SHOW = function() ahOpen = true end,
+    -- Proactively REQUEST the owner list on open (GetOwnerAuctionItems) so capture
+    -- doesn't depend on the player visiting the "Auctions" tab; otherwise a player
+    -- who only browses leaves the owner list unqueried and we capture an empty list.
+    -- Guarded + slightly delayed (the query can be throttled right at open).
+    AUCTION_HOUSE_SHOW = function()
+        ahOpen = true
+        if not GetOwnerAuctionItems then return end
+        local function requestOwn()
+            if not (ahOpen and GetOwnerAuctionItems) then return end
+            if CanSendAuctionQuery and not CanSendAuctionQuery() then return end
+            GetOwnerAuctionItems()  -- fires AUCTION_OWNED_LIST_UPDATE -> captureAuctions
+        end
+        if C_Timer and C_Timer.After then C_Timer.After(0.5, requestOwn) else requestOwn() end
+    end,
     AUCTION_HOUSE_CLOSED = function() ahOpen = false end,
     AUCTION_OWNED_LIST_UPDATE = captureAuctions,
 }
