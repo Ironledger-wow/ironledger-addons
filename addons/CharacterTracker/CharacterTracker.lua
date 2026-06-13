@@ -298,6 +298,9 @@ local function entry()
     c["name"] = name
     c["faction"] = UnitFactionGroup("player") or "Neutral"
     c["level"] = UnitLevel("player")
+    -- Class token, e.g. "PALADIN" (locale-independent, for color/crest; ADR 0054).
+    -- UnitClass returns (localizedName, englishToken, classID); keep the token.
+    c["class"] = select(2, UnitClass("player"))
     c["ts"] = time()
     CharacterTrackerDB["chars"][key] = c
     return c
