@@ -15,6 +15,7 @@
 --   ["recipes"] — learned recipes per profession  (ADR 0038; only while a profession window is open)
 --   ["money"]   — liquid gold (copper) over time   (ADR 0046; login/logout + debounced change + heartbeat)
 --   ["auctions"]— my own open auctions             (ADR 0048; only while the AH owner list is loaded)
+--   ["gear"]    — what each character is wearing     (ADR 0049; PLAYER_LOGIN + PLAYER_EQUIPMENT_CHANGED)
 --
 -- ["money"] is the ONE append-only section: an ARRAY of { ts=, copper= } samples,
 -- not a latest-wins overwrite like the others — money is the facet where a time
@@ -28,15 +29,16 @@
 -- app/ingest_inventory.py (["bags"]/["bank"] -> character_inventory),
 -- app/ingest_recipes.py (["recipes"] -> character_recipe),
 -- app/ingest_money.py (["money"] -> character_money),
--- app/ingest_auctions.py (["auctions"] -> character_auction). We own this schema, so
--- it is shaped for a clean line-oriented parse (mirrors how we parse AHDB).
+-- app/ingest_auctions.py (["auctions"] -> character_auction),
+-- app/ingest_gear.py (["gear"] -> character_gear). We own this schema, so it is
+-- shaped for a clean line-oriented parse (mirrors how we parse AHDB).
 --
 -- Scope (ADRs 0031/0036/0038): CAPTURE only. Nothing here consumes the data; the
 -- strategy engine (ADR 0026) does that as a read-time overlay via separate ADRs
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 5
+local SCHEMA_VERSION = 6
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -254,6 +256,27 @@ local function snapshotOwnerAuctions()
     return list
 end
 
+-- ── equipped gear (ADR 0049) ─────────────────────────────────────────────────
+-- Snapshot what THIS character is wearing: GetInventoryItemLink("player", slot) over
+-- the equipment slots 1–19 (INVSLOT_HEAD … INVSLOT_TABARD). Always readable (no
+-- window needed), so gear is a "fresh" facet captured on login + equip change. Store
+-- the full link (not just the id) so the random suffix / enchant survives (ADR 0021);
+-- the id is parsed back out for the catalog join. Only equipped slots get an entry.
+local FIRST_EQUIP_SLOT = 1
+local LAST_EQUIP_SLOT = 19
+
+local function snapshotGear()
+    local items = {}
+    for slot = FIRST_EQUIP_SLOT, LAST_EQUIP_SLOT do
+        local link = GetInventoryItemLink("player", slot)
+        local id = itemIdFromLink(link)
+        if id then
+            items[slot] = { ["item"] = id, ["link"] = link }
+        end
+    end
+    return items
+end
+
 -- ── SavedVariables write ─────────────────────────────────────────────────────
 -- Keyed by "Realm.Name" so one account-wide file holds every alt; the latest
 -- snapshot for a character overwrites its own entry (ingest is idempotent and
@@ -321,6 +344,11 @@ local function captureAuctions()
     entry()["auctions"] = { ["ts"] = time(), ["list"] = list }
 end
 
+-- Gear is always readable, so (unlike bank/auctions) capture is unconditional.
+local function captureGear()
+    entry()["gear"] = { ["ts"] = time(), ["items"] = snapshotGear() }
+end
+
 -- ── money (ADR 0046) ─────────────────────────────────────────────────────────
 -- Append-only history, not overwrite. GetMoney() is always readable, so money is a
 -- "fresh" facet — but we don't append on every PLAYER_MONEY (it fires per copper).
@@ -367,11 +395,13 @@ local handlers = {
         captureBags()
         captureBank()       -- no-op unless the bank frame is somehow already open
         captureRecipes()    -- no-op unless a profession window is open
+        captureGear()       -- always readable (ADR 0049)
         appendMoney(true)   -- login anchor (ADR 0046)
     end,
     -- Logout/zone-out anchor: SavedVariables flush on logout, so this lands (ADR 0046).
     PLAYER_LOGOUT = function() appendMoney(true) end,
     PLAYER_MONEY = captureMoneyDebounced,
+    PLAYER_EQUIPMENT_CHANGED = captureGear,  -- ADR 0049
     SKILL_LINES_CHANGED = captureSkills,
     -- captureBank no-ops unless the bank frame is open, so pairing it with the bag
     -- refresh harmlessly catches bank-bag contents settling after a bank visit.

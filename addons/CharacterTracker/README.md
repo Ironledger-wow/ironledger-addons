@@ -5,7 +5,8 @@ First-party WoW Classic Era addon (ADRs
 [0036](../../docs/decisions/0036-character-inventory-capture.md) /
 [0038](../../docs/decisions/0038-known-recipe-capture.md) /
 [0046](../../docs/decisions/0046-character-money-history.md) /
-[0048](../../docs/decisions/0048-own-auction-capture.md)). One addon snapshots
+[0048](../../docs/decisions/0048-own-auction-capture.md) /
+[0049](../../docs/decisions/0049-equipped-gear-capture.md)). One addon snapshots
 each character's **persistent state** into account-wide SavedVariables
 (`CharacterTrackerDB`), refreshed just by playing. It began as SkillsTracker
 (skills only) and was generalized into a single character-state snapshotter — new
@@ -21,6 +22,7 @@ Sections (each carries its own capture timestamp):
 | `recipes`   | learned recipes per profession        | while a profession window is open (`TRADE_SKILL_SHOW`, `CRAFT_SHOW`, …) | `app/ingest_recipes.py`   |
 | `money`     | liquid gold (copper), append-only history | `PLAYER_LOGIN`/`PLAYER_LOGOUT`, debounced `PLAYER_MONEY`, ~15-min heartbeat | `app/ingest_money.py`     |
 | `auctions`  | my own open auctions (per-auction)    | while the AH owner list is loaded (`AUCTION_OWNED_LIST_UPDATE`)         | `app/ingest_auctions.py`  |
+| `gear`      | equipped items per slot (id + link)   | `PLAYER_LOGIN`, `PLAYER_EQUIPMENT_CHANGED`                             | `app/ingest_gear.py`      |
 
 `bank`, `recipes`, and `auctions` are **opportunistic**: their source is only
 readable while the relevant window is open, so a section is overwritten only when
@@ -79,9 +81,11 @@ python -m app.ingest_inventory   # ["bags"]/["bank"] -> character_inventory
 python -m app.ingest_recipes     # ["recipes"] -> character_recipe
 python -m app.ingest_money       # ["money"]   -> character_money (append-only)
 python -m app.ingest_auctions    # ["auctions"]-> character_auction (my own open auctions)
+python -m app.ingest_gear        # ["gear"]    -> character_gear (what each char is wearing)
 # or the wow-ingest-* console scripts; /ingest-data runs them alongside the AHDB scan
 ```
 
 Latest snapshot wins per section; re-running is idempotent. A character contributes
-its open auctions only after it logs in under the v5 addon and opens the Auction
-House (the owner list is only readable then).
+its open auctions only after it logs in under the v5+ addon and opens the Auction
+House (the owner list is only readable then); its equipped gear lands on the next
+login under the v6 addon (gear is always readable — no window needed).
