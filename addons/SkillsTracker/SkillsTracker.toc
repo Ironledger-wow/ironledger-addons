@@ -1,8 +1,0 @@
-## Interface: 11508
-## Title: SkillsTracker
-## Notes: Snapshots each character's professions + skill ranks to account-wide SavedVariables for the WoW AH research pipeline (ADR 0031).
-## Author: Ironledger
-## Version: 1.0.0
-## SavedVariables: SkillsTrackerDB
-
-SkillsTracker.lua

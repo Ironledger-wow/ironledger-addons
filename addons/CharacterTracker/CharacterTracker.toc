@@ -1,0 +1,8 @@
+## Interface: 11508
+## Title: CharacterTracker
+## Notes: Records your professions, bag & bank contents, and learned recipes for each character.
+## Author: Ironledger
+## Version: 3.0.0
+## SavedVariables: CharacterTrackerDB
+
+CharacterTracker.lua

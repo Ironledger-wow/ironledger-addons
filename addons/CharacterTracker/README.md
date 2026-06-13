@@ -1,0 +1,71 @@
+# CharacterTracker
+
+First-party WoW Classic Era addon (ADRs
+[0031](../../docs/decisions/0031-skills-tracker-addon.md) /
+[0036](../../docs/decisions/0036-character-inventory-capture.md) /
+[0038](../../docs/decisions/0038-known-recipe-capture.md)). One addon snapshots
+each character's **persistent state** into account-wide SavedVariables
+(`CharacterTrackerDB`), refreshed just by playing. It began as SkillsTracker
+(skills only) and was generalized into a single character-state snapshotter — new
+facets are a schema-version bump, not a new addon.
+
+Sections (each carries its own capture timestamp):
+
+| Section     | Data                                  | Refreshed on                                            | Ingest                  |
+| ----------- | ------------------------------------- | ------------------------------------------------------- | ----------------------- |
+| `skills`    | professions + ranks                   | `PLAYER_LOGIN`, `SKILL_LINES_CHANGED`                   | `app/ingest_skills.py`    |
+| `bags`      | carried bags 0–4, qty by item id      | `PLAYER_LOGIN`, `BAG_UPDATE_DELAYED`                    | `app/ingest_inventory.py` |
+| `bank`      | bank −1 + 5–11, qty by item id        | while the bank frame is open (`BANKFRAME_OPENED`, …)    | `app/ingest_inventory.py` |
+| `recipes`   | learned recipes per profession        | while a profession window is open (`TRADE_SKILL_SHOW`, `CRAFT_SHOW`, …) | `app/ingest_recipes.py`   |
+
+`bank` and `recipes` are **opportunistic**: their source is only readable while
+the relevant window is open, so a section is overwritten only when its data is
+live (a closed-bank login leaves the last-known bank snapshot intact; recipes are
+captured per-profession as each window is opened). Each section's own `ts` dates
+how stale it may be — any surface that consumes them must label that.
+
+This addon **captures** only. Using the data to gate/annotate strategy signals
+(ADR 0026) is done as a read-time overlay by separate ADRs (0034/0040 and a
+deferred inventory-consumption ADR) — current-state data must never enter the
+backtest/log path.
+
+> **Recipe capture needs in-game verification (ADR 0038).** Classic Era 11508 may
+> drive some professions through the unified `C_TradeSkillUI` and others (notably
+> Enchanting) through the legacy Craft frame. The addon tries the unified API first
+> and falls back to the legacy TradeSkill/Craft globals, degrading to a no-op rather
+> than erroring. Confirm each profession captures by opening its window in the live
+> client and re-ingesting.
+
+## Install (manual)
+
+Symlink (preferred — edits here go live on `/reload`) or copy this folder into the
+client's AddOns directory, then log each character in once:
+
+```sh
+ln -s "$PWD/addons/CharacterTracker" \
+  "~/.wine/drive_c/Program Files (x86)/World of Warcraft/_classic_era_/Interface/AddOns/CharacterTracker"
+```
+
+A character contributes skills/bags after it logs in since install; bank contents
+after it next visits a bank; a profession's recipes after that window is opened.
+
+> **Migrating from SkillsTracker:** repoint the symlink to this folder, update the
+> `[paths] character_savedvars` value in `config.toml`, and log each character in
+> once to regenerate `SavedVariables/CharacterTracker.lua`. The old
+> `SkillsTracker.lua` is orphaned and can be deleted — no DB migration is needed
+> (re-ingest is idempotent and latest-wins).
+
+## Ingest
+
+WoW writes `SavedVariables/CharacterTracker.lua` on logout/`/reload`. The three
+ingests share that one file but own disjoint sub-tables and output tables (path is
+`[paths] character_savedvars` in `config.toml`):
+
+```sh
+python -m app.ingest_skills      # ["skills"]  -> character / character_skill
+python -m app.ingest_inventory   # ["bags"]/["bank"] -> character_inventory
+python -m app.ingest_recipes     # ["recipes"] -> character_recipe
+# or the wow-ingest-* console scripts; /ingest-data runs them alongside the AHDB scan
+```
+
+Latest snapshot wins per section; re-running is idempotent.
