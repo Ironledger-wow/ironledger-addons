@@ -14,6 +14,7 @@
 --   ["bank"]    — bank -1 + 5–11, qty by itemID   (ADR 0036; only while the bank frame is open)
 --   ["recipes"] — learned recipes per profession  (ADR 0038; only while a profession window is open)
 --   ["money"]   — liquid gold (copper) over time   (ADR 0046; login/logout + debounced change + heartbeat)
+--   ["auctions"]— my own open auctions             (ADR 0048; only while the AH owner list is loaded)
 --
 -- ["money"] is the ONE append-only section: an ARRAY of { ts=, copper= } samples,
 -- not a latest-wins overwrite like the others — money is the facet where a time
@@ -26,15 +27,16 @@
 -- app/ingest_skills.py (["skills"] -> character/character_skill),
 -- app/ingest_inventory.py (["bags"]/["bank"] -> character_inventory),
 -- app/ingest_recipes.py (["recipes"] -> character_recipe),
--- app/ingest_money.py (["money"] -> character_money). We own this schema, so it is
--- shaped for a clean line-oriented parse (mirrors how we parse AHDB).
+-- app/ingest_money.py (["money"] -> character_money),
+-- app/ingest_auctions.py (["auctions"] -> character_auction). We own this schema, so
+-- it is shaped for a clean line-oriented parse (mirrors how we parse AHDB).
 --
 -- Scope (ADRs 0031/0036/0038): CAPTURE only. Nothing here consumes the data; the
 -- strategy engine (ADR 0026) does that as a read-time overlay via separate ADRs
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 4
+local SCHEMA_VERSION = 5
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -216,6 +218,42 @@ local function snapshotOpenProfession()
     return snapshotLegacyCraft()
 end
 
+-- ── own auctions (ADR 0048) ──────────────────────────────────────────────────
+-- Snapshot MY currently-posted auctions from the "owner" list. Classic Era 11508
+-- uses the legacy auction API (no C_AuctionHouse): GetNumAuctionItems("owner") +
+-- GetAuctionItemInfo/GetAuctionItemLink/GetAuctionItemTimeLeft. The owner list is
+-- only populated while the AH is open and the client has loaded it (it fires
+-- AUCTION_OWNED_LIST_UPDATE then), so capture is gated on the AH being open — like
+-- the bank, a non-AH context must not clobber the last snapshot. An empty list while
+-- the AH IS open is a real "0 auctions posted" and correctly clears the section.
+-- Per-auction rows (one entry per posted auction, NOT summed by item) so undercut
+-- exposure and an honest net-worth value are both derivable downstream.
+local function snapshotOwnerAuctions()
+    if not GetNumAuctionItems then return nil end
+    local n = GetNumAuctionItems("owner")
+    if not n then return nil end
+    local list = {}
+    for i = 1, n do
+        -- Classic returns (name, texture, count, quality, canUse, level, levelColHeader,
+        -- minBid, minIncrement, buyoutPrice, bidAmount, highBidder, bidderFullName,
+        -- owner, ownerFullName, saleStatus, itemId, hasAllInfo).
+        local name, _, count, _, _, _, _, minBid, _, buyout, bidAmount = GetAuctionItemInfo("owner", i)
+        local itemId = itemIdFromLink(GetAuctionItemLink and GetAuctionItemLink("owner", i))
+        local timeLeft = GetAuctionItemTimeLeft and GetAuctionItemTimeLeft("owner", i) or 0
+        if itemId then
+            list[#list + 1] = {
+                ["item"]     = itemId,
+                ["name"]     = name or "",
+                ["count"]    = count or 1,
+                ["buyout"]   = buyout or 0,
+                ["bid"]      = (bidAmount and bidAmount > 0) and bidAmount or (minBid or 0),
+                ["timeleft"] = timeLeft,
+            }
+        end
+    end
+    return list
+end
+
 -- ── SavedVariables write ─────────────────────────────────────────────────────
 -- Keyed by "Realm.Name" so one account-wide file holds every alt; the latest
 -- snapshot for a character overwrites its own entry (ingest is idempotent and
@@ -270,6 +308,17 @@ local function captureRecipes()
     local c = entry()
     c["recipes"] = c["recipes"] or {}
     c["recipes"][profName] = { ["ts"] = time(), ["known"] = known }
+end
+
+-- Only write the auctions section while the AH is open (otherwise the prior,
+-- possibly-stale snapshot is left intact, as ADR 0048 requires — bank-style). An
+-- empty owner list while the AH IS open is a genuine "nothing posted" and clears it.
+local ahOpen = false
+local function captureAuctions()
+    if not ahOpen then return end
+    local list = snapshotOwnerAuctions()
+    if not list then return end  -- owner list not readable yet
+    entry()["auctions"] = { ["ts"] = time(), ["list"] = list }
 end
 
 -- ── money (ADR 0046) ─────────────────────────────────────────────────────────
@@ -342,6 +391,11 @@ local handlers = {
     TRADE_SKILL_LIST_UPDATE = captureRecipes,
     CRAFT_SHOW = captureRecipes,
     CRAFT_UPDATE = captureRecipes,
+    -- Own auctions (ADR 0048): gate capture on the AH being open; the owner list
+    -- streams in and fires AUCTION_OWNED_LIST_UPDATE once loaded — capture then.
+    AUCTION_HOUSE_SHOW = function() ahOpen = true end,
+    AUCTION_HOUSE_CLOSED = function() ahOpen = false end,
+    AUCTION_OWNED_LIST_UPDATE = captureAuctions,
 }
 
 local frame = CreateFrame("Frame")
