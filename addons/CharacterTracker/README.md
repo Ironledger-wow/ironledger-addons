@@ -17,12 +17,19 @@ Sections (each carries its own capture timestamp):
 | `bags`      | carried bags 0–4, qty by item id      | `PLAYER_LOGIN`, `BAG_UPDATE_DELAYED`                    | `app/ingest_inventory.py` |
 | `bank`      | bank −1 + 5–11, qty by item id        | while the bank frame is open (`BANKFRAME_OPENED`, …)    | `app/ingest_inventory.py` |
 | `recipes`   | learned recipes per profession        | while a profession window is open (`TRADE_SKILL_SHOW`, `CRAFT_SHOW`, …) | `app/ingest_recipes.py`   |
+| `money`     | liquid gold (copper), append-only history | `PLAYER_LOGIN`/`PLAYER_LOGOUT`, debounced `PLAYER_MONEY`, ~15-min heartbeat | `app/ingest_money.py`     |
 
 `bank` and `recipes` are **opportunistic**: their source is only readable while
 the relevant window is open, so a section is overwritten only when its data is
 live (a closed-bank login leaves the last-known bank snapshot intact; recipes are
 captured per-profession as each window is opened). Each section's own `ts` dates
 how stale it may be — any surface that consumes them must label that.
+
+`money` is the one **append-only** section (ADR 0046): an array of `{ ts, copper }`
+samples, not a latest-wins overwrite, because money is the facet where a time series
+is the point (net-worth-over-time; a coarse cross-check on the Journalator P&L track).
+It is a bounded ring buffer (oldest dropped past ~1000 rows/character) since the
+read-only ingest can't prune the live file. "Current gold" is derived (latest row).
 
 This addon **captures** only. Using the data to gate/annotate strategy signals
 (ADR 0026) is done as a read-time overlay by separate ADRs (0034/0040 and a
@@ -57,7 +64,7 @@ after it next visits a bank; a profession's recipes after that window is opened.
 
 ## Ingest
 
-WoW writes `SavedVariables/CharacterTracker.lua` on logout/`/reload`. The three
+WoW writes `SavedVariables/CharacterTracker.lua` on logout/`/reload`. The four
 ingests share that one file but own disjoint sub-tables and output tables (path is
 `[paths] character_savedvars` in `config.toml`):
 
@@ -65,6 +72,7 @@ ingests share that one file but own disjoint sub-tables and output tables (path 
 python -m app.ingest_skills      # ["skills"]  -> character / character_skill
 python -m app.ingest_inventory   # ["bags"]/["bank"] -> character_inventory
 python -m app.ingest_recipes     # ["recipes"] -> character_recipe
+python -m app.ingest_money       # ["money"]   -> character_money (append-only)
 # or the wow-ingest-* console scripts; /ingest-data runs them alongside the AHDB scan
 ```
 

@@ -13,20 +13,33 @@
 --   ["bags"]    — carried bags 0–4, qty by itemID (ADR 0036; PLAYER_LOGIN + BAG_UPDATE_DELAYED)
 --   ["bank"]    — bank -1 + 5–11, qty by itemID   (ADR 0036; only while the bank frame is open)
 --   ["recipes"] — learned recipes per profession  (ADR 0038; only while a profession window is open)
+--   ["money"]   — liquid gold (copper) over time   (ADR 0046; login/logout + debounced change + heartbeat)
+--
+-- ["money"] is the ONE append-only section: an ARRAY of { ts=, copper= } samples,
+-- not a latest-wins overwrite like the others — money is the facet where a time
+-- series is the point (net-worth-over-time; a coarse cross-check on Journalator
+-- realized P&L, ADR 0033). It is a bounded ring buffer (oldest dropped past a cap),
+-- since the Python ingest is read-only on this file and can't prune it.
 --
 -- The Python side parses this one file into the SQLite system of record (ADR 0003)
--- via three decoupled ingests that own disjoint sub-tables and disjoint output
--- tables: app/ingest_skills.py (["skills"] -> character/character_skill),
+-- via decoupled ingests that own disjoint sub-tables and disjoint output tables:
+-- app/ingest_skills.py (["skills"] -> character/character_skill),
 -- app/ingest_inventory.py (["bags"]/["bank"] -> character_inventory),
--- app/ingest_recipes.py (["recipes"] -> character_recipe). We own this schema, so
--- it is shaped for a clean line-oriented parse (mirrors how we parse AHDB).
+-- app/ingest_recipes.py (["recipes"] -> character_recipe),
+-- app/ingest_money.py (["money"] -> character_money). We own this schema, so it is
+-- shaped for a clean line-oriented parse (mirrors how we parse AHDB).
 --
 -- Scope (ADRs 0031/0036/0038): CAPTURE only. Nothing here consumes the data; the
 -- strategy engine (ADR 0026) does that as a read-time overlay via separate ADRs
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 3
+local SCHEMA_VERSION = 4
+
+-- money history tuning (ADR 0046)
+local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
+local MONEY_DEBOUNCE_SEC = 5       -- settle window after a PLAYER_MONEY burst before appending
+local MONEY_HEARTBEAT_SEC = 900    -- ~15-min liveness tick: append even when unchanged
 
 -- "only overwrite what's currently readable": a section is rewritten only when its
 -- source is live. So a normal login (bank closed, no profession window) refreshes
@@ -259,6 +272,37 @@ local function captureRecipes()
     c["recipes"][profName] = { ["ts"] = time(), ["known"] = known }
 end
 
+-- ── money (ADR 0046) ─────────────────────────────────────────────────────────
+-- Append-only history, not overwrite. GetMoney() is always readable, so money is a
+-- "fresh" facet — but we don't append on every PLAYER_MONEY (it fires per copper).
+-- Three capture paths feed one bounded ring buffer:
+--   * login/logout anchors + the heartbeat append unconditionally (liveness),
+--   * the debounced PLAYER_MONEY path appends only when the value actually changed.
+local function appendMoney(force)
+    local c = entry()
+    local log = c["money"]
+    if type(log) ~= "table" then log = {}; c["money"] = log end
+    local copper = GetMoney()
+    local last = log[#log]
+    -- Change-gate the noisy path; anchors/heartbeat pass force=true to record liveness
+    -- even when the balance is unchanged. Coalesce to <=1 row per second (PK granularity).
+    if last and not force and last["copper"] == copper then return end
+    if last and last["ts"] == time() then last["copper"] = copper; return end
+    log[#log + 1] = { ["ts"] = time(), ["copper"] = copper }
+    -- Ring buffer: drop oldest beyond the cap (ingest mirrors what's present).
+    while #log > MONEY_BUFFER_CAP do table.remove(log, 1) end
+end
+
+-- Debounce a PLAYER_MONEY burst: (re)arm a one-shot timer; append the settled balance
+-- when it quiets. Falls back to an immediate change-gated append without C_Timer.
+local moneyPending = false
+local function captureMoneyDebounced()
+    if not (C_Timer and C_Timer.After) then appendMoney(false); return end
+    if moneyPending then return end
+    moneyPending = true
+    C_Timer.After(MONEY_DEBOUNCE_SEC, function() moneyPending = false; appendMoney(false) end)
+end
+
 -- ── event wiring ─────────────────────────────────────────────────────────────
 -- One frame, dispatch by event so each section recomputes only when its data
 -- changed. PLAYER_LOGIN seeds every currently-readable section.
@@ -274,7 +318,11 @@ local handlers = {
         captureBags()
         captureBank()       -- no-op unless the bank frame is somehow already open
         captureRecipes()    -- no-op unless a profession window is open
+        appendMoney(true)   -- login anchor (ADR 0046)
     end,
+    -- Logout/zone-out anchor: SavedVariables flush on logout, so this lands (ADR 0046).
+    PLAYER_LOGOUT = function() appendMoney(true) end,
+    PLAYER_MONEY = captureMoneyDebounced,
     SKILL_LINES_CHANGED = captureSkills,
     -- captureBank no-ops unless the bank frame is open, so pairing it with the bag
     -- refresh harmlessly catches bank-bag contents settling after a bank visit.
@@ -304,3 +352,11 @@ frame:SetScript("OnEvent", function(_, event)
     local h = handlers[event]
     if h then h() end
 end)
+
+-- Money liveness heartbeat (ADR 0046): append the current balance on a ~15-min tick
+-- even when unchanged, so a quiet session still leaves anchors (the net-worth series
+-- isn't a long flat gap indistinguishable from "logged off"). force=true bypasses the
+-- change-gate; the ring buffer caps the volume.
+if C_Timer and C_Timer.NewTicker then
+    C_Timer.NewTicker(MONEY_HEARTBEAT_SEC, function() appendMoney(true) end)
+end
