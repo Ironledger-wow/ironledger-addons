@@ -16,6 +16,7 @@
 --   ["money"]   — liquid gold (copper) over time   (ADR 0046; login/logout + debounced change + heartbeat)
 --   ["auctions"]— my own open auctions             (ADR 0048; only while the AH owner list is loaded)
 --   ["gear"]    — what each character is wearing     (ADR 0049; PLAYER_LOGIN + PLAYER_EQUIPMENT_CHANGED)
+--   ["mail"]    — uncollected inbox mail            (ADR 0065; only while a mailbox is open)
 --
 -- ["money"] is the ONE append-only section: an ARRAY of { ts=, copper= } samples,
 -- not a latest-wins overwrite like the others — money is the facet where a time
@@ -30,7 +31,8 @@
 -- app/ingest_recipes.py (["recipes"] -> character_recipe),
 -- app/ingest_money.py (["money"] -> character_money),
 -- app/ingest_auctions.py (["auctions"] -> character_auction),
--- app/ingest_gear.py (["gear"] -> character_gear). We own this schema, so it is
+-- app/ingest_gear.py (["gear"] -> character_gear),
+-- app/ingest_mail_inbox.py (["mail"] -> character_mail). We own this schema, so it is
 -- shaped for a clean line-oriented parse (mirrors how we parse AHDB).
 --
 -- Scope (ADRs 0031/0036/0038): CAPTURE only. Nothing here consumes the data; the
@@ -38,7 +40,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 6
+local SCHEMA_VERSION = 7
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -277,6 +279,52 @@ local function snapshotGear()
     return items
 end
 
+-- ── inbox mail (ADR 0065) ─────────────────────────────────────────────────────
+-- Snapshot the UNCOLLECTED mail in this character's mailbox: GetInboxHeaderInfo per
+-- mail (sender/subject/money/COD/daysLeft/itemCount) + each attachment's link & count
+-- via GetInboxItem/GetInboxItemLink. Readable only while a mailbox is open (the server
+-- withholds in-transit mail, and the inbox API is dark otherwise), so capture is gated
+-- on the mail frame being open — bank/auction-style; an open-but-empty inbox is a real
+-- "nothing to collect" and clears the section. The full item link is kept (random
+-- suffix / enchant fidelity, ADR 0021); the id is parsed back out for the catalog join.
+-- daysLeft is the EXPIRY countdown, NEVER arrival (arrival is sender-side, ADR 0065).
+local function snapshotInbox()
+    if not (GetInboxNumItems and GetInboxHeaderInfo) then return nil end
+    local num = GetInboxNumItems()
+    if not num then return nil end
+    local maxAttach = ATTACHMENTS_MAX_RECEIVE or 16
+    local mails = {}
+    for i = 1, num do
+        local _, _, sender, subject, money, cod, daysLeft, itemCount = GetInboxHeaderInfo(i)
+        local items = {}
+        if itemCount and itemCount > 0 then
+            for a = 1, maxAttach do
+                local link = GetInboxItemLink and GetInboxItemLink(i, a)
+                if link then
+                    -- Classic: GetInboxItem -> name, itemID, texture, count, quality, canUse.
+                    local name, itemID, _, count = GetInboxItem(i, a)
+                    items[#items + 1] = {
+                        ["item"]  = itemID or itemIdFromLink(link) or 0,
+                        ["name"]  = name or "",
+                        ["link"]  = link,
+                        ["count"] = count or 1,
+                    }
+                end
+            end
+        end
+        mails[#mails + 1] = {
+            ["sender"]    = sender or "",
+            ["subject"]   = subject or "",
+            ["money"]     = money or 0,
+            ["cod"]       = cod or 0,
+            ["itemCount"] = itemCount or 0,
+            ["daysLeft"]  = daysLeft,
+            ["items"]     = items,
+        }
+    end
+    return mails
+end
+
 -- ── SavedVariables write ─────────────────────────────────────────────────────
 -- Keyed by "Realm.Name" so one account-wide file holds every alt; the latest
 -- snapshot for a character overwrites its own entry (ingest is idempotent and
@@ -388,6 +436,17 @@ local function captureGearOnItemInfo()
     C_Timer.After(1, function() gearInfoPending = false; captureGear() end)
 end
 
+-- Only write the mail section while a mailbox is open (otherwise the prior, possibly
+-- stale snapshot is left intact, bank/auction-style). An empty inbox while the mailbox
+-- IS open is a genuine "nothing to collect" and clears the section.
+local mailOpen = false
+local function captureMail()
+    if not mailOpen then return end
+    local mails = snapshotInbox()
+    if not mails then return end  -- inbox API not readable yet
+    entry()["mail"] = { ["ts"] = time(), ["list"] = mails }
+end
+
 -- ── money (ADR 0046) ─────────────────────────────────────────────────────────
 -- Append-only history, not overwrite. GetMoney() is always readable, so money is a
 -- "fresh" facet — but we don't append on every PLAYER_MONEY (it fires per copper).
@@ -487,6 +546,17 @@ local handlers = {
     end,
     AUCTION_HOUSE_CLOSED = function() ahOpen = false end,
     AUCTION_OWNED_LIST_UPDATE = captureAuctions,
+    -- Inbox mail (ADR 0065): gate on a mailbox being open; CheckInbox() requests the
+    -- list (fires MAIL_INBOX_UPDATE), then capture on that update + a short delay so the
+    -- attachments stream in (bank-style). MAIL_CLOSED stops capturing.
+    MAIL_SHOW = function()
+        mailOpen = true
+        if CheckInbox then CheckInbox() end
+        captureMail()
+        if C_Timer and C_Timer.After then C_Timer.After(0.3, captureMail) end
+    end,
+    MAIL_CLOSED = function() mailOpen = false end,
+    MAIL_INBOX_UPDATE = captureMail,
 }
 
 local frame = CreateFrame("Frame")

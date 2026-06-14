@@ -6,7 +6,8 @@ First-party WoW Classic Era addon (ADRs
 [0038](../../docs/decisions/0038-known-recipe-capture.md) /
 [0046](../../docs/decisions/0046-character-money-history.md) /
 [0048](../../docs/decisions/0048-own-auction-capture.md) /
-[0049](../../docs/decisions/0049-equipped-gear-capture.md)). One addon snapshots
+[0049](../../docs/decisions/0049-equipped-gear-capture.md) /
+[0065](../../docs/decisions/0065-mail-in-transit.md)). One addon snapshots
 each character's **persistent state** into account-wide SavedVariables
 (`CharacterTrackerDB`), refreshed just by playing. It began as SkillsTracker
 (skills only) and was generalized into a single character-state snapshotter — new
@@ -23,14 +24,17 @@ Sections (each carries its own capture timestamp):
 | `money`     | liquid gold (copper), append-only history | `PLAYER_LOGIN`/`PLAYER_LOGOUT`, debounced `PLAYER_MONEY`, ~15-min heartbeat | `app/ingest_money.py`     |
 | `auctions`  | my own open auctions (per-auction)    | while the AH owner list is loaded (`AUCTION_OWNED_LIST_UPDATE`)         | `app/ingest_auctions.py`  |
 | `gear`      | equipped items per slot (id + link)   | `PLAYER_LOGIN` (+ delayed re-capture for link names), `PLAYER_EQUIPMENT_CHANGED`, `GET_ITEM_INFO_RECEIVED` | `app/ingest_gear.py`      |
+| `mail`      | uncollected inbox mail (sender/money/COD/items + expiry) | while a mailbox is open (`MAIL_SHOW`, `MAIL_INBOX_UPDATE`) | `app/ingest_mail_inbox.py` |
 
-`bank`, `recipes`, and `auctions` are **opportunistic**: their source is only
+`bank`, `recipes`, `auctions`, and `mail` are **opportunistic**: their source is only
 readable while the relevant window is open, so a section is overwritten only when
 its data is live (a closed-bank login leaves the last-known bank snapshot intact;
 recipes are captured per-profession as each window is opened; `auctions` are
-captured while the AH is open, so they reflect "as of my last AH visit"). Each
-section's own `ts` dates how stale it may be — any surface that consumes them must
-label that.
+captured while the AH is open, so they reflect "as of my last AH visit"; `mail` is
+captured while a mailbox is open and shows only *delivered, uncollected* mail — mail
+still in transit is withheld by the server, and its arrival is tracked sender-side
+from the Journalator log, ADR 0065). Each section's own `ts` dates how stale it may
+be — any surface that consumes them must label that.
 
 `money` is the one **append-only** section (ADR 0046): an array of `{ ts, copper }`
 samples, not a latest-wins overwrite, because money is the facet where a time series
