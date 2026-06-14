@@ -400,6 +400,13 @@ local function appendMoney(force)
     if type(log) ~= "table" then log = {}; c["money"] = log end
     local copper = GetMoney()
     local last = log[#log]
+    -- Guard the unreliable-zero read: GetMoney() returns 0 during the logout/`/reload`
+    -- teardown (the PLAYER_LOGOUT anchor), which would otherwise append a spurious 0 that
+    -- masquerades as the current balance (query_layer derives "current gold" as the latest
+    -- sample, so an inactive character would read as broke). A real drain to *exactly* 0
+    -- copper is implausible, and the next login/heartbeat re-reads the true value anyway —
+    -- so skip a 0 read whenever we already have a non-zero balance on record.
+    if copper == 0 and last and (last["copper"] or 0) > 0 then return end
     -- Change-gate the noisy path; anchors/heartbeat pass force=true to record liveness
     -- even when the balance is unchanged. Coalesce to <=1 row per second (PK granularity).
     if last and not force and last["copper"] == copper then return end
