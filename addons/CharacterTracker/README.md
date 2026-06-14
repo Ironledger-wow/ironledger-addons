@@ -22,7 +22,7 @@ Sections (each carries its own capture timestamp):
 | `recipes`   | learned recipes per profession        | while a profession window is open (`TRADE_SKILL_SHOW`, `CRAFT_SHOW`, …) | `app/ingest_recipes.py`   |
 | `money`     | liquid gold (copper), append-only history | `PLAYER_LOGIN`/`PLAYER_LOGOUT`, debounced `PLAYER_MONEY`, ~15-min heartbeat | `app/ingest_money.py`     |
 | `auctions`  | my own open auctions (per-auction)    | while the AH owner list is loaded (`AUCTION_OWNED_LIST_UPDATE`)         | `app/ingest_auctions.py`  |
-| `gear`      | equipped items per slot (id + link)   | `PLAYER_LOGIN`, `PLAYER_EQUIPMENT_CHANGED`                             | `app/ingest_gear.py`      |
+| `gear`      | equipped items per slot (id + link)   | `PLAYER_LOGIN` (+ delayed re-capture for link names), `PLAYER_EQUIPMENT_CHANGED`, `GET_ITEM_INFO_RECEIVED` | `app/ingest_gear.py`      |
 
 `bank`, `recipes`, and `auctions` are **opportunistic**: their source is only
 readable while the relevant window is open, so a section is overwritten only when

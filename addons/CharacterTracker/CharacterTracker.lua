@@ -352,6 +352,42 @@ local function captureGear()
     entry()["gear"] = { ["ts"] = time(), ["items"] = snapshotGear() }
 end
 
+-- Equipped-item links are usually UNCACHED at PLAYER_LOGIN: the client has the item
+-- id but not the full item record yet, so GetInventoryItemLink returns a link with an
+-- empty "[]" name (and no random-suffix/enchant detail). The full record streams in a
+-- moment later (GET_ITEM_INFO_RECEIVED), so re-capture on a short delay AND when item
+-- info arrives, by which point links come through complete. captureGear wholesale-
+-- overwrites, so the latest (fullest) capture wins (ADR 0049/0054 link-fidelity fix).
+local function scheduleGearRecapture()
+    if not (C_Timer and C_Timer.After) then return end
+    C_Timer.After(2, captureGear)
+    C_Timer.After(6, captureGear)
+end
+
+-- True while any equipped slot's link still has an empty "[]" name (record not cached
+-- yet). Lets the item-info handler re-capture only WHILE gear is incomplete and stop
+-- once every link has resolved — so it doesn't re-capture all session (item info
+-- arrives constantly during play).
+local function gearIncomplete()
+    for slot = FIRST_EQUIP_SLOT, LAST_EQUIP_SLOT do
+        local link = GetInventoryItemLink("player", slot)
+        if link and link:match("|h%[%]|h") then return true end
+    end
+    return false
+end
+
+-- Debounced re-capture when an item record arrives (GET_ITEM_INFO_RECEIVED), but only
+-- while gear is still incomplete — guarantees full links even on a cold cache that the
+-- fixed login timers miss, then goes quiet.
+local gearInfoPending = false
+local function captureGearOnItemInfo()
+    if not gearIncomplete() then return end
+    if not (C_Timer and C_Timer.After) then captureGear(); return end
+    if gearInfoPending then return end
+    gearInfoPending = true
+    C_Timer.After(1, function() gearInfoPending = false; captureGear() end)
+end
+
 -- ── money (ADR 0046) ─────────────────────────────────────────────────────────
 -- Append-only history, not overwrite. GetMoney() is always readable, so money is a
 -- "fresh" facet — but we don't append on every PLAYER_MONEY (it fires per copper).
@@ -399,12 +435,14 @@ local handlers = {
         captureBank()       -- no-op unless the bank frame is somehow already open
         captureRecipes()    -- no-op unless a profession window is open
         captureGear()       -- always readable (ADR 0049)
+        scheduleGearRecapture()  -- re-capture once item records cache (links → full)
         appendMoney(true)   -- login anchor (ADR 0046)
     end,
     -- Logout/zone-out anchor: SavedVariables flush on logout, so this lands (ADR 0046).
     PLAYER_LOGOUT = function() appendMoney(true) end,
     PLAYER_MONEY = captureMoneyDebounced,
     PLAYER_EQUIPMENT_CHANGED = captureGear,  -- ADR 0049
+    GET_ITEM_INFO_RECEIVED = captureGearOnItemInfo,  -- fill login-uncached links (ADR 0054)
     SKILL_LINES_CHANGED = captureSkills,
     -- captureBank no-ops unless the bank frame is open, so pairing it with the bag
     -- refresh harmlessly catches bank-bag contents settling after a bank visit.
