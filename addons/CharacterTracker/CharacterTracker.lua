@@ -46,7 +46,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 8
+local SCHEMA_VERSION = 9
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -55,6 +55,7 @@ local MONEY_HEARTBEAT_SEC = 900    -- ~15-min liveness tick: append even when un
 
 -- loot ledger tuning (ADR 0070)
 local LOOT_BUFFER_CAP = 2000       -- ring-buffer rows kept per character (~24 KB; ingest before eviction)
+local GATHER_WINDOW_SEC = 2        -- loot within this long after a gather cast is that gather's (ADR 0070 amendment)
 
 -- "only overwrite what's currently readable": a section is rewritten only when its
 -- source is live. So a normal login (bank closed, no profession window) refreshes
@@ -497,10 +498,12 @@ end
 -- ── loot ledger (ADR 0070) ────────────────────────────────────────────────────
 -- Append-only item-INFLOW history from CHAT_MSG_LOOT. The same event carries both
 -- "You receive loot/item: …" (gathered/looted -> src="loot") and "You create: …"
--- (crafted -> src="create"); we file each self pickup as one entry { ts, id, qty, src }.
+-- (crafted -> src="create"); we file each self pickup as one entry { ts, id, qty, src, m }.
 -- "loot" rows feed gathered-vs-purchased (an item we picked up but never bought on the
--- AH was gathered); "create" rows feed host-side BOM consumption derivation. Never an
--- engine input (ADR 0026/0034) — pure capture.
+-- AH was gathered); "create" rows feed host-side BOM consumption derivation. `m` is the
+-- METHOD (ADR 0070 amendment): how the item came in — a gathering profession
+-- (skinning/herbalism/mining/fishing), a generic "loot" (kill/chest/quest), or "craft".
+-- Never an engine input (ADR 0026/0034) — pure capture.
 --
 -- Self-only: CHAT_MSG_LOOT also fires for OTHER players' loot in a group ("X receives
 -- loot: …"), which must NOT be captured. We detect a SELF pickup by the message's
@@ -523,6 +526,50 @@ local function lootSrc(msg)
     return nil
 end
 
+-- Gather-method tagging (ADR 0070 amendment): skinning/herbing/mining/fishing loot
+-- arrives via CHAT_MSG_LOOT as the SAME "You receive loot:" line as a mob drop, so the
+-- only way to tell them apart is CONTEXT — a gathering spell that just succeeded. We
+-- track the last gather cast by spell NAME (constant across ranks; enUS like the rest of
+-- the addon) and, when loot lands within GATHER_WINDOW_SEC, credit it to that method;
+-- otherwise it's a generic kill/chest/quest pickup ("loot"). Spell names NEED in-game
+-- verification (ADR 0038-style) — an unmatched name simply leaves loot as "loot", never
+-- a wrong method.
+local GATHER_SPELL_METHOD = {
+    ["Mining"]         = "mining",
+    ["Herb Gathering"] = "herbalism",
+    ["Herbalism"]      = "herbalism",   -- alias (client-dependent name)
+    ["Skinning"]       = "skinning",
+    ["Fishing"]        = "fishing",
+}
+local lastGatherMethod, lastGatherAt = nil, 0
+
+local function spellNameByID(id)
+    if not id then return nil end
+    if C_Spell and C_Spell.GetSpellInfo then
+        local info = C_Spell.GetSpellInfo(id)
+        return info and info.name
+    end
+    if GetSpellInfo then return (GetSpellInfo(id)) end   -- legacy returns name first
+    return nil
+end
+
+-- A gathering spell completed: remember which + when. GetTime() is sub-second (unlike
+-- time()), so the loot it yields a beat later is attributed correctly.
+local function noteSpellSucceeded(unit, _castGUID, spellID)
+    if unit ~= "player" then return end
+    local method = GATHER_SPELL_METHOD[spellNameByID(spellID) or ""]
+    if method then lastGatherMethod = method; lastGatherAt = GetTime() end
+end
+
+-- Method to credit the CURRENT loot to: the last gather cast if recent (a node yields
+-- several lines over ~1s; the window spans them), else a plain kill/chest/quest pickup.
+local function currentLootMethod()
+    if lastGatherMethod and (GetTime() - lastGatherAt) <= GATHER_WINDOW_SEC then
+        return lastGatherMethod
+    end
+    return "loot"
+end
+
 -- Record one self loot/create line. Quantity is the trailing "xN" of the _MULTIPLE
 -- formats (default 1 for a single item). Within-second coalescing (ADR 0070 gotcha 2):
 -- a quantity flow must SUM, not dedupe, so two pickups of the same (id, src) in the
@@ -537,6 +584,7 @@ local function captureLoot(msg)
     local id = itemIdFromLink(msg)
     if not id then return end               -- no item link (money/currency) -> skip
     local qty = tonumber(msg:match("x(%d+)%.?$")) or 1
+    local method = (src == "create") and "craft" or currentLootMethod()
     local c = entry()
     local log = c["loot"]
     if type(log) ~= "table" then log = {}; c["loot"] = log end
@@ -549,7 +597,7 @@ local function captureLoot(msg)
             return
         end
     end
-    log[#log + 1] = { ["ts"] = now, ["id"] = id, ["qty"] = qty, ["src"] = src }
+    log[#log + 1] = { ["ts"] = now, ["id"] = id, ["qty"] = qty, ["src"] = src, ["m"] = method }
     while #log > LOOT_BUFFER_CAP do table.remove(log, 1) end
 end
 
@@ -628,6 +676,9 @@ local handlers = {
     -- Loot ledger (ADR 0070): every self loot/create line. captureLoot takes the
     -- message text, so the dispatch must forward the event's payload (below).
     CHAT_MSG_LOOT = captureLoot,
+    -- Gather-method context (ADR 0070 amendment): a gathering spell completing just
+    -- before loot is what tags it skinning/herbalism/mining/fishing vs a plain drop.
+    UNIT_SPELLCAST_SUCCEEDED = noteSpellSucceeded,
 }
 
 local frame = CreateFrame("Frame")

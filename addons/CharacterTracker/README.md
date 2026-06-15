@@ -26,7 +26,7 @@ Sections (each carries its own capture timestamp):
 | `auctions`  | my own open auctions (per-auction)    | while the AH owner list is loaded (`AUCTION_OWNED_LIST_UPDATE`)         | `app/ingest_auctions.py`  |
 | `gear`      | equipped items per slot (id + link)   | `PLAYER_LOGIN` (+ delayed re-capture for link names), `PLAYER_EQUIPMENT_CHANGED`, `GET_ITEM_INFO_RECEIVED` | `app/ingest_gear.py`      |
 | `mail`      | uncollected inbox mail (sender/money/COD/items + expiry) | while a mailbox is open (`MAIL_SHOW`, `MAIL_INBOX_UPDATE`) | `app/ingest_mail_inbox.py` |
-| `loot`      | items gathered/created (id, qty, src), append-only history | `CHAT_MSG_LOOT` (self loot/create lines) | `app/ingest_loot.py` |
+| `loot`      | items gathered/created (id, qty, src, method), append-only history | `CHAT_MSG_LOOT` (self loot/create lines) + `UNIT_SPELLCAST_SUCCEEDED` (gather method) | `app/ingest_loot.py` |
 
 `bank`, `recipes`, `auctions`, and `mail` are **opportunistic**: their source is only
 readable while the relevant window is open, so a section is overwritten only when
@@ -42,13 +42,17 @@ be — any surface that consumes them must label that.
 of `{ ts, copper }` samples, because money is the facet where a time series is the
 point (net-worth-over-time; a coarse cross-check on the Journalator P&L track). "Current
 gold" is derived (latest row). `loot` (ADR 0070) is an item-inflow ledger of `{ ts, id,
-qty, src }` rows (`src` ∈ `loot`/`create`): `loot` rows answer **gathered vs. purchased**
+qty, src, m }` rows (`src` ∈ `loot`/`create`): `loot` rows answer **gathered vs. purchased**
 (an item picked up but never bought was gathered), and `create` rows are craft production
 from which material **consumption** is derived host-side (`produced × qty_per_craft /
-yield`). Same-second pickups of one item are summed (a quantity flow, not a level), and
-capture is suppressed while a mailbox is open so collecting attachments isn't miscounted
-as looting (those belong to ADR 0065). Both are bounded ring buffers (money ~1000,
-loot ~2000 rows/character) since the read-only ingest can't prune the live file.
+yield`). `m` is the **method** (amendment) — skinning/herbalism/mining/fishing (tagged
+when a gathering spell completes just before the loot, tracked via
+`UNIT_SPELLCAST_SUCCEEDED`), a generic `loot` (kill/chest/quest), or `craft`; the
+spell-name match is enUS and **needs in-game verification**, degrading to `loot` on any
+unmatched name. Same-second pickups of one item are summed (a quantity flow, not a level),
+and capture is suppressed while a mailbox is open so collecting attachments isn't
+miscounted as looting (those belong to ADR 0065). Both are bounded ring buffers (money
+~1000, loot ~2000 rows/character) since the read-only ingest can't prune the live file.
 
 This addon **captures** only. Using the data to gate/annotate strategy signals
 (ADR 0026) is done as a read-time overlay by separate ADRs (0034/0040 and a
