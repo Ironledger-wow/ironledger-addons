@@ -7,7 +7,8 @@ First-party WoW Classic Era addon (ADRs
 [0046](../../docs/decisions/0046-character-money-history.md) /
 [0048](../../docs/decisions/0048-own-auction-capture.md) /
 [0049](../../docs/decisions/0049-equipped-gear-capture.md) /
-[0065](../../docs/decisions/0065-mail-in-transit.md)). One addon snapshots
+[0065](../../docs/decisions/0065-mail-in-transit.md) /
+[0070](../../docs/decisions/0070-gathered-loot-capture.md)). One addon snapshots
 each character's **persistent state** into account-wide SavedVariables
 (`CharacterTrackerDB`), refreshed just by playing. It began as SkillsTracker
 (skills only) and was generalized into a single character-state snapshotter — new
@@ -25,6 +26,7 @@ Sections (each carries its own capture timestamp):
 | `auctions`  | my own open auctions (per-auction)    | while the AH owner list is loaded (`AUCTION_OWNED_LIST_UPDATE`)         | `app/ingest_auctions.py`  |
 | `gear`      | equipped items per slot (id + link)   | `PLAYER_LOGIN` (+ delayed re-capture for link names), `PLAYER_EQUIPMENT_CHANGED`, `GET_ITEM_INFO_RECEIVED` | `app/ingest_gear.py`      |
 | `mail`      | uncollected inbox mail (sender/money/COD/items + expiry) | while a mailbox is open (`MAIL_SHOW`, `MAIL_INBOX_UPDATE`) | `app/ingest_mail_inbox.py` |
+| `loot`      | items gathered/created (id, qty, src), append-only history | `CHAT_MSG_LOOT` (self loot/create lines) | `app/ingest_loot.py` |
 
 `bank`, `recipes`, `auctions`, and `mail` are **opportunistic**: their source is only
 readable while the relevant window is open, so a section is overwritten only when
@@ -36,11 +38,17 @@ still in transit is withheld by the server, and its arrival is tracked sender-si
 from the Journalator log, ADR 0065). Each section's own `ts` dates how stale it may
 be — any surface that consumes them must label that.
 
-`money` is the one **append-only** section (ADR 0046): an array of `{ ts, copper }`
-samples, not a latest-wins overwrite, because money is the facet where a time series
-is the point (net-worth-over-time; a coarse cross-check on the Journalator P&L track).
-It is a bounded ring buffer (oldest dropped past ~1000 rows/character) since the
-read-only ingest can't prune the live file. "Current gold" is derived (latest row).
+`money` and `loot` are the **append-only** sections. `money` (ADR 0046) is an array
+of `{ ts, copper }` samples, because money is the facet where a time series is the
+point (net-worth-over-time; a coarse cross-check on the Journalator P&L track). "Current
+gold" is derived (latest row). `loot` (ADR 0070) is an item-inflow ledger of `{ ts, id,
+qty, src }` rows (`src` ∈ `loot`/`create`): `loot` rows answer **gathered vs. purchased**
+(an item picked up but never bought was gathered), and `create` rows are craft production
+from which material **consumption** is derived host-side (`produced × qty_per_craft /
+yield`). Same-second pickups of one item are summed (a quantity flow, not a level), and
+capture is suppressed while a mailbox is open so collecting attachments isn't miscounted
+as looting (those belong to ADR 0065). Both are bounded ring buffers (money ~1000,
+loot ~2000 rows/character) since the read-only ingest can't prune the live file.
 
 This addon **captures** only. Using the data to gate/annotate strategy signals
 (ADR 0026) is done as a read-time overlay by separate ADRs (0034/0040 and a
@@ -86,6 +94,7 @@ python -m app.ingest_recipes     # ["recipes"] -> character_recipe
 python -m app.ingest_money       # ["money"]   -> character_money (append-only)
 python -m app.ingest_auctions    # ["auctions"]-> character_auction (my own open auctions)
 python -m app.ingest_gear        # ["gear"]    -> character_gear (what each char is wearing)
+python -m app.ingest_loot        # ["loot"]    -> character_loot (gathered/created inflow, append-only)
 # or the wow-ingest-* console scripts; /ingest-data runs them alongside the AHDB scan
 ```
 

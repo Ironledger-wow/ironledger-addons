@@ -17,12 +17,17 @@
 --   ["auctions"]— my own open auctions             (ADR 0048; only while the AH owner list is loaded)
 --   ["gear"]    — what each character is wearing     (ADR 0049; PLAYER_LOGIN + PLAYER_EQUIPMENT_CHANGED)
 --   ["mail"]    — uncollected inbox mail            (ADR 0065; only while a mailbox is open)
+--   ["loot"]    — items gathered/created over time   (ADR 0070; CHAT_MSG_LOOT, append-only)
 --
--- ["money"] is the ONE append-only section: an ARRAY of { ts=, copper= } samples,
--- not a latest-wins overwrite like the others — money is the facet where a time
--- series is the point (net-worth-over-time; a coarse cross-check on Journalator
--- realized P&L, ADR 0033). It is a bounded ring buffer (oldest dropped past a cap),
--- since the Python ingest is read-only on this file and can't prune it.
+-- ["money"] and ["loot"] are the append-only sections: an ARRAY of samples, not a
+-- latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
+-- where a time series is the point (net-worth-over-time; a coarse cross-check on
+-- Journalator realized P&L, ADR 0033). ["loot"] ({ ts=, id=, qty=, src= }, src ∈
+-- "loot"/"create") is an item-INFLOW ledger (ADR 0070): "loot" rows answer gathered-
+-- vs-purchased (an item picked up but never bought was gathered); "create" rows are
+-- craft production, from which material consumption is derived host-side. Both are
+-- bounded ring buffers (oldest dropped past a cap), since the Python ingest is
+-- read-only on this file and can't prune it.
 --
 -- The Python side parses this one file into the SQLite system of record (ADR 0003)
 -- via decoupled ingests that own disjoint sub-tables and disjoint output tables:
@@ -32,7 +37,8 @@
 -- app/ingest_money.py (["money"] -> character_money),
 -- app/ingest_auctions.py (["auctions"] -> character_auction),
 -- app/ingest_gear.py (["gear"] -> character_gear),
--- app/ingest_mail_inbox.py (["mail"] -> character_mail). We own this schema, so it is
+-- app/ingest_mail_inbox.py (["mail"] -> character_mail),
+-- app/ingest_loot.py (["loot"] -> character_loot). We own this schema, so it is
 -- shaped for a clean line-oriented parse (mirrors how we parse AHDB).
 --
 -- Scope (ADRs 0031/0036/0038): CAPTURE only. Nothing here consumes the data; the
@@ -40,12 +46,15 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 7
+local SCHEMA_VERSION = 8
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
 local MONEY_DEBOUNCE_SEC = 5       -- settle window after a PLAYER_MONEY burst before appending
 local MONEY_HEARTBEAT_SEC = 900    -- ~15-min liveness tick: append even when unchanged
+
+-- loot ledger tuning (ADR 0070)
+local LOOT_BUFFER_CAP = 2000       -- ring-buffer rows kept per character (~24 KB; ingest before eviction)
 
 -- "only overwrite what's currently readable": a section is rewritten only when its
 -- source is live. So a normal login (bank closed, no profession window) refreshes
@@ -485,6 +494,65 @@ local function captureMoneyDebounced()
     C_Timer.After(MONEY_DEBOUNCE_SEC, function() moneyPending = false; appendMoney(false) end)
 end
 
+-- ── loot ledger (ADR 0070) ────────────────────────────────────────────────────
+-- Append-only item-INFLOW history from CHAT_MSG_LOOT. The same event carries both
+-- "You receive loot/item: …" (gathered/looted -> src="loot") and "You create: …"
+-- (crafted -> src="create"); we file each self pickup as one entry { ts, id, qty, src }.
+-- "loot" rows feed gathered-vs-purchased (an item we picked up but never bought on the
+-- AH was gathered); "create" rows feed host-side BOM consumption derivation. Never an
+-- engine input (ADR 0026/0034) — pure capture.
+--
+-- Self-only: CHAT_MSG_LOOT also fires for OTHER players' loot in a group ("X receives
+-- loot: …"), which must NOT be captured. We detect a SELF pickup by the message's
+-- leading prefix, built from the *_SELF global strings (locale-correct) so a non-self
+-- or non-item message (currency, a groupmate's drop) is ignored.
+local SELF_LOOT_PREFIXES = {}   -- ordered { prefix=, src= }
+local function addLootPrefix(fmt, src, fallback)
+    local p = fmt and fmt:match("^(.-)%%")          -- text before the first %s/%d
+    if not p or p == "" then p = fallback end
+    if p then SELF_LOOT_PREFIXES[#SELF_LOOT_PREFIXES + 1] = { ["prefix"] = p, ["src"] = src } end
+end
+addLootPrefix(LOOT_ITEM_CREATED_SELF, "create", "You create: ")
+addLootPrefix(LOOT_ITEM_SELF,        "loot",   "You receive loot: ")
+addLootPrefix(LOOT_ITEM_PUSHED_SELF, "loot",   "You receive item: ")
+
+local function lootSrc(msg)
+    for _, e in ipairs(SELF_LOOT_PREFIXES) do
+        if msg:find(e.prefix, 1, true) then return e.src end
+    end
+    return nil
+end
+
+-- Record one self loot/create line. Quantity is the trailing "xN" of the _MULTIPLE
+-- formats (default 1 for a single item). Within-second coalescing (ADR 0070 gotcha 2):
+-- a quantity flow must SUM, not dedupe, so two pickups of the same (id, src) in the
+-- same 1-second time() bucket merge into one entry — and we scan the whole current
+-- second (not just the last row) so interleaved items don't split a pair that ingest's
+-- INSERT OR REPLACE on (…, item_id, source) would then collapse and lose.
+local function captureLoot(msg)
+    if mailOpen then return end             -- mail attachments belong to ADR 0065 (gotcha 3)
+    if type(msg) ~= "string" then return end
+    local src = lootSrc(msg)
+    if not src then return end              -- not a self item pickup
+    local id = itemIdFromLink(msg)
+    if not id then return end               -- no item link (money/currency) -> skip
+    local qty = tonumber(msg:match("x(%d+)%.?$")) or 1
+    local c = entry()
+    local log = c["loot"]
+    if type(log) ~= "table" then log = {}; c["loot"] = log end
+    local now = time()
+    for j = #log, 1, -1 do
+        local e = log[j]
+        if e["ts"] ~= now then break end    -- entries are append-ordered by ts
+        if e["id"] == id and e["src"] == src then
+            e["qty"] = (e["qty"] or 0) + qty
+            return
+        end
+    end
+    log[#log + 1] = { ["ts"] = now, ["id"] = id, ["qty"] = qty, ["src"] = src }
+    while #log > LOOT_BUFFER_CAP do table.remove(log, 1) end
+end
+
 -- ── event wiring ─────────────────────────────────────────────────────────────
 -- One frame, dispatch by event so each section recomputes only when its data
 -- changed. PLAYER_LOGIN seeds every currently-readable section.
@@ -557,15 +625,20 @@ local handlers = {
     end,
     MAIL_CLOSED = function() mailOpen = false end,
     MAIL_INBOX_UPDATE = captureMail,
+    -- Loot ledger (ADR 0070): every self loot/create line. captureLoot takes the
+    -- message text, so the dispatch must forward the event's payload (below).
+    CHAT_MSG_LOOT = captureLoot,
 }
 
 local frame = CreateFrame("Frame")
 for event in pairs(handlers) do
     frame:RegisterEvent(event)
 end
-frame:SetScript("OnEvent", function(_, event)
+-- Forward the event payload (…) to handlers. Most sections ignore it (their data is
+-- pulled fresh from the API), but CHAT_MSG_LOOT (ADR 0070) needs the message text.
+frame:SetScript("OnEvent", function(_, event, ...)
     local h = handlers[event]
-    if h then h() end
+    if h then h(...) end
 end)
 
 -- Money liveness heartbeat (ADR 0046): append the current balance on a ~15-min tick
