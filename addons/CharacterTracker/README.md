@@ -8,7 +8,8 @@ First-party WoW Classic Era addon (ADRs
 [0048](../../docs/decisions/0048-own-auction-capture.md) /
 [0049](../../docs/decisions/0049-equipped-gear-capture.md) /
 [0065](../../docs/decisions/0065-mail-in-transit.md) /
-[0070](../../docs/decisions/0070-gathered-loot-capture.md)). One addon snapshots
+[0070](../../docs/decisions/0070-gathered-loot-capture.md) /
+[0080](../../docs/decisions/0080-play-session-telemetry-repair-costs.md)). One addon snapshots
 each character's **persistent state** into account-wide SavedVariables
 (`CharacterTrackerDB`), refreshed just by playing. It began as SkillsTracker
 (skills only) and was generalized into a single character-state snapshotter — new
@@ -27,6 +28,8 @@ Sections (each carries its own capture timestamp):
 | `gear`      | equipped items per slot (id + link)   | `PLAYER_LOGIN` (+ delayed re-capture for link names), `PLAYER_EQUIPMENT_CHANGED`, `GET_ITEM_INFO_RECEIVED` | `app/ingest_gear.py`      |
 | `mail`      | uncollected inbox mail (sender/money/COD/items + expiry) | while a mailbox is open (`MAIL_SHOW`, `MAIL_INBOX_UPDATE`) | `app/ingest_mail_inbox.py` |
 | `loot`      | items gathered/created (id, qty, src, method), append-only history | `CHAT_MSG_LOOT` (self loot/create lines) + `UNIT_SPELLCAST_SUCCEEDED` (gather method) | `app/ingest_loot.py` |
+| `session`   | playtime/level/XP samples, append-only history | `PLAYER_LOGIN`/`PLAYER_LOGOUT`, `TIME_PLAYED_MSG`, ~15-min heartbeat | `app/ingest_session.py` |
+| `repairs`   | vendor repair-cost ledger (copper), append-only history | at a merchant (`MERCHANT_SHOW` baseline, `UPDATE_INVENTORY_DURABILITY` diff) | `app/ingest_repairs.py` |
 
 `bank`, `recipes`, `auctions`, and `mail` are **opportunistic**: their source is only
 readable while the relevant window is open, so a section is overwritten only when
@@ -53,6 +56,22 @@ unmatched name. Same-second pickups of one item are summed (a quantity flow, not
 and capture is suppressed while a mailbox is open so collecting attachments isn't
 miscounted as looting (those belong to ADR 0065). Both are bounded ring buffers (money
 ~1000, loot ~2000 rows/character) since the read-only ingest can't prune the live file.
+
+`session` and `repairs` (ADR 0080) are also **append-only**. `session` is a series of
+`{ ts, played, lvl, xp, xpmax }` samples — `played` is Blizzard's authoritative
+cumulative `/played` seconds, the **time denominator** that turns money/loot/journal
+totals into per-hour rates; level/XP ride along as a leveling-velocity signal
+(profession-unlock timing). `/played` is async (`RequestTimePlayed` → `TIME_PLAYED_MSG`),
+so the addon caches the last authoritative value and carries it forward
+(`cachedTotal + elapsed`, exact while online) for the logout and heartbeat samples,
+re-anchoring on each `TIME_PLAYED_MSG`. The heartbeat never re-requests (so it adds no
+recurring "time played" chat line). `repairs` is a `{ ts, copper }` cost ledger — a
+repair is invisible to P&L otherwise (not an item transaction → Journalator misses it;
+the money series shows the drop but can't attribute it), so the addon captures it at
+the merchant by diffing `GetRepairAllCost()` (durability-only, so same-visit purchases
+don't contaminate it), within-second summed like loot. Both bounded ring buffers
+(session ~1000, repairs ~500 rows/character). All append-only sections are CAPTURE only
+and never an engine input (ADRs 0026/0034).
 
 This addon **captures** only. Using the data to gate/annotate strategy signals
 (ADR 0026) is done as a read-time overlay by separate ADRs (0034/0040 and a
@@ -87,8 +106,8 @@ after it next visits a bank; a profession's recipes after that window is opened.
 
 ## Ingest
 
-WoW writes `SavedVariables/CharacterTracker.lua` on logout/`/reload`. The four
-ingests share that one file but own disjoint sub-tables and output tables (path is
+WoW writes `SavedVariables/CharacterTracker.lua` on logout/`/reload`. The ingests
+share that one file but own disjoint sub-tables and output tables (path is
 `[paths] character_savedvars` in `config.toml`):
 
 ```sh
@@ -99,10 +118,14 @@ python -m app.ingest_money       # ["money"]   -> character_money (append-only)
 python -m app.ingest_auctions    # ["auctions"]-> character_auction (my own open auctions)
 python -m app.ingest_gear        # ["gear"]    -> character_gear (what each char is wearing)
 python -m app.ingest_loot        # ["loot"]    -> character_loot (gathered/created inflow, append-only)
+python -m app.ingest_session     # ["session"] -> character_session (playtime/level/XP, append-only)
+python -m app.ingest_repairs     # ["repairs"] -> character_repair (vendor repair costs, append-only)
 # or the wow-ingest-* console scripts; /ingest-data runs them alongside the AHDB scan
 ```
 
 Latest snapshot wins per section; re-running is idempotent. A character contributes
 its open auctions only after it logs in under the v5+ addon and opens the Auction
 House (the owner list is only readable then); its equipped gear lands on the next
-login under the v6 addon (gear is always readable — no window needed).
+login under the v6 addon (gear is always readable — no window needed). Session
+telemetry and repair costs begin filling once a character logs in under the v10 addon
+(playtime on login; repairs the first time it visits a merchant and repairs).

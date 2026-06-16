@@ -18,9 +18,11 @@
 --   ["gear"]    — what each character is wearing     (ADR 0049; PLAYER_LOGIN + PLAYER_EQUIPMENT_CHANGED)
 --   ["mail"]    — uncollected inbox mail            (ADR 0065; only while a mailbox is open)
 --   ["loot"]    — items gathered/created over time   (ADR 0070; CHAT_MSG_LOOT, append-only)
+--   ["session"] — playtime/level/XP over time         (ADR 0080; login/logout + heartbeat, append-only)
+--   ["repairs"] — vendor repair-cost ledger           (ADR 0080; merchant GetRepairAllCost diff, append-only)
 --
--- ["money"] and ["loot"] are the append-only sections: an ARRAY of samples, not a
--- latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
+-- ["money"], ["loot"], ["session"], and ["repairs"] are the append-only sections: an
+-- ARRAY of samples, not a latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
 -- where a time series is the point (net-worth-over-time; a coarse cross-check on
 -- Journalator realized P&L, ADR 0033). ["loot"] ({ ts=, id=, qty=, src= }, src ∈
 -- "loot"/"create") is an item-INFLOW ledger (ADR 0070): "loot" rows answer gathered-
@@ -38,15 +40,17 @@
 -- app/ingest_auctions.py (["auctions"] -> character_auction),
 -- app/ingest_gear.py (["gear"] -> character_gear),
 -- app/ingest_mail_inbox.py (["mail"] -> character_mail),
--- app/ingest_loot.py (["loot"] -> character_loot). We own this schema, so it is
--- shaped for a clean line-oriented parse (mirrors how we parse AHDB).
+-- app/ingest_loot.py (["loot"] -> character_loot),
+-- app/ingest_session.py (["session"] -> character_session),
+-- app/ingest_repairs.py (["repairs"] -> character_repair). We own this schema, so it
+-- is shaped for a clean line-oriented parse (mirrors how we parse AHDB).
 --
 -- Scope (ADRs 0031/0036/0038): CAPTURE only. Nothing here consumes the data; the
 -- strategy engine (ADR 0026) does that as a read-time overlay via separate ADRs
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 9
+local SCHEMA_VERSION = 10
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -56,6 +60,11 @@ local MONEY_HEARTBEAT_SEC = 900    -- ~15-min liveness tick: append even when un
 -- loot ledger tuning (ADR 0070)
 local LOOT_BUFFER_CAP = 2000       -- ring-buffer rows kept per character (~24 KB; ingest before eviction)
 local GATHER_WINDOW_SEC = 2        -- loot within this long after a gather cast is that gather's (ADR 0070 amendment)
+
+-- session telemetry / repairs tuning (ADR 0080)
+local SESSION_BUFFER_CAP = 1000    -- ring-buffer session samples per character
+local SESSION_HEARTBEAT_SEC = 900  -- ~15-min liveness tick: append the carry-forward playtime
+local REPAIR_BUFFER_CAP = 500      -- ring-buffer repair-cost rows per character
 
 -- "only overwrite what's currently readable": a section is rewritten only when its
 -- source is live. So a normal login (bank closed, no profession window) refreshes
@@ -601,6 +610,91 @@ local function captureLoot(msg)
     while #log > LOOT_BUFFER_CAP do table.remove(log, 1) end
 end
 
+-- ── session telemetry (ADR 0080) ──────────────────────────────────────────────
+-- Append-only playtime/level/XP history, mirroring ["money"]. `played` is Blizzard's
+-- authoritative cumulative /played seconds, the TIME DENOMINATOR that turns money/loot/
+-- journal totals into per-hour rates. But /played is ASYNC: RequestTimePlayed() returns
+-- nothing, the value arrives on TIME_PLAYED_MSG. So we cache the last authoritative
+-- (total, GetTime()) pair and derive a synchronous value as carry-forward —
+-- played = cachedTotal + (GetTime() - cachedAt) — exact within a continuously-online
+-- session, re-anchored to ground truth whenever TIME_PLAYED_MSG fires (login + heartbeat
+-- request it; a manual /played re-anchors too). level/xp/xpmax read synchronously.
+-- Never an engine input (ADR 0026/0034) — pure capture.
+local cachedPlayed, cachedPlayedAt = nil, nil
+
+-- The current /played in seconds: the last authoritative total plus the real time
+-- elapsed since (1:1 with played while online). nil until the first TIME_PLAYED_MSG.
+local function currentPlayed()
+    if not cachedPlayed then return nil end
+    return math.floor(cachedPlayed + (GetTime() - (cachedPlayedAt or GetTime())))
+end
+
+-- Append one session sample. No-op until /played is known (the login request fills it
+-- a beat later). Coalesce to <=1 row per second (PK granularity), last value wins.
+local function appendSession()
+    local played = currentPlayed()
+    if not played then return end
+    local c = entry()
+    local log = c["session"]
+    if type(log) ~= "table" then log = {}; c["session"] = log end
+    local sample = {
+        ["ts"]     = time(),
+        ["played"] = played,
+        ["lvl"]    = UnitLevel("player"),
+        ["xp"]     = UnitXP("player") or 0,
+        ["xpmax"]  = UnitXPMax("player") or 0,
+    }
+    local last = log[#log]
+    if last and last["ts"] == sample["ts"] then log[#log] = sample; return end
+    log[#log + 1] = sample
+    while #log > SESSION_BUFFER_CAP do table.remove(log, 1) end
+end
+
+-- TIME_PLAYED_MSG(totalTime, levelTime): re-anchor the cache to the authoritative value
+-- and append a fresh sample. This is the login/heartbeat anchor (and a manual /played).
+local function onTimePlayed(totalTime)
+    if not totalTime then return end
+    cachedPlayed, cachedPlayedAt = totalTime, GetTime()
+    appendSession()
+end
+
+-- ── repair-cost ledger (ADR 0080) ─────────────────────────────────────────────
+-- Append-only copper-flow ledger of vendor repair spend, mirroring ["loot"]. Repairs
+-- are a real gold leak invisible to P&L otherwise (not an item txn → Journalator misses
+-- them; money series shows the drop but can't attribute it). Captured at the merchant by
+-- diffing GetRepairAllCost() — which reflects ONLY durability, so same-visit item
+-- purchases never masquerade as repairs (the clean attribution a money-delta approach
+-- lacks). A repair drops the all-cost (to 0 for repair-all, or by an item's share for a
+-- single-item repair), and that drop is the spend. Never an engine input (ADR 0026/0034).
+local merchantOpen = false
+local repairBaseline = nil
+
+-- Record copper spent on a repair, within-second SUMMED (a flow, like loot) so multiple
+-- UPDATE_INVENTORY_DURABILITY events for one repair-all action merge into one row.
+local function appendRepair(copper)
+    if not copper or copper <= 0 then return end
+    local c = entry()
+    local log = c["repairs"]
+    if type(log) ~= "table" then log = {}; c["repairs"] = log end
+    local now = time()
+    local last = log[#log]
+    if last and last["ts"] == now then last["copper"] = (last["copper"] or 0) + copper; return end
+    log[#log + 1] = { ["ts"] = now, ["copper"] = copper }
+    while #log > REPAIR_BUFFER_CAP do table.remove(log, 1) end
+end
+
+-- A durability change while the merchant is open: if the all-repair cost DROPPED, the
+-- difference was just spent on a repair. Re-baseline either way (a rise means an item
+-- lost durability, not a repair — no spend recorded).
+local function onDurabilityChanged()
+    if not (merchantOpen and GetRepairAllCost) then return end
+    local cost = GetRepairAllCost()
+    if repairBaseline and cost and cost < repairBaseline then
+        appendRepair(repairBaseline - cost)
+    end
+    repairBaseline = cost
+end
+
 -- ── event wiring ─────────────────────────────────────────────────────────────
 -- One frame, dispatch by event so each section recomputes only when its data
 -- changed. PLAYER_LOGIN seeds every currently-readable section.
@@ -619,9 +713,27 @@ local handlers = {
         captureGear()       -- always readable (ADR 0049)
         scheduleGearRecapture()  -- re-capture once item records cache (links → full)
         appendMoney(true)   -- login anchor (ADR 0046)
+        -- Session telemetry (ADR 0080): the client auto-fires TIME_PLAYED_MSG once at a
+        -- FRESH login, anchoring /played for free (and printing the usual "time played"
+        -- line). A /reload does NOT, so request it ourselves — but only if still
+        -- un-anchored a few seconds later, to avoid a duplicate chat line on normal login.
+        if C_Timer and C_Timer.After then
+            C_Timer.After(5, function() if not cachedPlayed and RequestTimePlayed then RequestTimePlayed() end end)
+        elseif RequestTimePlayed then
+            RequestTimePlayed()
+        end
     end,
-    -- Logout/zone-out anchor: SavedVariables flush on logout, so this lands (ADR 0046).
-    PLAYER_LOGOUT = function() appendMoney(true) end,
+    -- Logout/zone-out anchor: SavedVariables flush on logout, so this lands (ADR 0046/0080).
+    PLAYER_LOGOUT = function() appendMoney(true); appendSession() end,
+    TIME_PLAYED_MSG = onTimePlayed,                       -- /played anchor (ADR 0080)
+    -- Repairs (ADR 0080): baseline the all-repair cost when the merchant opens, then any
+    -- durability change while it's open that DROPS the cost is a repair spend.
+    MERCHANT_SHOW = function()
+        merchantOpen = true
+        repairBaseline = GetRepairAllCost and GetRepairAllCost() or nil
+    end,
+    MERCHANT_CLOSED = function() merchantOpen = false; repairBaseline = nil end,
+    UPDATE_INVENTORY_DURABILITY = onDurabilityChanged,
     PLAYER_MONEY = captureMoneyDebounced,
     PLAYER_EQUIPMENT_CHANGED = captureGear,  -- ADR 0049
     GET_ITEM_INFO_RECEIVED = captureGearOnItemInfo,  -- fill login-uncached links (ADR 0054)
@@ -698,4 +810,8 @@ end)
 -- change-gate; the ring buffer caps the volume.
 if C_Timer and C_Timer.NewTicker then
     C_Timer.NewTicker(MONEY_HEARTBEAT_SEC, function() appendMoney(true) end)
+    -- Session liveness heartbeat (ADR 0080): append the carry-forward playtime even when
+    -- nothing else fired, so a quiet session still densifies the playtime series. Uses the
+    -- cached /played + elapsed (no RequestTimePlayed → no recurring "time played" chat spam).
+    C_Timer.NewTicker(SESSION_HEARTBEAT_SEC, function() appendSession() end)
 end
