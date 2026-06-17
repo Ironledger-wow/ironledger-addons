@@ -459,6 +459,12 @@ end
 -- stale snapshot is left intact, bank/auction-style). An empty inbox while the mailbox
 -- IS open is a genuine "nothing to collect" and clears the section.
 local mailOpen = false
+-- Set while a merchant frame is open (MERCHANT_SHOW/CLOSED). Hoisted here (above
+-- captureLoot) because a VENDOR PURCHASE fires CHAT_MSG_LOOT "You receive item: …x10",
+-- byte-identical to a gathered pickup — without this flag the buy is double-counted as
+-- gathered loot (it's already a vendor_buy in Journalator, ADR 0033). The repair logic
+-- below reuses the same flag.
+local merchantOpen = false
 local function captureMail()
     if not mailOpen then return end
     local mails = snapshotInbox()
@@ -587,6 +593,7 @@ end
 -- INSERT OR REPLACE on (…, item_id, source) would then collapse and lose.
 local function captureLoot(msg)
     if mailOpen then return end             -- mail attachments belong to ADR 0065 (gotcha 3)
+    if merchantOpen then return end         -- vendor buys fire CHAT_MSG_LOOT too -> Journalator vendor_buy owns them, not the gathered ledger
     if type(msg) ~= "string" then return end
     local src = lootSrc(msg)
     if not src then return end              -- not a self item pickup
@@ -666,7 +673,6 @@ end
 -- purchases never masquerade as repairs (the clean attribution a money-delta approach
 -- lacks). A repair drops the all-cost (to 0 for repair-all, or by an item's share for a
 -- single-item repair), and that drop is the spend. Never an engine input (ADR 0026/0034).
-local merchantOpen = false
 local repairBaseline = nil
 
 -- Record copper spent on a repair, within-second SUMMED (a flow, like loot) so multiple
