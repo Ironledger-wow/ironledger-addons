@@ -20,7 +20,7 @@
 --   ["loot"]    — items gathered/created over time   (ADR 0070; CHAT_MSG_LOOT, append-only)
 --   ["session"] — playtime/level/XP + resting location (ADRs 0080/0097; login/logout + heartbeat, append-only)
 --   ["repairs"] — vendor repair-cost ledger           (ADR 0080; merchant GetRepairAllCost diff, append-only)
---   ["quests"]  — completed-quest set + dated turn-ins (ADR 0096; QUEST_QUERY_COMPLETE + QUEST_TURNED_IN)
+--   ["quests"]  — completed-quest set + dated turn-ins (ADR 0096; GetAllCompletedQuestIDs on login + QUEST_TURNED_IN)
 --
 -- ["money"], ["loot"], ["session"], and ["repairs"] are the append-only sections: an
 -- ARRAY of samples, not a latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
@@ -760,21 +760,28 @@ end
 
 -- ── quest completion (ADR 0096) ────────────────────────────────────────────────
 -- Two shapes in one section, both feeding the host-side character_quest ledger:
---   ["completed"] — the lifetime SET from GetQuestsCompleted() (ids only, no date/reward),
---      snapshot latest-wins ONLY in QUEST_QUERY_COMPLETE (after a login QueryQuestsCompleted)
---      and only when NON-EMPTY: a not-yet-returned query reads {} and must never clobber a
---      known set (the empty-set guard, ADR 0096 gotcha 2). Backfilled (set-only) quests are
---      dated host-side with a stable per-character anchor; here we just preserve the set.
+--   ["completed"] — the lifetime SET of completed quest ids, captured latest-wins on login
+--      and only when NON-EMPTY (the empty-set guard, ADR 0096 gotcha 2 — never clobber a
+--      known set with an empty read). Classic Era 1.15 runs on the MODERN client core, so
+--      the set reads SYNCHRONOUSLY: C_QuestLog.GetAllCompletedQuestIDs() (modern; an array
+--      of ids) or legacy GetQuestsCompleted() (a {qid=true} map). The old async
+--      QueryQuestsCompleted()/QUEST_QUERY_COMPLETE dance was removed in 5.0.4 — and
+--      RegisterEvent-ing that dead event throws and bricks the whole addon, so it is gone.
+--      Backfilled (set-only) quests are dated host-side with a stable per-character anchor.
 --   ["turnins"] — append-only QUEST_TURNED_IN events { ts, id, xp, money } (the EXACT realized
 --      reward at the moment of completion), a bounded ring buffer like loot/repairs.
 local function captureQuestsCompleted()
-    local ids
-    if GetQuestsCompleted then
-        ids = {}
-        local ret = GetQuestsCompleted(ids)   -- fills `ids`; some builds also RETURN a table
-        if type(ret) == "table" then ids = ret end
+    local ids = {}
+    if C_QuestLog and C_QuestLog.GetAllCompletedQuestIDs then
+        local arr = C_QuestLog.GetAllCompletedQuestIDs()   -- modern core: array of quest ids
+        if type(arr) == "table" then
+            for _, qid in ipairs(arr) do ids[qid] = true end
+        end
+    elseif GetQuestsCompleted then
+        local ret = GetQuestsCompleted(ids)                -- legacy: fills `ids` as {qid=true}
+        if type(ret) == "table" then ids = ret end         -- some builds RETURN the table
     end
-    if type(ids) ~= "table" or next(ids) == nil then return end  -- empty-set guard
+    if next(ids) == nil then return end                    -- empty-set guard
     local c = entry()
     c["quests"] = c["quests"] or {}
     c["quests"]["completed"] = { ["queried"] = true, ["ts"] = time(), ["ids"] = ids }
@@ -817,10 +824,7 @@ local handlers = {
         elseif RequestTimePlayed then
             RequestTimePlayed()
         end
-        -- Quest completion (ADR 0096): ask the server for the lifetime completed-quest set;
-        -- it lands a beat later on QUEST_QUERY_COMPLETE (reliable on BOTH fresh login and
-        -- /reload, unlike TIME_PLAYED_MSG — so no re-request guard needed).
-        if QueryQuestsCompleted then QueryQuestsCompleted() end
+        captureQuestsCompleted()  -- ADR 0096: lifetime completed-quest set (synchronous; see above)
     end,
     -- Logout/zone-out anchor: SavedVariables flush on logout, so this lands (ADR 0046/0080).
     PLAYER_LOGOUT = function() appendMoney(true); appendSession() end,
@@ -890,16 +894,18 @@ local handlers = {
     -- Gather-method context (ADR 0070 amendment): a gathering spell completing just
     -- before loot is what tags it skinning/herbalism/mining/fishing vs a plain drop.
     UNIT_SPELLCAST_SUCCEEDED = noteSpellSucceeded,
-    -- Quest completion (ADR 0096): the lifetime completed SET lands on QUEST_QUERY_COMPLETE
-    -- (after the login QueryQuestsCompleted below); each QUEST_TURNED_IN forwards its
-    -- questID/xpReward/moneyReward payload (via the OnEvent `...` dispatch, like loot).
-    QUEST_QUERY_COMPLETE = captureQuestsCompleted,
+    -- Quest completion (ADR 0096): the completed SET is captured synchronously on login
+    -- (above); each QUEST_TURNED_IN forwards its questID/xpReward/moneyReward payload (via
+    -- the OnEvent `...` dispatch, like loot) to append a dated turn-in.
     QUEST_TURNED_IN = appendQuestTurnin,
 }
 
 local frame = CreateFrame("Frame")
 for event in pairs(handlers) do
-    frame:RegisterEvent(event)
+    -- pcall so an event THIS client doesn't know (API drift across Classic Era patches)
+    -- is skipped rather than erroring out the whole file load — a dead QUEST_QUERY_COMPLETE
+    -- registration silently bricked the addon (kept it at the prior schema) before this guard.
+    pcall(frame.RegisterEvent, frame, event)
 end
 -- Forward the event payload (…) to handlers. Most sections ignore it (their data is
 -- pulled fresh from the API), but CHAT_MSG_LOOT (ADR 0070) needs the message text.

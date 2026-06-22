@@ -30,7 +30,7 @@ Sections (each carries its own capture timestamp):
 | `loot`      | items gathered/created (id, qty, src, method), append-only history | `CHAT_MSG_LOOT` (self loot/create lines) + `UNIT_SPELLCAST_SUCCEEDED` (gather method) | `app/ingest_loot.py` |
 | `session`   | playtime/level/XP + resting location (zone + map coords) samples, append-only history | `PLAYER_LOGIN`/`PLAYER_LOGOUT`, `TIME_PLAYED_MSG`, ~15-min heartbeat | `app/ingest_session.py` |
 | `repairs`   | vendor repair-cost ledger (copper), append-only history | at a merchant (`MERCHANT_SHOW` baseline, `UPDATE_INVENTORY_DURABILITY` diff) | `app/ingest_repairs.py` |
-| `quests`    | lifetime completed-quest set (ids) + dated turn-ins (id, xp, money) | `QueryQuestsCompleted` on login → `QUEST_QUERY_COMPLETE` (the set); `QUEST_TURNED_IN` (each dated turn-in) | `app/ingest_quests.py` |
+| `quests`    | lifetime completed-quest set (ids) + dated turn-ins (id, xp, money) | `C_QuestLog.GetAllCompletedQuestIDs` on `PLAYER_LOGIN` (the set, synchronous); `QUEST_TURNED_IN` (each dated turn-in) | `app/ingest_quests.py` |
 
 `bank`, `recipes`, `auctions`, and `mail` are **opportunistic**: their source is only
 readable while the relevant window is open, so a section is overwritten only when
@@ -75,10 +75,13 @@ don't contaminate it), within-second summed like loot. Both bounded ring buffers
 and never an engine input (ADRs 0026/0034).
 
 `quests` (ADR 0096) carries two shapes that merge into one host-side `character_quest`
-ledger. `completed` is the **lifetime set** of completed quest ids from
-`GetQuestsCompleted()` (ids only — no date or reward), snapshotted latest-wins in
-`QUEST_QUERY_COMPLETE` after a login `QueryQuestsCompleted()`, and only when **non-empty**
-(a not-yet-returned query reads `{}` and must never clobber a known set). `turnins` is an
+ledger. `completed` is the **lifetime set** of completed quest ids (ids only — no date or
+reward), read **synchronously on login** via `C_QuestLog.GetAllCompletedQuestIDs()` (modern
+client core; legacy fallback `GetQuestsCompleted()`), snapshotted latest-wins and only when
+**non-empty** (an empty read must never clobber a known set). The old async
+`QueryQuestsCompleted()`/`QUEST_QUERY_COMPLETE` API was removed in 5.0.4 and registering that
+dead event would brick the addon, so it's gone (and the event-registration loop is
+`pcall`-guarded against any such API drift). `turnins` is an
 append-only ring buffer (~2000 rows/character) of `{ ts, id, xp, money }` — each
 `QUEST_TURNED_IN` with the **exact** realized reward at the moment of completion.
 Host-side these merge: live turn-ins keep their real date + reward; set-only (backfilled)
@@ -147,6 +150,6 @@ location (zone + map coords on each session sample, the "Last seen" line) lands 
 the v12 addon — always readable, no window; forward-only, so it fills as each character
 re-logs. Quest completion (the lifetime completed-quest set + dated turn-ins) lands from
 the v13 addon: unlike the forward-only facets, the **full completed set backfills on the
-first login** (`QueryQuestsCompleted`, no page-visit needed), and new turn-ins are dated
+first login** (`C_QuestLog.GetAllCompletedQuestIDs`, no page-visit needed), and new turn-ins are dated
 with their exact reward thereafter; the quest name/level/reward catalog is seeded
 separately by `scripts/seed_quest_catalog.py`.
