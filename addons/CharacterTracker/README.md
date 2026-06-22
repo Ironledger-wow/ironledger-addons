@@ -9,7 +9,9 @@ First-party WoW Classic Era addon (ADRs
 [0049](../../docs/decisions/0049-equipped-gear-capture.md) /
 [0065](../../docs/decisions/0065-mail-in-transit.md) /
 [0070](../../docs/decisions/0070-gathered-loot-capture.md) /
-[0080](../../docs/decisions/0080-play-session-telemetry-repair-costs.md)). One addon snapshots
+[0080](../../docs/decisions/0080-play-session-telemetry-repair-costs.md) /
+[0096](../../docs/decisions/0096-quest-completion-capture-and-quest-catalog.md) /
+[0100](../../docs/decisions/0100-reputation-capture-and-display.md)). One addon snapshots
 each character's **persistent state** into account-wide SavedVariables
 (`CharacterTrackerDB`), refreshed just by playing. It began as SkillsTracker
 (skills only) and was generalized into a single character-state snapshotter — new
@@ -31,6 +33,7 @@ Sections (each carries its own capture timestamp):
 | `session`   | playtime/level/XP + resting location (zone + map coords) samples, append-only history | `PLAYER_LOGIN`/`PLAYER_LOGOUT`, `TIME_PLAYED_MSG`, ~15-min heartbeat | `app/ingest_session.py` |
 | `repairs`   | vendor repair-cost ledger (copper), append-only history | at a merchant (`MERCHANT_SHOW` baseline, `UPDATE_INVENTORY_DURABILITY` diff) | `app/ingest_repairs.py` |
 | `quests`    | lifetime completed-quest set (ids) + dated turn-ins (id, xp, money) | `C_QuestLog.GetAllCompletedQuestIDs` on `PLAYER_LOGIN` (the set, synchronous); `QUEST_TURNED_IN` (each dated turn-in) | `app/ingest_quests.py` |
+| `reputation`| faction standings (id, name, group, standing 1–8, bar min/max/value) | `PLAYER_LOGIN`, `UPDATE_FACTION` | `app/ingest_reputation.py` |
 
 `bank`, `recipes`, `auctions`, and `mail` are **opportunistic**: their source is only
 readable while the relevant window is open, so a section is overwritten only when
@@ -139,6 +142,7 @@ python -m app.ingest_loot        # ["loot"]    -> character_loot (gathered/creat
 python -m app.ingest_session     # ["session"] -> character_session (playtime/level/XP, append-only)
 python -m app.ingest_repairs     # ["repairs"] -> character_repair (vendor repair costs, append-only)
 python -m app.ingest_quests      # ["quests"]  -> character_quest (completed set + dated turn-ins)
+python -m app.ingest_reputation  # ["reputation"] -> character_reputation (faction standings, latest-wins)
 # or the wow-ingest-* console scripts; /ingest-data runs them alongside the AHDB scan
 ```
 
@@ -154,4 +158,7 @@ re-logs. Quest completion (the lifetime completed-quest set + dated turn-ins) la
 the v13 addon: unlike the forward-only facets, the **full completed set backfills on the
 first login** (`C_QuestLog.GetAllCompletedQuestIDs`, no page-visit needed), and new turn-ins are dated
 with their exact reward thereafter; the quest name/level/reward catalog is seeded
-separately by `scripts/seed_quest_catalog.py`.
+separately by `scripts/seed_quest_catalog.py`. Faction reputation (each character's
+current standings, grouped as in-game) lands from the **v16** addon — always readable,
+latest-wins like gear, captured on login and refreshed on `UPDATE_FACTION`; it fills as
+each character re-logs.

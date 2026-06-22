@@ -21,6 +21,7 @@
 --   ["session"] — playtime/level/XP + resting location (ADRs 0080/0097; login/logout + heartbeat, append-only)
 --   ["repairs"] — vendor repair-cost ledger           (ADR 0080; merchant GetRepairAllCost diff, append-only)
 --   ["quests"]  — completed-quest set + dated turn-ins (ADR 0096; GetAllCompletedQuestIDs on login + QUEST_TURNED_IN)
+--   ["reputation"] — faction standings (latest-wins)  (ADR 0100; PLAYER_LOGIN + UPDATE_FACTION)
 --
 -- ["money"], ["loot"], ["session"], and ["repairs"] are the append-only sections: an
 -- ARRAY of samples, not a latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
@@ -44,7 +45,8 @@
 -- app/ingest_loot.py (["loot"] -> character_loot),
 -- app/ingest_session.py (["session"] -> character_session),
 -- app/ingest_repairs.py (["repairs"] -> character_repair),
--- app/ingest_quests.py (["quests"] -> character_quest). We own this schema, so it
+-- app/ingest_quests.py (["quests"] -> character_quest),
+-- app/ingest_reputation.py (["reputation"] -> character_reputation). We own this schema, so it
 -- is shaped for a clean line-oriented parse (mirrors how we parse AHDB).
 --
 -- Scope (ADRs 0031/0036/0038): CAPTURE only. Nothing here consumes the data; the
@@ -52,7 +54,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 15
+local SCHEMA_VERSION = 16
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -373,6 +375,78 @@ local function snapshotInbox()
     return mails
 end
 
+-- ── reputation (ADR 0100) ────────────────────────────────────────────────────
+-- Snapshot THIS character's faction standings: standing (1..8 Hated..Exalted), the
+-- progress bar within the current standing (min/max/value), and the in-game GROUP
+-- HEADER each faction sits under. Latest-wins like gear/skills (always readable — no
+-- window). The faction NAME comes straight from the API, so (unlike quests, ADR 0096)
+-- there is no id->name catalog. As with the skills list, collapsed HEADERS hide their
+-- child factions from the index walk, so we expand all headers first (mirrors
+-- snapshotSkills's ExpandSkillHeader — a benign UI side-effect) and track the running
+-- header as each faction's group. The legacy GetFactionInfo(index) is the Classic-Era-
+-- native API; C_Reputation.GetFactionDataByIndex(index) is a forward-compat fallback for
+-- a future modern-core build. The whole walk is pcall-guarded at the call site, so an API
+-- a given patch lacks degrades to "no rep captured" rather than erroring (ADR 0096 drift
+-- lesson). NEEDS in-game verification (recipe/quest-style), recorded in ADR 0100.
+
+-- Pull one faction-list row by index from whichever reputation API this client exposes
+-- (legacy first). Returns name, factionID, standingID, barMin, barMax, barValue, isHeader;
+-- nil when the index is unreadable.
+local function reputationRow(i)
+    if GetFactionInfo then
+        local name, _, standingID, barMin, barMax, barValue, _, _, isHeader,
+              _, _, _, _, factionID = GetFactionInfo(i)
+        if name ~= nil then
+            return name, factionID, standingID, barMin, barMax, barValue, isHeader
+        end
+    end
+    if C_Reputation and C_Reputation.GetFactionDataByIndex then
+        local d = C_Reputation.GetFactionDataByIndex(i)
+        if d then
+            return d.name, d.factionID, d.reaction, d.currentReactionThreshold,
+                   d.nextReactionThreshold, d.currentStanding, d.isHeader
+        end
+    end
+    return nil
+end
+
+local function snapshotReputation()
+    -- Expand all headers so every faction is visible (whichever API the client has).
+    if C_Reputation and C_Reputation.ExpandAllFactionHeaders then
+        C_Reputation.ExpandAllFactionHeaders()
+    elseif ExpandAllFactionHeaders then
+        ExpandAllFactionHeaders()
+    end
+
+    local num = (GetNumFactions and GetNumFactions())
+        or (C_Reputation and C_Reputation.GetNumFactions and C_Reputation.GetNumFactions())
+        or 0
+    local factions = {}
+    local currentHeader = nil
+    local seq = 0
+    for i = 1, num do
+        local name, factionID, standing, barMin, barMax, barValue, isHeader = reputationRow(i)
+        if isHeader then currentHeader = name end
+        -- A real faction row has a non-zero factionID and a standing; a pure
+        -- organizational header (no factionID/standing) only sets the running group.
+        -- A header that ALSO has rep (rare in Era) is recorded too, grouped under itself.
+        if factionID and factionID ~= 0 and standing then
+            seq = seq + 1
+            factions[#factions + 1] = {
+                ["id"]       = factionID,
+                ["name"]     = name or "",
+                ["group"]    = currentHeader,
+                ["standing"] = standing,
+                ["min"]      = barMin or 0,
+                ["max"]      = barMax or 0,
+                ["cur"]      = barValue or 0,
+                ["seq"]      = seq,
+            }
+        end
+    end
+    return factions
+end
+
 -- ── SavedVariables write ─────────────────────────────────────────────────────
 -- Keyed by "Realm.Name" so one account-wide file holds every alt; the latest
 -- snapshot for a character overwrites its own entry (ingest is idempotent and
@@ -448,6 +522,16 @@ end
 -- Gear is always readable, so (unlike bank/auctions) capture is unconditional.
 local function captureGear()
     entry()["gear"] = { ["ts"] = time(), ["items"] = snapshotGear() }
+end
+
+-- Reputation is always readable; latest-wins overwrite like gear (ADR 0100). The walk
+-- is pcall-guarded so any reputation-API drift skips the capture rather than erroring,
+-- and an empty result (API not ready) never clobbers a known snapshot — every character
+-- has at least its race/city factions, so zero factions means "not readable", not "none".
+local function captureReputation()
+    local ok, factions = pcall(snapshotReputation)
+    if not ok or type(factions) ~= "table" or #factions == 0 then return end
+    entry()["reputation"] = { ["ts"] = time(), ["factions"] = factions }
 end
 
 -- Equipped-item links are usually UNCACHED at PLAYER_LOGIN: the client has the item
@@ -880,6 +964,7 @@ local handlers = {
             RequestTimePlayed()
         end
         captureQuestsCompleted()  -- ADR 0096: lifetime completed-quest set (synchronous; see above)
+        captureReputation()       -- ADR 0100: faction standings (always readable)
     end,
     -- Logout/zone-out anchor: SavedVariables flush on logout, so this lands (ADR 0046/0080).
     PLAYER_LOGOUT = function() appendMoney(true); appendSession() end,
@@ -953,6 +1038,8 @@ local handlers = {
     -- (above); each QUEST_TURNED_IN forwards its questID/xpReward/moneyReward payload (via
     -- the OnEvent `...` dispatch, like loot) to append a dated turn-in.
     QUEST_TURNED_IN = appendQuestTurnin,
+    -- Reputation (ADR 0100): standings refresh on UPDATE_FACTION (and the login seed).
+    UPDATE_FACTION = captureReputation,
 }
 
 local frame = CreateFrame("Frame")
