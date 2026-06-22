@@ -18,7 +18,7 @@
 --   ["gear"]    — what each character is wearing     (ADR 0049; PLAYER_LOGIN + PLAYER_EQUIPMENT_CHANGED)
 --   ["mail"]    — uncollected inbox mail            (ADR 0065; only while a mailbox is open)
 --   ["loot"]    — items gathered/created over time   (ADR 0070; CHAT_MSG_LOOT, append-only)
---   ["session"] — playtime/level/XP over time         (ADR 0080; login/logout + heartbeat, append-only)
+--   ["session"] — playtime/level/XP + resting location (ADRs 0080/0097; login/logout + heartbeat, append-only)
 --   ["repairs"] — vendor repair-cost ledger           (ADR 0080; merchant GetRepairAllCost diff, append-only)
 --
 -- ["money"], ["loot"], ["session"], and ["repairs"] are the append-only sections: an
@@ -50,7 +50,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 11
+local SCHEMA_VERSION = 12
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -636,6 +636,28 @@ local function currentPlayed()
     return math.floor(cachedPlayed + (GetTime() - (cachedPlayedAt or GetTime())))
 end
 
+-- The character's current RESTING location (ADR 0097): real zone + subzone text (always
+-- readable) plus the C_Map 0..1 map position and its uiMapID. Coords are nil inside
+-- instances and during the logout teardown, so x/y/mapid travel as a unit (a real 0,0 is
+-- the far map corner, not a place you stand — treated as "no coords"). zone is nil only
+-- when even the zone text is unreadable (rare teardown).
+local function currentLocation()
+    local zone = GetRealZoneText and GetRealZoneText() or nil
+    if zone == "" then zone = nil end
+    local sub = GetSubZoneText and GetSubZoneText() or nil
+    if sub == "" then sub = nil end
+    local x, y, mapid
+    if C_Map and C_Map.GetBestMapForUnit then
+        mapid = C_Map.GetBestMapForUnit("player")
+        if mapid and C_Map.GetPlayerMapPosition then
+            local pos = C_Map.GetPlayerMapPosition(mapid, "player")
+            if pos then x, y = pos:GetXY() end
+        end
+    end
+    if not x or not y or (x == 0 and y == 0) then x, y, mapid = nil, nil, nil end
+    return zone, sub, x, y, mapid
+end
+
 -- Append one session sample. No-op until /played is known (the login request fills it
 -- a beat later). Coalesce to <=1 row per second (PK granularity), last value wins.
 local function appendSession()
@@ -656,12 +678,31 @@ local function appendSession()
     if xpmax == 0 and lvl < maxLevel and last and (last["xpmax"] or 0) > 0 then
         xp, xpmax = last["xp"], last["xpmax"]
     end
+    -- Resting location (ADR 0097) with a carry-forward guard mirroring the xp guard
+    -- above: the logout sample is the "last seen" anchor, but coords read nil during
+    -- teardown though the zone is still the resting zone — so inherit the last sample's
+    -- coords when it's the SAME zone (a valid pin on the logout row). If even the zone
+    -- read failed, carry the whole prior location block forward.
+    local zone, subzone, x, y, mapid = currentLocation()
+    if last then
+        if zone and not x and last["zone"] == zone and last["x"] then
+            x, y, mapid = last["x"], last["y"], last["mapid"]
+        elseif not zone then
+            zone, subzone = last["zone"], last["subzone"]
+            x, y, mapid = last["x"], last["y"], last["mapid"]
+        end
+    end
     local sample = {
-        ["ts"]     = time(),
-        ["played"] = played,
-        ["lvl"]    = lvl,
-        ["xp"]     = xp,
-        ["xpmax"]  = xpmax,
+        ["ts"]      = time(),
+        ["played"]  = played,
+        ["lvl"]     = lvl,
+        ["xp"]      = xp,
+        ["xpmax"]   = xpmax,
+        ["zone"]    = zone,
+        ["subzone"] = subzone,
+        ["x"]       = x,
+        ["y"]       = y,
+        ["mapid"]   = mapid,
     }
     if last and last["ts"] == sample["ts"] then log[#log] = sample; return end
     log[#log + 1] = sample

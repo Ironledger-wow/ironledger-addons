@@ -28,7 +28,7 @@ Sections (each carries its own capture timestamp):
 | `gear`      | equipped items per slot (id + link)   | `PLAYER_LOGIN` (+ delayed re-capture for link names), `PLAYER_EQUIPMENT_CHANGED`, `GET_ITEM_INFO_RECEIVED` | `app/ingest_gear.py`      |
 | `mail`      | uncollected inbox mail (sender/money/COD/items + expiry) | while a mailbox is open (`MAIL_SHOW`, `MAIL_INBOX_UPDATE`) | `app/ingest_mail_inbox.py` |
 | `loot`      | items gathered/created (id, qty, src, method), append-only history | `CHAT_MSG_LOOT` (self loot/create lines) + `UNIT_SPELLCAST_SUCCEEDED` (gather method) | `app/ingest_loot.py` |
-| `session`   | playtime/level/XP samples, append-only history | `PLAYER_LOGIN`/`PLAYER_LOGOUT`, `TIME_PLAYED_MSG`, ~15-min heartbeat | `app/ingest_session.py` |
+| `session`   | playtime/level/XP + resting location (zone + map coords) samples, append-only history | `PLAYER_LOGIN`/`PLAYER_LOGOUT`, `TIME_PLAYED_MSG`, ~15-min heartbeat | `app/ingest_session.py` |
 | `repairs`   | vendor repair-cost ledger (copper), append-only history | at a merchant (`MERCHANT_SHOW` baseline, `UPDATE_INVENTORY_DURABILITY` diff) | `app/ingest_repairs.py` |
 
 `bank`, `recipes`, `auctions`, and `mail` are **opportunistic**: their source is only
@@ -128,4 +128,7 @@ its open auctions only after it logs in under the v5+ addon and opens the Auctio
 House (the owner list is only readable then); its equipped gear lands on the next
 login under the v6 addon (gear is always readable — no window needed). Session
 telemetry and repair costs begin filling once a character logs in under the v10 addon
-(playtime on login; repairs the first time it visits a merchant and repairs).
+(playtime on login; repairs the first time it visits a merchant and repairs). Resting
+location (zone + map coords on each session sample, the "Last seen" line) lands from
+the v12 addon — always readable, no window; forward-only, so it fills as each character
+re-logs.
