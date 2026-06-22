@@ -30,6 +30,7 @@ Sections (each carries its own capture timestamp):
 | `loot`      | items gathered/created (id, qty, src, method), append-only history | `CHAT_MSG_LOOT` (self loot/create lines) + `UNIT_SPELLCAST_SUCCEEDED` (gather method) | `app/ingest_loot.py` |
 | `session`   | playtime/level/XP + resting location (zone + map coords) samples, append-only history | `PLAYER_LOGIN`/`PLAYER_LOGOUT`, `TIME_PLAYED_MSG`, ~15-min heartbeat | `app/ingest_session.py` |
 | `repairs`   | vendor repair-cost ledger (copper), append-only history | at a merchant (`MERCHANT_SHOW` baseline, `UPDATE_INVENTORY_DURABILITY` diff) | `app/ingest_repairs.py` |
+| `quests`    | lifetime completed-quest set (ids) + dated turn-ins (id, xp, money) | `QueryQuestsCompleted` on login → `QUEST_QUERY_COMPLETE` (the set); `QUEST_TURNED_IN` (each dated turn-in) | `app/ingest_quests.py` |
 
 `bank`, `recipes`, `auctions`, and `mail` are **opportunistic**: their source is only
 readable while the relevant window is open, so a section is overwritten only when
@@ -72,6 +73,18 @@ the merchant by diffing `GetRepairAllCost()` (durability-only, so same-visit pur
 don't contaminate it), within-second summed like loot. Both bounded ring buffers
 (session ~1000, repairs ~500 rows/character). All append-only sections are CAPTURE only
 and never an engine input (ADRs 0026/0034).
+
+`quests` (ADR 0096) carries two shapes that merge into one host-side `character_quest`
+ledger. `completed` is the **lifetime set** of completed quest ids from
+`GetQuestsCompleted()` (ids only — no date or reward), snapshotted latest-wins in
+`QUEST_QUERY_COMPLETE` after a login `QueryQuestsCompleted()`, and only when **non-empty**
+(a not-yet-returned query reads `{}` and must never clobber a known set). `turnins` is an
+append-only ring buffer (~2000 rows/character) of `{ ts, id, xp, money }` — each
+`QUEST_TURNED_IN` with the **exact** realized reward at the moment of completion.
+Host-side these merge: live turn-ins keep their real date + reward; set-only (backfilled)
+quests are dated with a stable per-character anchor (so they cluster at the character's
+first capture) and their money **derived** from the quest catalog. Capture only; never an
+engine input.
 
 This addon **captures** only. Using the data to gate/annotate strategy signals
 (ADR 0026) is done as a read-time overlay by separate ADRs (0034/0040 and a
@@ -120,6 +133,7 @@ python -m app.ingest_gear        # ["gear"]    -> character_gear (what each char
 python -m app.ingest_loot        # ["loot"]    -> character_loot (gathered/created inflow, append-only)
 python -m app.ingest_session     # ["session"] -> character_session (playtime/level/XP, append-only)
 python -m app.ingest_repairs     # ["repairs"] -> character_repair (vendor repair costs, append-only)
+python -m app.ingest_quests      # ["quests"]  -> character_quest (completed set + dated turn-ins)
 # or the wow-ingest-* console scripts; /ingest-data runs them alongside the AHDB scan
 ```
 
@@ -131,4 +145,8 @@ telemetry and repair costs begin filling once a character logs in under the v10 
 (playtime on login; repairs the first time it visits a merchant and repairs). Resting
 location (zone + map coords on each session sample, the "Last seen" line) lands from
 the v12 addon — always readable, no window; forward-only, so it fills as each character
-re-logs.
+re-logs. Quest completion (the lifetime completed-quest set + dated turn-ins) lands from
+the v13 addon: unlike the forward-only facets, the **full completed set backfills on the
+first login** (`QueryQuestsCompleted`, no page-visit needed), and new turn-ins are dated
+with their exact reward thereafter; the quest name/level/reward catalog is seeded
+separately by `scripts/seed_quest_catalog.py`.

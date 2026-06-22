@@ -20,6 +20,7 @@
 --   ["loot"]    — items gathered/created over time   (ADR 0070; CHAT_MSG_LOOT, append-only)
 --   ["session"] — playtime/level/XP + resting location (ADRs 0080/0097; login/logout + heartbeat, append-only)
 --   ["repairs"] — vendor repair-cost ledger           (ADR 0080; merchant GetRepairAllCost diff, append-only)
+--   ["quests"]  — completed-quest set + dated turn-ins (ADR 0096; QUEST_QUERY_COMPLETE + QUEST_TURNED_IN)
 --
 -- ["money"], ["loot"], ["session"], and ["repairs"] are the append-only sections: an
 -- ARRAY of samples, not a latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
@@ -42,7 +43,8 @@
 -- app/ingest_mail_inbox.py (["mail"] -> character_mail),
 -- app/ingest_loot.py (["loot"] -> character_loot),
 -- app/ingest_session.py (["session"] -> character_session),
--- app/ingest_repairs.py (["repairs"] -> character_repair). We own this schema, so it
+-- app/ingest_repairs.py (["repairs"] -> character_repair),
+-- app/ingest_quests.py (["quests"] -> character_quest). We own this schema, so it
 -- is shaped for a clean line-oriented parse (mirrors how we parse AHDB).
 --
 -- Scope (ADRs 0031/0036/0038): CAPTURE only. Nothing here consumes the data; the
@@ -50,7 +52,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 12
+local SCHEMA_VERSION = 13
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -65,6 +67,9 @@ local GATHER_WINDOW_SEC = 2        -- loot within this long after a gather cast 
 local SESSION_BUFFER_CAP = 1000    -- ring-buffer session samples per character
 local SESSION_HEARTBEAT_SEC = 900  -- ~15-min liveness tick: append the carry-forward playtime
 local REPAIR_BUFFER_CAP = 500      -- ring-buffer repair-cost rows per character
+
+-- quest completion (ADR 0096)
+local QUEST_BUFFER_CAP = 2000      -- ring-buffer live turn-in rows per character
 
 -- "only overwrite what's currently readable": a section is rewritten only when its
 -- source is live. So a normal login (bank closed, no profession window) refreshes
@@ -753,6 +758,38 @@ local function onDurabilityChanged()
     repairBaseline = cost
 end
 
+-- ── quest completion (ADR 0096) ────────────────────────────────────────────────
+-- Two shapes in one section, both feeding the host-side character_quest ledger:
+--   ["completed"] — the lifetime SET from GetQuestsCompleted() (ids only, no date/reward),
+--      snapshot latest-wins ONLY in QUEST_QUERY_COMPLETE (after a login QueryQuestsCompleted)
+--      and only when NON-EMPTY: a not-yet-returned query reads {} and must never clobber a
+--      known set (the empty-set guard, ADR 0096 gotcha 2). Backfilled (set-only) quests are
+--      dated host-side with a stable per-character anchor; here we just preserve the set.
+--   ["turnins"] — append-only QUEST_TURNED_IN events { ts, id, xp, money } (the EXACT realized
+--      reward at the moment of completion), a bounded ring buffer like loot/repairs.
+local function captureQuestsCompleted()
+    local ids
+    if GetQuestsCompleted then
+        ids = {}
+        local ret = GetQuestsCompleted(ids)   -- fills `ids`; some builds also RETURN a table
+        if type(ret) == "table" then ids = ret end
+    end
+    if type(ids) ~= "table" or next(ids) == nil then return end  -- empty-set guard
+    local c = entry()
+    c["quests"] = c["quests"] or {}
+    c["quests"]["completed"] = { ["queried"] = true, ["ts"] = time(), ["ids"] = ids }
+end
+
+local function appendQuestTurnin(questID, xp, money)
+    if not questID then return end
+    local c = entry()
+    c["quests"] = c["quests"] or {}
+    local log = c["quests"]["turnins"]
+    if type(log) ~= "table" then log = {}; c["quests"]["turnins"] = log end
+    log[#log + 1] = { ["ts"] = time(), ["id"] = questID, ["xp"] = xp or 0, ["money"] = money or 0 }
+    while #log > QUEST_BUFFER_CAP do table.remove(log, 1) end
+end
+
 -- ── event wiring ─────────────────────────────────────────────────────────────
 -- One frame, dispatch by event so each section recomputes only when its data
 -- changed. PLAYER_LOGIN seeds every currently-readable section.
@@ -780,6 +817,10 @@ local handlers = {
         elseif RequestTimePlayed then
             RequestTimePlayed()
         end
+        -- Quest completion (ADR 0096): ask the server for the lifetime completed-quest set;
+        -- it lands a beat later on QUEST_QUERY_COMPLETE (reliable on BOTH fresh login and
+        -- /reload, unlike TIME_PLAYED_MSG — so no re-request guard needed).
+        if QueryQuestsCompleted then QueryQuestsCompleted() end
     end,
     -- Logout/zone-out anchor: SavedVariables flush on logout, so this lands (ADR 0046/0080).
     PLAYER_LOGOUT = function() appendMoney(true); appendSession() end,
@@ -849,6 +890,11 @@ local handlers = {
     -- Gather-method context (ADR 0070 amendment): a gathering spell completing just
     -- before loot is what tags it skinning/herbalism/mining/fishing vs a plain drop.
     UNIT_SPELLCAST_SUCCEEDED = noteSpellSucceeded,
+    -- Quest completion (ADR 0096): the lifetime completed SET lands on QUEST_QUERY_COMPLETE
+    -- (after the login QueryQuestsCompleted below); each QUEST_TURNED_IN forwards its
+    -- questID/xpReward/moneyReward payload (via the OnEvent `...` dispatch, like loot).
+    QUEST_QUERY_COMPLETE = captureQuestsCompleted,
+    QUEST_TURNED_IN = appendQuestTurnin,
 }
 
 local frame = CreateFrame("Frame")
