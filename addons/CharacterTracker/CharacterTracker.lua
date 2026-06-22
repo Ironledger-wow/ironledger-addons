@@ -50,7 +50,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 10
+local SCHEMA_VERSION = 11
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -644,14 +644,25 @@ local function appendSession()
     local c = entry()
     local log = c["session"]
     if type(log) ~= "table" then log = {}; c["session"] = log end
+    local last = log[#log]
+    local lvl   = UnitLevel("player")
+    local xp    = UnitXP("player") or 0
+    local xpmax = UnitXPMax("player") or 0
+    -- Guard the logout/reload zero read: UnitXP/UnitXPMax return 0 during teardown (the
+    -- PLAYER_LOGOUT anchor) — the same spurious-0 the money facet guards in appendMoney.
+    -- At the level cap xpmax is legitimately 0, so only carry the last real xp/xpmax
+    -- forward BELOW the cap, and only when a non-zero xpmax is already on record.
+    local maxLevel = (GetMaxPlayerLevel and GetMaxPlayerLevel()) or 60
+    if xpmax == 0 and lvl < maxLevel and last and (last["xpmax"] or 0) > 0 then
+        xp, xpmax = last["xp"], last["xpmax"]
+    end
     local sample = {
         ["ts"]     = time(),
         ["played"] = played,
-        ["lvl"]    = UnitLevel("player"),
-        ["xp"]     = UnitXP("player") or 0,
-        ["xpmax"]  = UnitXPMax("player") or 0,
+        ["lvl"]    = lvl,
+        ["xp"]     = xp,
+        ["xpmax"]  = xpmax,
     }
-    local last = log[#log]
     if last and last["ts"] == sample["ts"] then log[#log] = sample; return end
     log[#log + 1] = sample
     while #log > SESSION_BUFFER_CAP do table.remove(log, 1) end
