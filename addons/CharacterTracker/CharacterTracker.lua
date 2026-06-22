@@ -52,7 +52,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 13
+local SCHEMA_VERSION = 14
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -768,8 +768,10 @@ end
 --      QueryQuestsCompleted()/QUEST_QUERY_COMPLETE dance was removed in 5.0.4 — and
 --      RegisterEvent-ing that dead event throws and bricks the whole addon, so it is gone.
 --      Backfilled (set-only) quests are dated host-side with a stable per-character anchor.
---   ["turnins"] — append-only QUEST_TURNED_IN events { ts, id, xp, money } (the EXACT realized
---      reward at the moment of completion), a bounded ring buffer like loot/repairs.
+--   ["turnins"] — append-only QUEST_TURNED_IN events { ts, id, xp, money, choice } (the EXACT
+--      realized reward at completion; `choice` = the picked reward item id when the quest
+--      offered a choice, observed via the GetQuestReward hook below — the turn-in event
+--      itself carries no choice), a bounded ring buffer like loot/repairs.
 local function captureQuestsCompleted()
     local ids = {}
     if C_QuestLog and C_QuestLog.GetAllCompletedQuestIDs then
@@ -787,14 +789,41 @@ local function captureQuestsCompleted()
     c["quests"]["completed"] = { ["queried"] = true, ["ts"] = time(), ["ids"] = ids }
 end
 
+-- The reward CHOICE a player picks is NOT in the QUEST_TURNED_IN payload (only
+-- questID/xp/money). So we observe GetQuestReward — the function the "Complete Quest"
+-- button calls with the chosen index — resolve that choice to an item id, and stash it
+-- for the QUEST_TURNED_IN that fires immediately after for the SAME quest (ADR 0096
+-- amendment). nil for quests with no choice (or fixed-only rewards).
+local pendingQuestChoice = nil   -- { questID=, itemID= }
+
 local function appendQuestTurnin(questID, xp, money)
     if not questID then return end
+    local choice
+    if pendingQuestChoice and pendingQuestChoice.questID == questID then
+        choice = pendingQuestChoice.itemID
+    end
+    pendingQuestChoice = nil
     local c = entry()
     c["quests"] = c["quests"] or {}
     local log = c["quests"]["turnins"]
     if type(log) ~= "table" then log = {}; c["quests"]["turnins"] = log end
-    log[#log + 1] = { ["ts"] = time(), ["id"] = questID, ["xp"] = xp or 0, ["money"] = money or 0 }
+    log[#log + 1] = { ["ts"] = time(), ["id"] = questID, ["xp"] = xp or 0,
+                      ["money"] = money or 0, ["choice"] = choice }
     while #log > QUEST_BUFFER_CAP do table.remove(log, 1) end
+end
+
+-- Observe the reward-choice selection (see note above). Guarded: only hook if the
+-- function exists on this client; a 0/absent index (no choice) leaves itemID nil. The
+-- hook fires when the player clicks Complete, just before QUEST_TURNED_IN consumes it.
+if GetQuestReward and hooksecurefunc then
+    hooksecurefunc("GetQuestReward", function(choiceIndex)
+        local qid = GetQuestID and GetQuestID() or nil
+        local itemID
+        if qid and choiceIndex and choiceIndex > 0 and GetQuestItemLink then
+            itemID = itemIdFromLink(GetQuestItemLink("choice", choiceIndex))
+        end
+        pendingQuestChoice = { ["questID"] = qid, ["itemID"] = itemID }
+    end)
 end
 
 -- ── event wiring ─────────────────────────────────────────────────────────────

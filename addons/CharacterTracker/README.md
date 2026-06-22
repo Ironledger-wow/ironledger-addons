@@ -82,8 +82,10 @@ client core; legacy fallback `GetQuestsCompleted()`), snapshotted latest-wins an
 `QueryQuestsCompleted()`/`QUEST_QUERY_COMPLETE` API was removed in 5.0.4 and registering that
 dead event would brick the addon, so it's gone (and the event-registration loop is
 `pcall`-guarded against any such API drift). `turnins` is an
-append-only ring buffer (~2000 rows/character) of `{ ts, id, xp, money }` — each
-`QUEST_TURNED_IN` with the **exact** realized reward at the moment of completion.
+append-only ring buffer (~2000 rows/character) of `{ ts, id, xp, money, choice }` — each
+`QUEST_TURNED_IN` with the **exact** realized reward at the moment of completion. `choice`
+is the picked reward item id when the quest offered a choice (the turn-in event carries no
+choice, so it's observed via a `GetQuestReward` hook); nil for no-choice / fixed-only quests.
 Host-side these merge: live turn-ins keep their real date + reward; set-only (backfilled)
 quests are dated with a stable per-character anchor (so they cluster at the character's
 first capture) and their money **derived** from the quest catalog. Capture only; never an
