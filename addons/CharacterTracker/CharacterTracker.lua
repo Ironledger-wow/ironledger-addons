@@ -10,8 +10,8 @@
 -- Sections (each carries its OWN capture `ts`, because each refreshes on its own
 -- events and the bank/recipes are only readable opportunistically):
 --   ["skills"]  — professions + ranks            (ADR 0031; PLAYER_LOGIN + SKILL_LINES_CHANGED)
---   ["bags"]    — carried bags 0–4, qty by itemID (ADR 0036; PLAYER_LOGIN + BAG_UPDATE_DELAYED)
---   ["bank"]    — bank -1 + 5–11, qty by itemID   (ADR 0036; only while the bank frame is open)
+--   ["bags"]    — carried bags 0–4: qty by itemID + per-(bag,slot) layout (ADRs 0036/0099; PLAYER_LOGIN + BAG_UPDATE_DELAYED)
+--   ["bank"]    — bank -1 + 5–11: qty by itemID + per-(bag,slot) layout (ADRs 0036/0099; only while the bank frame is open)
 --   ["recipes"] — learned recipes per profession  (ADR 0038; only while a profession window is open)
 --   ["money"]   — liquid gold (copper) over time   (ADR 0046; login/logout + debounced change + heartbeat)
 --   ["auctions"]— my own open auctions             (ADR 0048; only while the AH owner list is loaded)
@@ -52,7 +52,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 14
+local SCHEMA_VERSION = 15
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -109,28 +109,52 @@ local function snapshotSkills()
     return skills
 end
 
--- ── inventory: bags + bank (ADR 0036) ───────────────────────────────────────
--- Sum stackCount by itemID across a set of containers. Bag ids 0–4 are always
--- readable; bank ids -1 and 5–11 only while the bank frame is open (a closed bank
--- returns 0 slots, which is why bank capture is gated on the bank being open).
+-- ── inventory: bags + bank (ADRs 0036/0099) ─────────────────────────────────
+-- One walk over a set of containers returns BOTH outputs (ADR 0099): the summed
+-- quantity-by-itemID map (the ADR 0036 aggregate, unchanged use) AND the per-(bag,
+-- slot) LAYOUT, derived from the same pass so the two can never disagree. Bag ids
+-- 0–4 are always readable; bank ids -1 and 5–11 only while the bank frame is open
+-- (a closed bank returns 0 slots, which is why bank capture is gated on it).
+--
+-- layout = { [bag] = { ["size"] = N, ["bagid"] =, ["baglink"] =,        -- bagid/baglink:
+--                      ["slots"] = { [slot] = { ["id"]=, ["n"]=, ["link"]= } } } }
+-- the container ITEM itself (a Bottomless Bag, …), nil for the backpack 0 / base bank
+-- -1, which aren't items. OCCUPIED slots only; an empty-but-sized bag still records its
+-- size so the paperdoll draws the right grid. The full item ["link"] keeps random-suffix
+-- /enchant fidelity (ADR 0021), exactly like gear — that's what the slot hover resolves.
 local BAG_CONTAINERS  = { 0, 1, 2, 3, 4 }
 local BANK_CONTAINERS = { -1, 5, 6, 7, 8, 9, 10, 11 }
 
 local function snapshotContainers(containers)
     local items = {}
+    local layout = {}
     for _, bag in ipairs(containers) do
-        local slots = C_Container.GetContainerNumSlots(bag)
-        if slots and slots > 0 then
-            for slot = 1, slots do
+        local size = C_Container.GetContainerNumSlots(bag)
+        if size and size > 0 then
+            local slots = {}
+            for slot = 1, size do
                 local info = C_Container.GetContainerItemInfo(bag, slot)
                 if info and info.itemID then
                     local id = info.itemID
-                    items[id] = (items[id] or 0) + (info.stackCount or 1)
+                    local n = info.stackCount or 1
+                    items[id] = (items[id] or 0) + n
+                    slots[slot] = { ["id"] = id, ["n"] = n, ["link"] = info.hyperlink }
                 end
             end
+            local box = { ["size"] = size, ["slots"] = slots }
+            -- The bag's own item (its icon/name for the bag header). Skip the backpack
+            -- (0) and base bank (-1) — not items — and read the equipped bag's link via
+            -- its inventory slot. Best-effort: a nil read just leaves bagid/baglink unset.
+            if bag > 0 and C_Container.ContainerIDToInventoryID then
+                local invSlot = C_Container.ContainerIDToInventoryID(bag)
+                local link = invSlot and GetInventoryItemLink("player", invSlot)
+                local bid = link and tonumber(link:match("|Hitem:(%d+)"))
+                if bid then box["bagid"] = bid; box["baglink"] = link end
+            end
+            layout[bag] = box
         end
     end
-    return items
+    return items, layout
 end
 
 -- ── recipes (ADR 0038) ──────────────────────────────────────────────────────
@@ -383,7 +407,8 @@ local function captureSkills()
 end
 
 local function captureBags()
-    entry()["bags"] = { ["ts"] = time(), ["items"] = snapshotContainers(BAG_CONTAINERS) }
+    local items, containers = snapshotContainers(BAG_CONTAINERS)
+    entry()["bags"] = { ["ts"] = time(), ["items"] = items, ["containers"] = containers }
 end
 
 -- Only write the bank section when the bank frame is open (otherwise the prior,
@@ -391,7 +416,8 @@ end
 local bankOpen = false
 local function captureBank()
     if not bankOpen then return end
-    entry()["bank"] = { ["ts"] = time(), ["items"] = snapshotContainers(BANK_CONTAINERS) }
+    local items, containers = snapshotContainers(BANK_CONTAINERS)
+    entry()["bank"] = { ["ts"] = time(), ["items"] = items, ["containers"] = containers }
 end
 
 -- Replace only the open profession's sub-entry; other professions' last-known
