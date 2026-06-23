@@ -23,9 +23,11 @@
 --   ["quests"]  — completed-quest set + dated turn-ins (ADR 0096; GetAllCompletedQuestIDs on login + QUEST_TURNED_IN)
 --   ["reputation"] — faction standings (latest-wins)  (ADR 0100; PLAYER_LOGIN + UPDATE_FACTION)
 --   ["trades"]  — completed face-to-face trades        (ADR 0107; TRADE_ACCEPT_UPDATE snapshot + ERR_TRADE_COMPLETE commit, append-only)
+--   ["dungeons"]— completed instance runs               (ADR 0108; PLAYER_ENTERING_WORLD open/close edge; per-run combat-log kill census + group roster, append-only)
+--   ["talents"] — talent allocation (played-role source) (ADR 0108; PLAYER_LOGIN + CHARACTER_POINTS_CHANGED + PLAYER_TALENT_UPDATE, latest-wins)
 --
--- ["money"], ["loot"], ["session"], ["repairs"], and ["trades"] are the append-only
--- sections: an ARRAY of samples/events, not a latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
+-- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], and ["dungeons"] are the
+-- append-only sections: an ARRAY of samples/events, not a latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
 -- where a time series is the point (net-worth-over-time; a coarse cross-check on
 -- Journalator realized P&L, ADR 0033). ["loot"] ({ ts=, id=, qty=, src= }, src ∈
 -- "loot"/"create") is an item-INFLOW ledger (ADR 0070): "loot" rows answer gathered-
@@ -48,7 +50,9 @@
 -- app/ingest_repairs.py (["repairs"] -> character_repair),
 -- app/ingest_quests.py (["quests"] -> character_quest),
 -- app/ingest_reputation.py (["reputation"] -> character_reputation),
--- app/ingest_trades.py (["trades"] -> character_trade/character_trade_item). We own this
+-- app/ingest_trades.py (["trades"] -> character_trade/character_trade_item),
+-- app/ingest_dungeon.py (["dungeons"] -> character_dungeon/_member/_kill),
+-- app/ingest_talents.py (["talents"] -> character_talent/_rank). We own this
 -- schema, so it is shaped for a clean line-oriented parse (mirrors how we parse AHDB).
 --
 -- Scope (ADRs 0031/0036/0038): CAPTURE only. Nothing here consumes the data; the
@@ -56,7 +60,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 17
+local SCHEMA_VERSION = 18
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -78,6 +82,10 @@ local QUEST_BUFFER_CAP = 2000      -- ring-buffer live turn-in rows per characte
 -- trade-window ledger (ADR 0107)
 local TRADE_BUFFER_CAP = 500       -- ring-buffer completed-trade rows per character
 local MAX_TRADE_SLOTS = 6          -- slots 1–6 actually transfer; slot 7 is the "will not be traded" slot
+
+-- dungeon-run capture (ADR 0108)
+local DUNGEON_BUFFER_CAP = 200     -- ring-buffer completed run rows per character (each carries members + kills)
+local RUN_KILL_CAP = 300           -- distinct creature npcIDs recorded per run (dedup, then capped)
 
 -- "only overwrite what's currently readable": a section is rewritten only when its
 -- source is live. So a normal login (bank closed, no profession window) refreshes
@@ -580,6 +588,10 @@ end
 -- stale snapshot is left intact, bank/auction-style). An empty inbox while the mailbox
 -- IS open is a genuine "nothing to collect" and clears the section.
 local mailOpen = false
+-- The current open dungeon/raid run, if any (ADR 0108). Forward-declared here, above
+-- captureLoot, because the loot handler stamps the run's instanceID onto each pickup
+-- (dungeon-attributed loot). The run state machine that owns it is defined far below.
+local openRun = nil
 -- Set while a merchant frame is open (MERCHANT_SHOW/CLOSED). Hoisted here (above
 -- captureLoot) because a VENDOR PURCHASE fires CHAT_MSG_LOOT "You receive item: …x10",
 -- byte-identical to a gathered pickup — without this flag the buy is double-counted as
@@ -734,7 +746,11 @@ local function captureLoot(msg)
             return
         end
     end
-    log[#log + 1] = { ["ts"] = now, ["id"] = id, ["qty"] = qty, ["src"] = src, ["m"] = method }
+    -- Dungeon attribution (ADR 0108): stamp the open party/raid run's instanceID onto the
+    -- pickup, or nil outside instances. Descriptive context on the existing loot row — never
+    -- a new row, so there is no loot double-count.
+    log[#log + 1] = { ["ts"] = now, ["id"] = id, ["qty"] = qty, ["src"] = src, ["m"] = method,
+                      ["instanceId"] = openRun and openRun.id or nil }
     while #log > LOOT_BUFFER_CAP do table.remove(log, 1) end
 end
 
@@ -1010,6 +1026,209 @@ local function onTradeComplete(arg1, arg2)
     while #log > TRADE_BUFFER_CAP do table.remove(log, 1) end
 end
 
+-- ── talent allocation (ADR 0108) ──────────────────────────────────────────────
+-- Latest-wins snapshot of THIS character's full talent build — per-tab points spent
+-- plus every SPENT talent's rank. Always readable (no window), so it's a "fresh" facet
+-- captured on login + on each point spent, like gear/skills. The dominant tab (most
+-- points) is the spec, from which the host side derives the played-ROLE (tank/dps/healer);
+-- other players' talents are unreadable, which is why role is self-only. enUS tab/talent
+-- names like the rest of the addon. NEEDS in-game verification (recipe/quest-style): the
+-- Classic-Era GetTalentTabInfo/GetTalentInfo return shapes are assumed below.
+--   ["talents"] = { ts=, tabs = { { name=, spent=, talents = { { name=, rank=, max=, tier=, col= }, … } }, … } }
+-- Only rank>0 talents are recorded (the allocation is where points WENT — a full
+-- zero-rank dump would be hundreds of noise rows); talent_index is host-derived from
+-- array position. Returns the tabs array, or nil when the talent API isn't ready (a
+-- pre-level-10 character has no tabs yet) — the empty-guard, so a not-ready read never
+-- clobbers a known snapshot.
+local function snapshotTalents()
+    if not (GetNumTalentTabs and GetTalentTabInfo and GetTalentInfo) then return nil end
+    local nTabs = GetNumTalentTabs() or 0
+    if nTabs == 0 then return nil end
+    local tabs = {}
+    for tab = 1, nTabs do
+        -- Classic Era: GetTalentTabInfo(tab) -> name, iconTexture, pointsSpent, …
+        local name, _, spent = GetTalentTabInfo(tab)
+        local talents = {}
+        local nT = (GetNumTalents and GetNumTalents(tab)) or 0
+        for i = 1, nT do
+            -- Classic Era: GetTalentInfo(tab, i) -> name, iconTexture, tier, column, rank, maxRank, …
+            local tname, _, tier, col, rank, maxRank = GetTalentInfo(tab, i)
+            if rank and rank > 0 then
+                talents[#talents + 1] = { ["name"] = tname, ["rank"] = rank,
+                                          ["max"] = maxRank, ["tier"] = tier, ["col"] = col }
+            end
+        end
+        tabs[#tabs + 1] = { ["name"] = name, ["spent"] = spent or 0, ["talents"] = talents }
+    end
+    return tabs
+end
+
+local function captureTalents()
+    local tabs = snapshotTalents()
+    if not tabs then return end   -- empty-guard: talent API not ready / no tabs yet
+    entry()["talents"] = { ["ts"] = time(), ["tabs"] = tabs }
+end
+
+-- The character's current spec = the talent tab with the most points spent. Returns
+-- (tabName, points), or (nil, nil) when talents aren't readable. Stamped onto each run at
+-- close so the played-role is correct even if the character later respecs (the ["talents"]
+-- facet itself is latest-wins with no history).
+local function dominantSpec()
+    local tabs = snapshotTalents()
+    if not tabs then return nil, nil end
+    local bestName, bestPts = nil, -1
+    for _, t in ipairs(tabs) do
+        if (t["spent"] or 0) > bestPts then bestName, bestPts = t["name"], t["spent"] end
+    end
+    if bestPts < 0 then return nil, nil end
+    return bestName, bestPts
+end
+
+-- ── dungeon-run capture (ADR 0108) ─────────────────────────────────────────────
+-- A run is the contiguous interval the player is inside ONE party/raid instance. The
+-- open/close state machine keys on the (inInstance, instanceType, instanceID) TRANSITION
+-- (not the raw, noisy PLAYER_ENTERING_WORLD), so a reload inside the same instance is no
+-- edge. While a run is open we record the group ROSTER (union over the run) and a distinct-
+-- creature KILL CENSUS (from in-instance combat-log UNIT_DIED, deduped by npcID) — bosses
+-- are derived host-side from that census, so the addon stays dumb about which mobs are
+-- bosses. On close the player's class + dominant spec are stamped (host derives role).
+-- Each completed run appends to the ["dungeons"] append-only array:
+--   { id, name, type, difficulty, enteredTs, leftTs, pclass, pspec, pspecPts,
+--     members = { { guid, name, class, level, self }, … },     -- array (host array-mirror)
+--     kills   = { { npc, name, n, firstTs, lastTs }, … } }
+-- Never an engine input (ADR 0026/0034) — pure capture/attribution; carries no item
+-- quantities (loot stays the single character_loot row, merely instanceId-stamped).
+--
+-- COMBAT_LOG_EVENT_UNFILTERED is the game's highest-frequency event, so it (and
+-- GROUP_ROSTER_UPDATE) is registered ONLY while a run is open and unregistered on close —
+-- world play carries no subscription. `frame` is forward-declared here and created with the
+-- main dispatch frame below.
+local frame
+local DYNAMIC_EVENTS = { ["COMBAT_LOG_EVENT_UNFILTERED"] = true, ["GROUP_ROSTER_UPDATE"] = true }
+
+-- The party/raid instance the player is currently in, or nil (not in one, or in a
+-- pvp/arena instance — battlegrounds/arenas are excluded, only dungeons and raids count).
+-- GetInstanceInfo() -> name, instanceType, difficultyID, difficultyName, …, instanceID, …
+local function currentPartyRaidInstance()
+    if not (IsInInstance and GetInstanceInfo) then return nil end
+    local inInstance, instanceType = IsInInstance()
+    if not inInstance or (instanceType ~= "party" and instanceType ~= "raid") then return nil end
+    local name, itype, _, difficultyName, _, _, _, instanceID = GetInstanceInfo()
+    return { ["id"] = instanceID, ["name"] = name, ["type"] = itype or instanceType,
+             ["difficulty"] = difficultyName }
+end
+
+-- Add/refresh one unit in the open run's member set, keyed by GUID (last-seen class/level
+-- wins). A nil GUID (empty party slot) is a no-op, so we can blindly sweep party1..4 / raid1..N.
+local function addRunMember(unit, isSelf)
+    if not openRun then return end
+    local guid = UnitGUID and UnitGUID(unit)
+    if not guid then return end
+    openRun.members[guid] = {
+        ["name"]  = UnitName(unit),
+        ["class"] = select(2, UnitClass(unit)),   -- class token (ADR 0054)
+        ["level"] = UnitLevel(unit),
+        ["self"]  = isSelf or nil,
+    }
+end
+
+-- Snapshot the whole group into the run's member set (union over the run, ADR 0108 gotcha
+-- 6). Always includes the player; a solo run records just the self row.
+local function refreshRunRoster()
+    if not openRun then return end
+    addRunMember("player", true)
+    if IsInRaid and IsInRaid() then
+        for i = 1, 40 do addRunMember("raid" .. i) end
+    else
+        for i = 1, 4 do addRunMember("party" .. i) end
+    end
+end
+
+-- A creature died while a run is open: record it in the kill census, deduped by npcID
+-- (incrementing n + extending lastTs). The npcID is the 6th field of a Creature/Vehicle
+-- GUID ("Creature-0-<server>-<inst>-<zoneUID>-<npcID>-<spawnUID>"); player deaths and
+-- non-creature GUIDs are skipped. Distinct-creature count is capped (RUN_KILL_CAP).
+local function onCombatLogEvent()
+    if not (openRun and CombatLogGetCurrentEventInfo) then return end
+    local _, subevent, _, _, _, _, _, destGUID, destName = CombatLogGetCurrentEventInfo()
+    if subevent ~= "UNIT_DIED" or type(destGUID) ~= "string" then return end
+    local kind, npcID = destGUID:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
+    if not (kind == "Creature" or kind == "Vehicle") then return end
+    npcID = tonumber(npcID)
+    if not npcID then return end
+    local now = time()
+    local e = openRun.kills[npcID]
+    if e then
+        e["n"] = (e["n"] or 0) + 1
+        e["lastTs"] = now
+    elseif openRun.killCount < RUN_KILL_CAP then
+        openRun.kills[npcID] = { ["name"] = destName, ["n"] = 1, ["firstTs"] = now, ["lastTs"] = now }
+        openRun.killCount = openRun.killCount + 1
+    end
+end
+
+-- Close the open run: stamp leftTs + the played class/spec, serialize the member/kill maps
+-- to arrays, append to ["dungeons"], and tear down the per-run combat-log/roster subscriptions.
+local function commitRun()
+    if not openRun then return end
+    local r = openRun
+    openRun = nil
+    if frame then
+        for e in pairs(DYNAMIC_EVENTS) do pcall(frame.UnregisterEvent, frame, e) end
+    end
+    r.leftTs = time()
+    r.pclass = select(2, UnitClass("player"))   -- class token (ADR 0054)
+    r.pspec, r.pspecPts = dominantSpec()
+
+    local members = {}
+    for guid, m in pairs(r.members) do
+        members[#members + 1] = { ["guid"] = guid, ["name"] = m["name"], ["class"] = m["class"],
+                                  ["level"] = m["level"], ["self"] = m["self"] }
+    end
+    local kills = {}
+    for npc, k in pairs(r.kills) do
+        kills[#kills + 1] = { ["npc"] = npc, ["name"] = k["name"], ["n"] = k["n"],
+                              ["firstTs"] = k["firstTs"], ["lastTs"] = k["lastTs"] }
+    end
+
+    local c = entry()
+    local log = c["dungeons"]
+    if type(log) ~= "table" then log = {}; c["dungeons"] = log end
+    log[#log + 1] = {
+        ["id"] = r.id, ["name"] = r.name, ["type"] = r.type, ["difficulty"] = r.difficulty,
+        ["enteredTs"] = r.enteredTs, ["leftTs"] = r.leftTs,
+        ["pclass"] = r.pclass, ["pspec"] = r.pspec, ["pspecPts"] = r.pspecPts,
+        ["members"] = members, ["kills"] = kills,
+    }
+    while #log > DUNGEON_BUFFER_CAP do table.remove(log, 1) end
+end
+
+-- Open a new run for `inst`, seed its roster, and register the per-run combat-log/roster events.
+local function openNewRun(inst)
+    openRun = { ["id"] = inst.id, ["name"] = inst.name, ["type"] = inst.type,
+                ["difficulty"] = inst.difficulty, ["enteredTs"] = time(),
+                ["members"] = {}, ["kills"] = {}, ["killCount"] = 0 }
+    if frame then
+        for e in pairs(DYNAMIC_EVENTS) do pcall(frame.RegisterEvent, frame, e) end
+    end
+    refreshRunRoster()
+end
+
+-- PLAYER_ENTERING_WORLD edge handler (ADR 0108 gotcha 1): open on entering a party/raid id
+-- that differs from the open run; close on leaving party/raid instances; a same-id re-entry
+-- (reload inside the instance) is no edge.
+local function onEnteringWorld()
+    local inst = currentPartyRaidInstance()
+    if inst and inst.id then
+        if not openRun or openRun.id ~= inst.id then
+            commitRun()
+            openNewRun(inst)
+        end
+    else
+        commitRun()
+    end
+end
+
 -- ── event wiring ─────────────────────────────────────────────────────────────
 -- One frame, dispatch by event so each section recomputes only when its data
 -- changed. PLAYER_LOGIN seeds every currently-readable section.
@@ -1039,9 +1258,11 @@ local handlers = {
         end
         captureQuestsCompleted()  -- ADR 0096: lifetime completed-quest set (synchronous; see above)
         captureReputation()       -- ADR 0100: faction standings (always readable)
+        captureTalents()          -- ADR 0108: talent allocation (always readable; empty-guarded)
     end,
     -- Logout/zone-out anchor: SavedVariables flush on logout, so this lands (ADR 0046/0080).
-    PLAYER_LOGOUT = function() appendMoney(true); appendSession() end,
+    -- commitRun closes any dungeon run open at logout (ADR 0108 gotcha 7), bounding it at logout.
+    PLAYER_LOGOUT = function() commitRun(); appendMoney(true); appendSession() end,
     TIME_PLAYED_MSG = onTimePlayed,                       -- /played anchor (ADR 0080)
     -- Repairs (ADR 0080): baseline the all-repair cost when the merchant opens, then any
     -- durability change while it's open that DROPS the cost is a repair spend.
@@ -1121,14 +1342,26 @@ local handlers = {
     TRADE_ACCEPT_UPDATE = onTradeAccept,
     UI_INFO_MESSAGE = onTradeComplete,
     TRADE_CLOSED = function() tradePartner = nil end,  -- keep pendingTrade: completion fires alongside close
+    -- Dungeon runs (ADR 0108): the entering-world edge opens/closes runs; while a run is open
+    -- the (dynamically-registered) combat log feeds the kill census and roster updates refresh
+    -- the member set. Talents (login seed above) also refresh on each point spent / talent update.
+    PLAYER_ENTERING_WORLD = onEnteringWorld,
+    COMBAT_LOG_EVENT_UNFILTERED = onCombatLogEvent,   -- DYNAMIC: registered only while a run is open
+    GROUP_ROSTER_UPDATE = function() refreshRunRoster() end,  -- DYNAMIC: only while a run is open
+    CHARACTER_POINTS_CHANGED = captureTalents,
+    PLAYER_TALENT_UPDATE = captureTalents,   -- modern-core event; pcall-guarded registration if absent
 }
 
-local frame = CreateFrame("Frame")
+-- `frame` is forward-declared in the dungeon section (the run state machine registers the
+-- dynamic events on it); assign it here.
+frame = CreateFrame("Frame")
 for event in pairs(handlers) do
     -- pcall so an event THIS client doesn't know (API drift across Classic Era patches)
     -- is skipped rather than erroring out the whole file load — a dead QUEST_QUERY_COMPLETE
     -- registration silently bricked the addon (kept it at the prior schema) before this guard.
-    pcall(frame.RegisterEvent, frame, event)
+    -- DYNAMIC_EVENTS (combat log + roster, ADR 0108) are NOT registered here — the run state
+    -- machine registers/unregisters them per run so world play carries no subscription.
+    if not DYNAMIC_EVENTS[event] then pcall(frame.RegisterEvent, frame, event) end
 end
 -- Forward the event payload (…) to handlers. Most sections ignore it (their data is
 -- pulled fresh from the API), but CHAT_MSG_LOOT (ADR 0070) needs the message text.

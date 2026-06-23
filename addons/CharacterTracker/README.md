@@ -36,6 +36,8 @@ Sections (each carries its own capture timestamp):
 | `quests`    | lifetime completed-quest set (ids) + dated turn-ins (id, xp, money) | `C_QuestLog.GetAllCompletedQuestIDs` on `PLAYER_LOGIN` (the set, synchronous); `QUEST_TURNED_IN` (each dated turn-in) | `app/ingest_quests.py` |
 | `reputation`| faction standings (id, name, group, standing 1–8, bar min/max/value) | `PLAYER_LOGIN`, `UPDATE_FACTION` | `app/ingest_reputation.py` |
 | `trades`    | completed face-to-face trades (partner, both money legs, given/received item legs), append-only | both-accepted snapshot (`TRADE_ACCEPT_UPDATE`) committed on `ERR_TRADE_COMPLETE` (`UI_INFO_MESSAGE`) | `app/ingest_trades.py` |
+| `dungeons`  | completed instance runs (id/name/type/difficulty, entered/left, played class+spec, group roster, distinct-creature kill census), append-only | `PLAYER_ENTERING_WORLD` open/close edge; per-run `COMBAT_LOG_EVENT_UNFILTERED` (kills) + `GROUP_ROSTER_UPDATE` (roster); closed at `PLAYER_LOGOUT` | `app/ingest_dungeon.py` |
+| `talents`   | talent allocation (per-tab points + per-talent ranks) — the played-role source | `PLAYER_LOGIN`, `CHARACTER_POINTS_CHANGED`, `PLAYER_TALENT_UPDATE` | `app/ingest_talents.py` |
 
 `bank`, `recipes`, `auctions`, and `mail` are **opportunistic**: their source is only
 readable while the relevant window is open, so a section is overwritten only when
@@ -161,6 +163,8 @@ python -m app.ingest_repairs     # ["repairs"] -> character_repair (vendor repai
 python -m app.ingest_quests      # ["quests"]  -> character_quest (completed set + dated turn-ins)
 python -m app.ingest_reputation  # ["reputation"] -> character_reputation (faction standings, latest-wins)
 python -m app.ingest_trades      # ["trades"]   -> character_trade / character_trade_item (completed trades, append-only)
+python -m app.ingest_dungeon     # ["dungeons"] -> character_dungeon / _member / _kill (instance runs, append-only)
+python -m app.ingest_talents     # ["talents"]  -> character_talent / _rank (talent allocation, latest-wins)
 # or the wow-ingest-* console scripts; /ingest-data runs them alongside the AHDB scan
 ```
 
@@ -181,4 +185,9 @@ current standings, grouped as in-game) lands from the **v16** addon — always r
 latest-wins like gear, captured on login and refreshed on `UPDATE_FACTION`; it fills as
 each character re-logs. Completed face-to-face trades land from the **v17** addon —
 forward-only (only trades completed under v17 are recorded), captured the moment a trade
-completes (no window or page-visit needed).
+completes (no window or page-visit needed). Dungeon runs and talent allocation land from
+the **v18** addon (ADR 0108) — forward-only, captured the moment a run completes (instance
+identity, entry/exit, the group roster, and a distinct-creature kill census from the
+in-instance combat log, with the player's class + dominant spec stamped at close) and on
+each talent point spent. Bosses (vs the kill census) and the played-role (tank/dps/healer,
+vs the talent spec) are derived **host-side**, never in the addon.
