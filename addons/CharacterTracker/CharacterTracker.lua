@@ -804,9 +804,16 @@ local function appendSession()
     local log = c["session"]
     if type(log) ~= "table" then log = {}; c["session"] = log end
     local last = log[#log]
-    local lvl   = UnitLevel("player")
+    local lvl   = UnitLevel("player") or 0
     local xp    = UnitXP("player") or 0
     local xpmax = UnitXPMax("player") or 0
+    -- Guard the logout/reload stale read: UnitLevel returns the login-time level during
+    -- teardown (PLAYER_LOGOUT), one below the true current level after a ding. Level is
+    -- monotonic in Classic Era (you cannot de-level), so carry the previous sample's level
+    -- forward whenever the fresh read would regress it.
+    if last and (last["lvl"] or 0) > lvl then
+        lvl = last["lvl"]
+    end
     -- Guard the logout/reload zero read: UnitXP/UnitXPMax return 0 during teardown (the
     -- PLAYER_LOGOUT anchor) — the same spurious-0 the money facet guards in appendMoney.
     -- At the level cap xpmax is legitimately 0, so only carry the last real xp/xpmax

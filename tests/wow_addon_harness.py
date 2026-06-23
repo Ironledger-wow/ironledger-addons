@@ -61,6 +61,19 @@ function MOCK_ADD_UNIT(unit, guid, name, class, level)
     MOCK.units[unit] = { guid = guid, name = name, class = class, level = level }
     if unit ~= "player" then MOCK.groupNum = MOCK.groupNum + 1 end
 end
+-- Mutate an existing unit's level in place (e.g. drop the player's UnitLevel to a stale
+-- value between events, simulating the one-lower logout-teardown read — ADR 0080).
+function MOCK_SET_LEVEL(unit, level)
+    if not MOCK.units[unit] then MOCK.units[unit] = {} end
+    MOCK.units[unit].level = level
+end
+-- The player's session XP state (ADR 0080). UnitXP/UnitXPMax read these; unset = 0, so the
+-- dungeon-teardown stubs that rely on a 0 default keep working.
+function MOCK_SET_XP(xp, xpmax)
+    if not MOCK.units["player"] then MOCK.units["player"] = {} end
+    MOCK.units["player"].xp = xp
+    MOCK.units["player"].xpmax = xpmax
+end
 function MOCK_CLEAR_GROUP()
     local p = MOCK.units["player"]
     MOCK.units = {}; MOCK.groupNum = 0; MOCK.inRaid = false
@@ -130,8 +143,17 @@ end
 
 -- harmless stubs so teardown paths (PLAYER_LOGOUT → appendMoney/appendSession) don't error
 function GetMoney() return MOCK.money end
-function UnitXP() return 0 end
-function UnitXPMax() return 0 end
+-- Session XP reads (ADR 0080): driven off the player unit's mock state when a test sets it,
+-- defaulting to 0 when unset so existing dungeon/teardown specs (which never set XP) keep the
+-- old behaviour the addon's zero-read guard expects.
+function UnitXP(u)
+    local p = MOCK.units[u or "player"]
+    return (p and p.xp) or 0
+end
+function UnitXPMax(u)
+    local p = MOCK.units[u or "player"]
+    return (p and p.xpmax) or 0
+end
 function GetMaxPlayerLevel() return 60 end
 function RequestTimePlayed() end
 
@@ -218,6 +240,16 @@ class Addon:
     def clear_talents(self) -> None:
         self.g.MOCK_CLEAR_TALENTS()
 
+    def set_level(self, level: int, unit: str = "player") -> None:
+        """Mutate a unit's `UnitLevel` in place between events — e.g. drop the player to a
+        stale one-lower value to simulate the logout-teardown read (ADR 0080)."""
+        self.g.MOCK_SET_LEVEL(unit, level)   # Lua arg order is (unit, level)
+
+    def set_xp(self, xp: int, xpmax: int) -> None:
+        """Set the player's `UnitXP`/`UnitXPMax`. Drop both to 0 to simulate the
+        logout/reload teardown zero-read (ADR 0080)."""
+        self.g.MOCK_SET_XP(xp, xpmax)
+
     # driving ----------------------------------------------------------------
     def fire(self, event: str, *args) -> None:
         self.g.FIRE(event, *args)
@@ -226,6 +258,16 @@ class Addon:
         """Record one creature death: set the combat-log payload and fire the event."""
         self.g.MOCK_KILL(guid, name)
         self.fire("COMBAT_LOG_EVENT_UNFILTERED")
+
+    def time_played(self, total_time: int) -> None:
+        """Fire TIME_PLAYED_MSG(totalTime, levelTime) — the /played anchor (ADR 0080) that
+        seeds `cachedPlayed` and appends a session sample. Until this fires `appendSession`
+        no-ops, so it is the login/heartbeat anchor every session sample needs."""
+        self.fire("TIME_PLAYED_MSG", total_time, 0)
+
+    def logout(self) -> None:
+        """Fire PLAYER_LOGOUT — the teardown anchor that appends the final session sample."""
+        self.fire("PLAYER_LOGOUT")
 
     def is_registered(self, event: str) -> bool:
         return bool(self.g.IS_REGISTERED(event))
@@ -240,6 +282,14 @@ class Addon:
     def char(self, realm: str = "Whitemane", name: str = "Bob") -> dict:
         """The one character's sub-table (the `{realm,name,…,dungeons,talents}` dict)."""
         return self.db().get("chars", {}).get(f"{realm}.{name}", {})
+
+    def session(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's `["session"]` array as a Python list (parse_file yields it as a
+        1-indexed dict {1:…, 2:…}; flatten to a list in key order). Empty if none yet."""
+        raw = self.char(realm, name).get("session")
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
 
 
 def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
