@@ -22,9 +22,10 @@
 --   ["repairs"] — vendor repair-cost ledger           (ADR 0080; merchant GetRepairAllCost diff, append-only)
 --   ["quests"]  — completed-quest set + dated turn-ins (ADR 0096; GetAllCompletedQuestIDs on login + QUEST_TURNED_IN)
 --   ["reputation"] — faction standings (latest-wins)  (ADR 0100; PLAYER_LOGIN + UPDATE_FACTION)
+--   ["trades"]  — completed face-to-face trades        (ADR 0107; TRADE_ACCEPT_UPDATE snapshot + ERR_TRADE_COMPLETE commit, append-only)
 --
--- ["money"], ["loot"], ["session"], and ["repairs"] are the append-only sections: an
--- ARRAY of samples, not a latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
+-- ["money"], ["loot"], ["session"], ["repairs"], and ["trades"] are the append-only
+-- sections: an ARRAY of samples/events, not a latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
 -- where a time series is the point (net-worth-over-time; a coarse cross-check on
 -- Journalator realized P&L, ADR 0033). ["loot"] ({ ts=, id=, qty=, src= }, src ∈
 -- "loot"/"create") is an item-INFLOW ledger (ADR 0070): "loot" rows answer gathered-
@@ -46,15 +47,16 @@
 -- app/ingest_session.py (["session"] -> character_session),
 -- app/ingest_repairs.py (["repairs"] -> character_repair),
 -- app/ingest_quests.py (["quests"] -> character_quest),
--- app/ingest_reputation.py (["reputation"] -> character_reputation). We own this schema, so it
--- is shaped for a clean line-oriented parse (mirrors how we parse AHDB).
+-- app/ingest_reputation.py (["reputation"] -> character_reputation),
+-- app/ingest_trades.py (["trades"] -> character_trade/character_trade_item). We own this
+-- schema, so it is shaped for a clean line-oriented parse (mirrors how we parse AHDB).
 --
 -- Scope (ADRs 0031/0036/0038): CAPTURE only. Nothing here consumes the data; the
 -- strategy engine (ADR 0026) does that as a read-time overlay via separate ADRs
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 16
+local SCHEMA_VERSION = 17
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -72,6 +74,10 @@ local REPAIR_BUFFER_CAP = 500      -- ring-buffer repair-cost rows per character
 
 -- quest completion (ADR 0096)
 local QUEST_BUFFER_CAP = 2000      -- ring-buffer live turn-in rows per character
+
+-- trade-window ledger (ADR 0107)
+local TRADE_BUFFER_CAP = 500       -- ring-buffer completed-trade rows per character
+local MAX_TRADE_SLOTS = 6          -- slots 1–6 actually transfer; slot 7 is the "will not be traded" slot
 
 -- "only overwrite what's currently readable": a section is rewritten only when its
 -- source is live. So a normal login (bank closed, no profession window) refreshes
@@ -936,6 +942,74 @@ if GetQuestReward and hooksecurefunc then
     end)
 end
 
+-- ── trade-window ledger (ADR 0107) ─────────────────────────────────────────────
+-- Append-only ledger of completed FACE-TO-FACE trades — the one transfer channel no
+-- other facet sees (an AH sale is Journalator, a mailed item is ADR 0065, a gathered
+-- pickup is ADR 0070; a trade is none of these). A trade is BIDIRECTIONAL and carries a
+-- COUNTERPARTY: items and copper can move both ways in one event { ts, partner,
+-- gaveCopper, gotCopper, given=[{id,qty},…], received=[{id,qty},…] }. Each entry's stable
+-- array position is the host-side array-mirror key (ingest is INSERT OR IGNORE, ADR 0107).
+-- Never an engine input (ADR 0026/0034) — pure capture; attribution only (the gold/items
+-- also move money/inventory snapshots, so the ledger must not be summed into net worth).
+--
+-- Capture protocol (ADR 0107 gotchas 1–2): the trade frame is only readable while OPEN,
+-- and on completion it's gone — so we SNAPSHOT both sides at the both-accepted instant
+-- (the last safe moment; re-accepts overwrite the snapshot) and COMMIT it only when the
+-- server confirms with UI_INFO_MESSAGE == ERR_TRADE_COMPLETE. A cancel (TRADE_CLOSED with
+-- no completion) leaves the snapshot uncommitted, discarded when the next trade opens —
+-- so a cancelled trade records nothing.
+local tradePartner = nil    -- counterparty name, read at TRADE_SHOW (UnitName("NPC") is live then)
+local pendingTrade = nil    -- the both-accepted snapshot awaiting an ERR_TRADE_COMPLETE commit
+
+-- Snapshot one side's occupied trade slots into {id, qty} legs. linkFn/infoFn are the
+-- player- or target-side getters; quantity is GetTrade*ItemInfo's 3rd return.
+local function snapshotTradeSide(linkFn, infoFn)
+    local legs = {}
+    for i = 1, MAX_TRADE_SLOTS do
+        local id = itemIdFromLink(linkFn and linkFn(i))
+        if id then
+            local _, _, qty = infoFn(i)
+            legs[#legs + 1] = { ["id"] = id, ["qty"] = qty or 1 }
+        end
+    end
+    return legs
+end
+
+-- Snapshot the full readable trade (both sides' items + both money legs + partner) into
+-- pendingTrade. Called at both-accepted, the last instant the contents are readable.
+local function captureTradeSnapshot()
+    if not (GetTradePlayerItemLink and GetTradeTargetItemLink) then return end
+    pendingTrade = {
+        ["partner"]    = UnitName("NPC") or tradePartner or "",
+        ["gaveCopper"] = (GetPlayerTradeMoney and GetPlayerTradeMoney()) or 0,
+        ["gotCopper"]  = (GetTargetTradeMoney and GetTargetTradeMoney()) or 0,
+        ["given"]      = snapshotTradeSide(GetTradePlayerItemLink, GetTradePlayerItemInfo),
+        ["received"]   = snapshotTradeSide(GetTradeTargetItemLink, GetTradeTargetItemInfo),
+    }
+end
+
+-- A both-accepted edge: snapshot now (re-accepts overwrite the last snapshot, ADR 0107
+-- gotcha 2). TRADE_ACCEPT_UPDATE passes (playerAccepted, targetAccepted) as 0/1.
+local function onTradeAccept(playerAccepted, targetAccepted)
+    if playerAccepted == 1 and targetAccepted == 1 then captureTradeSnapshot() end
+end
+
+-- The server confirmed the trade went through — commit the both-accepted snapshot to the
+-- append-only ledger, stamped with the completion time. UI_INFO_MESSAGE's args vary by
+-- client (msg, or messageType+msg), so match ERR_TRADE_COMPLETE in either position.
+local function onTradeComplete(arg1, arg2)
+    if arg1 ~= ERR_TRADE_COMPLETE and arg2 ~= ERR_TRADE_COMPLETE then return end
+    if not pendingTrade then return end
+    local t = pendingTrade
+    pendingTrade = nil
+    t["ts"] = time()
+    local c = entry()
+    local log = c["trades"]
+    if type(log) ~= "table" then log = {}; c["trades"] = log end
+    log[#log + 1] = t
+    while #log > TRADE_BUFFER_CAP do table.remove(log, 1) end
+end
+
 -- ── event wiring ─────────────────────────────────────────────────────────────
 -- One frame, dispatch by event so each section recomputes only when its data
 -- changed. PLAYER_LOGIN seeds every currently-readable section.
@@ -1040,6 +1114,13 @@ local handlers = {
     QUEST_TURNED_IN = appendQuestTurnin,
     -- Reputation (ADR 0100): standings refresh on UPDATE_FACTION (and the login seed).
     UPDATE_FACTION = captureReputation,
+    -- Trade window (ADR 0107): read the counterparty on open, snapshot both sides at the
+    -- both-accepted instant, commit only on the ERR_TRADE_COMPLETE confirmation. A
+    -- cancel (TRADE_CLOSED without completion) records nothing; the next open resets it.
+    TRADE_SHOW = function() tradePartner = UnitName("NPC"); pendingTrade = nil end,
+    TRADE_ACCEPT_UPDATE = onTradeAccept,
+    UI_INFO_MESSAGE = onTradeComplete,
+    TRADE_CLOSED = function() tradePartner = nil end,  -- keep pendingTrade: completion fires alongside close
 }
 
 local frame = CreateFrame("Frame")

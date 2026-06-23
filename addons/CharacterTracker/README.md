@@ -11,7 +11,8 @@ First-party WoW Classic Era addon (ADRs
 [0070](../../docs/decisions/0070-gathered-loot-capture.md) /
 [0080](../../docs/decisions/0080-play-session-telemetry-repair-costs.md) /
 [0096](../../docs/decisions/0096-quest-completion-capture-and-quest-catalog.md) /
-[0100](../../docs/decisions/0100-reputation-capture-and-display.md)). One addon snapshots
+[0100](../../docs/decisions/0100-reputation-capture-and-display.md) /
+[0107](../../docs/decisions/0107-trade-window-capture.md)). One addon snapshots
 each character's **persistent state** into account-wide SavedVariables
 (`CharacterTrackerDB`), refreshed just by playing. It began as SkillsTracker
 (skills only) and was generalized into a single character-state snapshotter — new
@@ -34,6 +35,7 @@ Sections (each carries its own capture timestamp):
 | `repairs`   | vendor repair-cost ledger (copper), append-only history | at a merchant (`MERCHANT_SHOW` baseline, `UPDATE_INVENTORY_DURABILITY` diff) | `app/ingest_repairs.py` |
 | `quests`    | lifetime completed-quest set (ids) + dated turn-ins (id, xp, money) | `C_QuestLog.GetAllCompletedQuestIDs` on `PLAYER_LOGIN` (the set, synchronous); `QUEST_TURNED_IN` (each dated turn-in) | `app/ingest_quests.py` |
 | `reputation`| faction standings (id, name, group, standing 1–8, bar min/max/value) | `PLAYER_LOGIN`, `UPDATE_FACTION` | `app/ingest_reputation.py` |
+| `trades`    | completed face-to-face trades (partner, both money legs, given/received item legs), append-only | both-accepted snapshot (`TRADE_ACCEPT_UPDATE`) committed on `ERR_TRADE_COMPLETE` (`UI_INFO_MESSAGE`) | `app/ingest_trades.py` |
 
 `bank`, `recipes`, `auctions`, and `mail` are **opportunistic**: their source is only
 readable while the relevant window is open, so a section is overwritten only when
@@ -94,6 +96,21 @@ quests are dated with a stable per-character anchor (so they cluster at the char
 first capture) and their money **derived** from the quest catalog. Capture only; never an
 engine input.
 
+`trades` (ADR 0107) is an **append-only** ledger of completed **face-to-face trades** — the
+one transfer channel no other facet sees (an AH sale is Journalator, a mailed item is
+ADR 0065, a gathered pickup is ADR 0070). A trade is **bidirectional** with a
+**counterparty**: each entry is `{ ts, partner, gaveCopper, gotCopper, given=[{id,qty},…],
+received=[{id,qty},…] }`, so both money legs and both item sides land as one linked event.
+The trade frame is only readable while open and is gone on completion, so the addon
+**snapshots both sides at the both-accepted instant** (the last safe moment; re-accepts
+overwrite it) and **commits only on the `ERR_TRADE_COMPLETE` confirmation** — a cancel
+records nothing. Host-side each entry's stable array position is the array-mirror key
+(idempotent `INSERT OR IGNORE`); the ingest splits it into `character_trade` (one row per
+trade) + `character_trade_item` (one row per item leg, `side` ∈ given/received). Bounded
+ring buffer (~500 trades/character). **Attribution only** — the gold/items also move the
+money/inventory snapshots, so it must never be summed into net worth, and like every facet
+it is never an engine input (ADRs 0026/0034).
+
 This addon **captures** only. Using the data to gate/annotate strategy signals
 (ADR 0026) is done as a read-time overlay by separate ADRs (0034/0040 and a
 deferred inventory-consumption ADR) — current-state data must never enter the
@@ -143,6 +160,7 @@ python -m app.ingest_session     # ["session"] -> character_session (playtime/le
 python -m app.ingest_repairs     # ["repairs"] -> character_repair (vendor repair costs, append-only)
 python -m app.ingest_quests      # ["quests"]  -> character_quest (completed set + dated turn-ins)
 python -m app.ingest_reputation  # ["reputation"] -> character_reputation (faction standings, latest-wins)
+python -m app.ingest_trades      # ["trades"]   -> character_trade / character_trade_item (completed trades, append-only)
 # or the wow-ingest-* console scripts; /ingest-data runs them alongside the AHDB scan
 ```
 
@@ -161,4 +179,6 @@ with their exact reward thereafter; the quest name/level/reward catalog is seede
 separately by `scripts/seed_quest_catalog.py`. Faction reputation (each character's
 current standings, grouped as in-game) lands from the **v16** addon — always readable,
 latest-wins like gear, captured on login and refreshed on `UPDATE_FACTION`; it fills as
-each character re-logs.
+each character re-logs. Completed face-to-face trades land from the **v17** addon —
+forward-only (only trades completed under v17 are recorded), captured the moment a trade
+completes (no window or page-visit needed).
