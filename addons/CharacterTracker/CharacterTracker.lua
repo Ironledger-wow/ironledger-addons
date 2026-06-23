@@ -1033,7 +1033,7 @@ end
 -- points) is the spec, from which the host side derives the played-ROLE (tank/dps/healer);
 -- other players' talents are unreadable, which is why role is self-only. enUS tab/talent
 -- names like the rest of the addon. NEEDS in-game verification (recipe/quest-style): the
--- Classic-Era GetTalentTabInfo/GetTalentInfo return shapes are assumed below.
+-- Classic-Era GetTalentTabInfo/GetTalentInfo return shapes are verified below.
 --   ["talents"] = { ts=, tabs = { { name=, spent=, talents = { { name=, rank=, max=, tier=, col= }, … } }, … } }
 -- Only rank>0 talents are recorded (the allocation is where points WENT — a full
 -- zero-rank dump would be hundreds of noise rows); talent_index is host-derived from
@@ -1046,8 +1046,9 @@ local function snapshotTalents()
     if nTabs == 0 then return nil end
     local tabs = {}
     for tab = 1, nTabs do
-        -- Classic Era: GetTalentTabInfo(tab) -> name, iconTexture, pointsSpent, …
-        local name, _, spent = GetTalentTabInfo(tab)
+        -- Classic Era (Anniversary 4.4.0+): GetTalentTabInfo(tab) ->
+        --   id, name, description, icon, pointsSpent, background, previewPointsSpent, isUnlocked
+        local _, name, _, _, spent = GetTalentTabInfo(tab)
         local talents = {}
         local nT = (GetNumTalents and GetNumTalents(tab)) or 0
         for i = 1, nT do

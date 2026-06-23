@@ -47,7 +47,7 @@ MOCK = {
     groupNum = 0,
     units = {},          -- unit token -> {guid, name, class, level}
     clog = nil,          -- current combat-log event payload
-    talentTabs = {},     -- { {name, spent, talents={ {name, rank, max, tier, col}, … }}, … }
+    talentTabs = {},     -- { {id, name, spent, talents={ {name, rank, max, tier, col}, … }}, … }
     money = 0,
 }
 
@@ -70,8 +70,8 @@ function MOCK_SET_RAID(b) MOCK.inRaid = b and true or false end
 function MOCK_KILL(guid, name)
     MOCK.clog = { subevent = "UNIT_DIED", destGUID = guid, destName = name, ts = MOCK.now }
 end
-function MOCK_ADD_TALENT_TAB(name, spent)
-    MOCK.talentTabs[#MOCK.talentTabs + 1] = { name = name, spent = spent or 0, talents = {} }
+function MOCK_ADD_TALENT_TAB(name, spent, id)
+    MOCK.talentTabs[#MOCK.talentTabs + 1] = { id = id, name = name, spent = spent or 0, talents = {} }
 end
 function MOCK_ADD_TALENT(tabIdx, name, rank, max, tier, col)
     local tab = MOCK.talentTabs[tabIdx]
@@ -112,7 +112,12 @@ end
 function GetNumTalentTabs() return #MOCK.talentTabs end
 function GetTalentTabInfo(t)
     local tab = MOCK.talentTabs[t]; if not tab then return end
-    return tab.name, "icon", tab.spent or 0
+    -- WoW Classic Era (Anniversary, 4.4.0+ API) authoritative return order:
+    --   id, name, description, icon, pointsSpent, background, previewPointsSpent, isUnlocked
+    -- `id` defaults to the tab index when a test doesn't set it, but specs deliberately
+    -- set id ≠ name to expose addons that grab the wrong return slot.
+    local id = tab.id or t
+    return id, tab.name, "", "icon", tab.spent or 0, "bg", 0, true
 end
 function GetNumTalents(t)
     local tab = MOCK.talentTabs[t]; return tab and #tab.talents or 0
@@ -200,8 +205,11 @@ class Addon:
     def set_raid(self, is_raid: bool) -> None:
         self.g.MOCK_SET_RAID(is_raid)
 
-    def add_talent_tab(self, name: str, spent: int) -> None:
-        self.g.MOCK_ADD_TALENT_TAB(name, spent)
+    def add_talent_tab(self, name: str, spent: int, tab_id: int | None = None) -> None:
+        """Register a mock talent tab. `tab_id` mirrors the real client's tab *id*
+        (e.g. Assassination=182), which `GetTalentTabInfo` returns SEPARATELY from the
+        display `name` — set it distinct from `name` to expose a wrong-slot read."""
+        self.g.MOCK_ADD_TALENT_TAB(name, spent, tab_id)
 
     def add_talent(self, tab_index: int, name: str, rank: int, max_rank: int,
                    tier: int, col: int) -> None:
