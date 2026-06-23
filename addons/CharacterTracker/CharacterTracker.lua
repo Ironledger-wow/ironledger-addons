@@ -1132,29 +1132,45 @@ local function addRunMember(unit, isSelf)
     }
 end
 
+-- Visit each present group unit, calling fn(unit, isSelf) for "player" and every
+-- populated raidN/partyN slot. Empty slots (nil GUID) reach fn but addRunMember
+-- ignores them — callers need not filter. Reusable seam for always-on roster
+-- subscriptions (ADRs 0119/0128) that must walk the group outside a run gate.
+local function forEachGroupUnit(fn)
+    fn("player", true)
+    if IsInRaid and IsInRaid() then
+        for i = 1, 40 do fn("raid" .. i) end
+    else
+        for i = 1, 4 do fn("party" .. i) end
+    end
+end
+
 -- Snapshot the whole group into the run's member set (union over the run, ADR 0108 gotcha
 -- 6). Always includes the player; a solo run records just the self row.
 local function refreshRunRoster()
     if not openRun then return end
-    addRunMember("player", true)
-    if IsInRaid and IsInRaid() then
-        for i = 1, 40 do addRunMember("raid" .. i) end
-    else
-        for i = 1, 4 do addRunMember("party" .. i) end
-    end
+    forEachGroupUnit(addRunMember)
+end
+
+-- Parse a WoW GUID string and return the npcID for Creature/Vehicle units, else nil.
+-- The 6th dash-field of "Creature-0-<server>-<inst>-<zoneUID>-<npcID>-<spawnUID>" is
+-- the npcID; Vehicle GUIDs share the same layout. Reusable seam for always-on
+-- combat-log subscriptions (ADRs 0119/0128) that must parse GUIDs outside a run gate.
+local function npcIDFromGUID(guid)
+    local kind, rawID = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
+    if not (kind == "Creature" or kind == "Vehicle") then return nil end
+    return tonumber(rawID)
 end
 
 -- A creature died while a run is open: record it in the kill census, deduped by npcID
 -- (incrementing n + extending lastTs). The npcID is the 6th field of a Creature/Vehicle
--- GUID ("Creature-0-<server>-<inst>-<zoneUID>-<npcID>-<spawnUID>"); player deaths and
--- non-creature GUIDs are skipped. Distinct-creature count is capped (RUN_KILL_CAP).
+-- GUID; player deaths and non-creature GUIDs are skipped. Distinct-creature count is
+-- capped (RUN_KILL_CAP).
 local function onCombatLogEvent()
     if not (openRun and CombatLogGetCurrentEventInfo) then return end
     local _, subevent, _, _, _, _, _, destGUID, destName = CombatLogGetCurrentEventInfo()
     if subevent ~= "UNIT_DIED" or type(destGUID) ~= "string" then return end
-    local kind, npcID = destGUID:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
-    if not (kind == "Creature" or kind == "Vehicle") then return end
-    npcID = tonumber(npcID)
+    local npcID = npcIDFromGUID(destGUID)
     if not npcID then return end
     local now = time()
     local e = openRun.kills[npcID]
