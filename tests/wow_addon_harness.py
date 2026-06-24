@@ -49,6 +49,14 @@ MOCK = {
     clog = nil,          -- current combat-log event payload
     talentTabs = {},     -- { {id, name, spent, talents={ {name, rank, max, tier, col}, … }}, … }
     money = 0,
+    -- Resting location (ADR 0097 / 0112). All nil by default so currentLocation() yields
+    -- all-nil exactly as the pre-0112 harness did — existing session/dungeon specs (which
+    -- never set a location) are unaffected.
+    zone = nil,
+    subzone = nil,
+    x = nil,
+    y = nil,
+    mapid = nil,
 }
 
 -- ── test setters (called from Python) ──────────────────────────────────────
@@ -91,6 +99,12 @@ function MOCK_ADD_TALENT(tabIdx, name, rank, max, tier, col)
     tab.talents[#tab.talents + 1] = { name = name, rank = rank, max = max, tier = tier, col = col }
 end
 function MOCK_CLEAR_TALENTS() MOCK.talentTabs = {} end
+-- Set the player's resting location (ADR 0097 / 0112). Pass nil x/y/mapid to model an
+-- in-instance ding (zone/subzone readable, coords nil — gotcha 2).
+function MOCK_SET_LOCATION(zone, sub, x, y, mapid)
+    MOCK.zone = zone; MOCK.subzone = sub
+    MOCK.x = x; MOCK.y = y; MOCK.mapid = mapid
+end
 
 -- ── mocked WoW API the addon reads ─────────────────────────────────────────
 function time() return MOCK.now end
@@ -156,6 +170,22 @@ function UnitXPMax(u)
 end
 function GetMaxPlayerLevel() return 60 end
 function RequestTimePlayed() end
+
+-- Location API the addon's currentLocation() reads (ADR 0097 / 0112). All return the MOCK
+-- fields, which default to nil — so currentLocation() yields all-nil with no location set,
+-- preserving the pre-0112 default behaviour for existing session/dungeon specs.
+function GetRealZoneText() return MOCK.zone end
+function GetSubZoneText() return MOCK.subzone end
+C_Map = {
+    GetBestMapForUnit = function(unit) return MOCK.mapid end,
+    GetPlayerMapPosition = function(mapid, unit)
+        -- Return nil (no position object) when coords are unset, so currentLocation()
+        -- yields nil coords — the in-instance / teardown case.
+        if MOCK.x == nil or MOCK.y == nil then return nil end
+        local x, y = MOCK.x, MOCK.y
+        return { GetXY = function(self) return x, y end }
+    end,
+}
 
 -- frame: capture RegisterEvent / SetScript so FIRE can mimic the client's dispatch
 _MOCK_FRAME = nil
@@ -250,6 +280,14 @@ class Addon:
         logout/reload teardown zero-read (ADR 0080)."""
         self.g.MOCK_SET_XP(xp, xpmax)
 
+    def set_location(self, zone: str | None, sub: str | None = None,
+                     x: float | None = None, y: float | None = None,
+                     mapid: int | None = None) -> None:
+        """Set the player's resting location (ADR 0097 / 0112) the addon's
+        `currentLocation()` reads. Leave x/y/mapid nil to model an in-instance ding —
+        zone/subzone readable, coords nil (gotcha 2)."""
+        self.g.MOCK_SET_LOCATION(zone, sub, x, y, mapid)
+
     # driving ----------------------------------------------------------------
     def fire(self, event: str, *args) -> None:
         self.g.FIRE(event, *args)
@@ -269,6 +307,16 @@ class Addon:
         """Fire PLAYER_LOGOUT — the teardown anchor that appends the final session sample."""
         self.fire("PLAYER_LOGOUT")
 
+    def level_up(self, new_level: int, hp_delta: int = 0, mana_delta: int = 0,
+                 talent_pts: int = 0, str_delta: int = 0, agi_delta: int = 0,
+                 sta_delta: int = 0, int_delta: int = 0, spi_delta: int = 0) -> None:
+        """Fire PLAYER_LEVEL_UP with the **Classic Era arg order** (ADR 0112 gotcha 3):
+        arg1=newLevel, arg2=hpDelta, arg3=manaDelta, arg4=talentPts, arg5=strDelta,
+        arg6=agiDelta, arg7=staDelta, arg8=intDelta, arg9=spiDelta. Note talentPts
+        PRECEDES the five stat deltas — a wrong-slot read is the gotcha this exposes."""
+        self.fire("PLAYER_LEVEL_UP", new_level, hp_delta, mana_delta, talent_pts,
+                  str_delta, agi_delta, sta_delta, int_delta, spi_delta)
+
     def is_registered(self, event: str) -> bool:
         return bool(self.g.IS_REGISTERED(event))
 
@@ -287,6 +335,15 @@ class Addon:
         """The character's `["session"]` array as a Python list (parse_file yields it as a
         1-indexed dict {1:…, 2:…}; flatten to a list in key order). Empty if none yet."""
         raw = self.char(realm, name).get("session")
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
+
+    def levelups(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's `["levelups"]` array as a Python list (parse_file yields it as a
+        1-indexed dict {1:…, 2:…}; flatten to a list in key order). Empty if none yet.
+        Mirrors `session()` (ADR 0112)."""
+        raw = self.char(realm, name).get("levelups")
         if not isinstance(raw, dict):
             return []
         return [raw[k] for k in sorted(raw)]

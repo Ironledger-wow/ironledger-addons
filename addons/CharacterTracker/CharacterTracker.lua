@@ -25,8 +25,9 @@
 --   ["trades"]  — completed face-to-face trades        (ADR 0107; TRADE_ACCEPT_UPDATE snapshot + ERR_TRADE_COMPLETE commit, append-only)
 --   ["dungeons"]— completed instance runs               (ADR 0108; PLAYER_ENTERING_WORLD open/close edge; per-run combat-log kill census + group roster, append-only)
 --   ["talents"] — talent allocation (played-role source) (ADR 0108; PLAYER_LOGIN + CHARACTER_POINTS_CHANGED + PLAYER_TALENT_UPDATE, latest-wins)
+--   ["levelups"]— level-up ding ledger                  (ADR 0112; PLAYER_LEVEL_UP; ts/lvl/played/location/stat-deltas/talentPts, append-only)
 --
--- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], and ["dungeons"] are the
+-- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], and ["levelups"] are the
 -- append-only sections: an ARRAY of samples/events, not a latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
 -- where a time series is the point (net-worth-over-time; a coarse cross-check on
 -- Journalator realized P&L, ADR 0033). ["loot"] ({ ts=, id=, qty=, src= }, src ∈
@@ -52,7 +53,8 @@
 -- app/ingest_reputation.py (["reputation"] -> character_reputation),
 -- app/ingest_trades.py (["trades"] -> character_trade/character_trade_item),
 -- app/ingest_dungeon.py (["dungeons"] -> character_dungeon/_member/_kill),
--- app/ingest_talents.py (["talents"] -> character_talent/_rank). We own this
+-- app/ingest_talents.py (["talents"] -> character_talent/_rank),
+-- app/ingest_levelup.py (["levelups"] -> character_levelup). We own this
 -- schema, so it is shaped for a clean line-oriented parse (mirrors how we parse AHDB).
 --
 -- Scope (ADRs 0031/0036/0038): CAPTURE only. Nothing here consumes the data; the
@@ -60,7 +62,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 18
+local SCHEMA_VERSION = 19
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -86,6 +88,9 @@ local MAX_TRADE_SLOTS = 6          -- slots 1–6 actually transfer; slot 7 is t
 -- dungeon-run capture (ADR 0108)
 local DUNGEON_BUFFER_CAP = 200     -- ring-buffer completed run rows per character (each carries members + kills)
 local RUN_KILL_CAP = 300           -- distinct creature npcIDs recorded per run (dedup, then capped)
+
+-- level-up ding ledger (ADR 0112)
+local LEVELUP_BUFFER_CAP = 60      -- levels 2–60 ding once each; cap holds them all and never wraps in practice
 
 -- "only overwrite what's currently readable": a section is rewritten only when its
 -- source is live. So a normal login (bank closed, no profession window) refreshes
@@ -897,6 +902,40 @@ local function onDurabilityChanged()
     repairBaseline = cost
 end
 
+-- ── level-up ding ledger (ADR 0112) ───────────────────────────────────────────
+-- Append-only ding ledger: one entry per PLAYER_LEVEL_UP event, capturing the ding
+-- instant and the event's ephemeral stat deltas. The handler is FULLY SYNCHRONOUS —
+-- no async callback, no cross-facet coupling:
+--   * /played read from currentPlayed() (nil in the cold-cache window: a ding in
+--     the first ~5s of login before the first TIME_PLAYED_MSG degrades to NULL TTL,
+--     not data loss).
+--   * location read from currentLocation() (zone/subzone always available; coords
+--     nil inside instances, ADR 0097 gotcha 2 — stored as-is, no carry-forward).
+--   * arg order (Classic Era gotcha 3): talentPts at arg 4, BEFORE the five stat
+--     deltas at args 5–9. 0 below level 10 / may be absent on early builds.
+--   * PURE log[#log+1] append — NO same-second coalescing (contrast appendSession):
+--     two dings in one second are two events (gotcha 1, big low-level quest turn-in).
+-- ATTRIBUTION / DISPLAY only — NEVER an engine input (ADRs 0026/0034).
+local function onLevelUp(newLevel, hpDelta, manaDelta, talentPts, strDelta, agiDelta, staDelta, intDelta, spiDelta)
+    local zone, subzone, x, y, mapid = currentLocation()
+    local c = entry()
+    local log = c["levelups"]
+    if type(log) ~= "table" then log = {}; c["levelups"] = log end
+    log[#log + 1] = {
+        ["ts"]        = time(),
+        ["lvl"]       = newLevel,
+        ["played"]    = currentPlayed(),          -- nil in the cold-cache window (gotcha)
+        ["zone"]      = zone, ["subzone"] = subzone,
+        ["x"] = x, ["y"] = y, ["mapid"] = mapid,  -- coords nil inside instances (gotcha 2)
+        ["hpDelta"]   = hpDelta, ["manaDelta"] = manaDelta,
+        ["strDelta"]  = strDelta, ["agiDelta"] = agiDelta, ["staDelta"] = staDelta,
+        ["intDelta"]  = intDelta, ["spiDelta"] = spiDelta,
+        ["talentPts"] = talentPts or 0,           -- 0 below level 10 / absent on early builds (gotcha 3)
+    }
+    -- pure append; NEVER coalesced on equal ts (two dings in one second are two events, gotcha 1)
+    while #log > LEVELUP_BUFFER_CAP do table.remove(log, 1) end
+end
+
 -- ── quest completion (ADR 0096) ────────────────────────────────────────────────
 -- Two shapes in one section, both feeding the host-side character_quest ledger:
 --   ["completed"] — the lifetime SET of completed quest ids, captured latest-wins on login
@@ -1366,6 +1405,9 @@ local handlers = {
     TRADE_ACCEPT_UPDATE = onTradeAccept,
     UI_INFO_MESSAGE = onTradeComplete,
     TRADE_CLOSED = function() tradePartner = nil end,  -- keep pendingTrade: completion fires alongside close
+    -- Level-up ding (ADR 0112): synchronous PLAYER_LEVEL_UP capture — appends one entry to
+    -- ["levelups"] with the Classic Era arg order (talentPts at arg4, stat deltas at args5–9).
+    PLAYER_LEVEL_UP = onLevelUp,
     -- Dungeon runs (ADR 0108): the entering-world edge opens/closes runs; while a run is open
     -- the (dynamically-registered) combat log feeds the kill census and roster updates refresh
     -- the member set. Talents (login seed above) also refresh on each point spent / talent update.

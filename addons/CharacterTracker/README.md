@@ -12,7 +12,8 @@ First-party WoW Classic Era addon (ADRs
 [0080](../../docs/decisions/0080-play-session-telemetry-repair-costs.md) /
 [0096](../../docs/decisions/0096-quest-completion-capture-and-quest-catalog.md) /
 [0100](../../docs/decisions/0100-reputation-capture-and-display.md) /
-[0107](../../docs/decisions/0107-trade-window-capture.md)). One addon snapshots
+[0107](../../docs/decisions/0107-trade-window-capture.md) /
+[0112](../../docs/decisions/0112-levelup-event-capture.md)). One addon snapshots
 each character's **persistent state** into account-wide SavedVariables
 (`CharacterTrackerDB`), refreshed just by playing. It began as SkillsTracker
 (skills only) and was generalized into a single character-state snapshotter — new
@@ -38,6 +39,7 @@ Sections (each carries its own capture timestamp):
 | `trades`    | completed face-to-face trades (partner, both money legs, given/received item legs), append-only | both-accepted snapshot (`TRADE_ACCEPT_UPDATE`) committed on `ERR_TRADE_COMPLETE` (`UI_INFO_MESSAGE`) | `app/ingest_trades.py` |
 | `dungeons`  | completed instance runs (id/name/type/difficulty, entered/left, played class+spec, group roster, distinct-creature kill census), append-only | `PLAYER_ENTERING_WORLD` open/close edge; per-run `COMBAT_LOG_EVENT_UNFILTERED` (kills) + `GROUP_ROSTER_UPDATE` (roster); closed at `PLAYER_LOGOUT` | `app/ingest_dungeon.py` |
 | `talents`   | talent allocation (per-tab points + per-talent ranks) — the played-role source | `PLAYER_LOGIN`, `CHARACTER_POINTS_CHANGED`, `PLAYER_TALENT_UPDATE` | `app/ingest_talents.py` |
+| `levelups`  | level-up dings (new level, hp/mana + 5 stat deltas, `/played`, location, talent points), append-only | `PLAYER_LEVEL_UP` | `app/ingest_levelup.py` |
 
 `bank`, `recipes`, `auctions`, and `mail` are **opportunistic**: their source is only
 readable while the relevant window is open, so a section is overwritten only when
@@ -113,6 +115,20 @@ ring buffer (~500 trades/character). **Attribution only** — the gold/items als
 money/inventory snapshots, so it must never be summed into net worth, and like every facet
 it is never an engine input (ADRs 0026/0034).
 
+`levelups` (ADR 0112) is an **append-only** ledger of `PLAYER_LEVEL_UP` dings — the exact
+ding moment, which the ~15-min `session` heartbeat is far too coarse to pin. The event
+carries the only-now-readable stat deltas, so each entry is `{ ts, lvl, played, zone,
+subzone, x, y, mapid, hpDelta, manaDelta, strDelta, agiDelta, staDelta, intDelta,
+spiDelta, talentPts }`. The handler is **fully synchronous**: it reads `/played` from the
+session facet's `currentPlayed()` carry-forward (nil in the cold-cache window) and the
+location from `currentLocation()` (coords nil inside instances), with **no** async request
+and **no** same-second coalescing — two dings in one `time()` second are two events
+(gotcha 1). Host-side the array-mirror key is the **level** (PK `(realm, name, new_level)`,
+`INSERT OR IGNORE`), since each level 2–60 is reached exactly once; a double-ding lands as
+two rows. Bounded ring buffer (~60 dings/character — every level fits). **Attribution /
+analysis only** (TTL between dings is `played` differences, derived at query) — never
+summed into net worth, never an engine input (ADRs 0026/0034).
+
 This addon **captures** only. Using the data to gate/annotate strategy signals
 (ADR 0026) is done as a read-time overlay by separate ADRs (0034/0040 and a
 deferred inventory-consumption ADR) — current-state data must never enter the
@@ -165,6 +181,7 @@ python -m app.ingest_reputation  # ["reputation"] -> character_reputation (facti
 python -m app.ingest_trades      # ["trades"]   -> character_trade / character_trade_item (completed trades, append-only)
 python -m app.ingest_dungeon     # ["dungeons"] -> character_dungeon / _member / _kill (instance runs, append-only)
 python -m app.ingest_talents     # ["talents"]  -> character_talent / _rank (talent allocation, latest-wins)
+python -m app.ingest_levelup     # ["levelups"] -> character_levelup (level-up dings, append-only)
 # or the wow-ingest-* console scripts; /ingest-data runs them alongside the AHDB scan
 ```
 
