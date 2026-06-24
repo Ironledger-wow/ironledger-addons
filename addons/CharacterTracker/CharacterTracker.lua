@@ -28,9 +28,10 @@
 --   ["levelups"]— level-up ding ledger                  (ADR 0112; PLAYER_LEVEL_UP; ts/lvl/played/location/stat-deltas/talentPts, append-only)
 --   ["spellLearns"]— spell/ability learn ledger          (ADR 0113; LEARNED_SPELL_IN_TAB; ts/spellId/name/rank/source, append-only)
 --   ["trainerSpend"]— trainer-session spend ledger       (ADR 0113; TRAINER_SHOW/TRAINER_CLOSED bracket + BuyTrainerService hook; ts/copper/service, append-only)
+--   ["xp_gains"]  — XP-grant event ledger                (ADR 0117; CHAT_MSG_COMBAT_XP_GAIN; ts/amount/restedBonus/source/mob, append-only)
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
--- ["spellLearns"], and ["trainerSpend"] are the
+-- ["spellLearns"], ["trainerSpend"], and ["xp_gains"] are the
 -- append-only sections: an ARRAY of samples/events, not a latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
 -- where a time series is the point (net-worth-over-time; a coarse cross-check on
 -- Journalator realized P&L, ADR 0033). ["loot"] ({ ts=, id=, qty=, src= }, src ∈
@@ -58,7 +59,8 @@
 -- app/ingest_dungeon.py (["dungeons"] -> character_dungeon/_member/_kill),
 -- app/ingest_talents.py (["talents"] -> character_talent/_rank),
 -- app/ingest_levelup.py (["levelups"] -> character_levelup),
--- app/ingest_training.py (["spellLearns"]/["trainerSpend"] -> character_spell_learn/character_training_spend). We own this
+-- app/ingest_training.py (["spellLearns"]/["trainerSpend"] -> character_spell_learn/character_training_spend),
+-- app/ingest_xp.py (["xp_gains"] -> character_xp). We own this
 -- schema, so it is shaped for a clean line-oriented parse (mirrors how we parse AHDB).
 --
 -- Scope (ADRs 0031/0036/0038): CAPTURE only. Nothing here consumes the data; the
@@ -66,7 +68,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 21
+local SCHEMA_VERSION = 22
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -99,6 +101,9 @@ local LEVELUP_BUFFER_CAP = 60      -- levels 2–60 ding once each; cap holds th
 -- spell-learn + trainer-spend ledger (ADR 0113)
 local SPELL_LEARN_CAP = 500        -- ring-buffer spell-learn entries per character (learns are infrequent)
 local TRAINER_SPEND_CAP = 200      -- ring-buffer trainer-session spend rows per character
+
+-- XP-gain ledger (ADR 0117)
+local XP_GAIN_CAP = 3000           -- ring-buffer XP-grant rows per character (kill XP is the highest-frequency capture)
 
 -- "only overwrite what's currently readable": a section is rewritten only when its
 -- source is live. So a normal login (bank closed, no profession window) refreshes
@@ -1041,6 +1046,82 @@ if BuyTrainerService and hooksecurefunc then
     end)
 end
 
+-- ── XP-gain ledger (ADR 0117) ────────────────────────────────────────────────
+-- Append-only kill / exploration / rested-bonus XP-grant ledger. Each entry records
+-- one CHAT_MSG_COMBAT_XP_GAIN event: { ts, amount, restedBonus, source, mob }.
+--   source = "kill"        — mob-kill XP (COMBATLOG_XPGAIN_FIRSTPERSON format)
+--   source = "exploration" — zone/area discovery (distinct prefix format)
+--   restedBonus            — the "of which was rested" figure (0 when absent)
+--   mob                    — creature name for kills, "" for exploration
+-- `amount` is the TOTAL grant including the rested portion; `restedBonus` is the
+-- fraction that was rested (so the consumer can show "rested as % of kill XP").
+--
+-- PLAYER_XP_UPDATE maintains an in-memory running total ONLY — no SavedVariables row —
+-- so ingest can detect gaps without doubling table volume.
+--
+-- enUS Classic Era message patterns matched:
+--   Kill (no rested):  "<Mob> dies, you gain <N> experience."
+--   Kill (rested):     "<Mob> dies, you gain <N> experience. (<R> exp Rested bonus)"
+--   Kill (rested alt): "<Mob> dies, you gain <N> experience. (rested bonus: <R>)"
+--   Exploration:       "Discovered <Area>: <N> experience gained"
+-- The rested wording is matched flexibly to cover both the Blizzard global string
+-- format ("(%s exp %s bonus)") and the ADR prose variant ("(rested bonus: N)").
+-- Never an engine input (ADR 0026/0034) — pure capture.
+local lastXpTotal = nil   -- in-memory running total for gap detection (no SV write)
+
+local function captureXpGain(msg)
+    if type(msg) ~= "string" then return end
+
+    local amount, restedBonus, source, mob
+
+    -- Try kill formats first: "<Mob> dies, you gain <N> experience[. (<R> exp <Type> bonus | rested bonus: <R>)]"
+    -- Pattern: mob name, then the kill phrase, then optional rested suffix.
+    local killMob, killAmt = msg:match("^(.+) dies, you gain (%d+) experience%.")
+    if killMob and killAmt then
+        mob = killMob
+        amount = tonumber(killAmt)
+        source = "kill"
+        -- Parse rested bonus: two alternate wordings
+        -- Primary format (Blizzard global): "(<R> exp Rested bonus)"
+        local r1 = msg:match("%((%d+) exp %a+ bonus%)")
+        -- Alt format (ADR prose): "(rested bonus: <R>)"
+        local r2 = msg:match("%(rested bonus: (%d+)%)")
+        restedBonus = tonumber(r1 or r2) or 0
+    end
+
+    -- Try exploration format: "Discovered <Area>: <N> experience gained"
+    if not amount then
+        local explAmt = msg:match(": (%d+) experience gained")
+        if explAmt then
+            amount = tonumber(explAmt)
+            restedBonus = 0
+            source = "exploration"
+            mob = ""
+        end
+    end
+
+    if not amount then return end   -- unrecognised format → ignore
+
+    local c = entry()
+    local log = c["xp_gains"]
+    if type(log) ~= "table" then log = {}; c["xp_gains"] = log end
+    log[#log + 1] = {
+        ["ts"]          = time(),
+        ["amount"]      = amount,
+        ["restedBonus"] = restedBonus,
+        ["source"]      = source,
+        ["mob"]         = mob,
+    }
+    while #log > XP_GAIN_CAP do table.remove(log, 1) end
+end
+
+-- PLAYER_XP_UPDATE: maintain the in-memory running total for gap detection only.
+-- The total XP at this moment is UnitXP("player") + (level-based cumulative XP),
+-- but gap detection only needs the raw UnitXP delta per level — store just UnitXP.
+local function onPlayerXpUpdate()
+    lastXpTotal = UnitXP("player") or 0
+end
+
 -- ── quest completion (ADR 0096) ────────────────────────────────────────────────
 -- Two shapes in one section, both feeding the host-side character_quest ledger:
 --   ["completed"] — the lifetime SET of completed quest ids, captured latest-wins on login
@@ -1491,6 +1572,10 @@ local handlers = {
     end,
     MAIL_CLOSED = function() mailOpen = false end,
     MAIL_INBOX_UPDATE = captureMail,
+    -- XP-gain ledger (ADR 0117): each XP grant (kill or exploration) appends to
+    -- ["xp_gains"]; PLAYER_XP_UPDATE maintains the in-memory running total only.
+    CHAT_MSG_COMBAT_XP_GAIN = captureXpGain,
+    PLAYER_XP_UPDATE = onPlayerXpUpdate,
     -- Loot ledger (ADR 0070): every self loot/create line. captureLoot takes the
     -- message text, so the dispatch must forward the event's payload (below).
     CHAT_MSG_LOOT = captureLoot,

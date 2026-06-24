@@ -42,6 +42,7 @@ Sections (each carries its own capture timestamp):
 | `levelups`  | level-up dings (new level, hp/mana + 5 stat deltas, `/played`, location, talent points), append-only | `PLAYER_LEVEL_UP` | `app/ingest_levelup.py` |
 | `spellLearns` | spell/ability learns (spell id, name, rank, source), append-only | `LEARNED_SPELL_IN_TAB` (`source='trainer'` while a trainer frame is open, else `'unknown'`) | `app/ingest_training.py` |
 | `trainerSpend` | trainer-session gold spend (copper, last service), append-only | `TRAINER_SHOW`/`TRAINER_CLOSED` `GetMoney()` bracket + `BuyTrainerService` hook | `app/ingest_training.py` |
+| `xp_gains`  | XP grants by source (kill/exploration, rested-bonus portion, mob name), append-only history | `CHAT_MSG_COMBAT_XP_GAIN` (each grant); `PLAYER_XP_UPDATE` keeps an in-memory running total for gap-detection only | `app/ingest_xp.py` |
 
 `bank`, `recipes`, `auctions`, and `mail` are **opportunistic**: their source is only
 readable while the relevant window is open, so a section is overwritten only when
@@ -185,6 +186,7 @@ python -m app.ingest_dungeon     # ["dungeons"] -> character_dungeon / _member /
 python -m app.ingest_talents     # ["talents"]  -> character_talent / _rank (talent allocation, latest-wins)
 python -m app.ingest_levelup     # ["levelups"] -> character_levelup (level-up dings, append-only)
 python -m app.ingest_training    # ["spellLearns"]/["trainerSpend"] -> character_spell_learn / character_training_spend (append-only)
+python -m app.ingest_xp          # ["xp_gains"] -> character_xp (kill/exploration/rested-bonus XP grants, append-only)
 # or the wow-ingest-* console scripts; /ingest-data runs them alongside the AHDB scan
 ```
 
