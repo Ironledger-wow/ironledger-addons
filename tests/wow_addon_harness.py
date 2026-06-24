@@ -49,6 +49,10 @@ MOCK = {
     clog = nil,          -- current combat-log event payload
     talentTabs = {},     -- { {id, name, spent, talents={ {name, rank, max, tier, col}, … }}, … }
     money = 0,
+    -- Spell learning + trainer spend (ADR 0113). All empty/nil by default, so existing
+    -- specs (which never set them) are unaffected — purely additive.
+    spells = {},           -- spellID -> {name, rank}  (legacy GetSpellInfo multi-return source)
+    trainerServices = {},  -- trainer service index -> service name (GetTrainerServiceInfo)
     -- Resting location (ADR 0097 / 0112). All nil by default so currentLocation() yields
     -- all-nil exactly as the pre-0112 harness did — existing session/dungeon specs (which
     -- never set a location) are unaffected.
@@ -104,6 +108,17 @@ function MOCK_CLEAR_TALENTS() MOCK.talentTabs = {} end
 function MOCK_SET_LOCATION(zone, sub, x, y, mapid)
     MOCK.zone = zone; MOCK.subzone = sub
     MOCK.x = x; MOCK.y = y; MOCK.mapid = mapid
+end
+-- Spell learning + trainer spend setters (ADR 0113). --------------------------
+function MOCK_SET_MONEY(c) MOCK.money = c end
+-- Register a spell so legacy GetSpellInfo(id) resolves it (name, rank). C_Spell is left
+-- undefined for spells so the addon's resolver falls through to the legacy multi-return.
+function MOCK_SET_SPELL(id, name, rank)
+    MOCK.spells[id] = { name = name, rank = rank }
+end
+-- Register a trainer service so GetTrainerServiceInfo(index) returns its name.
+function MOCK_SET_TRAINER_SERVICE(index, name)
+    MOCK.trainerServices[index] = name
 end
 
 -- ── mocked WoW API the addon reads ─────────────────────────────────────────
@@ -170,6 +185,39 @@ function UnitXPMax(u)
 end
 function GetMaxPlayerLevel() return 60 end
 function RequestTimePlayed() end
+
+-- Spell + trainer API the spell-learn / trainer-spend facets read (ADR 0113). --
+-- Legacy GetSpellInfo(id): the addon's resolver tries C_Spell.GetSpellInfo first, then
+-- falls through to this legacy multi-return (name first, rank second). We deliberately
+-- DO NOT define C_Spell.GetSpellInfo, so the resolver exercises the legacy fall-through.
+function GetSpellInfo(id)
+    local s = MOCK.spells[id]
+    if not s then return nil end
+    -- name, rank, icon, castTime, minRange, maxRange, spellId (legacy Classic order)
+    return s.name, s.rank, "icon", 0, 0, 0, id
+end
+-- GetTrainerServiceInfo(index): name is the first return; the BuyTrainerService hook
+-- reads it BEFORE the purchase moves money (ADR 0113 trainer protocol).
+function GetTrainerServiceInfo(index)
+    local name = MOCK.trainerServices[index]
+    -- name, rank, category, expanded (Classic trainer-service order; only name matters here)
+    return name, nil, "available", false
+end
+-- A base BuyTrainerService(index) so the addon's `if BuyTrainerService and hooksecurefunc`
+-- guard installs its post-hook. The body is a no-op; the player money is moved by the test
+-- via MOCK_SET_MONEY (the API mock can't know the per-service cost), mirroring the live
+-- order: read service name on BuyTrainerService, observe the money drop at TRAINER_CLOSED.
+function BuyTrainerService(index) end
+-- hooksecurefunc(name, post): wrap the global function so `post` runs after it with the
+-- same args (the real client's secure post-hook). Used by the trainer-spend service hook
+-- (and already by the quest-reward choice hook — additive, both share this one impl).
+function hooksecurefunc(name, post)
+    local orig = _G[name]
+    _G[name] = function(...)
+        if orig then orig(...) end
+        post(...)
+    end
+end
 
 -- Location API the addon's currentLocation() reads (ADR 0097 / 0112). All return the MOCK
 -- fields, which default to nil — so currentLocation() yields all-nil with no location set,
@@ -288,6 +336,22 @@ class Addon:
         zone/subzone readable, coords nil (gotcha 2)."""
         self.g.MOCK_SET_LOCATION(zone, sub, x, y, mapid)
 
+    def set_money(self, copper: int) -> None:
+        """Set the player's current `GetMoney()` copper (ADR 0080/0113). The trainer-spend
+        bracket diffs this across TRAINER_SHOW/TRAINER_CLOSED — drop it between the two to
+        model a purchase."""
+        self.g.MOCK_SET_MONEY(copper)
+
+    def set_spell(self, spell_id: int, name: str, rank: str | None = None) -> None:
+        """Register a spell so the addon's resolver (legacy `GetSpellInfo(id)`) returns
+        `(name, rank)` for it (ADR 0113). `rank` may be a rank string ("Rank 2") or None."""
+        self.g.MOCK_SET_SPELL(spell_id, name, rank)
+
+    def set_trainer_service(self, index: int, name: str) -> None:
+        """Register a trainer service so `GetTrainerServiceInfo(index)` returns its name —
+        the value the `BuyTrainerService` hook captures into `pendingService` (ADR 0113)."""
+        self.g.MOCK_SET_TRAINER_SERVICE(index, name)
+
     # driving ----------------------------------------------------------------
     def fire(self, event: str, *args) -> None:
         self.g.FIRE(event, *args)
@@ -317,6 +381,29 @@ class Addon:
         self.fire("PLAYER_LEVEL_UP", new_level, hp_delta, mana_delta, talent_pts,
                   str_delta, agi_delta, sta_delta, int_delta, spi_delta)
 
+    def learn_spell(self, spell_id: int) -> None:
+        """Fire LEARNED_SPELL_IN_TAB(spellID) — one spell learn (ADR 0113). The handler
+        resolves name+rank synchronously via the addon's spell resolver and stamps `source`
+        ("trainer" if a trainer frame is open, else "unknown")."""
+        self.fire("LEARNED_SPELL_IN_TAB", spell_id)
+
+    def trainer_show(self) -> None:
+        """Fire TRAINER_SHOW — open the trainer-spend bracket (record openMoney=GetMoney(),
+        reset pendingService; ADR 0113 trainer protocol)."""
+        self.fire("TRAINER_SHOW")
+
+    def buy_trainer_service(self, index: int) -> None:
+        """Call the global BuyTrainerService(index) DIRECTLY so the addon's post-hook fires
+        (it is a FUNCTION-CALL hook, not an event — ADR 0113). The hook reads
+        GetTrainerServiceInfo(index).name into pendingService."""
+        self.g.BuyTrainerService(index)
+
+    def trainer_closed(self) -> None:
+        """Fire TRAINER_CLOSED — close the bracket: copper = openMoney - GetMoney(); append a
+        `["trainerSpend"]` entry {ts, copper, service} iff copper > 0, else discard the
+        zero-spend session (ADR 0113)."""
+        self.fire("TRAINER_CLOSED")
+
     def is_registered(self, event: str) -> bool:
         return bool(self.g.IS_REGISTERED(event))
 
@@ -344,6 +431,24 @@ class Addon:
         1-indexed dict {1:…, 2:…}; flatten to a list in key order). Empty if none yet.
         Mirrors `session()` (ADR 0112)."""
         raw = self.char(realm, name).get("levelups")
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
+
+    def spell_learns(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's `["spellLearns"]` array as a Python list (parse_file yields it as
+        a 1-indexed dict {1:…, 2:…}; flatten to a list in key order). Empty if none yet.
+        Mirrors `levelups()` (ADR 0113)."""
+        raw = self.char(realm, name).get("spellLearns")
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
+
+    def trainer_spends(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's `["trainerSpend"]` array as a Python list (parse_file yields it as
+        a 1-indexed dict {1:…, 2:…}; flatten to a list in key order). Empty if none yet.
+        Mirrors `levelups()` (ADR 0113)."""
+        raw = self.char(realm, name).get("trainerSpend")
         if not isinstance(raw, dict):
             return []
         return [raw[k] for k in sorted(raw)]

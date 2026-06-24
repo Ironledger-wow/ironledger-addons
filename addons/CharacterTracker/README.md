@@ -40,6 +40,8 @@ Sections (each carries its own capture timestamp):
 | `dungeons`  | completed instance runs (id/name/type/difficulty, entered/left, played class+spec, group roster, distinct-creature kill census), append-only | `PLAYER_ENTERING_WORLD` open/close edge; per-run `COMBAT_LOG_EVENT_UNFILTERED` (kills) + `GROUP_ROSTER_UPDATE` (roster); closed at `PLAYER_LOGOUT` | `app/ingest_dungeon.py` |
 | `talents`   | talent allocation (per-tab points + per-talent ranks) — the played-role source | `PLAYER_LOGIN`, `CHARACTER_POINTS_CHANGED`, `PLAYER_TALENT_UPDATE` | `app/ingest_talents.py` |
 | `levelups`  | level-up dings (new level, hp/mana + 5 stat deltas, `/played`, location, talent points), append-only | `PLAYER_LEVEL_UP` | `app/ingest_levelup.py` |
+| `spellLearns` | spell/ability learns (spell id, name, rank, source), append-only | `LEARNED_SPELL_IN_TAB` (`source='trainer'` while a trainer frame is open, else `'unknown'`) | `app/ingest_training.py` |
+| `trainerSpend` | trainer-session gold spend (copper, last service), append-only | `TRAINER_SHOW`/`TRAINER_CLOSED` `GetMoney()` bracket + `BuyTrainerService` hook | `app/ingest_training.py` |
 
 `bank`, `recipes`, `auctions`, and `mail` are **opportunistic**: their source is only
 readable while the relevant window is open, so a section is overwritten only when
@@ -182,6 +184,7 @@ python -m app.ingest_trades      # ["trades"]   -> character_trade / character_t
 python -m app.ingest_dungeon     # ["dungeons"] -> character_dungeon / _member / _kill (instance runs, append-only)
 python -m app.ingest_talents     # ["talents"]  -> character_talent / _rank (talent allocation, latest-wins)
 python -m app.ingest_levelup     # ["levelups"] -> character_levelup (level-up dings, append-only)
+python -m app.ingest_training    # ["spellLearns"]/["trainerSpend"] -> character_spell_learn / character_training_spend (append-only)
 # or the wow-ingest-* console scripts; /ingest-data runs them alongside the AHDB scan
 ```
 
@@ -207,4 +210,10 @@ the **v18** addon (ADR 0108) — forward-only, captured the moment a run complet
 identity, entry/exit, the group roster, and a distinct-creature kill census from the
 in-instance combat log, with the player's class + dominant spec stamped at close) and on
 each talent point spent. Bosses (vs the kill census) and the played-role (tank/dps/healer,
-vs the talent spec) are derived **host-side**, never in the addon.
+vs the talent spec) are derived **host-side**, never in the addon. Level-up dings land from
+the **v19** addon (ADR 0112) and spell/ability learns + trainer gold-spend from the **v20**
+addon (ADR 0113) — all forward-only: a learn is recorded the instant `LEARNED_SPELL_IN_TAB`
+fires (tagged `source='trainer'` when a trainer frame is open, else `'unknown'`), and a
+trainer session is recorded on `TRAINER_CLOSED` when the `GetMoney()` bracket shows a spend
+(zero-spend visits record nothing). Trainer copper is **attribution only** — it already moves
+the money snapshots, so it is never summed into net worth.

@@ -26,8 +26,11 @@
 --   ["dungeons"]— completed instance runs               (ADR 0108; PLAYER_ENTERING_WORLD open/close edge; per-run combat-log kill census + group roster, append-only)
 --   ["talents"] — talent allocation (played-role source) (ADR 0108; PLAYER_LOGIN + CHARACTER_POINTS_CHANGED + PLAYER_TALENT_UPDATE, latest-wins)
 --   ["levelups"]— level-up ding ledger                  (ADR 0112; PLAYER_LEVEL_UP; ts/lvl/played/location/stat-deltas/talentPts, append-only)
+--   ["spellLearns"]— spell/ability learn ledger          (ADR 0113; LEARNED_SPELL_IN_TAB; ts/spellId/name/rank/source, append-only)
+--   ["trainerSpend"]— trainer-session spend ledger       (ADR 0113; TRAINER_SHOW/TRAINER_CLOSED bracket + BuyTrainerService hook; ts/copper/service, append-only)
 --
--- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], and ["levelups"] are the
+-- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
+-- ["spellLearns"], and ["trainerSpend"] are the
 -- append-only sections: an ARRAY of samples/events, not a latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
 -- where a time series is the point (net-worth-over-time; a coarse cross-check on
 -- Journalator realized P&L, ADR 0033). ["loot"] ({ ts=, id=, qty=, src= }, src ∈
@@ -54,7 +57,8 @@
 -- app/ingest_trades.py (["trades"] -> character_trade/character_trade_item),
 -- app/ingest_dungeon.py (["dungeons"] -> character_dungeon/_member/_kill),
 -- app/ingest_talents.py (["talents"] -> character_talent/_rank),
--- app/ingest_levelup.py (["levelups"] -> character_levelup). We own this
+-- app/ingest_levelup.py (["levelups"] -> character_levelup),
+-- app/ingest_training.py (["spellLearns"]/["trainerSpend"] -> character_spell_learn/character_training_spend). We own this
 -- schema, so it is shaped for a clean line-oriented parse (mirrors how we parse AHDB).
 --
 -- Scope (ADRs 0031/0036/0038): CAPTURE only. Nothing here consumes the data; the
@@ -62,7 +66,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 19
+local SCHEMA_VERSION = 20
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -91,6 +95,10 @@ local RUN_KILL_CAP = 300           -- distinct creature npcIDs recorded per run 
 
 -- level-up ding ledger (ADR 0112)
 local LEVELUP_BUFFER_CAP = 60      -- levels 2–60 ding once each; cap holds them all and never wraps in practice
+
+-- spell-learn + trainer-spend ledger (ADR 0113)
+local SPELL_LEARN_CAP = 500        -- ring-buffer spell-learn entries per character (learns are infrequent)
+local TRAINER_SPEND_CAP = 200      -- ring-buffer trainer-session spend rows per character
 
 -- "only overwrite what's currently readable": a section is rewritten only when its
 -- source is live. So a normal login (bank closed, no profession window) refreshes
@@ -936,6 +944,91 @@ local function onLevelUp(newLevel, hpDelta, manaDelta, talentPts, strDelta, agiD
     while #log > LEVELUP_BUFFER_CAP do table.remove(log, 1) end
 end
 
+-- ── spell-learn + trainer-spend ledger (ADR 0113) ────────────────────────────
+-- Two new append-only sections:
+--   ["spellLearns"] — one entry per LEARNED_SPELL_IN_TAB: { ts, spellId, name, rank, source }
+--   ["trainerSpend"] — one entry per trainer session with spend > 0: { ts, copper, service }
+--
+-- Spell learns: synchronous GetSpellInfo resolver; source heuristic: "trainer" when
+-- the trainer frame bracket is open, "unknown" otherwise (gotcha 1: best-effort).
+-- PURE log[#log+1] append — NO same-second coalescing (gotcha 2: a multi-service
+-- session fires several LEARNED_SPELL_IN_TAB in one second; each is its own entry).
+--
+-- Trainer spend: TRAINER_SHOW/TRAINER_CLOSED bracket with GetMoney() diff. Service
+-- name captured by a BuyTrainerService hook reading GetTrainerServiceInfo(index).
+-- Zero-spend sessions (copper <= 0) are discarded.
+--
+-- ATTRIBUTION / DISPLAY only — NEVER an engine input (ADRs 0026/0034 backtest purity).
+
+-- Resolve spell name + rank for a spellID, using the legacy GetSpellInfo fallback
+-- (C_Spell.GetSpellInfo is tried first for modern clients; the harness leaves it
+-- undefined so the legacy path exercises the actual multi-return).
+local function spellInfoByID(id)
+    if not id then return nil, nil end
+    if C_Spell and C_Spell.GetSpellInfo then
+        local info = C_Spell.GetSpellInfo(id)
+        if info then
+            local rank = C_Spell.GetSpellSubtext and C_Spell.GetSpellSubtext(id) or nil
+            return info.name, rank
+        end
+    end
+    if GetSpellInfo then
+        local name, rank = GetSpellInfo(id)  -- legacy: (name, rank, icon, ...)
+        return name, rank
+    end
+    return nil, nil
+end
+
+-- Trainer-bracket state (shared with onSpellLearned for the source heuristic).
+local trainerOpen = false
+local trainerOpenMoney = nil
+local trainerPendingService = nil
+
+local function onSpellLearned(spellID)
+    if not spellID then return end
+    local name, rank = spellInfoByID(spellID)
+    local source = trainerOpen and "trainer" or "unknown"
+    local c = entry()
+    local log = c["spellLearns"]
+    if type(log) ~= "table" then log = {}; c["spellLearns"] = log end
+    -- PURE append — NEVER coalesced on equal ts (gotcha 2: multi-service same-second)
+    log[#log + 1] = { ["ts"] = time(), ["spellId"] = spellID,
+                      ["name"] = name, ["rank"] = rank, ["source"] = source }
+    while #log > SPELL_LEARN_CAP do table.remove(log, 1) end
+end
+
+local function onTrainerShow()
+    trainerOpen = true
+    trainerOpenMoney = GetMoney()
+    trainerPendingService = nil
+end
+
+local function onTrainerClosed()
+    if trainerOpenMoney then
+        local copper = trainerOpenMoney - GetMoney()
+        if copper > 0 then
+            local c = entry()
+            local log = c["trainerSpend"]
+            if type(log) ~= "table" then log = {}; c["trainerSpend"] = log end
+            log[#log + 1] = { ["ts"] = time(), ["copper"] = copper,
+                              ["service"] = trainerPendingService }
+            while #log > TRAINER_SPEND_CAP do table.remove(log, 1) end
+        end
+    end
+    trainerOpen = false
+    trainerOpenMoney = nil
+    trainerPendingService = nil
+end
+
+-- Hook BuyTrainerService to capture the service name before money moves.
+-- Guarded exactly like the GetQuestReward hook (only installs if both exist).
+if BuyTrainerService and hooksecurefunc then
+    hooksecurefunc("BuyTrainerService", function(index)
+        local name = GetTrainerServiceInfo and (GetTrainerServiceInfo(index)) or nil
+        trainerPendingService = name or trainerPendingService
+    end)
+end
+
 -- ── quest completion (ADR 0096) ────────────────────────────────────────────────
 -- Two shapes in one section, both feeding the host-side character_quest ledger:
 --   ["completed"] — the lifetime SET of completed quest ids, captured latest-wins on login
@@ -1408,6 +1501,12 @@ local handlers = {
     -- Level-up ding (ADR 0112): synchronous PLAYER_LEVEL_UP capture — appends one entry to
     -- ["levelups"] with the Classic Era arg order (talentPts at arg4, stat deltas at args5–9).
     PLAYER_LEVEL_UP = onLevelUp,
+    -- Spell-learn + trainer-spend (ADR 0113): LEARNED_SPELL_IN_TAB fires on every learn;
+    -- TRAINER_SHOW/TRAINER_CLOSED bracket the trainer-spend money diff. The BuyTrainerService
+    -- hook (installed above at file-load time) captures the service name into trainerPendingService.
+    LEARNED_SPELL_IN_TAB = onSpellLearned,
+    TRAINER_SHOW = onTrainerShow,
+    TRAINER_CLOSED = onTrainerClosed,
     -- Dungeon runs (ADR 0108): the entering-world edge opens/closes runs; while a run is open
     -- the (dynamically-registered) combat log feeds the kill census and roster updates refresh
     -- the member set. Talents (login seed above) also refresh on each point spent / talent update.
