@@ -68,7 +68,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 22
+local SCHEMA_VERSION = 23
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -324,11 +324,13 @@ local function snapshotOwnerAuctions()
         -- minBid, minIncrement, buyoutPrice, bidAmount, highBidder, bidderFullName,
         -- owner, ownerFullName, saleStatus, itemId, hasAllInfo).
         local name, _, count, _, _, _, _, minBid, _, buyout, bidAmount = GetAuctionItemInfo("owner", i)
-        local itemId = itemIdFromLink(GetAuctionItemLink and GetAuctionItemLink("owner", i))
+        local link = GetAuctionItemLink and GetAuctionItemLink("owner", i)
+        local itemId = itemIdFromLink(link)
         local timeLeft = GetAuctionItemTimeLeft and GetAuctionItemTimeLeft("owner", i) or 0
         if itemId then
             list[#list + 1] = {
                 ["item"]     = itemId,
+                ["link"]     = link,
                 ["name"]     = name or "",
                 ["count"]    = count or 1,
                 ["buyout"]   = buyout or 0,
