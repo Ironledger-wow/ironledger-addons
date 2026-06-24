@@ -66,7 +66,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 20
+local SCHEMA_VERSION = 21
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -832,8 +832,17 @@ local function appendSession()
     -- At the level cap xpmax is legitimately 0, so only carry the last real xp/xpmax
     -- forward BELOW the cap, and only when a non-zero xpmax is already on record.
     local maxLevel = (GetMaxPlayerLevel and GetMaxPlayerLevel()) or 60
+    -- Rested-XP pool + rest state (ADR 0133). Read before the carry-forward guard so
+    -- the guard can overwrite them from `last` when it fires (teardown zero-read).
+    local rested    = (GetXPExhaustion and GetXPExhaustion()) or 0
+    local resting   = (IsResting and IsResting()) and 1 or 0
+    local reststate = GetRestState and GetRestState()
     if xpmax == 0 and lvl < maxLevel and last and (last["xpmax"] or 0) > 0 then
         xp, xpmax = last["xp"], last["xpmax"]
+        -- Also carry the rested fields forward so the logout row is internally consistent.
+        rested   = last["rested"]   or rested
+        resting  = last["resting"]  or resting
+        reststate = last["reststate"] or reststate
     end
     -- Resting location (ADR 0097) with a carry-forward guard mirroring the xp guard
     -- above: the logout sample is the "last seen" anchor, but coords read nil during
@@ -850,16 +859,19 @@ local function appendSession()
         end
     end
     local sample = {
-        ["ts"]      = time(),
-        ["played"]  = played,
-        ["lvl"]     = lvl,
-        ["xp"]      = xp,
-        ["xpmax"]   = xpmax,
-        ["zone"]    = zone,
-        ["subzone"] = subzone,
-        ["x"]       = x,
-        ["y"]       = y,
-        ["mapid"]   = mapid,
+        ["ts"]       = time(),
+        ["played"]   = played,
+        ["lvl"]      = lvl,
+        ["xp"]       = xp,
+        ["xpmax"]    = xpmax,
+        ["zone"]     = zone,
+        ["subzone"]  = subzone,
+        ["x"]        = x,
+        ["y"]        = y,
+        ["mapid"]    = mapid,
+        ["rested"]   = rested,
+        ["resting"]  = resting,
+        ["reststate"] = reststate,
     }
     if last and last["ts"] == sample["ts"] then log[#log] = sample; return end
     log[#log + 1] = sample

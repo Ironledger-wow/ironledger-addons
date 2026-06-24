@@ -61,6 +61,15 @@ MOCK = {
     x = nil,
     y = nil,
     mapid = nil,
+    -- Rested-XP pool + rest state (ADR 0133). `rested` defaults to nil so GetXPExhaustion()
+    -- returns nil (exercising the addon's nil→0 coercion below the cap exactly as the live
+    -- client does when the character is not rested); `resting` defaults to false so
+    -- IsResting() is falsy → the addon writes 0; `reststate` defaults to nil so
+    -- GetRestState() yields the "normal" stateID (2). These defaults keep every pre-0133
+    -- session/dungeon/teardown spec (which never sets them) green — purely additive.
+    rested = nil,      -- number or nil (nil = not rested)  → GetXPExhaustion()
+    resting = false,   -- bool                              → IsResting()
+    reststate = nil,   -- number (1 rested / 2 normal) or nil → GetRestState() stateID
 }
 
 -- ── test setters (called from Python) ──────────────────────────────────────
@@ -108,6 +117,15 @@ function MOCK_CLEAR_TALENTS() MOCK.talentTabs = {} end
 function MOCK_SET_LOCATION(zone, sub, x, y, mapid)
     MOCK.zone = zone; MOCK.subzone = sub
     MOCK.x = x; MOCK.y = y; MOCK.mapid = mapid
+end
+-- Rested-XP pool + rest-state setters (ADR 0133). ----------------------------
+-- Set the player's rested pool / resting flag / rest stateID. Any arg left nil leaves
+-- that field at its default (rested nil, resting false, reststate nil). Mirrors set_xp:
+-- the appendSession sample reads these on the same cadence as xp/xpmax.
+function MOCK_SET_RESTED(rested, resting, reststate)
+    MOCK.rested = rested
+    MOCK.resting = resting and true or false
+    MOCK.reststate = reststate
 end
 -- Spell learning + trainer spend setters (ADR 0113). --------------------------
 function MOCK_SET_MONEY(c) MOCK.money = c end
@@ -185,6 +203,19 @@ function UnitXPMax(u)
 end
 function GetMaxPlayerLevel() return 60 end
 function RequestTimePlayed() end
+
+-- Rested-XP pool + rest-state reads (ADR 0133). All read off MOCK like UnitXP/UnitXPMax.
+-- GetXPExhaustion() returns nil when MOCK.rested is unset — exactly as the live API does
+-- when the character is not rested — so the addon's `rested or 0` coercion is exercised by
+-- simply NOT setting rested. IsResting() returns the bool. GetRestState() returns its first
+-- value as the exhaustionStateID (default 2 = normal) plus a name + multiplier.
+function GetXPExhaustion() return MOCK.rested end
+function IsResting() return MOCK.resting end
+function GetRestState()
+    local state = MOCK.reststate or 2
+    -- exhaustionStateID, exhaustionStateName, exhaustionStateMultiplier (3rd is out of scope)
+    return state, (state == 1 and "Rested" or "Normal"), 2
+end
 
 -- Spell + trainer API the spell-learn / trainer-spend facets read (ADR 0113). --
 -- Legacy GetSpellInfo(id): the addon's resolver tries C_Spell.GetSpellInfo first, then
@@ -327,6 +358,15 @@ class Addon:
         """Set the player's `UnitXP`/`UnitXPMax`. Drop both to 0 to simulate the
         logout/reload teardown zero-read (ADR 0080)."""
         self.g.MOCK_SET_XP(xp, xpmax)
+
+    def set_rested(self, rested: int | None = None, resting: bool = False,
+                   reststate: int | None = None) -> None:
+        """Set the player's rested-XP pool (`GetXPExhaustion()`), resting flag
+        (`IsResting()`), and rest stateID (`GetRestState()` first return) for the next
+        session sample (ADR 0133). Leave `rested` None to model "not rested" — the live
+        API returns nil there, so the addon's nil→0 coercion below the cap is exercised.
+        Mirrors `set_xp` — read on the same cadence as xp/xpmax."""
+        self.g.MOCK_SET_RESTED(rested, resting, reststate)
 
     def set_location(self, zone: str | None, sub: str | None = None,
                      x: float | None = None, y: float | None = None,
