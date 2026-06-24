@@ -13,7 +13,10 @@ First-party WoW Classic Era addon (ADRs
 [0096](../../docs/decisions/0096-quest-completion-capture-and-quest-catalog.md) /
 [0100](../../docs/decisions/0100-reputation-capture-and-display.md) /
 [0107](../../docs/decisions/0107-trade-window-capture.md) /
-[0112](../../docs/decisions/0112-levelup-event-capture.md)). One addon snapshots
+[0108](../../docs/decisions/0108-dungeon-run-capture.md) /
+[0112](../../docs/decisions/0112-levelup-event-capture.md) /
+[0113](../../docs/decisions/0113-spell-learn-and-trainer-spend.md) /
+[0117](../../docs/decisions/0117-xp-gain-source-breakdown.md)). One addon snapshots
 each character's **persistent state** into account-wide SavedVariables
 (`CharacterTrackerDB`), refreshed just by playing. It began as SkillsTracker
 (skills only) and was generalized into a single character-state snapshotter — new
