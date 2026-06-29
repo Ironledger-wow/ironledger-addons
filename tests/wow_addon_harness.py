@@ -104,6 +104,17 @@ function MOCK_SET_RAID(b) MOCK.inRaid = b and true or false end
 function MOCK_KILL(guid, name)
     MOCK.clog = { subevent = "UNIT_DIED", destGUID = guid, destName = name, ts = MOCK.now }
 end
+-- Set a DAMAGE combat-log payload (ADR 0114 self-damage ring). `subevent` is a damage
+-- type (SWING_DAMAGE / SPELL_DAMAGE / RANGE_DAMAGE / ENVIRONMENTAL_DAMAGE); srcGUID/
+-- srcName are the attacker (nil srcGUID + srcName="Environment" models the fall/drown/fire
+-- case, ADR 0114 gotcha 4); destGUID is the unit hit (pass the player's GUID for a self
+-- hit, anything else to model damage to OTHER units that must be discarded); spellId/
+-- spellName populate the spell prefix for SPELL_DAMAGE/RANGE_DAMAGE only. CombatLog-
+-- GetCurrentEventInfo below lays these out at the AUTHENTIC variadic positions per subevent.
+function MOCK_DAMAGE(subevent, srcGUID, srcName, destGUID, spellId, spellName)
+    MOCK.clog = { subevent = subevent, srcGUID = srcGUID, srcName = srcName,
+                  destGUID = destGUID, spellId = spellId, spellName = spellName, ts = MOCK.now }
+end
 function MOCK_ADD_TALENT_TAB(name, spent, id)
     MOCK.talentTabs[#MOCK.talentTabs + 1] = { id = id, name = name, spent = spent or 0, talents = {} }
 end
@@ -165,8 +176,29 @@ function UnitFactionGroup(u) return "Alliance" end
 function CombatLogGetCurrentEventInfo()
     local c = MOCK.clog
     if not c then return end
-    -- ts, subevent, hideCaster, srcGUID, srcName, srcFlags, srcRaidFlags, destGUID, destName, …
-    return c.ts, c.subevent, false, "src", "Src", 0, 0, c.destGUID, c.destName, 0, 0
+    local sub = c.subevent
+    -- Base params 1..11: ts, subevent, hideCaster, srcGUID, srcName, srcFlags, srcRaidFlags,
+    -- destGUID, destName, destFlags, destRaidFlags. The variadic tail (12+) is subevent-
+    -- specific in the real WoW combat log; reproduce it faithfully so the addon's real
+    -- unpacking is under test.
+    if sub == "UNIT_DIED" then
+        -- Unchanged dungeon kill-census path (ADR 0108): src is fixed, no tail. Byte-for-byte
+        -- the pre-0114 return shape so every existing dungeon spec is unaffected.
+        return c.ts, sub, false, "src", "Src", 0, 0, c.destGUID, c.destName, 0, 0
+    elseif sub == "SPELL_DAMAGE" or sub == "RANGE_DAMAGE" or sub == "SPELL_PERIODIC_DAMAGE" then
+        -- 12=spellId, 13=spellName, 14=spellSchool, 15=amount, …
+        return c.ts, sub, false, c.srcGUID, c.srcName, 0, 0, c.destGUID, c.destName, 0, 0,
+               c.spellId, c.spellName, 1, 100
+    elseif sub == "ENVIRONMENTAL_DAMAGE" then
+        -- 12=environmentalType (e.g. "FALLING"), 13=amount, … (no spellId/spellName)
+        return c.ts, sub, false, c.srcGUID, c.srcName, 0, 0, c.destGUID, c.destName, 0, 0,
+               "FALLING", 100
+    elseif sub == "SWING_DAMAGE" then
+        -- 12=amount (a melee swing carries NO spell prefix — slot 12 is the damage number)
+        return c.ts, sub, false, c.srcGUID, c.srcName, 0, 0, c.destGUID, c.destName, 0, 0, 100
+    else
+        return c.ts, sub, false, c.srcGUID, c.srcName, 0, 0, c.destGUID, c.destName, 0, 0
+    end
 end
 
 function GetNumTalentTabs() return #MOCK.talentTabs end
@@ -400,6 +432,31 @@ class Addon:
         """Record one creature death: set the combat-log payload and fire the event."""
         self.g.MOCK_KILL(guid, name)
         self.fire("COMBAT_LOG_EVENT_UNFILTERED")
+
+    def self_damage(self, subevent: str = "SPELL_DAMAGE", src_guid: str | None = None,
+                    src_name: str | None = None, spell_id: int | None = None,
+                    spell_name: str | None = None, dest_guid: str | None = None) -> None:
+        """Fire one COMBAT_LOG_EVENT_UNFILTERED *damage* event (ADR 0114 self-damage ring).
+
+        `subevent` ∈ {SWING_DAMAGE, SPELL_DAMAGE, RANGE_DAMAGE, ENVIRONMENTAL_DAMAGE}. The
+        destination defaults to the player's own GUID (a self hit that should rotate into the
+        ring); pass `dest_guid` to model damage to ANOTHER unit (must be discarded). For an
+        environmental death, pass `src_name="Environment"` with `src_guid=None` (gotcha 4).
+        Like `kill()`, the event only dispatches if the addon has COMBAT_LOG_EVENT_UNFILTERED
+        registered — so an always-on subscription (ADR 0114) is itself under test."""
+        if dest_guid is None:
+            dest_guid = self.g.UnitGUID("player")
+        self.g.MOCK_DAMAGE(subevent, src_guid, src_name, dest_guid, spell_id, spell_name)
+        self.fire("COMBAT_LOG_EVENT_UNFILTERED")
+
+    def deaths(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's `["deaths"]` array as a Python list (parse_file yields a Lua array
+        as {1:…, 2:…}; flatten to a list in key order). Empty if none yet. Mirrors
+        `levelups()` / `session()` (ADR 0114)."""
+        raw = self.char(realm, name).get("deaths")
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
 
     def time_played(self, total_time: int) -> None:
         """Fire TIME_PLAYED_MSG(totalTime, levelTime) — the /played anchor (ADR 0080) that

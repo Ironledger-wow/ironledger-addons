@@ -29,9 +29,10 @@
 --   ["spellLearns"]— spell/ability learn ledger          (ADR 0113; LEARNED_SPELL_IN_TAB; ts/spellId/name/rank/source, append-only)
 --   ["trainerSpend"]— trainer-session spend ledger       (ADR 0113; TRAINER_SHOW/TRAINER_CLOSED bracket + BuyTrainerService hook; ts/copper/service, append-only)
 --   ["xp_gains"]  — XP-grant event ledger                (ADR 0117; CHAT_MSG_COMBAT_XP_GAIN; ts/amount/restedBonus/source/mob, append-only)
+--   ["deaths"]    — death-event ledger                   (ADR 0114; PLAYER_DEAD open + PLAYER_ALIVE/PLAYER_UNGHOST close + PLAYER_LOGOUT flush; always-on self-damage ring; ts/level/zone/subzone/x/y/mapid/killerGuid/killerName/spellId/spellName/rezTs, append-only)
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
--- ["spellLearns"], ["trainerSpend"], and ["xp_gains"] are the
+-- ["spellLearns"], ["trainerSpend"], ["xp_gains"], and ["deaths"] are the
 -- append-only sections: an ARRAY of samples/events, not a latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
 -- where a time series is the point (net-worth-over-time; a coarse cross-check on
 -- Journalator realized P&L, ADR 0033). ["loot"] ({ ts=, id=, qty=, src= }, src ∈
@@ -60,7 +61,8 @@
 -- app/ingest_talents.py (["talents"] -> character_talent/_rank),
 -- app/ingest_levelup.py (["levelups"] -> character_levelup),
 -- app/ingest_training.py (["spellLearns"]/["trainerSpend"] -> character_spell_learn/character_training_spend),
--- app/ingest_xp.py (["xp_gains"] -> character_xp). We own this
+-- app/ingest_xp.py (["xp_gains"] -> character_xp),
+-- app/ingest_death.py (["deaths"] -> character_death). We own this
 -- schema, so it is shaped for a clean line-oriented parse (mirrors how we parse AHDB).
 --
 -- Scope (ADRs 0031/0036/0038): CAPTURE only. Nothing here consumes the data; the
@@ -68,7 +70,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 23
+local SCHEMA_VERSION = 24
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -104,6 +106,10 @@ local TRAINER_SPEND_CAP = 200      -- ring-buffer trainer-session spend rows per
 
 -- XP-gain ledger (ADR 0117)
 local XP_GAIN_CAP = 3000           -- ring-buffer XP-grant rows per character (kill XP is the highest-frequency capture)
+
+-- death-event capture (ADR 0114)
+local DEATH_RING_SLOTS = 5         -- in-memory self-damage ring (never written to SavedVariables)
+local DEATH_BUFFER_CAP = 200       -- ring-buffer death rows per character (FIFO, matches dungeon cap)
 
 -- "only overwrite what's currently readable": a section is rewritten only when its
 -- source is live. So a normal login (bank closed, no profession window) refreshes
@@ -1334,12 +1340,13 @@ end
 -- Never an engine input (ADR 0026/0034) — pure capture/attribution; carries no item
 -- quantities (loot stays the single character_loot row, merely instanceId-stamped).
 --
--- COMBAT_LOG_EVENT_UNFILTERED is the game's highest-frequency event, so it (and
--- GROUP_ROSTER_UPDATE) is registered ONLY while a run is open and unregistered on close —
--- world play carries no subscription. `frame` is forward-declared here and created with the
--- main dispatch frame below.
+-- COMBAT_LOG_EVENT_UNFILTERED is now a STATIC, always-on, world-wide subscription
+-- (ADR 0114 "Reconciliation with ADR 0108") so the self-damage ring is fed in the open world;
+-- 0108's dungeon kill-tracking still self-gates on an open run, so always-on delivery is a
+-- no-op for it outside instances. GROUP_ROSTER_UPDATE stays DYNAMIC — registered only while
+-- a run is open. `frame` is forward-declared here and created with the main dispatch frame below.
 local frame
-local DYNAMIC_EVENTS = { ["COMBAT_LOG_EVENT_UNFILTERED"] = true, ["GROUP_ROSTER_UPDATE"] = true }
+local DYNAMIC_EVENTS = { ["GROUP_ROSTER_UPDATE"] = true }
 
 -- The party/raid instance the player is currently in, or nil (not in one, or in a
 -- pvp/arena instance — battlegrounds/arenas are excluded, only dungeons and raids count).
@@ -1397,13 +1404,52 @@ local function npcIDFromGUID(guid)
     return tonumber(rawID)
 end
 
--- A creature died while a run is open: record it in the kill census, deduped by npcID
--- (incrementing n + extending lastTs). The npcID is the 6th field of a Creature/Vehicle
--- GUID; player deaths and non-creature GUIDs are skipped. Distinct-creature count is
--- capped (RUN_KILL_CAP).
+-- The set of combat-log subevents that represent incoming damage (used by the self-damage
+-- ring, ADR 0114). The ring ignores all other subevents (kills, heals, buffs, etc.).
+local DEATH_DAMAGE_SUBEVENTS = {
+    ["SWING_DAMAGE"]       = true,
+    ["SPELL_DAMAGE"]       = true,
+    ["RANGE_DAMAGE"]       = true,
+    ["ENVIRONMENTAL_DAMAGE"] = true,
+}
+
+-- Self-damage ring (in-memory ONLY — never written to SavedVariables). Rotates on every
+-- incoming-damage event to the player; the ring tail at PLAYER_DEAD is the killing-blow
+-- candidate. selfDmgIdx is the current slot pointer (0 at boot, wraps with modulo).
+local selfDmgRing = {}
+local selfDmgIdx  = 0
+
+-- Fan-out combat-log handler (ADR 0114 reconciliation with 0108):
+--   1. Always-on self-damage ring: updates on every damage event destined for the player.
+--   2. Run-gated kill census: 0108's UNIT_DIED kill dedup, self-gated on an open run.
+-- Called for EVERY COMBAT_LOG_EVENT_UNFILTERED (now registered statically, not dynamically).
 local function onCombatLogEvent()
-    if not (openRun and CombatLogGetCurrentEventInfo) then return end
-    local _, subevent, _, _, _, _, _, destGUID, destName = CombatLogGetCurrentEventInfo()
+    if not CombatLogGetCurrentEventInfo then return end
+    local ts, subevent, _, srcGUID, srcName, _, _, destGUID, destName, _, _,
+          arg12, arg13 = CombatLogGetCurrentEventInfo()
+    if not subevent then return end   -- nil when MOCK.clog is nil (no event set)
+
+    -- ── 1. Self-damage ring (ADR 0114) — always-on, self-filtered ──────────
+    if DEATH_DAMAGE_SUBEVENTS[subevent] and destGUID == UnitGUID("player") then
+        selfDmgIdx = (selfDmgIdx % DEATH_RING_SLOTS) + 1
+        local spellId, spellName
+        -- SPELL_DAMAGE and RANGE_DAMAGE carry spellId + spellName at positions 12+13.
+        -- SWING_DAMAGE (arg12 = amount) and ENVIRONMENTAL_DAMAGE (arg12 = envType string)
+        -- do NOT carry spell fields; leave spellId/spellName nil for those (ADR 0114).
+        if subevent == "SPELL_DAMAGE" or subevent == "RANGE_DAMAGE" then
+            spellId, spellName = arg12, arg13
+        end
+        selfDmgRing[selfDmgIdx] = {
+            ["ts"]        = ts,
+            ["srcGUID"]   = srcGUID,
+            ["srcName"]   = srcName,
+            ["spellId"]   = spellId,
+            ["spellName"] = spellName,
+        }
+    end
+
+    -- ── 2. Kill census (ADR 0108) — run-gated ───────────────────────────────
+    if not openRun then return end
     if subevent ~= "UNIT_DIED" or type(destGUID) ~= "string" then return end
     local npcID = npcIDFromGUID(destGUID)
     if not npcID then return end
@@ -1480,6 +1526,53 @@ local function onEnteringWorld()
     end
 end
 
+-- ── death-event capture (ADR 0114) ───────────────────────────────────────────
+-- Append-only death ledger: one entry per completed death cycle (PLAYER_DEAD → close).
+-- The always-on selfDmgRing (above) provides the killing-blow candidate at PLAYER_DEAD.
+-- State machine:
+--   openDeath  — holds the open death record between PLAYER_DEAD and its close; nil otherwise.
+--   PLAYER_DEAD → snapshot location/level/killer into openDeath (held in memory, not yet committed).
+--   PLAYER_ALIVE / PLAYER_UNGHOST → whichever fires first closes the record (stamps rezTs,
+--     appends to ["deaths"]); the second is a no-op (openDeath already nil — gotcha 2).
+--   PLAYER_LOGOUT → flushes any open death with rezTs=nil (died then logged out before rezzing).
+-- The ring is in-memory ONLY — nothing in this section writes the ring to SavedVariables.
+-- ATTRIBUTION / DISPLAY only — NEVER an engine input (ADRs 0026/0034).
+local openDeath = nil    -- the open death record, or nil
+
+-- Close the open death record: stamp rezTs (nil for a logout flush), append to ["deaths"],
+-- clear openDeath. A no-op when no death is open (idempotent close — gotcha 2).
+local function closeDeathWith(rezTs)
+    if not openDeath then return end
+    local d = openDeath
+    openDeath = nil
+    d["rezTs"] = rezTs          -- nil means logged out before rezzing; otherwise close time
+    local c = entry()
+    local log = c["deaths"]
+    if type(log) ~= "table" then log = {}; c["deaths"] = log end
+    log[#log + 1] = d
+    while #log > DEATH_BUFFER_CAP do table.remove(log, 1) end
+end
+
+-- PLAYER_DEAD: snapshot location, level, and ring-tail killer candidate into openDeath.
+-- Does NOT commit to SavedVariables yet — the record is held in memory until closed.
+local function onPlayerDead()
+    local killer = selfDmgRing[selfDmgIdx]   -- most recent self-damage (nil if ring is empty)
+    local zone, subzone, x, y, mapid = currentLocation()
+    openDeath = {
+        ["ts"]         = time(),
+        ["level"]      = UnitLevel("player"),
+        ["zone"]       = zone,
+        ["subzone"]    = subzone,
+        ["x"]          = x,
+        ["y"]          = y,
+        ["mapid"]      = mapid,
+        ["killerGuid"] = killer and killer["srcGUID"],
+        ["killerName"] = killer and killer["srcName"],
+        ["spellId"]    = killer and killer["spellId"],
+        ["spellName"]  = killer and killer["spellName"],
+    }
+end
+
 -- ── event wiring ─────────────────────────────────────────────────────────────
 -- One frame, dispatch by event so each section recomputes only when its data
 -- changed. PLAYER_LOGIN seeds every currently-readable section.
@@ -1512,8 +1605,9 @@ local handlers = {
         captureTalents()          -- ADR 0108: talent allocation (always readable; empty-guarded)
     end,
     -- Logout/zone-out anchor: SavedVariables flush on logout, so this lands (ADR 0046/0080).
-    -- commitRun closes any dungeon run open at logout (ADR 0108 gotcha 7), bounding it at logout.
-    PLAYER_LOGOUT = function() commitRun(); appendMoney(true); appendSession() end,
+    -- closeDeathWith(nil) flushes any open death with rezTs=nil (ADR 0114); commitRun closes
+    -- any dungeon run open at logout (ADR 0108 gotcha 7), bounding it at logout.
+    PLAYER_LOGOUT = function() closeDeathWith(nil); commitRun(); appendMoney(true); appendSession() end,
     TIME_PLAYED_MSG = onTimePlayed,                       -- /played anchor (ADR 0080)
     -- Repairs (ADR 0080): baseline the all-repair cost when the merchant opens, then any
     -- durability change while it's open that DROPS the cost is a repair spend.
@@ -1606,11 +1700,18 @@ local handlers = {
     LEARNED_SPELL_IN_TAB = onSpellLearned,
     TRAINER_SHOW = onTrainerShow,
     TRAINER_CLOSED = onTrainerClosed,
+    -- Death-event capture (ADR 0114): PLAYER_DEAD opens; PLAYER_ALIVE / PLAYER_UNGHOST close
+    -- (whichever fires first — gotcha 2); PLAYER_LOGOUT flushes via closeDeathWith(nil) above.
+    -- The always-on COMBAT_LOG_EVENT_UNFILTERED maintains the self-damage ring (see below).
+    PLAYER_DEAD    = onPlayerDead,
+    PLAYER_ALIVE   = function() closeDeathWith(time()) end,
+    PLAYER_UNGHOST = function() closeDeathWith(time()) end,
     -- Dungeon runs (ADR 0108): the entering-world edge opens/closes runs; while a run is open
-    -- the (dynamically-registered) combat log feeds the kill census and roster updates refresh
-    -- the member set. Talents (login seed above) also refresh on each point spent / talent update.
+    -- the GROUP_ROSTER_UPDATE (dynamically-registered) refreshes the member set. Talents
+    -- (login seed above) also refresh on each point spent / talent update.
+    -- COMBAT_LOG_EVENT_UNFILTERED is now STATIC (always-on, ADR 0114) — no longer in DYNAMIC_EVENTS.
     PLAYER_ENTERING_WORLD = onEnteringWorld,
-    COMBAT_LOG_EVENT_UNFILTERED = onCombatLogEvent,   -- DYNAMIC: registered only while a run is open
+    COMBAT_LOG_EVENT_UNFILTERED = onCombatLogEvent,   -- STATIC: always-on (ADR 0114); fans out to ring + kill census
     GROUP_ROSTER_UPDATE = function() refreshRunRoster() end,  -- DYNAMIC: only while a run is open
     CHARACTER_POINTS_CHANGED = captureTalents,
     PLAYER_TALENT_UPDATE = captureTalents,   -- modern-core event; pcall-guarded registration if absent
@@ -1623,8 +1724,9 @@ for event in pairs(handlers) do
     -- pcall so an event THIS client doesn't know (API drift across Classic Era patches)
     -- is skipped rather than erroring out the whole file load — a dead QUEST_QUERY_COMPLETE
     -- registration silently bricked the addon (kept it at the prior schema) before this guard.
-    -- DYNAMIC_EVENTS (combat log + roster, ADR 0108) are NOT registered here — the run state
-    -- machine registers/unregisters them per run so world play carries no subscription.
+    -- DYNAMIC_EVENTS (roster, ADR 0108) are NOT registered here — the run state machine
+    -- registers/unregisters them per run. COMBAT_LOG_EVENT_UNFILTERED is now STATIC (ADR 0114):
+    -- it is NOT in DYNAMIC_EVENTS, so it IS registered here at load, world-wide.
     if not DYNAMIC_EVENTS[event] then pcall(frame.RegisterEvent, frame, event) end
 end
 -- Forward the event payload (…) to handlers. Most sections ignore it (their data is
