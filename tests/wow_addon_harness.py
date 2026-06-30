@@ -70,6 +70,14 @@ MOCK = {
     rested = nil,      -- number or nil (nil = not rested)  → GetXPExhaustion()
     resting = false,   -- bool                              → IsResting()
     reststate = nil,   -- number (1 rested / 2 normal) or nil → GetRestState() stateID
+    -- Quest completion (ADR 0096 / 0160). `completedQuests` is the lifetime completed-id
+    -- ARRAY C_QuestLog.GetAllCompletedQuestIDs() returns (nil = nothing queried yet, so
+    -- the addon's empty-set guard fires). `currentQuestID` + `questChoiceLink` feed the
+    -- GetQuestReward reward-choice hook (the picked reward item). All nil/empty by default
+    -- so a login() with no quest set models the empty read — existing specs never fire it.
+    completedQuests = nil,   -- array of quest ids, or nil
+    currentQuestID = nil,    -- GetQuestID() — the quest whose reward is being chosen
+    questChoiceLink = {},    -- choiceIndex -> item link (GetQuestItemLink("choice", idx))
 }
 
 -- ── test setters (called from Python) ──────────────────────────────────────
@@ -148,6 +156,17 @@ end
 -- Register a trainer service so GetTrainerServiceInfo(index) returns its name.
 function MOCK_SET_TRAINER_SERVICE(index, name)
     MOCK.trainerServices[index] = name
+end
+-- Quest completion setters (ADR 0096 / 0160). ---------------------------------
+-- Set the lifetime completed-quest SET the login capture reads. Call with the ids as
+-- varargs (built into the array C_QuestLog.GetAllCompletedQuestIDs() returns); call with
+-- NO ids to model an empty/early read (the empty-set guard input).
+function MOCK_SET_COMPLETED_QUESTS(...) MOCK.completedQuests = { ... } end
+-- Stage a reward-choice: the quest GetQuestID() reports plus the link
+-- GetQuestItemLink("choice", idx) resolves, for the GetQuestReward hook to stash.
+function MOCK_SET_QUEST_CHOICE(qid, idx, link)
+    MOCK.currentQuestID = qid
+    if idx ~= nil then MOCK.questChoiceLink[idx] = link end
 end
 
 -- ── mocked WoW API the addon reads ─────────────────────────────────────────
@@ -291,6 +310,31 @@ end
 LOOT_ITEM_CREATED_SELF = "You create: %s."
 LOOT_ITEM_SELF         = "You receive loot: %s."
 LOOT_ITEM_PUSHED_SELF  = "You receive item: %s."
+
+-- Quest API the ["quests"] capture reads (ADR 0096 / 0160). The login capture reads the
+-- lifetime completed-quest SET SYNCHRONOUSLY via the MODERN core
+-- C_QuestLog.GetAllCompletedQuestIDs() (an array of ids). Legacy GetQuestsCompleted is
+-- intentionally LEFT UNDEFINED so the modern path is the one under test, mirroring the live
+-- Era 1.15 client. GetQuestID/GetQuestItemLink/GetQuestReward feed the reward-choice hook
+-- the addon installs at FILE-LOAD time (so GetQuestReward must exist before the addon
+-- loads — the prelude runs first). These are bare globals, exactly as the live client
+-- exposes them.
+C_QuestLog = { GetAllCompletedQuestIDs = function() return MOCK.completedQuests end }
+function GetQuestID() return MOCK.currentQuestID end
+function GetQuestItemLink(which, idx) return MOCK.questChoiceLink[idx] end
+function GetQuestReward(choiceIndex) end   -- base fn so the addon's hooksecurefunc post-hook wraps it
+
+-- Login-cascade no-op stubs (ADR 0096 / 0160). PLAYER_LOGIN seeds EVERY readable section
+-- (skills, bags, gear, …) before it reaches captureQuestsCompleted at the tail. These three
+-- globals — absent from the pre-0160 harness, whose specs never fired PLAYER_LOGIN — let the
+-- real login() driver run END-TO-END with the unrelated skills/bags/gear captures harmlessly
+-- no-opping (0 skill lines, 0 container slots, no equipped links) so the quest capture
+-- actually executes. captureReputation is pcall-guarded and captureTalents/appendMoney
+-- already have mocks, so no further stubs are needed. Purely additive: no existing spec
+-- fires PLAYER_LOGIN, so defining these changes nothing for them.
+function GetNumSkillLines() return 0 end
+C_Container = { GetContainerNumSlots = function() return 0 end }
+function GetInventoryItemLink() return nil end
 
 -- Location API the addon's currentLocation() reads (ADR 0097 / 0112). All return the MOCK
 -- fields, which default to nil — so currentLocation() yields all-nil with no location set,
@@ -564,6 +608,36 @@ class Addon:
     def mail_closed(self) -> None:
         self.fire("MAIL_CLOSED")
 
+    # quest completion (ADR 0096 / 0160) -------------------------------------
+    def set_completed_quests(self, *quest_ids: int) -> None:
+        """Set the mock lifetime completed-quest SET that
+        `C_QuestLog.GetAllCompletedQuestIDs()` returns — the array the login capture reads
+        (ADR 0096). Call with NO ids to model an empty/early read (the empty-set-guard
+        input). Mirrors `set_spell` / `set_trainer_service`."""
+        self.g.MOCK_SET_COMPLETED_QUESTS(*quest_ids)
+
+    def login(self) -> None:
+        """Fire PLAYER_LOGIN — the synchronous login seed that runs
+        `captureQuestsCompleted()` (ADR 0096). The unrelated skills/bags/gear captures that
+        run first under the same event no-op under the harness stubs, so the quest capture at
+        the tail executes. Mirrors `logout()` (the teardown anchor)."""
+        self.fire("PLAYER_LOGIN")
+
+    def choose_quest_reward(self, quest_id: int, choice_index: int,
+                            item_link: str | None = None) -> None:
+        """Pick a quest reward: stage the mock current quest + choice link, then CALL the
+        global `GetQuestReward(choice_index)` directly so the addon's secure post-hook stashes
+        the choice for the QUEST_TURNED_IN that follows (ADR 0096 amendment). It is a
+        FUNCTION-CALL hook, not an event — like `buy_trainer_service`."""
+        self.g.MOCK_SET_QUEST_CHOICE(quest_id, choice_index, item_link)
+        self.g.GetQuestReward(choice_index)
+
+    def quest_turned_in(self, quest_id: int, xp: int = 0, money: int = 0) -> None:
+        """Fire QUEST_TURNED_IN(questID, xp, money) — one dated live turn-in (ADR 0096). The
+        handler forwards the payload (like CHAT_MSG_LOOT) to append a `["quests"]["turnins"]`
+        row."""
+        self.fire("QUEST_TURNED_IN", quest_id, xp, money)
+
     def is_registered(self, event: str) -> bool:
         return bool(self.g.IS_REGISTERED(event))
 
@@ -619,6 +693,29 @@ class Addon:
         to a list. Empty if no self loot/create line has been captured yet. Mirrors
         `session()` / `levelups()`."""
         raw = self.char(realm, name).get("loot")
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
+
+    def quests_completed(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+        """The character's `["quests"]["completed"]` sub-table (`{queried, ts, ids}`) as a
+        Python dict, or None if no completed set has been captured yet (the empty-set guard
+        leaves it unwritten). `ids` reads back as `{quest_id: True}` (ADR 0096)."""
+        q = self.char(realm, name).get("quests")
+        if not isinstance(q, dict):
+            return None
+        completed = q.get("completed")
+        return completed if isinstance(completed, dict) else None
+
+    def quest_turnins(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's `["quests"]["turnins"]` append-only array as a Python list in key
+        order (ADR 0096). parse_file yields the array as a 1-indexed dict {1:…, 2:…}; flatten
+        to a list. Empty when no live turn-in has been captured (the state ADR 0160 narrows
+        the addon back to). Mirrors `loot()` / `session()`."""
+        q = self.char(realm, name).get("quests")
+        if not isinstance(q, dict):
+            return []
+        raw = q.get("turnins")
         if not isinstance(raw, dict):
             return []
         return [raw[k] for k in sorted(raw)]

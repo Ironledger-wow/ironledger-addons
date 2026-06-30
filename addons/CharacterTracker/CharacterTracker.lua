@@ -17,10 +17,10 @@
 --   ["auctions"]— my own open auctions             (ADR 0048; only while the AH owner list is loaded)
 --   ["gear"]    — what each character is wearing     (ADR 0049; PLAYER_LOGIN + PLAYER_EQUIPMENT_CHANGED)
 --   ["mail"]    — uncollected inbox mail            (ADR 0065; only while a mailbox is open)
---   ["loot"]    — items gathered/created over time   (ADR 0070; CHAT_MSG_LOOT, append-only)
+--   ["loot"]    — crafted items only (create rows)    (ADRs 0070/0160; CHAT_MSG_LOOT "You create:", append-only)
 --   ["session"] — playtime/level/XP + resting location (ADRs 0080/0097; login/logout + heartbeat, append-only)
 --   ["repairs"] — vendor repair-cost ledger           (ADR 0080; merchant GetRepairAllCost diff, append-only)
---   ["quests"]  — completed-quest set + dated turn-ins (ADR 0096; GetAllCompletedQuestIDs on login + QUEST_TURNED_IN)
+--   ["quests"]  — completed-quest set only (backfill)   (ADRs 0096/0160; GetAllCompletedQuestIDs on login)
 --   ["reputation"] — faction standings (latest-wins)  (ADR 0100; PLAYER_LOGIN + UPDATE_FACTION)
 --   ["trades"]  — completed face-to-face trades        (ADR 0107; TRADE_ACCEPT_UPDATE snapshot + ERR_TRADE_COMPLETE commit, append-only)
 --   ["dungeons"]— completed instance runs               (ADR 0108; PLAYER_ENTERING_WORLD open/close edge; per-run combat-log kill census + group roster, append-only)
@@ -35,12 +35,10 @@
 -- ["spellLearns"], ["trainerSpend"], ["xp_gains"], and ["deaths"] are the
 -- append-only sections: an ARRAY of samples/events, not a latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
 -- where a time series is the point (net-worth-over-time; a coarse cross-check on
--- Journalator realized P&L, ADR 0033). ["loot"] ({ ts=, id=, qty=, src= }, src ∈
--- "loot"/"create") is an item-INFLOW ledger (ADR 0070): "loot" rows answer gathered-
--- vs-purchased (an item picked up but never bought was gathered); "create" rows are
--- craft production, from which material consumption is derived host-side. Both are
--- bounded ring buffers (oldest dropped past a cap), since the Python ingest is
--- read-only on this file and can't prune it.
+-- Journalator realized P&L, ADR 0033). ["loot"] ({ ts=, id=, qty=, src='create', m='craft' })
+-- is the craft-production ledger (ADR 0070, narrowed by ADR 0160): only "You create: …" lines
+-- are captured; gathered/looted inflow is canonical in Journalator journal_loot. Bounded ring
+-- buffer (oldest dropped past a cap), since the Python ingest is read-only on this file.
 --
 -- The Python side parses this one file into the SQLite system of record (ADR 0003)
 -- via decoupled ingests that own disjoint sub-tables and disjoint output tables:
@@ -70,7 +68,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 24
+local SCHEMA_VERSION = 25
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -79,15 +77,11 @@ local MONEY_HEARTBEAT_SEC = 900    -- ~15-min liveness tick: append even when un
 
 -- loot ledger tuning (ADR 0070)
 local LOOT_BUFFER_CAP = 2000       -- ring-buffer rows kept per character (~24 KB; ingest before eviction)
-local GATHER_WINDOW_SEC = 2        -- loot within this long after a gather cast is that gather's (ADR 0070 amendment)
 
 -- session telemetry / repairs tuning (ADR 0080)
 local SESSION_BUFFER_CAP = 1000    -- ring-buffer session samples per character
 local SESSION_HEARTBEAT_SEC = 900  -- ~15-min liveness tick: append the carry-forward playtime
 local REPAIR_BUFFER_CAP = 500      -- ring-buffer repair-cost rows per character
-
--- quest completion (ADR 0096)
-local QUEST_BUFFER_CAP = 2000      -- ring-buffer live turn-in rows per character
 
 -- trade-window ledger (ADR 0107)
 local TRADE_BUFFER_CAP = 500       -- ring-buffer completed-trade rows per character
@@ -618,12 +612,6 @@ local mailOpen = false
 -- captureLoot, because the loot handler stamps the run's instanceID onto each pickup
 -- (dungeon-attributed loot). The run state machine that owns it is defined far below.
 local openRun = nil
--- Set while a merchant frame is open (MERCHANT_SHOW/CLOSED). Hoisted here (above
--- captureLoot) because a VENDOR PURCHASE fires CHAT_MSG_LOOT "You receive item: …x10",
--- byte-identical to a gathered pickup — without this flag the buy is double-counted as
--- gathered loot (it's already a vendor_buy in Journalator, ADR 0033). The repair logic
--- below reuses the same flag.
-local merchantOpen = false
 local function captureMail()
     if not mailOpen then return end
     local mails = snapshotInbox()
@@ -700,66 +688,22 @@ local function lootSrc(msg)
     return nil
 end
 
--- Gather-method tagging (ADR 0070 amendment): skinning/herbing/mining/fishing loot
--- arrives via CHAT_MSG_LOOT as the SAME "You receive loot:" line as a mob drop, so the
--- only way to tell them apart is CONTEXT — a gathering spell that just succeeded. We
--- track the last gather cast by spell NAME (constant across ranks; enUS like the rest of
--- the addon) and, when loot lands within GATHER_WINDOW_SEC, credit it to that method;
--- otherwise it's a generic kill/chest/quest pickup ("loot"). Spell names NEED in-game
--- verification (ADR 0038-style) — an unmatched name simply leaves loot as "loot", never
--- a wrong method.
-local GATHER_SPELL_METHOD = {
-    ["Mining"]         = "mining",
-    ["Herb Gathering"] = "herbalism",
-    ["Herbalism"]      = "herbalism",   -- alias (client-dependent name)
-    ["Skinning"]       = "skinning",
-    ["Fishing"]        = "fishing",
-}
-local lastGatherMethod, lastGatherAt = nil, 0
-
-local function spellNameByID(id)
-    if not id then return nil end
-    if C_Spell and C_Spell.GetSpellInfo then
-        local info = C_Spell.GetSpellInfo(id)
-        return info and info.name
-    end
-    if GetSpellInfo then return (GetSpellInfo(id)) end   -- legacy returns name first
-    return nil
-end
-
--- A gathering spell completed: remember which + when. GetTime() is sub-second (unlike
--- time()), so the loot it yields a beat later is attributed correctly.
-local function noteSpellSucceeded(unit, _castGUID, spellID)
-    if unit ~= "player" then return end
-    local method = GATHER_SPELL_METHOD[spellNameByID(spellID) or ""]
-    if method then lastGatherMethod = method; lastGatherAt = GetTime() end
-end
-
--- Method to credit the CURRENT loot to: the last gather cast if recent (a node yields
--- several lines over ~1s; the window spans them), else a plain kill/chest/quest pickup.
-local function currentLootMethod()
-    if lastGatherMethod and (GetTime() - lastGatherAt) <= GATHER_WINDOW_SEC then
-        return lastGatherMethod
-    end
-    return "loot"
-end
-
--- Record one self loot/create line. Quantity is the trailing "xN" of the _MULTIPLE
--- formats (default 1 for a single item). Within-second coalescing (ADR 0070 gotcha 2):
--- a quantity flow must SUM, not dedupe, so two pickups of the same (id, src) in the
--- same 1-second time() bucket merge into one entry — and we scan the whole current
--- second (not just the last row) so interleaved items don't split a pair that ingest's
--- INSERT OR REPLACE on (…, item_id, source) would then collapse and lose.
+-- Record one self create line (ADR 0070, narrowed by ADR 0160: create-only). Quantity is
+-- the trailing "xN" of the _MULTIPLE formats (default 1 for a single item). Within-second
+-- coalescing (ADR 0070 gotcha 2): a quantity flow must SUM, not dedupe, so two pickups of
+-- the same (id, src) in the same 1-second time() bucket merge into one entry — and we scan
+-- the whole current second (not just the last row) so interleaved items don't split a pair
+-- that ingest's INSERT OR REPLACE on (…, item_id, source) would then collapse and lose.
+-- Gathered/looted inflow (src='loot'/'pushed') is now canonical in Journalator journal_loot
+-- (ADR 0160); the src filter below drops everything that isn't a craft output.
 local function captureLoot(msg)
-    if mailOpen then return end             -- mail attachments belong to ADR 0065 (gotcha 3)
-    if merchantOpen then return end         -- vendor buys fire CHAT_MSG_LOOT too -> Journalator vendor_buy owns them, not the gathered ledger
     if type(msg) ~= "string" then return end
     local src = lootSrc(msg)
-    if not src then return end              -- not a self item pickup
+    if src ~= "create" then return end     -- only "You create: …" lines captured (ADR 0160)
     local id = itemIdFromLink(msg)
     if not id then return end               -- no item link (money/currency) -> skip
     local qty = tonumber(msg:match("x(%d+)%.?$")) or 1
-    local method = (src == "create") and "craft" or currentLootMethod()
+    local method = "craft"
     local c = entry()
     local log = c["loot"]
     if type(log) ~= "table" then log = {}; c["loot"] = log end
@@ -1085,8 +1029,9 @@ local function onPlayerXpUpdate()
     lastXpTotal = UnitXP("player") or 0
 end
 
--- ── quest completion (ADR 0096) ────────────────────────────────────────────────
--- Two shapes in one section, both feeding the host-side character_quest ledger:
+-- ── quest completion (ADR 0096, narrowed by ADR 0160) ────────────────────────────────────────
+-- Backfill-only: only the lifetime completed-quest SET is captured here (the dated
+-- QUEST_TURNED_IN live turn-ins are now canonical in Journalator journal_quest and retired).
 --   ["completed"] — the lifetime SET of completed quest ids, captured latest-wins on login
 --      and only when NON-EMPTY (the empty-set guard, ADR 0096 gotcha 2 — never clobber a
 --      known set with an empty read). Classic Era 1.15 runs on the MODERN client core, so
@@ -1095,10 +1040,6 @@ end
 --      QueryQuestsCompleted()/QUEST_QUERY_COMPLETE dance was removed in 5.0.4 — and
 --      RegisterEvent-ing that dead event throws and bricks the whole addon, so it is gone.
 --      Backfilled (set-only) quests are dated host-side with a stable per-character anchor.
---   ["turnins"] — append-only QUEST_TURNED_IN events { ts, id, xp, money, choice } (the EXACT
---      realized reward at completion; `choice` = the picked reward item id when the quest
---      offered a choice, observed via the GetQuestReward hook below — the turn-in event
---      itself carries no choice), a bounded ring buffer like loot/repairs.
 local function captureQuestsCompleted()
     local ids = {}
     if C_QuestLog and C_QuestLog.GetAllCompletedQuestIDs then
@@ -1114,43 +1055,6 @@ local function captureQuestsCompleted()
     local c = entry()
     c["quests"] = c["quests"] or {}
     c["quests"]["completed"] = { ["queried"] = true, ["ts"] = time(), ["ids"] = ids }
-end
-
--- The reward CHOICE a player picks is NOT in the QUEST_TURNED_IN payload (only
--- questID/xp/money). So we observe GetQuestReward — the function the "Complete Quest"
--- button calls with the chosen index — resolve that choice to an item id, and stash it
--- for the QUEST_TURNED_IN that fires immediately after for the SAME quest (ADR 0096
--- amendment). nil for quests with no choice (or fixed-only rewards).
-local pendingQuestChoice = nil   -- { questID=, itemID= }
-
-local function appendQuestTurnin(questID, xp, money)
-    if not questID then return end
-    local choice
-    if pendingQuestChoice and pendingQuestChoice.questID == questID then
-        choice = pendingQuestChoice.itemID
-    end
-    pendingQuestChoice = nil
-    local c = entry()
-    c["quests"] = c["quests"] or {}
-    local log = c["quests"]["turnins"]
-    if type(log) ~= "table" then log = {}; c["quests"]["turnins"] = log end
-    log[#log + 1] = { ["ts"] = time(), ["id"] = questID, ["xp"] = xp or 0,
-                      ["money"] = money or 0, ["choice"] = choice }
-    while #log > QUEST_BUFFER_CAP do table.remove(log, 1) end
-end
-
--- Observe the reward-choice selection (see note above). Guarded: only hook if the
--- function exists on this client; a 0/absent index (no choice) leaves itemID nil. The
--- hook fires when the player clicks Complete, just before QUEST_TURNED_IN consumes it.
-if GetQuestReward and hooksecurefunc then
-    hooksecurefunc("GetQuestReward", function(choiceIndex)
-        local qid = GetQuestID and GetQuestID() or nil
-        local itemID
-        if qid and choiceIndex and choiceIndex > 0 and GetQuestItemLink then
-            itemID = itemIdFromLink(GetQuestItemLink("choice", choiceIndex))
-        end
-        pendingQuestChoice = { ["questID"] = qid, ["itemID"] = itemID }
-    end)
 end
 
 -- ── trade-window (ADR 0158: capture retired) ─────────────────────────────────
@@ -1507,10 +1411,6 @@ local handlers = {
     -- any dungeon run open at logout (ADR 0108 gotcha 7), bounding it at logout.
     PLAYER_LOGOUT = function() closeDeathWith(nil); commitRun(); appendMoney(true); appendSession() end,
     TIME_PLAYED_MSG = onTimePlayed,                       -- /played anchor (ADR 0080)
-    -- MERCHANT_SHOW/MERCHANT_CLOSED own the merchantOpen flag (captureLoot reads it to skip
-    -- vendor-buy CHAT_MSG_LOOT lines — ADR 0070). Repair-cost capture retired (ADR 0158).
-    MERCHANT_SHOW = function() merchantOpen = true end,
-    MERCHANT_CLOSED = function() merchantOpen = false end,
     PLAYER_MONEY = captureMoneyDebounced,
     PLAYER_EQUIPMENT_CHANGED = captureGear,  -- ADR 0049
     GET_ITEM_INFO_RECEIVED = captureGearOnItemInfo,  -- fill login-uncached links (ADR 0054)
@@ -1566,16 +1466,11 @@ local handlers = {
     -- ["xp_gains"]; PLAYER_XP_UPDATE maintains the in-memory running total only.
     CHAT_MSG_COMBAT_XP_GAIN = captureXpGain,
     PLAYER_XP_UPDATE = onPlayerXpUpdate,
-    -- Loot ledger (ADR 0070): every self loot/create line. captureLoot takes the
+    -- Loot ledger (ADR 0070/0160): create-only ("You create: …"). captureLoot takes the
     -- message text, so the dispatch must forward the event's payload (below).
     CHAT_MSG_LOOT = captureLoot,
-    -- Gather-method context (ADR 0070 amendment): a gathering spell completing just
-    -- before loot is what tags it skinning/herbalism/mining/fishing vs a plain drop.
-    UNIT_SPELLCAST_SUCCEEDED = noteSpellSucceeded,
-    -- Quest completion (ADR 0096): the completed SET is captured synchronously on login
-    -- (above); each QUEST_TURNED_IN forwards its questID/xpReward/moneyReward payload (via
-    -- the OnEvent `...` dispatch, like loot) to append a dated turn-in.
-    QUEST_TURNED_IN = appendQuestTurnin,
+    -- Quest completion (ADR 0096/0160): the completed SET only — captured on login (above).
+    -- QUEST_TURNED_IN live turn-ins retired (ADR 0160; canonical in Journalator journal_quest).
     -- Reputation (ADR 0100): standings refresh on UPDATE_FACTION (and the login seed).
     UPDATE_FACTION = captureReputation,
     -- Trade completion (ADR 0158: retired capture): seeds the character identity section
