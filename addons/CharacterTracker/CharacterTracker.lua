@@ -899,42 +899,6 @@ local function onTimePlayed(totalTime)
     appendSession()
 end
 
--- ── repair-cost ledger (ADR 0080) ─────────────────────────────────────────────
--- Append-only copper-flow ledger of vendor repair spend, mirroring ["loot"]. Repairs
--- are a real gold leak invisible to P&L otherwise (not an item txn → Journalator misses
--- them; money series shows the drop but can't attribute it). Captured at the merchant by
--- diffing GetRepairAllCost() — which reflects ONLY durability, so same-visit item
--- purchases never masquerade as repairs (the clean attribution a money-delta approach
--- lacks). A repair drops the all-cost (to 0 for repair-all, or by an item's share for a
--- single-item repair), and that drop is the spend. Never an engine input (ADR 0026/0034).
-local repairBaseline = nil
-
--- Record copper spent on a repair, within-second SUMMED (a flow, like loot) so multiple
--- UPDATE_INVENTORY_DURABILITY events for one repair-all action merge into one row.
-local function appendRepair(copper)
-    if not copper or copper <= 0 then return end
-    local c = entry()
-    local log = c["repairs"]
-    if type(log) ~= "table" then log = {}; c["repairs"] = log end
-    local now = time()
-    local last = log[#log]
-    if last and last["ts"] == now then last["copper"] = (last["copper"] or 0) + copper; return end
-    log[#log + 1] = { ["ts"] = now, ["copper"] = copper }
-    while #log > REPAIR_BUFFER_CAP do table.remove(log, 1) end
-end
-
--- A durability change while the merchant is open: if the all-repair cost DROPPED, the
--- difference was just spent on a repair. Re-baseline either way (a rise means an item
--- lost durability, not a repair — no spend recorded).
-local function onDurabilityChanged()
-    if not (merchantOpen and GetRepairAllCost) then return end
-    local cost = GetRepairAllCost()
-    if repairBaseline and cost and cost < repairBaseline then
-        appendRepair(repairBaseline - cost)
-    end
-    repairBaseline = cost
-end
-
 -- ── level-up ding ledger (ADR 0112) ───────────────────────────────────────────
 -- Append-only ding ledger: one entry per PLAYER_LEVEL_UP event, capturing the ding
 -- instant and the event's ephemeral stat deltas. The handler is FULLY SYNCHRONOUS —
@@ -1029,17 +993,8 @@ local function onTrainerShow()
 end
 
 local function onTrainerClosed()
-    if trainerOpenMoney then
-        local copper = trainerOpenMoney - GetMoney()
-        if copper > 0 then
-            local c = entry()
-            local log = c["trainerSpend"]
-            if type(log) ~= "table" then log = {}; c["trainerSpend"] = log end
-            log[#log + 1] = { ["ts"] = time(), ["copper"] = copper,
-                              ["service"] = trainerPendingService }
-            while #log > TRAINER_SPEND_CAP do table.remove(log, 1) end
-        end
-    end
+    -- ADR 0158: trainerSpend write retired (Journalator's TrainingCosts is canonical).
+    -- Keep the bracket flag so onSpellLearned's source="trainer" heuristic still works.
     trainerOpen = false
     trainerOpenMoney = nil
     trainerPendingService = nil
@@ -1198,72 +1153,15 @@ if GetQuestReward and hooksecurefunc then
     end)
 end
 
--- ── trade-window ledger (ADR 0107) ─────────────────────────────────────────────
--- Append-only ledger of completed FACE-TO-FACE trades — the one transfer channel no
--- other facet sees (an AH sale is Journalator, a mailed item is ADR 0065, a gathered
--- pickup is ADR 0070; a trade is none of these). A trade is BIDIRECTIONAL and carries a
--- COUNTERPARTY: items and copper can move both ways in one event { ts, partner,
--- gaveCopper, gotCopper, given=[{id,qty},…], received=[{id,qty},…] }. Each entry's stable
--- array position is the host-side array-mirror key (ingest is INSERT OR IGNORE, ADR 0107).
--- Never an engine input (ADR 0026/0034) — pure capture; attribution only (the gold/items
--- also move money/inventory snapshots, so the ledger must not be summed into net worth).
---
--- Capture protocol (ADR 0107 gotchas 1–2): the trade frame is only readable while OPEN,
--- and on completion it's gone — so we SNAPSHOT both sides at the both-accepted instant
--- (the last safe moment; re-accepts overwrite the snapshot) and COMMIT it only when the
--- server confirms with UI_INFO_MESSAGE == ERR_TRADE_COMPLETE. A cancel (TRADE_CLOSED with
--- no completion) leaves the snapshot uncommitted, discarded when the next trade opens —
--- so a cancelled trade records nothing.
-local tradePartner = nil    -- counterparty name, read at TRADE_SHOW (UnitName("NPC") is live then)
-local pendingTrade = nil    -- the both-accepted snapshot awaiting an ERR_TRADE_COMPLETE commit
-
--- Snapshot one side's occupied trade slots into {id, qty} legs. linkFn/infoFn are the
--- player- or target-side getters; quantity is GetTrade*ItemInfo's 3rd return.
-local function snapshotTradeSide(linkFn, infoFn)
-    local legs = {}
-    for i = 1, MAX_TRADE_SLOTS do
-        local id = itemIdFromLink(linkFn and linkFn(i))
-        if id then
-            local _, _, qty = infoFn(i)
-            legs[#legs + 1] = { ["id"] = id, ["qty"] = qty or 1 }
-        end
-    end
-    return legs
-end
-
--- Snapshot the full readable trade (both sides' items + both money legs + partner) into
--- pendingTrade. Called at both-accepted, the last instant the contents are readable.
-local function captureTradeSnapshot()
-    if not (GetTradePlayerItemLink and GetTradeTargetItemLink) then return end
-    pendingTrade = {
-        ["partner"]    = UnitName("NPC") or tradePartner or "",
-        ["gaveCopper"] = (GetPlayerTradeMoney and GetPlayerTradeMoney()) or 0,
-        ["gotCopper"]  = (GetTargetTradeMoney and GetTargetTradeMoney()) or 0,
-        ["given"]      = snapshotTradeSide(GetTradePlayerItemLink, GetTradePlayerItemInfo),
-        ["received"]   = snapshotTradeSide(GetTradeTargetItemLink, GetTradeTargetItemInfo),
-    }
-end
-
--- A both-accepted edge: snapshot now (re-accepts overwrite the last snapshot, ADR 0107
--- gotcha 2). TRADE_ACCEPT_UPDATE passes (playerAccepted, targetAccepted) as 0/1.
-local function onTradeAccept(playerAccepted, targetAccepted)
-    if playerAccepted == 1 and targetAccepted == 1 then captureTradeSnapshot() end
-end
-
--- The server confirmed the trade went through — commit the both-accepted snapshot to the
--- append-only ledger, stamped with the completion time. UI_INFO_MESSAGE's args vary by
--- client (msg, or messageType+msg), so match ERR_TRADE_COMPLETE in either position.
+-- ── trade-window (ADR 0158: capture retired) ─────────────────────────────────
+-- Face-to-face trades are now ingested from Journalator's Trades section (richer:
+-- includes item contents, ADR 0158). The ["trades"] section is no longer written.
+-- UI_INFO_MESSAGE is kept so the addon still seeds the character identity section when
+-- a trade completes — the regression guard (test_completed_trade_keeps_character_identity_section)
+-- verifies this. TRADE_SHOW/TRADE_ACCEPT_UPDATE/TRADE_CLOSED handlers are removed.
 local function onTradeComplete(arg1, arg2)
     if arg1 ~= ERR_TRADE_COMPLETE and arg2 ~= ERR_TRADE_COMPLETE then return end
-    if not pendingTrade then return end
-    local t = pendingTrade
-    pendingTrade = nil
-    t["ts"] = time()
-    local c = entry()
-    local log = c["trades"]
-    if type(log) ~= "table" then log = {}; c["trades"] = log end
-    log[#log + 1] = t
-    while #log > TRADE_BUFFER_CAP do table.remove(log, 1) end
+    entry()  -- seed character identity; no ["trades"] write (ADR 0158)
 end
 
 -- ── talent allocation (ADR 0108) ──────────────────────────────────────────────
@@ -1609,14 +1507,10 @@ local handlers = {
     -- any dungeon run open at logout (ADR 0108 gotcha 7), bounding it at logout.
     PLAYER_LOGOUT = function() closeDeathWith(nil); commitRun(); appendMoney(true); appendSession() end,
     TIME_PLAYED_MSG = onTimePlayed,                       -- /played anchor (ADR 0080)
-    -- Repairs (ADR 0080): baseline the all-repair cost when the merchant opens, then any
-    -- durability change while it's open that DROPS the cost is a repair spend.
-    MERCHANT_SHOW = function()
-        merchantOpen = true
-        repairBaseline = GetRepairAllCost and GetRepairAllCost() or nil
-    end,
-    MERCHANT_CLOSED = function() merchantOpen = false; repairBaseline = nil end,
-    UPDATE_INVENTORY_DURABILITY = onDurabilityChanged,
+    -- MERCHANT_SHOW/MERCHANT_CLOSED own the merchantOpen flag (captureLoot reads it to skip
+    -- vendor-buy CHAT_MSG_LOOT lines — ADR 0070). Repair-cost capture retired (ADR 0158).
+    MERCHANT_SHOW = function() merchantOpen = true end,
+    MERCHANT_CLOSED = function() merchantOpen = false end,
     PLAYER_MONEY = captureMoneyDebounced,
     PLAYER_EQUIPMENT_CHANGED = captureGear,  -- ADR 0049
     GET_ITEM_INFO_RECEIVED = captureGearOnItemInfo,  -- fill login-uncached links (ADR 0054)
@@ -1684,13 +1578,10 @@ local handlers = {
     QUEST_TURNED_IN = appendQuestTurnin,
     -- Reputation (ADR 0100): standings refresh on UPDATE_FACTION (and the login seed).
     UPDATE_FACTION = captureReputation,
-    -- Trade window (ADR 0107): read the counterparty on open, snapshot both sides at the
-    -- both-accepted instant, commit only on the ERR_TRADE_COMPLETE confirmation. A
-    -- cancel (TRADE_CLOSED without completion) records nothing; the next open resets it.
-    TRADE_SHOW = function() tradePartner = UnitName("NPC"); pendingTrade = nil end,
-    TRADE_ACCEPT_UPDATE = onTradeAccept,
+    -- Trade completion (ADR 0158: retired capture): seeds the character identity section
+    -- so the addon still produces a well-formed character row when a trade completes;
+    -- no ["trades"] write. TRADE_SHOW/TRADE_ACCEPT_UPDATE/TRADE_CLOSED handlers removed.
     UI_INFO_MESSAGE = onTradeComplete,
-    TRADE_CLOSED = function() tradePartner = nil end,  -- keep pendingTrade: completion fires alongside close
     -- Level-up ding (ADR 0112): synchronous PLAYER_LEVEL_UP capture — appends one entry to
     -- ["levelups"] with the Classic Era arg order (talentPts at arg4, stat deltas at args5–9).
     PLAYER_LEVEL_UP = onLevelUp,
