@@ -282,6 +282,16 @@ function hooksecurefunc(name, post)
     end
 end
 
+-- Loot self-format globals the loot ledger reads (ADR 0070). At file-load time the addon's
+-- addLootPrefix() derives each leading SELF prefix from these enUS `LOOT_*_SELF` format
+-- strings (text before the first `%`); we define them so the REAL prefix-build path is under
+-- test, not just addLootPrefix's hard-coded fallback. `%s` is the item link, `%d` the qty.
+-- These are plain globals (not under MOCK) because the addon reads them as the live client
+-- exposes them — bare globals set before the addon loads (the prelude runs first).
+LOOT_ITEM_CREATED_SELF = "You create: %s."
+LOOT_ITEM_SELF         = "You receive loot: %s."
+LOOT_ITEM_PUSHED_SELF  = "You receive item: %s."
+
 -- Location API the addon's currentLocation() reads (ADR 0097 / 0112). All return the MOCK
 -- fields, which default to nil — so currentLocation() yields all-nil with no location set,
 -- preserving the pre-0112 default behaviour for existing session/dungeon specs.
@@ -501,6 +511,59 @@ class Addon:
         zero-spend session (ADR 0113)."""
         self.fire("TRAINER_CLOSED")
 
+    # loot ledger (ADR 0070) -------------------------------------------------
+    # Self-prefix per `kind`, mirroring the addon's SELF_LOOT_PREFIXES (built from the
+    # enUS LOOT_*_SELF globals in the prelude): "loot"/"pushed" -> src "loot", "create"
+    # -> src "create". The trailing space matches the format strings' text-before-%s.
+    _LOOT_PREFIX = {
+        "loot": "You receive loot: ",     # LOOT_ITEM_SELF
+        "pushed": "You receive item: ",   # LOOT_ITEM_PUSHED_SELF (also src "loot")
+        "create": "You create: ",         # LOOT_ITEM_CREATED_SELF -> src "create"
+    }
+
+    def loot_self(self, item_id: int, qty: int = 1, kind: str = "loot",
+                  name: str = "Item") -> None:
+        """Fire one SELF CHAT_MSG_LOOT line the addon's `captureLoot` records (ADR 0070).
+
+        Builds the enUS message shape: the self-prefix for `kind`
+        (loot|pushed|create), a parseable `|Hitem:<id>|h[<name>]|h` link (so
+        `itemIdFromLink` yields `item_id`), and a trailing `x<qty>.` for qty>1 (so the
+        `x(%d+)%.?$` qty match fires; a single item carries no `xN`)."""
+        prefix = self._LOOT_PREFIX[kind]
+        link = "|Hitem:%d:0|h[%s]|h" % (item_id, name)
+        tail = ("x%d." % qty) if qty > 1 else "."
+        self.fire("CHAT_MSG_LOOT", prefix + link + tail)
+
+    def fire_loot(self, msg: str) -> None:
+        """Raw escape hatch: dispatch a VERBATIM CHAT_MSG_LOOT message through the real
+        OnEvent — for the negative cases (a groupmate's loot line, a currency/no-link
+        message) where `loot_self`'s well-formed construction would get in the way."""
+        self.fire("CHAT_MSG_LOOT", msg)
+
+    def cast_spell(self, spell_id: int, unit: str = "player") -> None:
+        """Fire UNIT_SPELLCAST_SUCCEEDED(unit, castGUID, spellID) — the gather-method
+        context the loot ledger reads (ADR 0070 amendment). Register the spell's NAME
+        first with `set_spell` so the addon's resolver maps it to a gather method; the
+        method is credited to loot landing within GATHER_WINDOW_SEC of this cast (driven
+        off `GetTime()`, which the mock ties to `set_time`)."""
+        self.fire("UNIT_SPELLCAST_SUCCEEDED", unit, "Cast-1", spell_id)
+
+    def merchant_show(self) -> None:
+        """Fire MERCHANT_SHOW — open the merchant frame (sets `merchantOpen`, so a
+        vendor-buy CHAT_MSG_LOOT is skipped by the loot ledger; ADR 0033/0070)."""
+        self.fire("MERCHANT_SHOW")
+
+    def merchant_closed(self) -> None:
+        self.fire("MERCHANT_CLOSED")
+
+    def mail_show(self) -> None:
+        """Fire MAIL_SHOW — open a mailbox (sets `mailOpen`, so a mail-attachment
+        CHAT_MSG_LOOT is skipped by the loot ledger; ADR 0065 owns mail)."""
+        self.fire("MAIL_SHOW")
+
+    def mail_closed(self) -> None:
+        self.fire("MAIL_CLOSED")
+
     def is_registered(self, event: str) -> bool:
         return bool(self.g.IS_REGISTERED(event))
 
@@ -546,6 +609,16 @@ class Addon:
         a 1-indexed dict {1:…, 2:…}; flatten to a list in key order). Empty if none yet.
         Mirrors `levelups()` (ADR 0113)."""
         raw = self.char(realm, name).get("trainerSpend")
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
+
+    def loot(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's `["loot"]` ring buffer as a Python list in key order (ADR
+        0070). parse_file yields the bare array as a 1-indexed dict {1:…, 2:…}; flatten
+        to a list. Empty if no self loot/create line has been captured yet. Mirrors
+        `session()` / `levelups()`."""
+        raw = self.char(realm, name).get("loot")
         if not isinstance(raw, dict):
             return []
         return [raw[k] for k in sorted(raw)]
