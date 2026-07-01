@@ -24,7 +24,7 @@
 --   ["reputation"] — faction standings (latest-wins)  (ADR 0100; PLAYER_LOGIN + UPDATE_FACTION)
 --   ["trades"]  — completed face-to-face trades        (ADR 0107; TRADE_ACCEPT_UPDATE snapshot + ERR_TRADE_COMPLETE commit, append-only)
 --   ["dungeons"]— completed instance runs               (ADR 0108; PLAYER_ENTERING_WORLD open/close edge; per-run combat-log kill census + group roster, append-only)
---   ["talents"] — talent allocation (played-role source) (ADR 0108; PLAYER_LOGIN + CHARACTER_POINTS_CHANGED + PLAYER_TALENT_UPDATE, latest-wins)
+--   ["talents"] — talent allocation (played-role source) (ADR 0108; PLAYER_LOGIN + CHARACTER_POINTS_CHANGED + PLAYER_TALENT_UPDATE, latest-wins; ADR 0115 adds a `gold` field stamped at write time)
 --   ["levelups"]— level-up ding ledger                  (ADR 0112; PLAYER_LEVEL_UP; ts/lvl/played/location/stat-deltas/talentPts, append-only)
 --   ["spellLearns"]— spell/ability learn ledger          (ADR 0113; LEARNED_SPELL_IN_TAB; ts/spellId/name/rank/source, append-only)
 --   ["trainerSpend"]— trainer-session spend ledger       (ADR 0113; TRAINER_SHOW/TRAINER_CLOSED bracket + BuyTrainerService hook; ts/copper/service, append-only)
@@ -39,10 +39,11 @@
 --   ["skill_events"]— per-point skill-up event stream            (ADR 0116; CHAT_MSG_SKILL primary + SKILL_LINES_CHANGED diff safety net; {ts, skill, level}, ring capped SKILL_EVENT_CAP, append-only)
 --   ["flightpoints"]— known flight-point set (latest-wins, accumulate-by-name MAP)  (ADR 0127; TAXIMAP_OPENED, merge-accumulate — never cleared; taxi SPEND is intentionally NOT captured here, it is canonical in Journalator's journal_taxi, ADR 0158)
 --   ["mailReceived"]— received-mail item-inflow ledger              (ADR 0129; TakeInboxItem/AutoLootMailItem post-hooks; {ts, sender, itemId, name, qty}, ring capped MAIL_RECEIVED_CAP, append-only)
+--   ["respecs"]      — talent-respec history (abandoned build + cost)  (ADR 0115; fires INSIDE the CHARACTER_POINTS_CHANGED/PLAYER_TALENT_UPDATE handler, BEFORE the ["talents"] latest-wins overwrite, whenever total spent points regress; {ts, moneyBefore, moneyAfter, priorBuild={tabs={…}}}, unbounded-enough ring — respec_index is a STABLE position, never renumbered, append-only)
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
 -- ["spellLearns"], ["trainerSpend"], ["xp_gains"], ["deaths"], ["consumables"], ["destroyed"],
--- ["crafts"], ["groupSessions"], ["skill_events"], and ["mailReceived"] are the append-only sections: an ARRAY of samples/events, not a
+-- ["crafts"], ["groupSessions"], ["skill_events"], ["mailReceived"], and ["respecs"] are the append-only sections: an ARRAY of samples/events, not a
 -- latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
 -- where a time series is the point (net-worth-over-time; a coarse cross-check on
 -- Journalator realized P&L, ADR 0033). ["loot"] ({ ts=, id=, qty=, src='create', m='craft' })
@@ -77,6 +78,7 @@
 -- app/ingest_skill_events.py (["skill_events"] -> character_skill_event).
 -- app/ingest_flightpoints.py (["flightpoints"] -> character_flightpoint).
 -- app/ingest_mail_received.py (["mailReceived"] -> character_mail_received_item).
+-- app/ingest_respec.py (["respecs"] -> character_respec/character_respec_prior_talent).
 -- We own this schema, so it is shaped for a clean line-oriented parse (mirrors how we
 -- parse AHDB).
 --
@@ -85,7 +87,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 34
+local SCHEMA_VERSION = 35
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -1290,12 +1292,13 @@ end
 -- other players' talents are unreadable, which is why role is self-only. enUS tab/talent
 -- names like the rest of the addon. NEEDS in-game verification (recipe/quest-style): the
 -- Classic-Era GetTalentTabInfo/GetTalentInfo return shapes are verified below.
---   ["talents"] = { ts=, tabs = { { name=, spent=, talents = { { name=, rank=, max=, tier=, col= }, … } }, … } }
+--   ["talents"] = { ts=, gold=, tabs = { { name=, spent=, talents = { { name=, rank=, max=, tier=, col= }, … } }, … } }
 -- Only rank>0 talents are recorded (the allocation is where points WENT — a full
 -- zero-rank dump would be hundreds of noise rows); talent_index is host-derived from
 -- array position. Returns the tabs array, or nil when the talent API isn't ready (a
 -- pre-level-10 character has no tabs yet) — the empty-guard, so a not-ready read never
--- clobbers a known snapshot.
+-- clobbers a known snapshot. `gold` (ADR 0115) is GetMoney() stamped at write time, so a
+-- LATER respec's moneyBefore reading is reliable.
 local function snapshotTalents()
     if not (GetNumTalentTabs and GetTalentTabInfo and GetTalentInfo) then return nil end
     local nTabs = GetNumTalentTabs() or 0
@@ -1320,10 +1323,46 @@ local function snapshotTalents()
     return tabs
 end
 
+-- Sum spent points across a tabs array/table (either the fresh `snapshotTalents()`
+-- return or a stored `["talents"].tabs` table read back from SavedVariables).
+local function totalSpent(tabs)
+    local total = 0
+    for _, t in pairs(tabs) do total = total + (t["spent"] or 0) end
+    return total
+end
+
 local function captureTalents()
     local tabs = snapshotTalents()
     if not tabs then return end   -- empty-guard: talent API not ready / no tabs yet
-    entry()["talents"] = { ["ts"] = time(), ["tabs"] = tabs }
+
+    local c = entry()
+    local prior = c["talents"]
+
+    -- ADR 0115: BEFORE the latest-wins overwrite below destroys it, check whether the
+    -- new total spent points REGRESSED against the prior in-memory build — the
+    -- class-trainer respec signature. If so, snapshot the prior build (still readable
+    -- here) into the append-only ["respecs"] ring alongside both money readings.
+    if prior and type(prior["tabs"]) == "table" then
+        local priorTotal = totalSpent(prior["tabs"])
+        local newTotal = totalSpent(tabs)
+        if newTotal < priorTotal then
+            local log = c["respecs"]
+            if type(log) ~= "table" then log = {}; c["respecs"] = log end
+            -- Do NOT compact/renumber: respec_index (this array position) is the
+            -- stable ingest identity key. Respecs are rare, so an unbounded-enough
+            -- ring is fine — no table.remove(1) eviction here.
+            log[#log + 1] = {
+                ["ts"]          = time(),
+                ["moneyBefore"] = prior["gold"] or GetMoney(),
+                ["moneyAfter"]  = GetMoney(),
+                ["priorBuild"]  = { ["tabs"] = prior["tabs"] },
+            }
+        end
+    end
+
+    -- The latest-wins overwrite proceeds unchanged, now also stamping `gold` at
+    -- write time (ADR 0115) so a LATER respec's moneyBefore is reliable.
+    c["talents"] = { ["ts"] = time(), ["gold"] = GetMoney(), ["tabs"] = tabs }
 end
 
 -- The character's current spec = the talent tab with the most points spent. Returns
