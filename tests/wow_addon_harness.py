@@ -742,6 +742,17 @@ class Addon:
             return []
         return [raw[k] for k in sorted(raw)]
 
+    def loot_coords(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's ``["lootCoords"]`` append-only coordinate-context stream (ADR
+        0118) as a Python list in key order. parse_file yields the bare array as a
+        1-indexed dict {1:…, 2:…}; flatten to a list. Empty if no self open-world loot
+        coord has been captured yet (the section is unwritten). Mirrors `loot()` /
+        `session()`."""
+        raw = self.char(realm, name).get("lootCoords")
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
+
     def quests_completed(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
         """The character's `["quests"]["completed"]` sub-table (`{queried, ts, ids}`) as a
         Python dict, or None if no completed set has been captured yet (the empty-set guard

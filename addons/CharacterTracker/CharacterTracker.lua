@@ -31,6 +31,7 @@
 --   ["xp_gains"]  — XP-grant event ledger                (ADR 0117; CHAT_MSG_COMBAT_XP_GAIN; ts/amount/restedBonus/source/mob, append-only)
 --   ["deaths"]    — death-event ledger                   (ADR 0114; PLAYER_DEAD open + PLAYER_ALIVE/PLAYER_UNGHOST close + PLAYER_LOGOUT flush; always-on self-damage ring; ts/level/zone/subzone/x/y/mapid/killerGuid/killerName/spellId/spellName/rezTs, append-only)
 --   ["world_kills"]— open-world mob-kill census (flat dict keyed by "npcID:zoneID") (ADR 0119; UNIT_DIED outside a dungeon run, player/pet source only; {npc,name,zone,n,firstTs,lastTs}, cap-bounded)
+--   ["lootCoords"] — loot coordinate-context stream (ADR 0118; CHAT_MSG_LOOT self "loot" lines, open-world only; {ts, x, y, mapid}, coalesced ≤1/sec, append-only)
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
 -- ["spellLearns"], ["trainerSpend"], ["xp_gains"], and ["deaths"] are the
@@ -69,7 +70,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 26
+local SCHEMA_VERSION = 27
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -767,6 +768,29 @@ local function currentLocation()
     end
     if not x or not y or (x == 0 and y == 0) then x, y, mapid = nil, nil, nil end
     return zone, sub, x, y, mapid
+end
+
+-- Loot coordinate-context stream (ADR 0118): for each self open-world "loot" pickup
+-- (lootSrc == "loot" — the gathered/looted lines that populate journal_loot host-side),
+-- stamp {ts, x, y, mapid} from currentLocation(). Open-world-only by construction:
+-- nil coords (instances, or the (0,0) far-corner that currentLocation collapses to nil)
+-- produce NO row. Blocked while mailOpen (mail retrieval is not a gather). Coalesced to
+-- <=1 entry per second (last entry ts == time() guard). Ring buffer reuses LOOT_BUFFER_CAP.
+-- Joined tolerantly to journal_loot host-side by (character, ts, coord bucket).
+local function captureLootCoord(msg)
+    if type(msg) ~= "string" then return end
+    if lootSrc(msg) ~= "loot" then return end
+    if mailOpen then return end
+    local _, _, x, y, mapid = currentLocation()
+    if not x or not y or not mapid then return end
+    local c = entry()
+    local log = c["lootCoords"]
+    if type(log) ~= "table" then log = {}; c["lootCoords"] = log end
+    local now = time()
+    local last = log[#log]
+    if last and last["ts"] == now then return end
+    log[#log + 1] = { ["ts"] = now, ["x"] = x, ["y"] = y, ["mapid"] = mapid }
+    while #log > LOOT_BUFFER_CAP do table.remove(log, 1) end
 end
 
 -- Append one session sample. No-op until /played is known (the login request fills it
@@ -1507,7 +1531,9 @@ local handlers = {
     PLAYER_XP_UPDATE = onPlayerXpUpdate,
     -- Loot ledger (ADR 0070/0160): create-only ("You create: …"). captureLoot takes the
     -- message text, so the dispatch must forward the event's payload (below).
-    CHAT_MSG_LOOT = captureLoot,
+    -- Fan-out: captureLootCoord (ADR 0118) co-subscribes the same event; captureLoot
+    -- remains byte-for-byte create-only (ADR 0160) — neither handler touches the other.
+    CHAT_MSG_LOOT = function(msg) captureLoot(msg); captureLootCoord(msg) end,
     -- Quest completion (ADR 0096/0160): the completed SET only — captured on login (above).
     -- QUEST_TURNED_IN live turn-ins retired (ADR 0160; canonical in Journalator journal_quest).
     -- Reputation (ADR 0100): standings refresh on UPDATE_FACTION (and the login seed).
