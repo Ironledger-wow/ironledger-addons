@@ -18,6 +18,7 @@ First-party WoW Classic Era addon (ADRs
 [0113](../../docs/decisions/0113-spell-learn-and-trainer-spend.md) /
 [0117](../../docs/decisions/0117-xp-gain-source-breakdown.md) /
 [0121](../../docs/decisions/0121-crafting-reagent-consumption.md) /
+[0124](../../docs/decisions/0124-pvp-record.md) /
 [0128](../../docs/decisions/0128-group-formation-world.md)). One addon snapshots
 each character's **persistent state** into account-wide SavedVariables
 (`CharacterTrackerDB`), refreshed just by playing. It began as SkillsTracker
@@ -52,6 +53,9 @@ Sections (each carries its own capture timestamp):
 | `crafts`    | craft reagent consumption (profession, product id+qty, reagents `[{id,qty},…]`), append-only history | `UNIT_SPELLCAST_SUCCEEDED` from the player, reading the open TradeSkill/Craft frame's SELECTED recipe | `app/ingest_craft.py` |
 | `groupSessions` | world group-formation episodes (start/end ts, zone at formation, member roster `[{guid,name,class,level,self},…]`), append-only history | always-on `GROUP_ROSTER_UPDATE`, open-world only (not in any instance); closed on group dissolve, instance-entry handoff, or `PLAYER_LOGOUT` | `app/ingest_group.py` |
 | `zone_visits` | zone/subzone transition log — movement trail (ts, zone, subzone, mapid, x, y), append-only history | `ZONE_CHANGED_NEW_AREA`, `ZONE_CHANGED`, `ZONE_CHANGED_INDOORS`, `ZONE_CHANGED_SUBZONE` | `app/ingest_zone.py` |
+| `pvpKills`  | honor-kill event ledger (ts, victim, victimRank, honor), append-only history | `CHAT_MSG_COMBAT_HONOR_GAIN` (parsed from the combat-log message) | `app/ingest_pvp.py` |
+| `pvpStanding` | rank/honor standing snapshot (rank, rankName, rankProgress, honorThisWeek, honorLastWeek, honorCurrency, kills, killsToday, killsYesterday) | `PLAYER_LOGIN`, `HONOR_XP_UPDATE` (fallback `PLAYER_ENTERING_WORLD`); pcall-guarded — a missing core rank API skips without clobbering a prior snapshot | `app/ingest_pvp.py` |
+| `bgResults` | battleground result ledger (map, win, objectives, honorEarned, kills, deaths, healingDone, damageDone), append-only history | `UPDATE_BATTLEFIELD_SCORE` at confirmed BG end (`GetBattlefieldWinner() ~= nil`) | `app/ingest_pvp.py` |
 
 `bank`, `recipes`, `auctions`, and `mail` are **opportunistic**: their source is only
 readable while the relevant window is open, so a section is overwritten only when

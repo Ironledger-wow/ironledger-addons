@@ -749,6 +749,108 @@ function IS_REGISTERED(event)
     local f = _MOCK_FRAME
     return f ~= nil and f._events[event] == true
 end
+
+-- ── PvP record: honor kills, rank standing, battlegrounds (ADR 0124) ─────────
+-- Purely ADDITIVE. Every field defaults to empty/absent so pre-0124 specs (which never
+-- touch PvP) are byte-for-byte unaffected: no PvP event is registered by the pre-0124
+-- addon, so a FIRE of one is a no-op, and the getters below just sit unused. The
+-- green-phase PvP capture must read the REAL Era honor globals defined here.
+--   * MOCK.pvpApiAbsent = true makes the CORE rank reads (UnitPVPRank / GetPVPRankInfo)
+--     ERROR, so the addon's pcall guard fails and the standing snapshot is skipped
+--     WITHOUT clobbering any prior snapshot (ADR 0124 pcall-guard requirement).
+--   * MOCK.bg is nil until a scoreboard is staged, so GetBattlefieldWinner() returns nil
+--     (BG not ended / no BG) — the mid-BG / no-op read.
+MOCK.pvp = {
+    rank = 0, rankName = nil, rankProgress = 0,
+    honorThisWeek = 0, honorLastWeek = 0, honorCurrency = 0,
+    kills = 0, killsToday = 0, killsYesterday = 0,
+}
+MOCK.pvpApiAbsent = false
+MOCK.bg = nil   -- {map, winner(0/1/nil), objectives, honorEarned, kills, deaths, healingDone, damageDone}
+
+-- Setters (called from Python). Any nil arg leaves that standing field at its default.
+function MOCK_SET_PVP_STANDING(rank, rankName, rankProgress, honorThisWeek,
+                              honorLastWeek, honorCurrency, kills, killsToday,
+                              killsYesterday)
+    local p = MOCK.pvp
+    if rank ~= nil then p.rank = rank end
+    if rankName ~= nil then p.rankName = rankName end
+    if rankProgress ~= nil then p.rankProgress = rankProgress end
+    if honorThisWeek ~= nil then p.honorThisWeek = honorThisWeek end
+    if honorLastWeek ~= nil then p.honorLastWeek = honorLastWeek end
+    if honorCurrency ~= nil then p.honorCurrency = honorCurrency end
+    if kills ~= nil then p.kills = kills end
+    if killsToday ~= nil then p.killsToday = killsToday end
+    if killsYesterday ~= nil then p.killsYesterday = killsYesterday end
+end
+function MOCK_SET_PVP_API_ABSENT(b) MOCK.pvpApiAbsent = b and true or false end
+function MOCK_SET_BG_SCORE(map, winner, objectives, honorEarned, kills, deaths,
+                          healingDone, damageDone)
+    MOCK.bg = { map = map, winner = winner, objectives = objectives or 0,
+                honorEarned = honorEarned or 0, kills = kills or 0, deaths = deaths or 0,
+                healingDone = healingDone or 0, damageDone = damageDone or 0 }
+end
+function MOCK_CLEAR_BG() MOCK.bg = nil end
+
+-- Real Era honor globals the standing snapshot reads (ADR 0124). The two CORE rank reads
+-- ERROR when MOCK.pvpApiAbsent is set, so the addon's pcall guard fails → skip. The rest
+-- source from MOCK.pvp. Return positions are the harness-pinned contract (see interface
+-- spec); the green-phase addon must read through these slots:
+--   UnitPVPRank("player")  -> rank
+--   GetPVPRankInfo(rank)   -> (rankName, rankNumber)
+--   GetPVPRankProgress()   -> rankProgress (0..1)
+--   GetHonorCurrency()     -> honorCurrency
+--   GetPVPThisWeekStats()  -> (killsThisWeek, honorThisWeek)
+--   GetPVPLastWeekStats()  -> (killsLastWeek, honorLastWeek, standing)
+--   GetPVPSessionStats()   -> (killsToday,    honorToday)
+--   GetPVPYesterdayStats() -> (killsYesterday, dishonorable, honorYesterday)
+--   GetPVPLifetimeStats()  -> (kills,          dishonorable, highestRank)
+function UnitPVPRank(unit)
+    if MOCK.pvpApiAbsent then error("UnitPVPRank unavailable on this client") end
+    return MOCK.pvp.rank
+end
+function GetPVPRankInfo(rank, unit)
+    if MOCK.pvpApiAbsent then error("GetPVPRankInfo unavailable on this client") end
+    return MOCK.pvp.rankName, rank
+end
+function GetPVPRankProgress() return MOCK.pvp.rankProgress end
+function GetHonorCurrency() return MOCK.pvp.honorCurrency end
+function GetPVPThisWeekStats()  return MOCK.pvp.kills, MOCK.pvp.honorThisWeek end
+function GetPVPLastWeekStats()  return MOCK.pvp.kills, MOCK.pvp.honorLastWeek, MOCK.pvp.rank end
+function GetPVPSessionStats()   return MOCK.pvp.killsToday, 0 end
+function GetPVPYesterdayStats() return MOCK.pvp.killsYesterday, 0, 0 end
+function GetPVPLifetimeStats()  return MOCK.pvp.kills, 0, MOCK.pvp.rank end
+
+-- Battleground scoreboard globals the bgResults capture reads (ADR 0124). End-state is
+-- confirmed via GetBattlefieldWinner() ~= nil (nil = still in progress / no BG). The
+-- player's own scoreboard row is index 1 (name == UnitName("player")). Map name is the
+-- 2nd return of GetBattlefieldStatus (Era shape). Objectives is the sum of the per-player
+-- objective stat columns (GetBattlefieldStatData over GetNumBattlefieldStats). `kills` is
+-- mirrored into BOTH the killingBlows (2) and honorableKills (3) scoreboard slots so
+-- whichever the addon reads yields the same value (no slot trap). `winner` is 1 for
+-- Alliance / 0 for Horde; UnitFactionGroup("player") is "Alliance" (win when winner==1).
+function GetBattlefieldWinner()
+    if MOCK.bg then return MOCK.bg.winner end
+    return nil
+end
+function GetBattlefieldStatus(index)
+    local map = MOCK.bg and MOCK.bg.map or nil
+    -- status, mapName, teamSize, registeredMatch (Era order)
+    return "active", map, 0, false
+end
+function GetNumBattlefieldScores() return MOCK.bg and 1 or 0 end
+function GetBattlefieldScore(index)
+    local b = MOCK.bg
+    if not b then return nil end
+    -- name, killingBlows, honorableKills, deaths, honorGained, faction, race, class,
+    -- classToken, damageDone, healingDone (Classic order; kills mirrored into slots 2 & 3)
+    return UnitName("player"), b.kills, b.kills, b.deaths, b.honorEarned, 1,
+           "Human", "Warrior", "WARRIOR", b.damageDone, b.healingDone
+end
+function GetNumBattlefieldStats() return MOCK.bg and 1 or 0 end
+function GetBattlefieldStatData(playerIndex, statIndex)
+    return MOCK.bg and MOCK.bg.objectives or 0
+end
 """
 
 
@@ -1375,6 +1477,108 @@ class Addon:
         if not isinstance(q, dict):
             return []
         raw = q.get("turnins")
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
+
+    # PvP record: honor kills, rank standing, battlegrounds (ADR 0124) -------
+    def honor_gain(self, message: str) -> None:
+        """Fire CHAT_MSG_COMBAT_HONOR_GAIN(arg1=message) — one honorable-kill combat line
+        the ``["pvpKills"]`` capture parses (ADR 0124). Dispatches through the real OnEvent
+        only if the addon registered the event (so the registration is itself under test)."""
+        self.fire("CHAT_MSG_COMBAT_HONOR_GAIN", message)
+
+    def honor_kill(self, victim: str, honor: int, rank: str | None = None) -> None:
+        """Convenience wrapper over ``honor_gain`` that builds the enUS Classic honor
+        message shape and fires it. With ``rank``:
+        ``"<victim> dies, honorable kill Rank: <rank> (Estimated Honor Points: <honor>)"``;
+        without (the low-level / no-rank victim):
+        ``"<victim> dies, honorable kill (Estimated Honor Points: <honor>)"``. The parser
+        must recover victim, victimRank (nil when absent), and the integer honor."""
+        if rank is not None:
+            msg = ("%s dies, honorable kill Rank: %s (Estimated Honor Points: %d)"
+                   % (victim, rank, honor))
+        else:
+            msg = "%s dies, honorable kill (Estimated Honor Points: %d)" % (victim, honor)
+        self.honor_gain(msg)
+
+    def set_pvp_standing(self, *, rank: int = 8, rank_name: str = "Knight",
+                         rank_progress: float = 0.5, honor_this_week: int = 12000,
+                         honor_last_week: int = 20000, honor_currency: int = 3500,
+                         kills: int = 4200, kills_today: int = 30,
+                         kills_yesterday: int = 45) -> None:
+        """Stage a readable PvP standing snapshot (ADR 0124) the addon reads through the
+        Era honor globals. Defaults are a full, non-zero snapshot so a bare
+        ``set_pvp_standing()`` + trigger writes a complete row; pass any field to override.
+        Mirrors ``set_pvp_api_absent`` (the pcall-skip path)."""
+        self.g.MOCK_SET_PVP_STANDING(rank, rank_name, rank_progress, honor_this_week,
+                                     honor_last_week, honor_currency, kills, kills_today,
+                                     kills_yesterday)
+
+    def set_pvp_api_absent(self, absent: bool = True) -> None:
+        """Make the CORE rank reads (``UnitPVPRank`` / ``GetPVPRankInfo``) ERROR, modelling
+        a client build without the Era honor API (ADR 0124). The addon's pcall guard must
+        then skip the standing snapshot WITHOUT clobbering any prior snapshot."""
+        self.g.MOCK_SET_PVP_API_ABSENT(absent)
+
+    def honor_xp_update(self) -> None:
+        """Fire HONOR_XP_UPDATE — a standing-snapshot refresh trigger (ADR 0124)."""
+        self.fire("HONOR_XP_UPDATE")
+
+    def player_entering_world(self) -> None:
+        """Fire PLAYER_ENTERING_WORLD — the fallback standing-snapshot trigger (ADR 0124)."""
+        self.fire("PLAYER_ENTERING_WORLD")
+
+    def set_bg_score(self, *, map: str = "Warsong Gulch", win: bool = True,
+                     objectives: int = 2, honor_earned: int = 200, kills: int = 10,
+                     deaths: int = 3, healing_done: int = 0,
+                     damage_done: int = 50000) -> None:
+        """Stage the end-state battleground scoreboard the ``["bgResults"]`` capture reads
+        (ADR 0124). Staging a scoreboard sets the BG's end-state (``GetBattlefieldWinner()``
+        returns non-nil), so the next ``battlefield_score_update()`` is an END fire (appends).
+        ``win`` maps to winner 1 (Alliance, the mock player faction) / 0 (Horde). Leave the
+        scoreboard UNSTAGED (or call ``clear_bg()``) to model a mid-BG /reload fire (winner
+        nil → the addon must NOT append)."""
+        self.g.MOCK_SET_BG_SCORE(map, 1 if win else 0, objectives, honor_earned,
+                                 kills, deaths, healing_done, damage_done)
+
+    def clear_bg(self) -> None:
+        """Clear the staged scoreboard → ``GetBattlefieldWinner()`` returns nil (mid-BG /
+        no BG). A ``battlefield_score_update()`` in this state must append nothing."""
+        self.g.MOCK_CLEAR_BG()
+
+    def battlefield_score_update(self) -> None:
+        """Fire UPDATE_BATTLEFIELD_SCORE — the BG scoreboard trigger (ADR 0124). Dispatches
+        through the real OnEvent only if the addon registered the event (so the registration
+        is itself under test). Stage the scoreboard with ``set_bg_score`` first for an END
+        fire; leave it unstaged for a mid-BG fire."""
+        self.fire("UPDATE_BATTLEFIELD_SCORE")
+
+    def pvp_kills(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's ``["pvpKills"]`` append-only honor-kill ring as a Python list in
+        key order (ADR 0124). parse_file yields the bare array as {1:…, 2:…}; flatten to a
+        list. Empty if no honor kill has been captured yet. Each entry is
+        ``{ts, victim, victimRank, honor}``. Mirrors ``loot()`` / ``deaths()``."""
+        raw = self.char(realm, name).get("pvpKills")
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
+
+    def pvp_standing(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+        """The character's ``["pvpStanding"]`` latest-wins snapshot (ADR 0124) as a Python
+        dict ``{ts, rank, rankName, rankProgress, honorThisWeek, honorLastWeek,
+        honorCurrency, kills, killsToday, killsYesterday}``, or None if no snapshot has been
+        written yet (the section is unwritten). Mirrors ``flightpoints()``."""
+        raw = self.char(realm, name).get("pvpStanding")
+        return raw if isinstance(raw, dict) else None
+
+    def bg_results(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's ``["bgResults"]`` append-only battleground ring as a Python list
+        in key order (ADR 0124). parse_file yields the bare array as {1:…, 2:…}; flatten to
+        a list. Empty if no BG result has been captured yet. Each entry is
+        ``{ts, map, win, objectives, honorEarned, kills, deaths, healingDone, damageDone}``.
+        Mirrors ``pvp_kills()`` / ``loot()``."""
+        raw = self.char(realm, name).get("bgResults")
         if not isinstance(raw, dict):
             return []
         return [raw[k] for k in sorted(raw)]

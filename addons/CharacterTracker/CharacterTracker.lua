@@ -43,11 +43,14 @@
 --   ["guild"]        — own guild affiliation (latest-wins)             (ADR 0123; always-on PLAYER_GUILD_UPDATE + PLAYER_LOGIN call GuildRoster(), snapshotted in GUILD_ROSTER_UPDATE; {ts, guildName, rankName, rankIndex}, nil-safe: unguilded writes no block)
 --   ["guildRoster"]  — full guild-roster snapshot (latest-wins)        (ADR 0123; written in the SAME GUILD_ROSTER_UPDATE callback; array of {name, rankName, rankIndex, level, classStr, lastOnline}, overwrites the prior snapshot each flush; roster API calls pcall-guarded)
 --   ["zone_visits"]  — zone/subzone transition log (movement trail)      (ADR 0120; ZONE_CHANGED_NEW_AREA + ZONE_CHANGED + ZONE_CHANGED_INDOORS + ZONE_CHANGED_SUBZONE; {ts, zone, subzone, mapid, x, y} via currentLocation(), ring capped ZONE_VISIT_CAP, append-only)
+--   ["pvpKills"]     — honor-kill event ledger (append-only)              (ADR 0124; CHAT_MSG_COMBAT_HONOR_GAIN, parsed from the combat-log message; {ts, victim, victimRank, honor}, ring capped PVP_KILL_CAP, append-only)
+--   ["pvpStanding"]  — rank/honor standing snapshot (latest-wins)         (ADR 0124; PLAYER_LOGIN + HONOR_XP_UPDATE, fallback PLAYER_ENTERING_WORLD; {ts, rank, rankName, rankProgress, honorThisWeek, honorLastWeek, honorCurrency, kills, killsToday, killsYesterday}; all Era honor API reads pcall-guarded — a missing/erroring core rank read skips the write without clobbering a prior snapshot)
+--   ["bgResults"]    — battleground result ledger (append-only)          (ADR 0124; UPDATE_BATTLEFIELD_SCORE at confirmed BG end (GetBattlefieldWinner() ~= nil); {ts, map, win, objectives, honorEarned, kills, deaths, healingDone, damageDone}, ring capped BG_RESULT_CAP, append-only)
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
 -- ["spellLearns"], ["trainerSpend"], ["xp_gains"], ["deaths"], ["consumables"], ["destroyed"],
--- ["crafts"], ["groupSessions"], ["skill_events"], ["mailReceived"], ["respecs"], and
--- ["zone_visits"] are the append-only sections: an ARRAY of samples/events, not a
+-- ["crafts"], ["groupSessions"], ["skill_events"], ["mailReceived"], ["respecs"],
+-- ["zone_visits"], ["pvpKills"], and ["bgResults"] are the append-only sections: an ARRAY of samples/events, not a
 -- latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
 -- where a time series is the point (net-worth-over-time; a coarse cross-check on
 -- Journalator realized P&L, ADR 0033). ["loot"] ({ ts=, id=, qty=, src='create', m='craft' })
@@ -84,6 +87,7 @@
 -- app/ingest_mail_received.py (["mailReceived"] -> character_mail_received_item).
 -- app/ingest_respec.py (["respecs"] -> character_respec/character_respec_prior_talent).
 -- app/ingest_guild.py (["guild"]/["guildRoster"] -> character_guild/guild_member).
+-- app/ingest_pvp.py (["pvpKills"]/["pvpStanding"]/["bgResults"] -> character_pvp_kill/character_pvp_standing/character_bg_result).
 -- We own this schema, so it is shaped for a clean line-oriented parse (mirrors how we
 -- parse AHDB).
 --
@@ -92,7 +96,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 37
+local SCHEMA_VERSION = 38
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -152,6 +156,10 @@ local MAIL_RECEIVED_CAP = 1000     -- ring-buffer collected-attachment rows per 
 
 -- zone/subzone transition log (ADR 0120)
 local ZONE_VISIT_CAP = 500         -- ring-buffer zone-crossing rows per character (FIFO; ingest before eviction)
+
+-- PvP record: honor kills + battlegrounds (ADR 0124)
+local PVP_KILL_CAP = 500           -- ring-buffer honor-kill rows per character (FIFO; ingest before eviction)
+local BG_RESULT_CAP = 200          -- ring-buffer completed-BG rows per character (FIFO; ingest before eviction)
 
 -- "only overwrite what's currently readable": a section is rewritten only when its
 -- source is live. So a normal login (bank closed, no profession window) refreshes
@@ -1473,6 +1481,10 @@ end
 -- dispatch frame below.
 local frame
 local DYNAMIC_EVENTS = {}
+-- Forward-declared (ADR 0124): onEnteringWorld below calls it as a PLAYER_ENTERING_WORLD
+-- fallback refresh, but the PvP section (which defines it) lives further down the file
+-- alongside the other append-only ledgers it shares tuning with.
+local captureStanding
 
 -- The party/raid instance the player is currently in, or nil (not in one, or in a
 -- pvp/arena instance — battlegrounds/arenas are excluded, only dungeons and raids count).
@@ -1864,6 +1876,7 @@ local function onEnteringWorld()
     else
         commitRun()
     end
+    captureStanding()   -- ADR 0124: PLAYER_ENTERING_WORLD fallback refresh
 end
 
 -- ── death-event capture (ADR 0114) ───────────────────────────────────────────
@@ -1937,6 +1950,159 @@ local function captureZoneVisit()
         ["y"]       = y,
     }
     while #log > ZONE_VISIT_CAP do table.remove(log, 1) end
+end
+
+-- ── PvP record: honor kills, rank standing, battlegrounds (ADR 0124) ─────────
+-- Three independent capture shapes, all pcall-guarded (Classic Era honor/BG APIs are not
+-- present on every client build; a missing/erroring API skips capture WITHOUT clobbering
+-- any existing snapshot):
+--   ["pvpKills"]    — append-only ring (PVP_KILL_CAP), one entry per
+--                     CHAT_MSG_COMBAT_HONOR_GAIN, parsed straight from the combat-log
+--                     message text (no API call needed to name victim/rank/honor).
+--   ["pvpStanding"] — latest-wins wholesale overwrite, refreshed on PLAYER_LOGIN /
+--                     HONOR_XP_UPDATE (fallback PLAYER_ENTERING_WORLD). The CORE rank
+--                     read (UnitPVPRank/GetPVPRankInfo) is the pcall gate: if it fails, or
+--                     the character has no rank yet (rankName nil — the "never PvP'd"
+--                     signal), the write is skipped and any prior snapshot survives
+--                     untouched. Every other field is read individually pcall-guarded so
+--                     one absent stat API degrades gracefully instead of losing the whole
+--                     row.
+--   ["bgResults"]   — append-only ring (BG_RESULT_CAP), one entry per completed BG.
+--                     End-state is confirmed via GetBattlefieldWinner() ~= nil (nil = BG
+--                     still in progress / the /reload-mid-BG no-op); personal stats come
+--                     from GetBattlefieldScore(1), the map from GetBattlefieldStatus(1)'s
+--                     2nd return, objectives from GetBattlefieldStatData(1,1). The
+--                     UPDATE_BATTLEFIELD_SCORE double-fire on /reload inside a still-open
+--                     BG is a no-op here (winner nil); a genuine double END fire is deduped
+--                     at INGEST time by the (realm,name,scan_ts,map) primary key, not here.
+-- ATTRIBUTION / DISPLAY only — NEVER an engine input (ADRs 0026/0034).
+
+-- Parse a CHAT_MSG_COMBAT_HONOR_GAIN message into (victim, victimRank, honor). Returns
+-- nil victim when the message matches neither the ranked nor rankless honor-kill shape
+-- (e.g. a level-up line riding the same event) — the caller appends nothing in that case.
+-- The rank capture is non-greedy but anchored on the literal " (Estimated Honor Points:"
+-- tail, so a multi-word rank ("Knight-Lieutenant") parses in full, not just its first word.
+local function parseHonorKillMessage(msg)
+    if type(msg) ~= "string" then return nil end
+    local victim, rank, honor = msg:match(
+        "^(.-) dies, honorable kill Rank: (.-) %(Estimated Honor Points: (%d+)%)$")
+    if victim then return victim, rank, tonumber(honor) end
+    victim, honor = msg:match(
+        "^(.-) dies, honorable kill %(Estimated Honor Points: (%d+)%)$")
+    if victim then return victim, nil, tonumber(honor) end
+    return nil
+end
+
+-- CHAT_MSG_COMBAT_HONOR_GAIN(msg): append one parsed kill to the ["pvpKills"] ring.
+-- A rankless kill has rank == nil; assigning nil to ["victimRank"] simply omits the field
+-- (a Lua table can't hold a nil value), exactly like every other optional field in this
+-- addon — the ingest reads it back as None via .get (ADR 0124: victimRank nil when absent).
+local function onHonorGain(msg)
+    local victim, rank, honor = parseHonorKillMessage(msg)
+    if not victim then return end   -- not an honor-kill line (e.g. "You have gained a level!")
+
+    local c = entry()
+    local log = c["pvpKills"]
+    if type(log) ~= "table" then log = {}; c["pvpKills"] = log end
+    log[#log + 1] = { ["ts"] = time(), ["victim"] = victim, ["victimRank"] = rank,
+                      ["honor"] = honor }
+    while #log > PVP_KILL_CAP do table.remove(log, 1) end
+end
+
+-- Latest-wins standing snapshot (rank, weekly honor, honor currency, kill tallies). The
+-- CORE rank read gates the whole write: if UnitPVPRank/GetPVPRankInfo error (pcall guard,
+-- absent-API client) or resolve to no rank name at all (never engaged in PvP), nothing is
+-- written and any prior snapshot is left exactly as it was. Every subsequent stat read is
+-- pcall-guarded on its own so one absent stat API doesn't lose the whole row.
+captureStanding = function()
+    local okRank, rank = pcall(UnitPVPRank, "player")
+    if not okRank or rank == nil then return end
+    local okName, rankName = pcall(GetPVPRankInfo, rank, "player")
+    if not okName or not rankName then return end   -- pcall-guard: skip, preserve prior
+
+    local rankProgress
+    local okProgress, v = pcall(GetPVPRankProgress)
+    if okProgress then rankProgress = v end
+
+    local honorCurrency
+    local okCurrency, vc = pcall(GetHonorCurrency)
+    if okCurrency then honorCurrency = vc end
+
+    local honorThisWeek
+    local okWeek, _, hw = pcall(GetPVPThisWeekStats)
+    if okWeek then honorThisWeek = hw end
+
+    local honorLastWeek
+    local okLastWeek, _, hlw = pcall(GetPVPLastWeekStats)
+    if okLastWeek then honorLastWeek = hlw end
+
+    local killsToday
+    local okToday, kt = pcall(GetPVPSessionStats)
+    if okToday then killsToday = kt end
+
+    local killsYesterday
+    local okYesterday, ky = pcall(GetPVPYesterdayStats)
+    if okYesterday then killsYesterday = ky end
+
+    local kills
+    local okLifetime, kl = pcall(GetPVPLifetimeStats)
+    if okLifetime then kills = kl end
+
+    entry()["pvpStanding"] = {
+        ["ts"]              = time(),
+        ["rank"]            = rank,
+        ["rankName"]        = rankName,
+        ["rankProgress"]    = rankProgress,
+        ["honorThisWeek"]   = honorThisWeek,
+        ["honorLastWeek"]   = honorLastWeek,
+        ["honorCurrency"]   = honorCurrency,
+        ["kills"]           = kills,
+        ["killsToday"]      = killsToday,
+        ["killsYesterday"]  = killsYesterday,
+    }
+end
+
+-- UPDATE_BATTLEFIELD_SCORE: append one completed BG row when the scoreboard shows an
+-- END state (GetBattlefieldWinner() ~= nil). A mid-BG fire (winner nil — includes the
+-- /reload-inside-a-live-BG case) is a no-op: nothing is appended.
+local function captureBgResult()
+    local okWinner, winner = pcall(GetBattlefieldWinner)
+    if not okWinner or winner == nil then return end   -- still in progress / no BG: no-op
+
+    local okStatus, _, map = pcall(GetBattlefieldStatus, 1)
+    if not okStatus then map = nil end
+
+    local okScore, _name, killingBlows, _honorableKills, deaths, honorGained, _faction,
+          _race, _class, _classToken, damageDone, healingDone = pcall(GetBattlefieldScore, 1)
+    if not okScore then return end   -- no readable scoreboard: skip
+
+    local objectives
+    local okObj, o = pcall(GetBattlefieldStatData, 1, 1)
+    if okObj then objectives = o end
+
+    local okFaction, playerFaction = pcall(UnitFactionGroup, "player")
+    local win
+    if okFaction and playerFaction == "Horde" then
+        win = (winner == 0)
+    else
+        win = (winner == 1)   -- Alliance (default assumption when the faction read fails)
+    end
+
+    local c = entry()
+    local log = c["bgResults"]
+    if type(log) ~= "table" then log = {}; c["bgResults"] = log end
+    log[#log + 1] = {
+        ["ts"]          = time(),
+        ["map"]         = map,
+        ["win"]         = win,
+        ["objectives"]  = objectives or 0,
+        ["honorEarned"] = honorGained or 0,
+        ["kills"]       = killingBlows or 0,
+        ["deaths"]      = deaths or 0,
+        ["healingDone"] = healingDone or 0,
+        ["damageDone"]  = damageDone or 0,
+    }
+    while #log > BG_RESULT_CAP do table.remove(log, 1) end
 end
 
 -- ── item-destroy capture (ADR 0125) ──────────────────────────────────────────
@@ -2102,6 +2268,7 @@ local handlers = {
         -- guild block), so trigger the async download here and snapshot in the
         -- GUILD_ROSTER_UPDATE callback once it lands.
         if GuildRoster then GuildRoster() end
+        captureStanding()         -- ADR 0124: PvP rank/honor standing snapshot
     end,
     -- Logout/zone-out anchor: SavedVariables flush on logout, so this lands (ADR 0046/0080).
     -- closeDeathWith(nil) flushes any open death with rezTs=nil (ADR 0114); commitRun closes
@@ -2236,6 +2403,12 @@ local handlers = {
     ZONE_CHANGED = captureZoneVisit,
     ZONE_CHANGED_INDOORS = captureZoneVisit,
     ZONE_CHANGED_SUBZONE = captureZoneVisit,
+    -- PvP record (ADR 0124): honor-kill ledger, standing snapshot, battleground results.
+    -- CHAT_MSG_COMBAT_HONOR_GAIN carries the honor-kill combat-log line as its payload, so
+    -- forward it like CHAT_MSG_LOOT/CHAT_MSG_SKILL above.
+    CHAT_MSG_COMBAT_HONOR_GAIN = function(msg) onHonorGain(msg) end,
+    HONOR_XP_UPDATE = captureStanding,
+    UPDATE_BATTLEFIELD_SCORE = captureBgResult,
 }
 
 -- `frame` is forward-declared in the dungeon section (the run state machine registers the
