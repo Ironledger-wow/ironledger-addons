@@ -1003,6 +1003,10 @@ end
 -- format ("(%s exp %s bonus)") and the ADR prose variant ("(rested bonus: N)").
 -- Never an engine input (ADR 0026/0034) — pure capture.
 local lastXpTotal = nil   -- in-memory running total for gap detection (no SV write)
+-- ADR 0143: short-lived kill context for mob-level stamping. Stashed on UNIT_DIED
+-- (player/pet source, target GUID matches); consumed by the next matching kill XP line
+-- within the 5-second recency window. In-memory only — never written to SavedVariables.
+local lastKill = nil      -- { name=, level=, t= } or nil
 
 local function captureXpGain(msg)
     if type(msg) ~= "string" then return end
@@ -1040,13 +1044,23 @@ local function captureXpGain(msg)
     local c = entry()
     local log = c["xp_gains"]
     if type(log) ~= "table" then log = {}; c["xp_gains"] = log end
-    log[#log + 1] = {
+    -- ADR 0143: build the entry table first, then conditionally stamp mobLevel.
+    -- Only kill XP lines get a level; exploration rows never carry it. The level is
+    -- stamped iff the lastKill context is fresh (≤5 s) AND the mob name matches AND
+    -- the captured level is a number (nil = unreadable at the kill instant).
+    local newEntry = {
         ["ts"]          = time(),
         ["amount"]      = amount,
         ["restedBonus"] = restedBonus,
         ["source"]      = source,
         ["mob"]         = mob,
     }
+    if source == "kill" and lastKill and lastKill.name == mob
+       and type(lastKill.level) == "number"
+       and (time() - lastKill.t) <= 5 then
+        newEntry["mobLevel"] = lastKill.level
+    end
+    log[#log + 1] = newEntry
     while #log > XP_GAIN_CAP do table.remove(log, 1) end
 end
 
@@ -1249,10 +1263,13 @@ local DEATH_DAMAGE_SUBEVENTS = {
 local selfDmgRing = {}
 local selfDmgIdx  = 0
 
--- Fan-out combat-log handler (ADR 0114 reconciliation with 0108 + 0119):
+-- Fan-out combat-log handler (ADR 0114 reconciliation with 0108/0119/0143):
 --   1. Always-on self-damage ring: updates on every damage event destined for the player.
---   2. Open-world kill census (ADR 0119): UNIT_DIED when NO run is open, player/pet source
---      only, creature/vehicle destinations only; coalesces into ["world_kills"] by (npc,zone).
+--   2. Player/pet UNIT_DIED block (one GUID lookup shared across both sub-legs):
+--      a. Open-world kill census (ADR 0119): when NO run is open; coalesces into
+--         ["world_kills"] by (npc,zone).
+--      b. Mob-level kill context (ADR 0143): always-on; stashes lastKill so the
+--         next matching CHAT_MSG_COMBAT_XP_GAIN line can stamp mobLevel.
 --   3. Run-gated kill census: 0108's UNIT_DIED kill dedup, self-gated on an open run.
 -- Called for EVERY COMBAT_LOG_EVENT_UNFILTERED (now registered statically, not dynamically).
 local function onCombatLogEvent()
@@ -1280,36 +1297,52 @@ local function onCombatLogEvent()
         }
     end
 
-    -- ── 2. Open-world kill census (ADR 0119) — open-world only, player/pet source ──
-    if subevent == "UNIT_DIED" and not openRun and type(destGUID) == "string" then
+    -- ── 2. Player/pet UNIT_DIED block — GUIDs computed once for both sub-legs ──
+    if subevent == "UNIT_DIED" and type(destGUID) == "string" then
         local playerGUID = UnitGUID("player")
         local petGUID    = UnitGUID("pet")
         if srcGUID == playerGUID or (petGUID and srcGUID == petGUID) then
-            local npcID = npcIDFromGUID(destGUID)
-            if npcID then
-                local zoneID = (C_Map and C_Map.GetBestMapForUnit and
-                                C_Map.GetBestMapForUnit("player")) or 0
-                local key = npcID .. ":" .. zoneID
-                local now = time()
-                local c = entry()
-                if type(c["world_kills"]) ~= "table" then c["world_kills"] = {} end
-                local wk = c["world_kills"]
-                local bucket = wk[key]
-                if bucket then
-                    bucket["n"]      = bucket["n"] + 1
-                    bucket["lastTs"] = now
-                else
-                    -- count distinct keys; only add if under cap
-                    local count = 0
-                    for _ in pairs(wk) do count = count + 1 end
-                    if count < WORLD_KILL_CAP then
-                        wk[key] = { ["npc"] = npcID, ["name"] = destName,
-                                    ["zone"] = zoneID, ["n"] = 1,
-                                    ["firstTs"] = now, ["lastTs"] = now }
+
+            -- ── 2a. Open-world kill census (ADR 0119) — open-world only ──────────
+            if not openRun then
+                local npcID = npcIDFromGUID(destGUID)
+                if npcID then
+                    local zoneID = (C_Map and C_Map.GetBestMapForUnit and
+                                    C_Map.GetBestMapForUnit("player")) or 0
+                    local key = npcID .. ":" .. zoneID
+                    local now = time()
+                    local c = entry()
+                    if type(c["world_kills"]) ~= "table" then c["world_kills"] = {} end
+                    local wk = c["world_kills"]
+                    local bucket = wk[key]
+                    if bucket then
+                        bucket["n"]      = bucket["n"] + 1
+                        bucket["lastTs"] = now
+                    else
+                        -- count distinct keys; only add if under cap
+                        local count = 0
+                        for _ in pairs(wk) do count = count + 1 end
+                        if count < WORLD_KILL_CAP then
+                            wk[key] = { ["npc"] = npcID, ["name"] = destName,
+                                        ["zone"] = zoneID, ["n"] = 1,
+                                        ["firstTs"] = now, ["lastTs"] = now }
+                        end
+                        -- else: new key past cap — dropped silently
                     end
-                    -- else: new key past cap — dropped silently
                 end
             end
+
+            -- ── 2b. Mob-level kill context (ADR 0143) — always-on ────────────────
+            -- Stash { name, level, t } so the next matching CHAT_MSG_COMBAT_XP_GAIN
+            -- line can stamp mobLevel. Level is read from the current target ONLY when
+            -- its GUID matches the dying unit (derivable); otherwise level is nil and
+            -- the XP entry degrades gracefully to 0117's name-only shape.
+            -- Runs regardless of openRun (kill XP fires in dungeons too).
+            local mobLvl = nil
+            if UnitGUID("target") == destGUID then
+                mobLvl = UnitLevel("target")
+            end
+            lastKill = { name = destName, level = mobLvl, t = time() }
         end
     end
 
