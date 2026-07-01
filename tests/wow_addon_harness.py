@@ -100,6 +100,12 @@ MOCK = {
     --            productLink=, productQty=, reagents = { {link=, req=}, … } } } }
     tradeskill = nil,  -- TradeSkill (Profession) frame model (primary path)
     craft = nil,       -- Craft frame model (Classic Enchanting fallback path)
+    -- Skill-line model (ADR 0116). Ordered flat list mirroring the WoW skill window:
+    -- localized HEADERS ("Professions" / "Secondary Skills") each followed by their skill
+    -- rows. Empty by default so GetNumSkillLines() == 0 — the pre-0116 login-cascade no-op
+    -- every existing spec relies on. Populated via MOCK_SET_SKILL; read via the skill-line
+    -- getters below (GetNumSkillLines / GetSkillLineInfo / ExpandSkillHeader). Purely additive.
+    skillLines = {},
 }
 
 -- ── test setters (called from Python) ──────────────────────────────────────
@@ -280,6 +286,31 @@ function MOCK_CRAFT_REAGENT(i, link, req)
     r[#r + 1] = { link = link, req = req }
 end
 
+-- Skill-line setters (ADR 0116). ---------------------------------------------
+-- Upsert one skill row (keyed by name) under a localized header, creating the header on
+-- first use. Call again with a higher rank to model a ding the SKILL_LINES_CHANGED diff
+-- (the safety-net path) must detect. Order within a header is irrelevant to the addon
+-- (snapshotSkills groups by the header it last walked past). MOCK_CLEAR_SKILLS resets.
+function MOCK_SET_SKILL(header, name, rank, max)
+    local hi = nil
+    for i = 1, #MOCK.skillLines do
+        local ln = MOCK.skillLines[i]
+        if ln.isHeader and ln.name == header then hi = i; break end
+    end
+    if not hi then
+        MOCK.skillLines[#MOCK.skillLines + 1] = { name = header, isHeader = true, isExpanded = true }
+        hi = #MOCK.skillLines
+    end
+    for i = hi + 1, #MOCK.skillLines do
+        local ln = MOCK.skillLines[i]
+        if ln.isHeader then break end
+        if ln.name == name then ln.rank = rank; ln.max = max; return end
+    end
+    table.insert(MOCK.skillLines, hi + 1,
+        { name = name, isHeader = false, isExpanded = false, rank = rank, max = max })
+end
+function MOCK_CLEAR_SKILLS() MOCK.skillLines = {} end
+
 -- ── mocked WoW API the addon reads ─────────────────────────────────────────
 function time() return MOCK.now end
 function GetTime() return MOCK.now end
@@ -455,7 +486,21 @@ function GetQuestReward(choiceIndex) end   -- base fn so the addon's hooksecuref
 -- actually executes. captureReputation is pcall-guarded and captureTalents/appendMoney
 -- already have mocks, so no further stubs are needed. Purely additive: no existing spec
 -- fires PLAYER_LOGIN, so defining these changes nothing for them.
-function GetNumSkillLines() return 0 end
+-- Skill-line reads (ADR 0116). MOCK.skillLines defaults to empty, so GetNumSkillLines()
+-- returns 0 — the pre-0116 login-cascade no-op (0 skill lines). GetSkillLineInfo mirrors the
+-- live Classic multi-return the addon's snapshotSkills unpacks: name, isHeader, isExpanded,
+-- rank(=skillRank), _, _, maxRank (slots 4 and 7). ExpandSkillHeader marks a header expanded
+-- (headers are already expanded by default, so it's a harmless no-op the addon may still call).
+function GetNumSkillLines() return #MOCK.skillLines end
+function GetSkillLineInfo(i)
+    local ln = MOCK.skillLines[i]
+    if not ln then return end
+    return ln.name, ln.isHeader or false, ln.isExpanded, ln.rank, 0, 0, ln.max
+end
+function ExpandSkillHeader(i)
+    local ln = MOCK.skillLines[i]
+    if ln then ln.isExpanded = true end
+end
 -- C_Container: bag-backed so the consumable-use cache (ADR 0122) and captureBags (ADR
 -- 0036/0099) can scan stocked bags. Both default to empty (size 0) when no bag is
 -- stocked, so every pre-0122 login-cascade spec keeps the old no-op behaviour.
@@ -1019,6 +1064,44 @@ class Addon:
         unwritten). Each entry's ``members`` sub-array reads back the same way ({1:…, 2:…}).
         Mirrors ``deaths()`` / ``consumables()`` / ``crafts()``."""
         raw = self.char(realm, name).get("groupSessions")
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
+
+    # skill-up event stream (ADR 0116) --------------------------------------
+    def set_skill(self, name: str, rank: int, max_rank: int = 300, *,
+                  header: str = "Professions") -> None:
+        """Upsert one skill line's rank/max under a localized header ("Professions" for
+        primary professions, "Secondary Skills" for Cooking/First Aid/Fishing) the way the
+        skill window exposes it (ADR 0116). Call again with a higher rank to model a ding the
+        SKILL_LINES_CHANGED safety-net diff must detect. Leaving this uncalled = 0 skill lines
+        (the pre-0116 login-cascade no-op)."""
+        self.g.MOCK_SET_SKILL(header, name, rank, max_rank)
+
+    def clear_skills(self) -> None:
+        self.g.MOCK_CLEAR_SKILLS()
+
+    def skill_up_message(self, skill: str, level: int) -> None:
+        """Fire the enUS CHAT_MSG_SKILL skill-up line ("Your skill in <skill> has increased
+        to <level>.") — the PRIMARY skill-event capture path (ADR 0116). Dispatches through
+        the real OnEvent only if the addon registered CHAT_MSG_SKILL (so the registration is
+        itself under test). For a non-enUS / non-matching line use the raw
+        ``fire("CHAT_MSG_SKILL", verbatim)`` escape hatch."""
+        self.fire("CHAT_MSG_SKILL", "Your skill in %s has increased to %d." % (skill, level))
+
+    def skill_lines_changed(self) -> None:
+        """Fire SKILL_LINES_CHANGED — the SAFETY-NET trigger (ADR 0116): the addon diffs the
+        current skill snapshot against last-known ranks and appends a skill event for any gain
+        not already captured by the chat handler this tick. Mutate a rank with ``set_skill``
+        first. (Also the ADR 0031/0036 latest-wins snapshot refresh — unchanged.)"""
+        self.fire("SKILL_LINES_CHANGED")
+
+    def skill_events(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's ``["skill_events"]`` append-only per-point skill-up ring as a
+        Python list in key order (ADR 0116). parse_file yields the bare array as {1:…, 2:…};
+        flatten to a list. Empty if no skill-up has been captured yet. Each entry is
+        ``{ts, skill, level}``. Mirrors ``loot()`` / ``levelups()`` / ``group_sessions()``."""
+        raw = self.char(realm, name).get("skill_events")
         if not isinstance(raw, dict):
             return []
         return [raw[k] for k in sorted(raw)]

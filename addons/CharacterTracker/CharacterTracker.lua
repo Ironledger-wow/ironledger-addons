@@ -36,10 +36,11 @@
 --   ["destroyed"] — item-destroy event ledger                (ADR 0125; DELETE_ITEM_CONFIRM; {ts, itemId, name, qty}, ring capped DESTROY_BUFFER_CAP, append-only)
 --   ["crafts"]    — craft reagent-consumption ledger          (ADR 0121; UNIT_SPELLCAST_SUCCEEDED from player, open TradeSkill/Craft frame SELECTED recipe; {ts, profession, productId, productQty, reagents=[{id,qty}]}, ring capped CRAFT_BUFFER_CAP, append-only)
 --   ["groupSessions"]— world group-formation episode ledger    (ADR 0128; always-on GROUP_ROSTER_UPDATE, open-world only (not in any instance); {startTs, endTs, zone, members=[{guid,name,class,level,self}]}, ring capped GROUP_SESSION_CAP, append-only)
+--   ["skill_events"]— per-point skill-up event stream            (ADR 0116; CHAT_MSG_SKILL primary + SKILL_LINES_CHANGED diff safety net; {ts, skill, level}, ring capped SKILL_EVENT_CAP, append-only)
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
 -- ["spellLearns"], ["trainerSpend"], ["xp_gains"], ["deaths"], ["consumables"], ["destroyed"],
--- ["crafts"], and ["groupSessions"] are the append-only sections: an ARRAY of samples/events, not a
+-- ["crafts"], ["groupSessions"], and ["skill_events"] are the append-only sections: an ARRAY of samples/events, not a
 -- latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
 -- where a time series is the point (net-worth-over-time; a coarse cross-check on
 -- Journalator realized P&L, ADR 0033). ["loot"] ({ ts=, id=, qty=, src='create', m='craft' })
@@ -70,7 +71,8 @@
 -- app/ingest_death.py (["deaths"] -> character_death),
 -- app/ingest_consumables.py (["consumables"] -> character_consumable_use),
 -- app/ingest_craft.py (["crafts"] -> character_craft/character_craft_reagent),
--- app/ingest_group.py (["groupSessions"] -> character_group_session/character_group_member).
+-- app/ingest_group.py (["groupSessions"] -> character_group_session/character_group_member),
+-- app/ingest_skill_events.py (["skill_events"] -> character_skill_event).
 -- We own this schema, so it is shaped for a clean line-oriented parse (mirrors how we
 -- parse AHDB).
 --
@@ -79,7 +81,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 31
+local SCHEMA_VERSION = 32
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -130,6 +132,9 @@ local CRAFT_BUFFER_CAP = 1000      -- ring-buffer craft-event rows per character
 
 -- world group-formation episode capture (ADR 0128)
 local GROUP_SESSION_CAP = 300      -- ring-buffer completed world-episode rows per character (FIFO)
+
+-- skill-up event stream (ADR 0116)
+local SKILL_EVENT_CAP = 1000       -- ring-buffer per-point skill-up rows per character (FIFO; ingest before eviction)
 
 -- "only overwrite what's currently readable": a section is rewritten only when its
 -- source is live. So a normal login (bank closed, no profession window) refreshes
@@ -538,6 +543,62 @@ end
 
 local function captureSkills()
     entry()["skills"] = snapshotSkills()
+end
+
+-- ── skill-up event stream (ADR 0116) ────────────────────────────────────────
+-- Extends (does not replace) the latest-wins ["skills"] snapshot above with a
+-- per-point, append-only ["skill_events"] ring ({ts, skill, level}), FIFO-capped
+-- at SKILL_EVENT_CAP. Two capture paths feed it:
+--   * PRIMARY — CHAT_MSG_SKILL: parse the enUS skill-up line synchronously and
+--     append one event per message.
+--   * SAFETY NET — SKILL_LINES_CHANGED: diff the current skill snapshot against
+--     the last-known ranks (seeded WITHOUT emitting on PLAYER_LOGIN, forward-
+--     only) and append one event, at the new rank, for any skill that increased.
+-- Cross-handler duplicates (both paths firing for the same tick) are dedup'd at
+-- ingest via the content key (realm, name, ts, skill), not here — the addon may
+-- append freely from both paths.
+local function appendSkillEvent(skill, level)
+    local c = entry()
+    local log = c["skill_events"]
+    if type(log) ~= "table" then log = {}; c["skill_events"] = log end
+    log[#log + 1] = { ["ts"] = time(), ["skill"] = skill, ["level"] = level }
+    -- FIFO ring: evict the oldest entry past the cap.
+    while #log > SKILL_EVENT_CAP do table.remove(log, 1) end
+end
+
+-- CHAT_MSG_SKILL primary path: the enUS pattern is "Your skill in X has increased
+-- to N." A non-matching (non-enUS) line appends nothing and falls through to the
+-- SKILL_LINES_CHANGED safety net below (ADR 0116 gotcha 1). Skill-agnostic by
+-- design: no profession-type filter (secondary skills captured too, gotcha 2).
+local function captureSkillMsg(msg)
+    local skill, level = msg:match("Your skill in (.+) has increased to (%d+)")
+    if not skill then return end
+    appendSkillEvent(skill, tonumber(level))
+end
+
+-- Forward-only last-known-ranks baseline (ADR 0116 Decision). Populated on
+-- PLAYER_LOGIN WITHOUT emitting events, so pre-existing ranks are never
+-- back-filled as skill-ups; the SKILL_LINES_CHANGED safety net below diffs
+-- against this table and updates it after each diff.
+local lastSkillRanks = {}
+local function seedSkillRanks()
+    lastSkillRanks = snapshotSkills()
+end
+
+-- SKILL_LINES_CHANGED safety net: diff the current skill snapshot against the
+-- last-known ranks and append one event, at the NEW rank, for each skill whose
+-- rank increased (not already captured by the chat handler this tick). A skill
+-- with no prior known rank (never seeded) is recorded as a new baseline, not
+-- emitted — same forward-only rule as the login seed.
+local function diffSkillRanks()
+    local current = snapshotSkills()
+    for name, info in pairs(current) do
+        local prior = lastSkillRanks[name]
+        if prior and info.rank and prior.rank and info.rank > prior.rank then
+            appendSkillEvent(name, info.rank)
+        end
+    end
+    lastSkillRanks = current
 end
 
 local function captureBags()
@@ -1797,6 +1858,7 @@ local handlers = {
         if c and c["recipes"] then c["recipes"]["UNKNOWN"] = nil end
 
         captureSkills()
+        seedSkillRanks()    -- ADR 0116: forward-only baseline for the SKILL_LINES_CHANGED safety net
         captureBags()
         captureBank()       -- no-op unless the bank frame is somehow already open
         captureRecipes()    -- no-op unless a profession window is open
@@ -1826,7 +1888,9 @@ local handlers = {
     PLAYER_MONEY = captureMoneyDebounced,
     PLAYER_EQUIPMENT_CHANGED = captureGear,  -- ADR 0049
     GET_ITEM_INFO_RECEIVED = captureGearOnItemInfo,  -- fill login-uncached links (ADR 0054)
-    SKILL_LINES_CHANGED = captureSkills,
+    -- SKILL_LINES_CHANGED: refresh the latest-wins ["skills"] snapshot (unchanged), then
+    -- run the ADR 0116 safety-net diff to catch rank increases CHAT_MSG_SKILL missed.
+    SKILL_LINES_CHANGED = function() captureSkills(); diffSkillRanks() end,
     -- captureBank no-ops unless the bank frame is open, so pairing it with the bag
     -- refresh harmlessly catches bank-bag contents settling after a bank visit.
     BAG_UPDATE_DELAYED = function() captureBags(); captureBank(); buildConsumableCache() end,
@@ -1883,6 +1947,10 @@ local handlers = {
     -- Fan-out: captureLootCoord (ADR 0118) co-subscribes the same event; captureLoot
     -- remains byte-for-byte create-only (ADR 0160) — neither handler touches the other.
     CHAT_MSG_LOOT = function(msg) captureLoot(msg); captureLootCoord(msg) end,
+    -- Skill-up event stream (ADR 0116): the PRIMARY capture path — parse the enUS
+    -- "Your skill in X has increased to N." line. Forward the message payload like
+    -- CHAT_MSG_LOOT above.
+    CHAT_MSG_SKILL = function(msg) captureSkillMsg(msg) end,
     -- Quest completion (ADR 0096/0160): the completed SET only — captured on login (above).
     -- QUEST_TURNED_IN live turn-ins retired (ADR 0160; canonical in Journalator journal_quest).
     -- Reputation (ADR 0100): standings refresh on UPDATE_FACTION (and the login seed).
