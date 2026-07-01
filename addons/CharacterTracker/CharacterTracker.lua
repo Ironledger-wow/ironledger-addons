@@ -32,9 +32,10 @@
 --   ["deaths"]    — death-event ledger                   (ADR 0114; PLAYER_DEAD open + PLAYER_ALIVE/PLAYER_UNGHOST close + PLAYER_LOGOUT flush; always-on self-damage ring; ts/level/zone/subzone/x/y/mapid/killerGuid/killerName/spellId/spellName/rezTs, append-only)
 --   ["world_kills"]— open-world mob-kill census (flat dict keyed by "npcID:zoneID") (ADR 0119; UNIT_DIED outside a dungeon run, player/pet source only; {npc,name,zone,n,firstTs,lastTs}, cap-bounded)
 --   ["lootCoords"] — loot coordinate-context stream (ADR 0118; CHAT_MSG_LOOT self "loot" lines, open-world only; {ts, x, y, mapid}, coalesced ≤1/sec, append-only)
+--   ["consumables"]— consumable-use ledger                   (ADR 0122; COMBAT_LOG_EVENT_UNFILTERED SPELL_CAST_SUCCESS from player, spellId→itemId cache-hit; {ts, itemId, itemName, spellId}, ring capped CONSUMABLE_BUFFER_CAP, append-only)
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
--- ["spellLearns"], ["trainerSpend"], ["xp_gains"], and ["deaths"] are the
+-- ["spellLearns"], ["trainerSpend"], ["xp_gains"], ["deaths"], and ["consumables"] are the
 -- append-only sections: an ARRAY of samples/events, not a latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
 -- where a time series is the point (net-worth-over-time; a coarse cross-check on
 -- Journalator realized P&L, ADR 0033). ["loot"] ({ ts=, id=, qty=, src='create', m='craft' })
@@ -62,7 +63,8 @@
 -- app/ingest_levelup.py (["levelups"] -> character_levelup),
 -- app/ingest_training.py (["spellLearns"]/["trainerSpend"] -> character_spell_learn/character_training_spend),
 -- app/ingest_xp.py (["xp_gains"] -> character_xp),
--- app/ingest_death.py (["deaths"] -> character_death). We own this
+-- app/ingest_death.py (["deaths"] -> character_death),
+-- app/ingest_consumables.py (["consumables"] -> character_consumable_use). We own this
 -- schema, so it is shaped for a clean line-oriented parse (mirrors how we parse AHDB).
 --
 -- Scope (ADRs 0031/0036/0038): CAPTURE only. Nothing here consumes the data; the
@@ -70,7 +72,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 27
+local SCHEMA_VERSION = 28
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -109,6 +111,9 @@ local XP_GAIN_CAP = 3000           -- ring-buffer XP-grant rows per character (k
 -- death-event capture (ADR 0114)
 local DEATH_RING_SLOTS = 5         -- in-memory self-damage ring (never written to SavedVariables)
 local DEATH_BUFFER_CAP = 200       -- ring-buffer death rows per character (FIFO, matches dungeon cap)
+
+-- consumable-use ledger (ADR 0122)
+local CONSUMABLE_BUFFER_CAP = 2000 -- ring-buffer use-event rows per character (FIFO; ingest before eviction)
 
 -- "only overwrite what's currently readable": a section is rewritten only when its
 -- source is live. So a normal login (bank closed, no profession window) refreshes
@@ -1263,13 +1268,51 @@ local DEATH_DAMAGE_SUBEVENTS = {
 local selfDmgRing = {}
 local selfDmgIdx  = 0
 
--- Fan-out combat-log handler (ADR 0114 reconciliation with 0108/0119/0143):
+-- ── consumable-use ledger (ADR 0122) ─────────────────────────────────────────
+-- spellId → {itemId, itemName} lookup cache built by scanning the player's bags
+-- on PLAYER_LOGIN and BAG_UPDATE_DELAYED (the same scan snapshotContainers uses).
+-- An item with no use-spell (GetItemSpell nil) is NOT cached — a combat-log cast
+-- whose spellId is not in this table is a regular spell cast and is skipped
+-- conservatively (ADR 0122 gotcha 2). In-memory ONLY: the cache is rebuilt on
+-- every login/bag-update event and is never written to SavedVariables.
+local consumableCache = {}   -- spellId (number) -> { itemId, itemName }
+
+-- Rebuild the spellId→itemId cache by scanning bags 0–4. Called on PLAYER_LOGIN
+-- and BAG_UPDATE_DELAYED. Uses GetItemSpell(itemId) → (spellName, spellId) for
+-- the reverse lookup and GetItemInfo(itemId) → itemName for the display name.
+local function buildConsumableCache()
+    consumableCache = {}
+    for _, bag in ipairs(BAG_CONTAINERS) do
+        local size = C_Container.GetContainerNumSlots(bag)
+        if size and size > 0 then
+            for slot = 1, size do
+                local info = C_Container.GetContainerItemInfo(bag, slot)
+                if info and info.itemID then
+                    local iid = info.itemID
+                    -- GetItemSpell(itemID) -> (spellName, spellID) for a usable item, nil for non-usable.
+                    local spellName, spellID = GetItemSpell(iid)
+                    if spellID then
+                        local itemName = GetItemInfo(iid)
+                        consumableCache[spellID] = { itemId = iid, itemName = itemName }
+                    end
+                end
+            end
+        end
+    end
+end
+
+-- Fan-out combat-log handler (ADR 0114 reconciliation with 0108/0119/0143/0122):
 --   1. Always-on self-damage ring: updates on every damage event destined for the player.
 --   2. Player/pet UNIT_DIED block (one GUID lookup shared across both sub-legs):
 --      a. Open-world kill census (ADR 0119): when NO run is open; coalesces into
 --         ["world_kills"] by (npc,zone).
 --      b. Mob-level kill context (ADR 0143): always-on; stashes lastKill so the
 --         next matching CHAT_MSG_COMBAT_XP_GAIN line can stamp mobLevel.
+--   4. Consumable-use ledger (ADR 0122): SPELL_CAST_SUCCESS from the player whose
+--      spellId is in the consumableCache → append {ts, itemId, itemName, spellId} to
+--      ["consumables"] (FIFO ring capped at CONSUMABLE_BUFFER_CAP). Appears before
+--      branch 3 in code because branch 3's run-gate (if not openRun then return end)
+--      would otherwise prevent it from firing outside a dungeon run.
 --   3. Run-gated kill census: 0108's UNIT_DIED kill dedup, self-gated on an open run.
 -- Called for EVERY COMBAT_LOG_EVENT_UNFILTERED (now registered statically, not dynamically).
 local function onCombatLogEvent()
@@ -1343,6 +1386,27 @@ local function onCombatLogEvent()
                 mobLvl = UnitLevel("target")
             end
             lastKill = { name = destName, level = mobLvl, t = time() }
+        end
+    end
+
+    -- ── 4. Consumable-use ledger (ADR 0122) — always-on, player-source + cache-hit filtered ──
+    -- A SPELL_CAST_SUCCESS from the player whose spellId maps to a bagged item (cache hit)
+    -- appends one {ts, itemId, itemName, spellId} entry to ["consumables"]. A cache miss
+    -- (regular spell / no bagged item) is skipped conservatively (ADR 0122 gotcha 2).
+    if subevent == "SPELL_CAST_SUCCESS" and srcGUID == UnitGUID("player") then
+        local spellId = arg12   -- SPELL_CAST_SUCCESS: spellId at variadic position 12
+        local cached = spellId and consumableCache[spellId]
+        if cached then
+            local c = entry()
+            local log = c["consumables"]
+            if type(log) ~= "table" then log = {}; c["consumables"] = log end
+            log[#log + 1] = {
+                ["ts"]       = time(),
+                ["itemId"]   = cached.itemId,
+                ["itemName"] = cached.itemName,
+                ["spellId"]  = spellId,
+            }
+            while #log > CONSUMABLE_BUFFER_CAP do table.remove(log, 1) end
         end
     end
 
@@ -1501,6 +1565,7 @@ local handlers = {
         captureQuestsCompleted()  -- ADR 0096: lifetime completed-quest set (synchronous; see above)
         captureReputation()       -- ADR 0100: faction standings (always readable)
         captureTalents()          -- ADR 0108: talent allocation (always readable; empty-guarded)
+        buildConsumableCache()    -- ADR 0122: seed spellId→itemId cache from current bag contents
     end,
     -- Logout/zone-out anchor: SavedVariables flush on logout, so this lands (ADR 0046/0080).
     -- closeDeathWith(nil) flushes any open death with rezTs=nil (ADR 0114); commitRun closes
@@ -1513,7 +1578,7 @@ local handlers = {
     SKILL_LINES_CHANGED = captureSkills,
     -- captureBank no-ops unless the bank frame is open, so pairing it with the bag
     -- refresh harmlessly catches bank-bag contents settling after a bank visit.
-    BAG_UPDATE_DELAYED = function() captureBags(); captureBank() end,
+    BAG_UPDATE_DELAYED = function() captureBags(); captureBank(); buildConsumableCache() end,
     BANKFRAME_OPENED = function()
         bankOpen = true
         captureBank()

@@ -78,6 +78,14 @@ MOCK = {
     completedQuests = nil,   -- array of quest ids, or nil
     currentQuestID = nil,    -- GetQuestID() — the quest whose reward is being chosen
     questChoiceLink = {},    -- choiceIndex -> item link (GetQuestItemLink("choice", idx))
+    -- Consumable-use ledger (ADR 0122). The bag model the at-login/BAG_UPDATE_DELAYED
+    -- spellId→itemId cache is scanned from, the item→use-spell / item→name lookups that
+    -- cache is keyed by, and (via MOCK.clog) the SPELL_CAST_SUCCESS payload a consumable
+    -- use fires. All empty/nil by default so every pre-0122 spec (which never stocks a bag
+    -- or fires a cast) is byte-for-byte unaffected — purely additive.
+    bags = {},         -- bag(0..4) -> { size = N, slots = { [slot] = {itemID, stackCount, hyperlink} } }
+    itemSpells = {},   -- itemID -> { id = spellID, name = spellName }  (GetItemSpell reverse lookup)
+    itemNames = {},    -- itemID -> itemName                            (GetItemInfo first return)
 }
 
 -- ── test setters (called from Python) ──────────────────────────────────────
@@ -184,6 +192,32 @@ function MOCK_SET_QUEST_CHOICE(qid, idx, link)
     if idx ~= nil then MOCK.questChoiceLink[idx] = link end
 end
 
+-- Consumable-use setters (ADR 0122). ------------------------------------------
+-- Stock one bag slot with an item; the spellId→itemId cache is built by scanning bags via
+-- C_Container.GetContainerNumSlots + GetContainerItemInfo (the SAME seam captureBags uses).
+function MOCK_SET_BAG_ITEM(bag, slot, itemID, stackCount, hyperlink)
+    if not MOCK.bags[bag] then MOCK.bags[bag] = { size = 0, slots = {} } end
+    local b = MOCK.bags[bag]
+    if slot > b.size then b.size = slot end
+    b.slots[slot] = { itemID = itemID, stackCount = stackCount or 1, hyperlink = hyperlink }
+end
+-- Register an item's use-spell so GetItemSpell(itemID) -> (spellName, spellID) — the
+-- reverse lookup that distinguishes an item-use cast from a regular spell cast (a cache
+-- miss). An item with no registered use-spell models a non-usable item.
+function MOCK_SET_ITEM_SPELL(itemID, spellID, spellName)
+    MOCK.itemSpells[itemID] = { id = spellID, name = spellName }
+end
+-- Register an item's display name so GetItemInfo(itemID) returns it (the itemName stamped
+-- onto each ["consumables"] entry at cast time).
+function MOCK_SET_ITEM_NAME(itemID, name) MOCK.itemNames[itemID] = name end
+-- Stage a SPELL_CAST_SUCCESS combat-log payload (a completed cast). srcGUID is the caster;
+-- spellId is laid out at the AUTHENTIC variadic slot 12 by CombatLogGetCurrentEventInfo.
+function MOCK_CAST_SUCCESS(srcGUID, spellID, spellName)
+    MOCK.clog = { subevent = "SPELL_CAST_SUCCESS", srcGUID = srcGUID, srcName = "Caster",
+                  destGUID = srcGUID, destName = "Caster", spellId = spellID,
+                  spellName = spellName, ts = MOCK.now }
+end
+
 -- ── mocked WoW API the addon reads ─────────────────────────────────────────
 function time() return MOCK.now end
 function GetTime() return MOCK.now end
@@ -232,6 +266,11 @@ function CombatLogGetCurrentEventInfo()
     elseif sub == "SWING_DAMAGE" then
         -- 12=amount (a melee swing carries NO spell prefix — slot 12 is the damage number)
         return c.ts, sub, false, c.srcGUID, c.srcName, 0, 0, c.destGUID, c.destName, 0, 0, 100
+    elseif sub == "SPELL_CAST_SUCCESS" then
+        -- 12=spellId, 13=spellName, 14=spellSchool (ADR 0122): a completed cast. The
+        -- consumable-use ledger reads slot 12 for the spellId of the item-use cast.
+        return c.ts, sub, false, c.srcGUID, c.srcName, 0, 0, c.destGUID, c.destName, 0, 0,
+               c.spellId, c.spellName, 1
     else
         return c.ts, sub, false, c.srcGUID, c.srcName, 0, 0, c.destGUID, c.destName, 0, 0
     end
@@ -350,8 +389,28 @@ function GetQuestReward(choiceIndex) end   -- base fn so the addon's hooksecuref
 -- already have mocks, so no further stubs are needed. Purely additive: no existing spec
 -- fires PLAYER_LOGIN, so defining these changes nothing for them.
 function GetNumSkillLines() return 0 end
-C_Container = { GetContainerNumSlots = function() return 0 end }
+-- C_Container: bag-backed so the consumable-use cache (ADR 0122) and captureBags (ADR
+-- 0036/0099) can scan stocked bags. Both default to empty (size 0) when no bag is
+-- stocked, so every pre-0122 login-cascade spec keeps the old no-op behaviour.
+C_Container = {
+    GetContainerNumSlots = function(bag)
+        local b = MOCK.bags[bag]; return (b and b.size) or 0
+    end,
+    GetContainerItemInfo = function(bag, slot)
+        local b = MOCK.bags[bag]; return b and b.slots[slot] or nil
+    end,
+}
 function GetInventoryItemLink() return nil end
+-- Consumable-use lookups (ADR 0122). GetItemSpell(itemID) is the reverse lookup mapping a
+-- usable item to its cast spell — (spellName, spellID) for a registered item, nil for a
+-- non-usable one (a cache miss). GetItemInfo(itemID) returns the item's display name as its
+-- first value (the itemName stamped on each use entry). Both nil/empty by default.
+function GetItemSpell(itemID)
+    local s = MOCK.itemSpells[itemID]
+    if not s then return nil end
+    return s.name, s.id   -- (spellName, spellID) — Classic return order
+end
+function GetItemInfo(itemID) return MOCK.itemNames[itemID] end
 
 -- Location API the addon's currentLocation() reads (ADR 0097 / 0112). All return the MOCK
 -- fields, which default to nil — so currentLocation() yields all-nil with no location set,
@@ -682,6 +741,50 @@ class Addon:
         handler forwards the payload (like CHAT_MSG_LOOT) to append a `["quests"]["turnins"]`
         row."""
         self.fire("QUEST_TURNED_IN", quest_id, xp, money)
+
+    # consumable-use ledger (ADR 0122) --------------------------------------
+    def stock_consumable(self, item_id: int, spell_id: int, *, item_name: str,
+                         spell_name: str | None = None, bag: int = 0, slot: int = 1,
+                         stack: int = 1) -> None:
+        """Put a usable consumable in a bag slot and register its use-spell + display name,
+        so a cache rebuild (`bag_update()` / `login()`) maps `spell_id -> item_id` (ADR
+        0122). Register the item BEFORE firing the rebuild."""
+        link = "|Hitem:%d:0|h[%s]|h" % (item_id, item_name)
+        self.g.MOCK_SET_BAG_ITEM(bag, slot, item_id, stack, link)
+        self.g.MOCK_SET_ITEM_SPELL(item_id, spell_id, spell_name or item_name)
+        self.g.MOCK_SET_ITEM_NAME(item_id, item_name)
+
+    def register_non_usable_item(self, item_id: int, *, item_name: str, bag: int = 0,
+                                 slot: int = 1, stack: int = 1) -> None:
+        """Stock a bag item that has NO use-spell (GetItemSpell returns nil) — a regular
+        (non-consumable) bag item the cache must NOT record (ADR 0122 gotcha 2)."""
+        link = "|Hitem:%d:0|h[%s]|h" % (item_id, item_name)
+        self.g.MOCK_SET_BAG_ITEM(bag, slot, item_id, stack, link)
+        self.g.MOCK_SET_ITEM_NAME(item_id, item_name)
+
+    def bag_update(self) -> None:
+        """Fire BAG_UPDATE_DELAYED — the spellId→itemId cache-refresh trigger (ADR 0122)."""
+        self.fire("BAG_UPDATE_DELAYED")
+
+    def use_item(self, spell_id: int, *, src_guid: str | None = None,
+                 spell_name: str | None = None) -> None:
+        """Fire one COMBAT_LOG_EVENT_UNFILTERED SPELL_CAST_SUCCESS (ADR 0122). `src_guid`
+        defaults to the player's own GUID (the self-source filter); pass another unit's GUID
+        for a groupmate's cast (must be skipped). Register the item first via
+        `stock_consumable()` + a cache rebuild, else the spellId is a cache miss (skipped)."""
+        if src_guid is None:
+            src_guid = self.g.UnitGUID("player")
+        self.g.MOCK_CAST_SUCCESS(src_guid, spell_id, spell_name)
+        self.fire("COMBAT_LOG_EVENT_UNFILTERED")
+
+    def consumables(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's ``["consumables"]`` append-only use-event array as a Python list
+        in key order (ADR 0122). parse_file yields the bare array as {1:…, 2:…}; flatten to a
+        list. Empty if no item-use has been captured yet. Mirrors `loot()` / `deaths()`."""
+        raw = self.char(realm, name).get("consumables")
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
 
     def is_registered(self, event: str) -> bool:
         return bool(self.g.IS_REGISTERED(event))
