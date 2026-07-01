@@ -33,9 +33,10 @@
 --   ["world_kills"]— open-world mob-kill census (flat dict keyed by "npcID:zoneID") (ADR 0119; UNIT_DIED outside a dungeon run, player/pet source only; {npc,name,zone,n,firstTs,lastTs}, cap-bounded)
 --   ["lootCoords"] — loot coordinate-context stream (ADR 0118; CHAT_MSG_LOOT self "loot" lines, open-world only; {ts, x, y, mapid}, coalesced ≤1/sec, append-only)
 --   ["consumables"]— consumable-use ledger                   (ADR 0122; COMBAT_LOG_EVENT_UNFILTERED SPELL_CAST_SUCCESS from player, spellId→itemId cache-hit; {ts, itemId, itemName, spellId}, ring capped CONSUMABLE_BUFFER_CAP, append-only)
+--   ["destroyed"] — item-destroy event ledger                (ADR 0125; DELETE_ITEM_CONFIRM; {ts, itemId, name, qty}, ring capped DESTROY_BUFFER_CAP, append-only)
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
--- ["spellLearns"], ["trainerSpend"], ["xp_gains"], ["deaths"], and ["consumables"] are the
+-- ["spellLearns"], ["trainerSpend"], ["xp_gains"], ["deaths"], ["consumables"], and ["destroyed"] are the
 -- append-only sections: an ARRAY of samples/events, not a latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
 -- where a time series is the point (net-worth-over-time; a coarse cross-check on
 -- Journalator realized P&L, ADR 0033). ["loot"] ({ ts=, id=, qty=, src='create', m='craft' })
@@ -72,7 +73,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 28
+local SCHEMA_VERSION = 29
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -114,6 +115,9 @@ local DEATH_BUFFER_CAP = 200       -- ring-buffer death rows per character (FIFO
 
 -- consumable-use ledger (ADR 0122)
 local CONSUMABLE_BUFFER_CAP = 2000 -- ring-buffer use-event rows per character (FIFO; ingest before eviction)
+
+-- item-destroy ledger (ADR 0125)
+local DESTROY_BUFFER_CAP = 500     -- ring-buffer destroy-event rows per character (FIFO; ingest before eviction)
 
 -- "only overwrite what's currently readable": a section is rewritten only when its
 -- source is live. So a normal login (bank closed, no profession window) refreshes
@@ -1535,6 +1539,38 @@ local function onPlayerDead()
     }
 end
 
+-- ── item-destroy capture (ADR 0125) ──────────────────────────────────────────
+-- Append-only destroy-event ledger. On DELETE_ITEM_CONFIRM, read item id + name
+-- from GetCursorInfo() FIRST (gotcha 2: the cursor clears immediately after
+-- confirm), then qty from StaticPopup1EditBox:GetText() when present (gotcha 1:
+-- the confirmed quantity for a partial-stack destroy), else fall back to the
+-- cursor item's stack count. Append {ts=time(), itemId, name, qty} to
+-- ["destroyed"]. FIFO ring capped at DESTROY_BUFFER_CAP.
+-- Never an engine input (ADRs 0026/0034 backtest purity).
+local function onDestroyItem()
+    -- Read cursor FIRST — it clears immediately after the event fires (gotcha 2).
+    local infoType, itemId, itemLink, count = GetCursorInfo()
+    if infoType ~= "item" or not itemId then return end
+    -- Extract the item name from the link (|h[Name]|h).
+    local name = itemLink and itemLink:match("|h%[(.-)%]|h") or nil
+    -- Confirmed quantity: popup edit box wins (partial-stack destroy, gotcha 1);
+    -- fall back to the cursor item's stack count when no popup is present.
+    local qty
+    if StaticPopup1EditBox then
+        local txt = StaticPopup1EditBox:GetText()
+        qty = txt and tonumber(txt) or count
+    else
+        qty = count
+    end
+    if not qty then return end
+    local c = entry()
+    local log = c["destroyed"]
+    if type(log) ~= "table" then log = {}; c["destroyed"] = log end
+    log[#log + 1] = { ["ts"] = time(), ["itemId"] = itemId, ["name"] = name, ["qty"] = qty }
+    -- FIFO ring: evict the oldest entry past the cap.
+    while #log > DESTROY_BUFFER_CAP do table.remove(log, 1) end
+end
+
 -- ── event wiring ─────────────────────────────────────────────────────────────
 -- One frame, dispatch by event so each section recomputes only when its data
 -- changed. PLAYER_LOGIN seeds every currently-readable section.
@@ -1664,6 +1700,9 @@ local handlers = {
     GROUP_ROSTER_UPDATE = function() refreshRunRoster() end,  -- DYNAMIC: only while a run is open
     CHARACTER_POINTS_CHANGED = captureTalents,
     PLAYER_TALENT_UPDATE = captureTalents,   -- modern-core event; pcall-guarded registration if absent
+    -- Item-destroy capture (ADR 0125): DELETE_ITEM_CONFIRM fires when the player
+    -- confirms the destroy popup. The handler reads the cursor FIRST (gotcha 2).
+    DELETE_ITEM_CONFIRM = onDestroyItem,
 }
 
 -- `frame` is forward-declared in the dungeon section (the run state machine registers the
