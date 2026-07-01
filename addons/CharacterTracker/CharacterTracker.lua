@@ -40,6 +40,8 @@
 --   ["flightpoints"]— known flight-point set (latest-wins, accumulate-by-name MAP)  (ADR 0127; TAXIMAP_OPENED, merge-accumulate — never cleared; taxi SPEND is intentionally NOT captured here, it is canonical in Journalator's journal_taxi, ADR 0158)
 --   ["mailReceived"]— received-mail item-inflow ledger              (ADR 0129; TakeInboxItem/AutoLootMailItem post-hooks; {ts, sender, itemId, name, qty}, ring capped MAIL_RECEIVED_CAP, append-only)
 --   ["respecs"]      — talent-respec history (abandoned build + cost)  (ADR 0115; fires INSIDE the CHARACTER_POINTS_CHANGED/PLAYER_TALENT_UPDATE handler, BEFORE the ["talents"] latest-wins overwrite, whenever total spent points regress; {ts, moneyBefore, moneyAfter, priorBuild={tabs={…}}}, unbounded-enough ring — respec_index is a STABLE position, never renumbered, append-only)
+--   ["guild"]        — own guild affiliation (latest-wins)             (ADR 0123; always-on PLAYER_GUILD_UPDATE + PLAYER_LOGIN call GuildRoster(), snapshotted in GUILD_ROSTER_UPDATE; {ts, guildName, rankName, rankIndex}, nil-safe: unguilded writes no block)
+--   ["guildRoster"]  — full guild-roster snapshot (latest-wins)        (ADR 0123; written in the SAME GUILD_ROSTER_UPDATE callback; array of {name, rankName, rankIndex, level, classStr, lastOnline}, overwrites the prior snapshot each flush; roster API calls pcall-guarded)
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
 -- ["spellLearns"], ["trainerSpend"], ["xp_gains"], ["deaths"], ["consumables"], ["destroyed"],
@@ -79,6 +81,7 @@
 -- app/ingest_flightpoints.py (["flightpoints"] -> character_flightpoint).
 -- app/ingest_mail_received.py (["mailReceived"] -> character_mail_received_item).
 -- app/ingest_respec.py (["respecs"] -> character_respec/character_respec_prior_talent).
+-- app/ingest_guild.py (["guild"]/["guildRoster"] -> character_guild/guild_member).
 -- We own this schema, so it is shaped for a clean line-oriented parse (mirrors how we
 -- parse AHDB).
 --
@@ -87,7 +90,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 35
+local SCHEMA_VERSION = 36
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -662,6 +665,63 @@ local function captureReputation()
     local ok, factions = pcall(snapshotReputation)
     if not ok or type(factions) ~= "table" or #factions == 0 then return end
     entry()["reputation"] = { ["ts"] = time(), ["factions"] = factions }
+end
+
+-- ── guild membership + roster (ADR 0123) ─────────────────────────────────────
+-- Own guild affiliation is GetGuildInfo("player") -> guildName, rankName, rankIndex
+-- (all nil when unguilded). The full roster is read via GetNumGuildMembers() +
+-- GetGuildRosterInfo(i) (name, rankName, rankIndex, level, classStr at slots 1-5;
+-- classStr is the LOCALE display string, not the class token — the token is not
+-- exposed for guild members) plus the dedicated GetGuildRosterLastOnline(i) for
+-- lastOnline. Both ["guild"] and ["guildRoster"] are latest-wins, written together
+-- in the SAME GUILD_ROSTER_UPDATE callback (triggered by GuildRoster(), called on
+-- PLAYER_GUILD_UPDATE + PLAYER_LOGIN, since the roster download is asynchronous).
+-- The roster walk is pcall-guarded so a not-yet-downloaded / erroring roster API
+-- degrades to "no roster captured this flush" rather than crashing the addon — the
+-- guild block (from the separate, synchronous GetGuildInfo call) still lands.
+local function snapshotGuildRoster()
+    local num = GetNumGuildMembers()
+    local list = {}
+    for i = 1, (num or 0) do
+        local name, rankName, rankIndex, level, classStr = GetGuildRosterInfo(i)
+        if name then
+            local lastOnline = GetGuildRosterLastOnline and GetGuildRosterLastOnline(i)
+            list[#list + 1] = { ["name"] = name, ["rankName"] = rankName,
+                                ["rankIndex"] = rankIndex, ["level"] = level,
+                                ["classStr"] = classStr, ["lastOnline"] = lastOnline }
+        end
+    end
+    return list
+end
+
+-- Written in GUILD_ROSTER_UPDATE: refresh ["guild"] (nil-safe skip when unguilded)
+-- then, best-effort, wholesale-overwrite ["guildRoster"] with the current roster
+-- (latest-wins — the guild-mate who left is gone, not appended-to; ADR 0123).
+-- The just-downloaded roster's OWN entry (matched by player name) is the freshest
+-- rank source when available — GetGuildInfo's cached rank return can lag one
+-- roster refresh behind a same-tick promotion/demotion — falling back to
+-- GetGuildInfo's rank fields when the roster is unreadable (pcall-guard tripped).
+local function captureGuild()
+    local guildName, rankName, rankIndex = GetGuildInfo("player")
+    if not guildName then return end   -- unguilded: nil-safe skip (ADR 0123)
+
+    local ok, roster = pcall(snapshotGuildRoster)
+    if ok and type(roster) == "table" then
+        local playerName = UnitName("player")
+        for _, m in ipairs(roster) do
+            if m["name"] == playerName then
+                rankName, rankIndex = m["rankName"], m["rankIndex"]
+                break
+            end
+        end
+    end
+
+    local c = entry()
+    c["guild"] = { ["ts"] = time(), ["guildName"] = guildName, ["rankName"] = rankName,
+                   ["rankIndex"] = rankIndex }
+    if ok and type(roster) == "table" then
+        c["guildRoster"] = roster
+    end
 end
 
 -- Known flight points (ADR 0127, flight-points half). The taxi-map node API
@@ -2006,6 +2066,11 @@ local handlers = {
         captureReputation()       -- ADR 0100: faction standings (always readable)
         captureTalents()          -- ADR 0108: talent allocation (always readable; empty-guarded)
         buildConsumableCache()    -- ADR 0122: seed spellId→itemId cache from current bag contents
+        -- Guild membership + roster (ADR 0123): the guild block / roster are not
+        -- guaranteed populated synchronously at login (the server must send the
+        -- guild block), so trigger the async download here and snapshot in the
+        -- GUILD_ROSTER_UPDATE callback once it lands.
+        if GuildRoster then GuildRoster() end
     end,
     -- Logout/zone-out anchor: SavedVariables flush on logout, so this lands (ADR 0046/0080).
     -- closeDeathWith(nil) flushes any open death with rezTs=nil (ADR 0114); commitRun closes
@@ -2129,6 +2194,11 @@ local handlers = {
     -- every map open. Taxi SPEND is NOT captured here (canonical in Journalator journal_taxi,
     -- ADR 0158).
     TAXIMAP_OPENED = captureFlightpoints,
+    -- Guild membership + roster (ADR 0123): PLAYER_GUILD_UPDATE fires on join/leave/
+    -- rank-change — trigger the async roster (re)download; GUILD_ROSTER_UPDATE fires
+    -- once that download completes, which is where the snapshot is actually written.
+    PLAYER_GUILD_UPDATE = function() if GuildRoster then GuildRoster() end end,
+    GUILD_ROSTER_UPDATE = captureGuild,
 }
 
 -- `frame` is forward-declared in the dungeon section (the run state machine registers the
