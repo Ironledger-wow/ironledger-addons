@@ -46,6 +46,7 @@
 --   ["pvpKills"]     — honor-kill event ledger (append-only)              (ADR 0124; CHAT_MSG_COMBAT_HONOR_GAIN, parsed from the combat-log message; {ts, victim, victimRank, honor}, ring capped PVP_KILL_CAP, append-only)
 --   ["pvpStanding"]  — rank/honor standing snapshot (latest-wins)         (ADR 0124; PLAYER_LOGIN + HONOR_XP_UPDATE, fallback PLAYER_ENTERING_WORLD; {ts, rank, rankName, rankProgress, honorThisWeek, honorLastWeek, honorCurrency, kills, killsToday, killsYesterday}; all Era honor API reads pcall-guarded — a missing/erroring core rank read skips the write without clobbering a prior snapshot)
 --   ["bgResults"]    — battleground result ledger (append-only)          (ADR 0124; UPDATE_BATTLEFIELD_SCORE at confirmed BG end (GetBattlefieldWinner() ~= nil); {ts, map, win, objectives, honorEarned, kills, deaths, healingDone, damageDone}, ring capped BG_RESULT_CAP, append-only)
+--   ["stats"]        — resolved stat-sheet snapshot (latest-wins)          (ADR 0126; DEBOUNCED — a single shared one-shot ~0.5s timer collapses PLAYER_LOGIN/PLAYER_EQUIPMENT_CHANGED/UNIT_STATS/COMBAT_RATING_UPDATE bursts into one settled write; {ts, str, agi, sta, int, spi, ap, rap, sp, critPct, hitPct, defense, dodgePct, parryPct, blockPct, armor, fireRes, frostRes, arcaneRes, shadowRes, natureRes, hpMax, manaMax}, wholesale overwrite, no ring)
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
 -- ["spellLearns"], ["trainerSpend"], ["xp_gains"], ["deaths"], ["consumables"], ["destroyed"],
@@ -88,6 +89,7 @@
 -- app/ingest_respec.py (["respecs"] -> character_respec/character_respec_prior_talent).
 -- app/ingest_guild.py (["guild"]/["guildRoster"] -> character_guild/guild_member).
 -- app/ingest_pvp.py (["pvpKills"]/["pvpStanding"]/["bgResults"] -> character_pvp_kill/character_pvp_standing/character_bg_result).
+-- app/ingest_stats.py (["stats"] -> character_stats, the resolved stat-sheet snapshot).
 -- We own this schema, so it is shaped for a clean line-oriented parse (mirrors how we
 -- parse AHDB).
 --
@@ -96,7 +98,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 38
+local SCHEMA_VERSION = 39
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -160,6 +162,11 @@ local ZONE_VISIT_CAP = 500         -- ring-buffer zone-crossing rows per charact
 -- PvP record: honor kills + battlegrounds (ADR 0124)
 local PVP_KILL_CAP = 500           -- ring-buffer honor-kill rows per character (FIFO; ingest before eviction)
 local BG_RESULT_CAP = 200          -- ring-buffer completed-BG rows per character (FIFO; ingest before eviction)
+
+-- resolved stat-sheet snapshot (ADR 0126): settle window shared by all four triggers
+-- (PLAYER_LOGIN/PLAYER_EQUIPMENT_CHANGED/UNIT_STATS/COMBAT_RATING_UPDATE) so a burst of
+-- per-stat updates during one equip swap collapses into a single settled write.
+local STAT_DEBOUNCE_SEC = 0.5
 
 -- "only overwrite what's currently readable": a section is rewritten only when its
 -- source is live. So a normal login (bank closed, no profession window) refreshes
@@ -2105,6 +2112,86 @@ local function captureBgResult()
     while #log > BG_RESULT_CAP do table.remove(log, 1) end
 end
 
+-- ── resolved stat-sheet snapshot (ADR 0126) ──────────────────────────────────
+-- The game's own computed stat sheet — no offline derivation (ADR 0021: prefer the
+-- authoritative value). Wholesale latest-wins overwrite of ["stats"], refreshed by a
+-- DEBOUNCED handler on PLAYER_LOGIN / PLAYER_EQUIPMENT_CHANGED / UNIT_STATS /
+-- COMBAT_RATING_UPDATE (armStatsSnapshot below) so a burst of rapid-fire stat updates
+-- during one equip swap collapses into a single settled write at STAT_DEBOUNCE_SEC.
+--
+-- Every read is individually pcall-guarded (mirrors the PvP standing capture) so one
+-- absent/erroring stat API on a given client build degrades that one field to nil
+-- rather than skipping the whole snapshot. Resistance school indices are WoW's
+-- standard mapping: 2=Fire, 3=Nature, 4=Frost, 5=Shadow, 6=Arcane (0=Armor, 1=Holy).
+-- Multi-return APIs (UnitStat/UnitAttackPower/UnitDefense/UnitArmor) — only the first
+-- (base/effective) return is the value this snapshot records.
+local function captureStats()
+    local okStr, str = pcall(UnitStat, "player", 1)
+    local okAgi, agi = pcall(UnitStat, "player", 2)
+    local okSta, sta = pcall(UnitStat, "player", 3)
+    local okInt, int = pcall(UnitStat, "player", 4)
+    local okSpi, spi = pcall(UnitStat, "player", 5)
+
+    local okAp, ap = pcall(UnitAttackPower, "player")
+    local okRap, rap = pcall(UnitRangedAttackPower, "player")
+    local okSp, sp = pcall(UnitSpellDamage, "player", nil)
+
+    local okCrit, critPct = pcall(GetCombatRatingBonus, CR_CRIT_MELEE)
+    local okHit, hitPct = pcall(GetCombatRatingBonus, CR_HIT_MELEE)
+
+    local okDef, defense = pcall(UnitDefense, "player")
+    local okDodge, dodgePct = pcall(UnitDodge, "player")
+    local okParry, parryPct = pcall(UnitParry, "player")
+    local okBlock, blockPct = pcall(UnitBlock, "player")
+    local okArmor, armor = pcall(UnitArmor, "player")
+
+    local okFire, fireRes = pcall(UnitResistance, "player", 2)
+    local okNature, natureRes = pcall(UnitResistance, "player", 3)
+    local okFrost, frostRes = pcall(UnitResistance, "player", 4)
+    local okShadow, shadowRes = pcall(UnitResistance, "player", 5)
+    local okArcane, arcaneRes = pcall(UnitResistance, "player", 6)
+
+    local okHp, hpMax = pcall(UnitHealthMax, "player")
+    local okMana, manaMax = pcall(UnitPowerMax, "player", 0)
+
+    entry()["stats"] = {
+        ["ts"]         = time(),
+        ["str"]        = okStr and str or nil,
+        ["agi"]        = okAgi and agi or nil,
+        ["sta"]        = okSta and sta or nil,
+        ["int"]        = okInt and int or nil,
+        ["spi"]        = okSpi and spi or nil,
+        ["ap"]         = okAp and ap or nil,
+        ["rap"]        = okRap and rap or nil,
+        ["sp"]         = okSp and sp or nil,
+        ["critPct"]    = okCrit and critPct or nil,
+        ["hitPct"]     = okHit and hitPct or nil,
+        ["defense"]    = okDef and defense or nil,
+        ["dodgePct"]   = okDodge and dodgePct or nil,
+        ["parryPct"]   = okParry and parryPct or nil,
+        ["blockPct"]   = okBlock and blockPct or nil,
+        ["armor"]      = okArmor and armor or nil,
+        ["fireRes"]    = okFire and fireRes or nil,
+        ["frostRes"]   = okFrost and frostRes or nil,
+        ["arcaneRes"]  = okArcane and arcaneRes or nil,
+        ["shadowRes"]  = okShadow and shadowRes or nil,
+        ["natureRes"]  = okNature and natureRes or nil,
+        ["hpMax"]      = okHp and hpMax or nil,
+        ["manaMax"]    = okMana and manaMax or nil,
+    }
+end
+
+-- Debounce the four stat-change triggers: (re)arm ONE shared one-shot timer; the
+-- settled snapshot is captured only once it quiets (mirrors captureMoneyDebounced).
+-- Falls back to an immediate synchronous capture without C_Timer.
+local statsPending = false
+local function armStatsSnapshot()
+    if not (C_Timer and C_Timer.After) then captureStats(); return end
+    if statsPending then return end
+    statsPending = true
+    C_Timer.After(STAT_DEBOUNCE_SEC, function() statsPending = false; captureStats() end)
+end
+
 -- ── item-destroy capture (ADR 0125) ──────────────────────────────────────────
 -- Append-only destroy-event ledger. On DELETE_ITEM_CONFIRM, read item id + name
 -- from GetCursorInfo() FIRST (gotcha 2: the cursor clears immediately after
@@ -2269,6 +2356,7 @@ local handlers = {
         -- GUILD_ROSTER_UPDATE callback once it lands.
         if GuildRoster then GuildRoster() end
         captureStanding()         -- ADR 0124: PvP rank/honor standing snapshot
+        armStatsSnapshot()        -- ADR 0126: resolved stat-sheet snapshot (debounced)
     end,
     -- Logout/zone-out anchor: SavedVariables flush on logout, so this lands (ADR 0046/0080).
     -- closeDeathWith(nil) flushes any open death with rezTs=nil (ADR 0114); commitRun closes
@@ -2277,7 +2365,8 @@ local handlers = {
     PLAYER_LOGOUT = function() closeDeathWith(nil); commitRun(); closeGroupSession(); appendMoney(true); appendSession() end,
     TIME_PLAYED_MSG = onTimePlayed,                       -- /played anchor (ADR 0080)
     PLAYER_MONEY = captureMoneyDebounced,
-    PLAYER_EQUIPMENT_CHANGED = captureGear,  -- ADR 0049
+    -- ADR 0126: equipment changes also arm the debounced stat-sheet snapshot.
+    PLAYER_EQUIPMENT_CHANGED = function() captureGear(); armStatsSnapshot() end,  -- ADR 0049/0126
     GET_ITEM_INFO_RECEIVED = captureGearOnItemInfo,  -- fill login-uncached links (ADR 0054)
     -- SKILL_LINES_CHANGED: refresh the latest-wins ["skills"] snapshot (unchanged), then
     -- run the ADR 0116 safety-net diff to catch rank increases CHAT_MSG_SKILL missed.
@@ -2409,6 +2498,11 @@ local handlers = {
     CHAT_MSG_COMBAT_HONOR_GAIN = function(msg) onHonorGain(msg) end,
     HONOR_XP_UPDATE = captureStanding,
     UPDATE_BATTLEFIELD_SCORE = captureBgResult,
+    -- Resolved stat-sheet snapshot (ADR 0126): UNIT_STATS/COMBAT_RATING_UPDATE fire
+    -- per-stat during an equip swap; both arm the same debounced timer as
+    -- PLAYER_LOGIN/PLAYER_EQUIPMENT_CHANGED above so the burst settles to one write.
+    UNIT_STATS = armStatsSnapshot,
+    COMBAT_RATING_UPDATE = armStatsSnapshot,
 }
 
 -- `frame` is forward-declared in the dungeon section (the run state machine registers the

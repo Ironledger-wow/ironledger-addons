@@ -735,10 +735,26 @@ function CreateFrame(kind)
     }
     return _MOCK_FRAME
 end
+-- C_Timer.After is delivered asynchronously by the live client; the harness can't run a
+-- real event loop (ADR 0110). Instead of discarding the callback (the pre-0126 no-op), we
+-- QUEUE it so a spec can deliver it ON DEMAND via FLUSH_TIMERS() — the stand-in for the
+-- client firing a one-shot debounce timer (ADR 0126's debounced stat-sheet snapshot). This
+-- is invisible to every pre-0126 spec: none calls FLUSH_TIMERS, so a queued callback still
+-- never runs, exactly as before. Each Addon boots a fresh Lua state, so the queue is
+-- per-instance.
+_PENDING_TIMERS = {}
 C_Timer = {
-    After = function(sec, fn) end,                       -- async → out of scope (ADR 0110)
+    After = function(sec, fn) _PENDING_TIMERS[#_PENDING_TIMERS + 1] = fn end,
     NewTicker = function(sec, fn) return { Cancel = function() end } end,
 }
+-- Run and clear the queued C_Timer.After callbacks (the debounce fire). A callback that
+-- itself arms another timer lands in the FRESH queue and is NOT re-run this pass (no
+-- infinite loop); flush again to settle a second wave.
+function FLUSH_TIMERS()
+    local pending = _PENDING_TIMERS
+    _PENDING_TIMERS = {}
+    for i = 1, #pending do pending[i]() end
+end
 
 -- dispatch an event through the addon's OnEvent, but only if registered (like the client)
 function FIRE(event, ...)
@@ -851,6 +867,60 @@ function GetNumBattlefieldStats() return MOCK.bg and 1 or 0 end
 function GetBattlefieldStatData(playerIndex, statIndex)
     return MOCK.bg and MOCK.bg.objectives or 0
 end
+
+-- ── Character stat-sheet snapshot (ADR 0126) ─────────────────────────────────
+-- Purely ADDITIVE. Every field defaults to 0 so pre-0126 specs (which never read a stat)
+-- are byte-for-byte unaffected: no stat event is registered by the pre-0126 addon, so a
+-- FIRE of one is a no-op, and these getters just sit unused. The green-phase stat-sheet
+-- capture must read the REAL Era stat APIs defined here; because it is DEBOUNCED (ADR 0126),
+-- a spec arms the snapshot with a trigger (PLAYER_EQUIPMENT_CHANGED / UNIT_STATS /
+-- COMBAT_RATING_UPDATE / PLAYER_LOGIN) then delivers the one-shot timer via FLUSH_TIMERS().
+--
+-- Multi-return APIs (UnitStat/UnitAttackPower/UnitArmor/UnitDefense) MIRROR their value into
+-- every meaningful return slot, so the harness does not trap the base-vs-effective choice the
+-- ADR leaves open — the snapshot VALUE is pinned, the slot is the implementer's.
+-- Resistance SCHOOL INDICES, by contrast, ARE the harness-pinned contract (WoW's standard
+-- mapping) the green-phase must query through UnitResistance("player", school):
+--   2 = Fire, 3 = Nature, 4 = Frost, 5 = Shadow, 6 = Arcane   (0 = Armor, 1 = Holy)
+MOCK.stats = {
+    str = 0, agi = 0, sta = 0, int = 0, spi = 0,
+    ap = 0, rap = 0, sp = 0,
+    critPct = 0, hitPct = 0,
+    defense = 0, dodgePct = 0, parryPct = 0, blockPct = 0,
+    armor = 0, hpMax = 0, manaMax = 0,
+    resist = { [2] = 0, [3] = 0, [4] = 0, [5] = 0, [6] = 0 },
+}
+function MOCK_SET_STAT(key, value) MOCK.stats[key] = value end
+function MOCK_SET_RESIST(school, value) MOCK.stats.resist[school] = value end
+
+-- Real Era stat APIs the snapshot reads (ADR 0126 "Implementation impact"). Return positions
+-- are the harness-pinned contract (see the interface spec); the green-phase reads through them.
+function UnitStat(unit, i)
+    local s = MOCK.stats
+    local v = ({ s.str, s.agi, s.sta, s.int, s.spi })[i] or 0
+    return v, v, 0, 0   -- stat, effectiveStat (mirrored), posBuff, negBuff
+end
+function UnitAttackPower(unit)       return MOCK.stats.ap, 0, 0 end   -- base, posBuff, negBuff (sum == ap)
+function UnitRangedAttackPower(unit) return MOCK.stats.rap, 0, 0 end
+function UnitSpellDamage(unit, school) return MOCK.stats.sp end
+CR_CRIT_MELEE = 6
+CR_HIT_MELEE  = 8
+function GetCombatRatingBonus(cr)
+    if cr == CR_CRIT_MELEE then return MOCK.stats.critPct end
+    if cr == CR_HIT_MELEE  then return MOCK.stats.hitPct end
+    return 0
+end
+function UnitDefense(unit) return MOCK.stats.defense, 0 end          -- base, modifier (sum == defense)
+function UnitDodge(unit)   return MOCK.stats.dodgePct end
+function UnitParry(unit)   return MOCK.stats.parryPct end
+function UnitBlock(unit)   return MOCK.stats.blockPct end
+function UnitArmor(unit)
+    local a = MOCK.stats.armor
+    return a, a, a, 0, 0   -- base, effectiveArmor, armor (mirrored), posBuff, negBuff
+end
+function UnitResistance(unit, school) return MOCK.stats.resist[school] or 0 end
+function UnitHealthMax(unit)          return MOCK.stats.hpMax end
+function UnitPowerMax(unit, powerType) return MOCK.stats.manaMax end
 """
 
 
@@ -1582,6 +1652,68 @@ class Addon:
         if not isinstance(raw, dict):
             return []
         return [raw[k] for k in sorted(raw)]
+
+    # character stat-sheet snapshot (ADR 0126) -------------------------------
+    # A full, non-zero default sheet so a bare set_stats() + trigger + flush_timers() writes a
+    # COMPLETE snapshot; pass any field to override. Resistances map to the harness-pinned WoW
+    # school indices (fire=2, nature=3, frost=4, shadow=5, arcane=6).
+    _STAT_DEFAULTS = {
+        "str": 45, "agi": 30, "sta": 80, "int": 200, "spi": 150,
+        "ap": 220, "rap": 110, "sp": 137,
+        "critPct": 12.5, "hitPct": 6.0,
+        "defense": 315, "dodgePct": 8.2, "parryPct": 0.0, "blockPct": 0.0,
+        "armor": 3500, "hpMax": 3200, "manaMax": 4800,
+        "fireRes": 60, "natureRes": 20, "frostRes": 25, "shadowRes": 15, "arcaneRes": 10,
+    }
+    _RESIST_SCHOOL = {"fireRes": 2, "natureRes": 3, "frostRes": 4,
+                      "shadowRes": 5, "arcaneRes": 6}
+
+    def set_stats(self, **overrides) -> None:
+        """Stage the readable character stat sheet (ADR 0126) the debounced capture reads
+        through the Era stat APIs (``UnitStat`` / ``UnitAttackPower`` / ``UnitSpellDamage`` /
+        ``GetCombatRatingBonus`` / ``UnitDefense`` / ``UnitDodge`` / ``UnitArmor`` /
+        ``UnitResistance`` / ``UnitHealthMax`` / ``UnitPowerMax``). Defaults are a full
+        non-zero sheet; pass any field name (``str agi sta int spi ap rap sp critPct hitPct
+        defense dodgePct parryPct blockPct armor hpMax manaMax fireRes natureRes frostRes
+        shadowRes arcaneRes``) to override. Resistances land at the pinned WoW school indices.
+        Mirrors ``set_pvp_standing``."""
+        fields = dict(self._STAT_DEFAULTS)
+        fields.update(overrides)
+        for k, v in fields.items():
+            if k in self._RESIST_SCHOOL:
+                self.g.MOCK_SET_RESIST(self._RESIST_SCHOOL[k], v)
+            else:
+                self.g.MOCK_SET_STAT(k, v)
+
+    def equipment_changed(self) -> None:
+        """Fire PLAYER_EQUIPMENT_CHANGED — a stat-sheet snapshot trigger (ADR 0126). Arms the
+        debounced capture; call ``flush_timers()`` to settle it. Dispatches through the real
+        OnEvent only if the addon registered the event (so registration is under test)."""
+        self.fire("PLAYER_EQUIPMENT_CHANGED")
+
+    def unit_stats(self) -> None:
+        """Fire UNIT_STATS — a stat-sheet snapshot trigger (ADR 0126)."""
+        self.fire("UNIT_STATS")
+
+    def combat_rating_update(self) -> None:
+        """Fire COMBAT_RATING_UPDATE — a stat-sheet snapshot trigger (ADR 0126)."""
+        self.fire("COMBAT_RATING_UPDATE")
+
+    def flush_timers(self) -> None:
+        """Deliver the addon's queued one-shot ``C_Timer.After`` callbacks — the harness
+        stand-in for the client firing the debounce timer (ADR 0126). Arm a snapshot with a
+        trigger (``equipment_changed`` / ``unit_stats`` / ``combat_rating_update`` /
+        ``login``) then call this to write the settled stat sheet."""
+        self.g.FLUSH_TIMERS()
+
+    def stats(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+        """The character's ``["stats"]`` latest-wins stat-sheet snapshot (ADR 0126) as a
+        Python dict ``{ts, str, agi, sta, int, spi, ap, rap, sp, critPct, hitPct, defense,
+        dodgePct, parryPct, blockPct, armor, fireRes, frostRes, arcaneRes, shadowRes,
+        natureRes, hpMax, manaMax}``, or None if no snapshot has been written yet (the section
+        is unwritten). Mirrors ``pvp_standing()``."""
+        raw = self.char(realm, name).get("stats")
+        return raw if isinstance(raw, dict) else None
 
 
 def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",

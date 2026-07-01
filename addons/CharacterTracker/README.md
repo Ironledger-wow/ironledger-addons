@@ -19,7 +19,8 @@ First-party WoW Classic Era addon (ADRs
 [0117](../../docs/decisions/0117-xp-gain-source-breakdown.md) /
 [0121](../../docs/decisions/0121-crafting-reagent-consumption.md) /
 [0124](../../docs/decisions/0124-pvp-record.md) /
-[0128](../../docs/decisions/0128-group-formation-world.md)). One addon snapshots
+[0128](../../docs/decisions/0128-group-formation-world.md) /
+[0126](../../docs/decisions/0126-character-stat-sheet.md)). One addon snapshots
 each character's **persistent state** into account-wide SavedVariables
 (`CharacterTrackerDB`), refreshed just by playing. It began as SkillsTracker
 (skills only) and was generalized into a single character-state snapshotter — new
@@ -56,6 +57,7 @@ Sections (each carries its own capture timestamp):
 | `pvpKills`  | honor-kill event ledger (ts, victim, victimRank, honor), append-only history | `CHAT_MSG_COMBAT_HONOR_GAIN` (parsed from the combat-log message) | `app/ingest_pvp.py` |
 | `pvpStanding` | rank/honor standing snapshot (rank, rankName, rankProgress, honorThisWeek, honorLastWeek, honorCurrency, kills, killsToday, killsYesterday) | `PLAYER_LOGIN`, `HONOR_XP_UPDATE` (fallback `PLAYER_ENTERING_WORLD`); pcall-guarded — a missing core rank API skips without clobbering a prior snapshot | `app/ingest_pvp.py` |
 | `bgResults` | battleground result ledger (map, win, objectives, honorEarned, kills, deaths, healingDone, damageDone), append-only history | `UPDATE_BATTLEFIELD_SCORE` at confirmed BG end (`GetBattlefieldWinner() ~= nil`) | `app/ingest_pvp.py` |
+| `stats` | resolved stat sheet (str/agi/sta/int/spi, attack/ranged/spell power, crit/hit/defense, dodge/parry/block, armor, 5 resistances, HP/mana max), latest-wins | `PLAYER_LOGIN`, `PLAYER_EQUIPMENT_CHANGED`, `UNIT_STATS`, `COMBAT_RATING_UPDATE` (debounced ~0.5s — a burst collapses to one settled write) | `app/ingest_stats.py` |
 
 `bank`, `recipes`, `auctions`, and `mail` are **opportunistic**: their source is only
 readable while the relevant window is open, so a section is overwritten only when
@@ -217,6 +219,7 @@ python -m app.ingest_xp          # ["xp_gains"] -> character_xp (kill/exploratio
 python -m app.ingest_death       # ["deaths"]   -> character_death (death events: location/killer/rez, append-only)
 python -m app.ingest_craft       # ["crafts"]   -> character_craft / character_craft_reagent (reagent consumption, append-only)
 python -m app.ingest_group       # ["groupSessions"] -> character_group_session / _member (world group episodes, append-only)
+python -m app.ingest_stats       # ["stats"]    -> character_stats (resolved stat sheet, latest-wins)
 # or the wow-ingest-* console scripts; /ingest-data runs them alongside the AHDB scan
 ```
 
