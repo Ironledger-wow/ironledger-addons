@@ -51,6 +51,7 @@ Sections (each carries its own capture timestamp):
 | `deaths`    | death events (location zone/subzone/coords, level, killer guid+name+spell from an in-memory self-damage ring, resurrection time), append-only history | `PLAYER_DEAD` (open) + `PLAYER_ALIVE`/`PLAYER_UNGHOST` (close) + `PLAYER_LOGOUT` (flush); always-on world-wide `COMBAT_LOG_EVENT_UNFILTERED` feeds the killer ring | `app/ingest_death.py` |
 | `crafts`    | craft reagent consumption (profession, product id+qty, reagents `[{id,qty},…]`), append-only history | `UNIT_SPELLCAST_SUCCEEDED` from the player, reading the open TradeSkill/Craft frame's SELECTED recipe | `app/ingest_craft.py` |
 | `groupSessions` | world group-formation episodes (start/end ts, zone at formation, member roster `[{guid,name,class,level,self},…]`), append-only history | always-on `GROUP_ROSTER_UPDATE`, open-world only (not in any instance); closed on group dissolve, instance-entry handoff, or `PLAYER_LOGOUT` | `app/ingest_group.py` |
+| `zone_visits` | zone/subzone transition log — movement trail (ts, zone, subzone, mapid, x, y), append-only history | `ZONE_CHANGED_NEW_AREA`, `ZONE_CHANGED`, `ZONE_CHANGED_INDOORS`, `ZONE_CHANGED_SUBZONE` | `app/ingest_zone.py` |
 
 `bank`, `recipes`, `auctions`, and `mail` are **opportunistic**: their source is only
 readable while the relevant window is open, so a section is overwritten only when

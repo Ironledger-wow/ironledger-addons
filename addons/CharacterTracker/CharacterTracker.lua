@@ -42,10 +42,12 @@
 --   ["respecs"]      — talent-respec history (abandoned build + cost)  (ADR 0115; fires INSIDE the CHARACTER_POINTS_CHANGED/PLAYER_TALENT_UPDATE handler, BEFORE the ["talents"] latest-wins overwrite, whenever total spent points regress; {ts, moneyBefore, moneyAfter, priorBuild={tabs={…}}}, unbounded-enough ring — respec_index is a STABLE position, never renumbered, append-only)
 --   ["guild"]        — own guild affiliation (latest-wins)             (ADR 0123; always-on PLAYER_GUILD_UPDATE + PLAYER_LOGIN call GuildRoster(), snapshotted in GUILD_ROSTER_UPDATE; {ts, guildName, rankName, rankIndex}, nil-safe: unguilded writes no block)
 --   ["guildRoster"]  — full guild-roster snapshot (latest-wins)        (ADR 0123; written in the SAME GUILD_ROSTER_UPDATE callback; array of {name, rankName, rankIndex, level, classStr, lastOnline}, overwrites the prior snapshot each flush; roster API calls pcall-guarded)
+--   ["zone_visits"]  — zone/subzone transition log (movement trail)      (ADR 0120; ZONE_CHANGED_NEW_AREA + ZONE_CHANGED + ZONE_CHANGED_INDOORS + ZONE_CHANGED_SUBZONE; {ts, zone, subzone, mapid, x, y} via currentLocation(), ring capped ZONE_VISIT_CAP, append-only)
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
 -- ["spellLearns"], ["trainerSpend"], ["xp_gains"], ["deaths"], ["consumables"], ["destroyed"],
--- ["crafts"], ["groupSessions"], ["skill_events"], ["mailReceived"], and ["respecs"] are the append-only sections: an ARRAY of samples/events, not a
+-- ["crafts"], ["groupSessions"], ["skill_events"], ["mailReceived"], ["respecs"], and
+-- ["zone_visits"] are the append-only sections: an ARRAY of samples/events, not a
 -- latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
 -- where a time series is the point (net-worth-over-time; a coarse cross-check on
 -- Journalator realized P&L, ADR 0033). ["loot"] ({ ts=, id=, qty=, src='create', m='craft' })
@@ -90,7 +92,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 36
+local SCHEMA_VERSION = 37
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -147,6 +149,9 @@ local SKILL_EVENT_CAP = 1000       -- ring-buffer per-point skill-up rows per ch
 
 -- received-mail item-inflow ledger (ADR 0129)
 local MAIL_RECEIVED_CAP = 1000     -- ring-buffer collected-attachment rows per character (FIFO; ingest before eviction)
+
+-- zone/subzone transition log (ADR 0120)
+local ZONE_VISIT_CAP = 500         -- ring-buffer zone-crossing rows per character (FIFO; ingest before eviction)
 
 -- "only overwrite what's currently readable": a section is rewritten only when its
 -- source is live. So a normal login (bank closed, no profession window) refreshes
@@ -1908,6 +1913,32 @@ local function onPlayerDead()
     }
 end
 
+-- ── zone-visit capture (ADR 0120) ────────────────────────────────────────────
+-- Append-only movement-trail ledger filling the gaps between the coarse session
+-- heartbeat (ADR 0097/0080): ZONE_CHANGED_NEW_AREA (zone-boundary crossing) plus the
+-- three sub-transition events (ZONE_CHANGED, ZONE_CHANGED_INDOORS, ZONE_CHANGED_SUBZONE)
+-- each append one entry {ts, zone, subzone, mapid, x, y} read straight from
+-- currentLocation() — empty-string zone/subzone already collapse to nil there, and
+-- coords + mapid already nil together inside instances / at the (0,0) far corner
+-- (ADR 0097 gotcha, reused as-is; no separate guard needed here). FIFO ring capped at
+-- ZONE_VISIT_CAP; ingest cadence keeps the DB ahead of pruning.
+-- ATTRIBUTION / DISPLAY only — NEVER an engine input (ADRs 0026/0034).
+local function captureZoneVisit()
+    local zone, subzone, x, y, mapid = currentLocation()
+    local c = entry()
+    local log = c["zone_visits"]
+    if type(log) ~= "table" then log = {}; c["zone_visits"] = log end
+    log[#log + 1] = {
+        ["ts"]      = time(),
+        ["zone"]    = zone,
+        ["subzone"] = subzone,
+        ["mapid"]   = mapid,
+        ["x"]       = x,
+        ["y"]       = y,
+    }
+    while #log > ZONE_VISIT_CAP do table.remove(log, 1) end
+end
+
 -- ── item-destroy capture (ADR 0125) ──────────────────────────────────────────
 -- Append-only destroy-event ledger. On DELETE_ITEM_CONFIRM, read item id + name
 -- from GetCursorInfo() FIRST (gotcha 2: the cursor clears immediately after
@@ -2199,6 +2230,12 @@ local handlers = {
     -- once that download completes, which is where the snapshot is actually written.
     PLAYER_GUILD_UPDATE = function() if GuildRoster then GuildRoster() end end,
     GUILD_ROSTER_UPDATE = captureGuild,
+    -- Zone/subzone transition log (ADR 0120): the zone-boundary crossing event plus the
+    -- three sub-transition events, all funneling into the same append.
+    ZONE_CHANGED_NEW_AREA = captureZoneVisit,
+    ZONE_CHANGED = captureZoneVisit,
+    ZONE_CHANGED_INDOORS = captureZoneVisit,
+    ZONE_CHANGED_SUBZONE = captureZoneVisit,
 }
 
 -- `frame` is forward-declared in the dungeon section (the run state machine registers the
