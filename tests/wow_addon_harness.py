@@ -86,6 +86,20 @@ MOCK = {
     bags = {},         -- bag(0..4) -> { size = N, slots = { [slot] = {itemID, stackCount, hyperlink} } }
     itemSpells = {},   -- itemID -> { id = spellID, name = spellName }  (GetItemSpell reverse lookup)
     itemNames = {},    -- itemID -> itemName                            (GetItemInfo first return)
+    -- Crafting reagent-consumption capture (ADR 0121). The open TradeSkill (Profession)
+    -- or Craft (legacy Enchanting) frame the UNIT_SPELLCAST_SUCCEEDED craft handler reads
+    -- its SELECTED recipe from at cast time. BOTH default to nil (closed), so every pre-0121
+    -- spec — none of which opens a craft frame — is byte-for-byte unaffected: all the
+    -- Get{TradeSkill,Craft}* getters below return nil while their frame is closed, exactly
+    -- as the live client does with no frame open. The addon's own recipe-list capture (ADR
+    -- 0038, snapshotLegacyTradeSkill/snapshotLegacyCraft) stays a no-op because its guards
+    -- (GetNumTradeSkills / GetNumTradeSkills / GetNumCrafts / GetCraftInfo) are LEFT
+    -- UNDEFINED here — we mock only the SELECTION + PRODUCT + REAGENT reads the craft
+    -- event needs, not the recipe enumeration.
+    -- Shape: { profession=, selection=i, recipes = { [i] = {
+    --            productLink=, productQty=, reagents = { {link=, req=}, … } } } }
+    tradeskill = nil,  -- TradeSkill (Profession) frame model (primary path)
+    craft = nil,       -- Craft frame model (Classic Enchanting fallback path)
 }
 
 -- ── test setters (called from Python) ──────────────────────────────────────
@@ -216,6 +230,38 @@ function MOCK_CAST_SUCCESS(srcGUID, spellID, spellName)
     MOCK.clog = { subevent = "SPELL_CAST_SUCCESS", srcGUID = srcGUID, srcName = "Caster",
                   destGUID = srcGUID, destName = "Caster", spellId = spellID,
                   spellName = spellName, ts = MOCK.now }
+end
+
+-- Crafting-frame setters (ADR 0121). ------------------------------------------
+-- Open a TradeSkill (Profession) frame: profession name + SELECTED recipe index.
+-- selection may be nil to model an open-but-nothing-selected frame (the getter then
+-- returns nil, which the craft handler treats as "no selection" → skip).
+function MOCK_OPEN_TRADESKILL(profession, selection)
+    MOCK.tradeskill = { profession = profession, selection = selection, recipes = {} }
+end
+function MOCK_CLOSE_TRADESKILL() MOCK.tradeskill = nil end
+-- Register recipe `i`'s product: its item link + number made (the first GetTradeSkillNumMade
+-- return / min). Reagents are added separately (in slot order) via MOCK_TRADESKILL_REAGENT.
+function MOCK_TRADESKILL_RECIPE(i, productLink, productQty)
+    MOCK.tradeskill.recipes[i] = { productLink = productLink, productQty = productQty, reagents = {} }
+end
+-- Append reagent slot to recipe `i`: item link + required count (reqCount). Order is the
+-- slot order the addon iterates GetTradeSkillReagentInfo(i, j) over.
+function MOCK_TRADESKILL_REAGENT(i, link, req)
+    local r = MOCK.tradeskill.recipes[i].reagents
+    r[#r + 1] = { link = link, req = req }
+end
+-- Parallel Craft (legacy Enchanting) frame setters.
+function MOCK_OPEN_CRAFT(profession, selection)
+    MOCK.craft = { profession = profession, selection = selection, recipes = {} }
+end
+function MOCK_CLOSE_CRAFT() MOCK.craft = nil end
+function MOCK_CRAFT_RECIPE(i, productLink, productQty)
+    MOCK.craft.recipes[i] = { productLink = productLink, productQty = productQty, reagents = {} }
+end
+function MOCK_CRAFT_REAGENT(i, link, req)
+    local r = MOCK.craft.recipes[i].reagents
+    r[#r + 1] = { link = link, req = req }
 end
 
 -- ── mocked WoW API the addon reads ─────────────────────────────────────────
@@ -427,6 +473,82 @@ C_Map = {
         return { GetXY = function(self) return x, y end }
     end,
 }
+
+-- Crafting-frame reads the UNIT_SPELLCAST_SUCCEEDED craft handler queries (ADR 0121).
+-- All return nil while the corresponding frame is closed (MOCK.tradeskill / MOCK.craft
+-- nil), so a cast with no craft frame open reads no product → the handler skips. The
+-- reagent name is parsed out of the reagent link ([Name]) so it matches what the ingest
+-- resolves. GetTradeSkillReagentInfo returns (name, texture, reqCount, playerCount) — the
+-- authentic Classic order — and Get*NumMade returns (min, max), the handler using the
+-- FIRST return. Only the SELECTION/PRODUCT/REAGENT reads are mocked; the recipe-list
+-- enumeration APIs (GetNumTradeSkills/GetTradeSkillInfo/GetNumCrafts/GetCraftInfo) are
+-- deliberately UNDEFINED so the ADR 0038 recipe capture stays a no-op (no regression).
+local function _linkName(link)
+    return link and link:match("|h%[(.-)%]|h") or nil
+end
+function GetTradeSkillLine()
+    return MOCK.tradeskill and MOCK.tradeskill.profession or nil
+end
+function GetTradeSkillSelectionIndex()
+    return MOCK.tradeskill and MOCK.tradeskill.selection or nil
+end
+function GetTradeSkillItemLink(i)
+    local ts = MOCK.tradeskill; if not ts then return nil end
+    local r = ts.recipes[i]; return r and r.productLink or nil
+end
+function GetTradeSkillNumMade(i)
+    local ts = MOCK.tradeskill; if not ts then return nil end
+    local r = ts.recipes[i]; if not r then return nil end
+    local q = r.productQty or 1
+    return q, q   -- (minMade, maxMade) — handler reads the first return
+end
+function GetTradeSkillNumReagents(i)
+    local ts = MOCK.tradeskill; if not ts then return nil end
+    local r = ts.recipes[i]; if not r then return nil end
+    return #r.reagents
+end
+function GetTradeSkillReagentInfo(i, j)
+    local ts = MOCK.tradeskill; if not ts then return nil end
+    local r = ts.recipes[i]; if not r then return nil end
+    local g = r.reagents[j]; if not g then return nil end
+    return _linkName(g.link), "texture", g.req, 99   -- name, texture, reqCount, playerCount
+end
+function GetTradeSkillReagentItemLink(i, j)
+    local ts = MOCK.tradeskill; if not ts then return nil end
+    local r = ts.recipes[i]; if not r then return nil end
+    local g = r.reagents[j]; return g and g.link or nil
+end
+function GetCraftDisplaySkillLine()
+    return MOCK.craft and MOCK.craft.profession or nil
+end
+function GetCraftSelectionIndex()
+    return MOCK.craft and MOCK.craft.selection or nil
+end
+function GetCraftItemLink(i)
+    local cf = MOCK.craft; if not cf then return nil end
+    local r = cf.recipes[i]; return r and r.productLink or nil
+end
+function GetCraftNumMade(i)
+    local cf = MOCK.craft; if not cf then return nil end
+    local r = cf.recipes[i]; if not r then return nil end
+    return r.productQty or 1
+end
+function GetCraftNumReagents(i)
+    local cf = MOCK.craft; if not cf then return nil end
+    local r = cf.recipes[i]; if not r then return nil end
+    return #r.reagents
+end
+function GetCraftReagentInfo(i, j)
+    local cf = MOCK.craft; if not cf then return nil end
+    local r = cf.recipes[i]; if not r then return nil end
+    local g = r.reagents[j]; if not g then return nil end
+    return _linkName(g.link), "texture", g.req, 99   -- name, texture, reqCount, playerCount
+end
+function GetCraftReagentItemLink(i, j)
+    local cf = MOCK.craft; if not cf then return nil end
+    local r = cf.recipes[i]; if not r then return nil end
+    local g = r.reagents[j]; return g and g.link or nil
+end
 
 -- frame: capture RegisterEvent / SetScript so FIRE can mimic the client's dispatch
 _MOCK_FRAME = nil
@@ -782,6 +904,56 @@ class Addon:
         in key order (ADR 0122). parse_file yields the bare array as {1:…, 2:…}; flatten to a
         list. Empty if no item-use has been captured yet. Mirrors `loot()` / `deaths()`."""
         raw = self.char(realm, name).get("consumables")
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
+
+    # crafting reagent-consumption capture (ADR 0121) ------------------------
+    def open_tradeskill(self, profession: str, recipes: list[dict],
+                        selection: int | None = 1) -> None:
+        """Open a TradeSkill (Profession) frame with `recipes` and `selection` selected
+        (ADR 0121, primary path). Each recipe dict is
+        ``{product_id, product_qty, reagents=[{id, qty}]}`` (product_name / name optional).
+        Product + reagent item links are synthesized from the ids so ``itemIdFromLink``
+        resolves them. `selection` (1-based) is the SELECTED recipe index; pass ``None`` to
+        model an open-but-nothing-selected frame. Leaving this uncalled = frame closed (all
+        getters return nil)."""
+        self.g.MOCK_OPEN_TRADESKILL(profession, selection)
+        self._load_recipes(recipes, self.g.MOCK_TRADESKILL_RECIPE,
+                           self.g.MOCK_TRADESKILL_REAGENT)
+
+    def open_craft(self, profession: str, recipes: list[dict],
+                   selection: int | None = 1) -> None:
+        """Open a legacy Craft frame (Classic Enchanting fallback path, ADR 0121) — the
+        parallel of ``open_tradeskill`` reading the ``GetCraft*`` API family."""
+        self.g.MOCK_OPEN_CRAFT(profession, selection)
+        self._load_recipes(recipes, self.g.MOCK_CRAFT_RECIPE, self.g.MOCK_CRAFT_REAGENT)
+
+    @staticmethod
+    def _link(item_id: int, item_name: str) -> str:
+        return "|Hitem:%d:0|h[%s]|h" % (item_id, item_name)
+
+    def _load_recipes(self, recipes, set_recipe, add_reagent) -> None:
+        for i, r in enumerate(recipes, start=1):
+            plink = self._link(r["product_id"], r.get("product_name", "Product"))
+            set_recipe(i, plink, r.get("product_qty", 1))
+            for g in r.get("reagents", []):
+                add_reagent(i, self._link(g["id"], g.get("name", "Reagent")), g["qty"])
+
+    def craft(self, spell_id: int = 0, unit: str = "player") -> None:
+        """Fire UNIT_SPELLCAST_SUCCEEDED(unit, castGUID, spellID) — a completed craft cast
+        (ADR 0121). The handler gates on ``unit == "player"`` and reads the open craft
+        frame's SELECTED recipe; pass ``unit != "player"`` for a non-player cast (skipped).
+        The spellID is not used to look anything up (the open frame is the source), so any
+        value drives a capture."""
+        self.fire("UNIT_SPELLCAST_SUCCEEDED", unit, "Cast-1", spell_id)
+
+    def crafts(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's ``["crafts"]`` append-only craft-event array as a Python list in
+        key order (ADR 0121). parse_file yields the bare array as {1:…, 2:…}; flatten to a
+        list. Empty if no craft has been captured yet. Each entry's ``reagents`` sub-array
+        reads back the same way ({1:…, 2:…}). Mirrors ``consumables()`` / ``loot()``."""
+        raw = self.char(realm, name).get("crafts")
         if not isinstance(raw, dict):
             return []
         return [raw[k] for k in sorted(raw)]

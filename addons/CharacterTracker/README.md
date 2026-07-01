@@ -16,7 +16,8 @@ First-party WoW Classic Era addon (ADRs
 [0108](../../docs/decisions/0108-dungeon-run-capture.md) /
 [0112](../../docs/decisions/0112-levelup-event-capture.md) /
 [0113](../../docs/decisions/0113-spell-learn-and-trainer-spend.md) /
-[0117](../../docs/decisions/0117-xp-gain-source-breakdown.md)). One addon snapshots
+[0117](../../docs/decisions/0117-xp-gain-source-breakdown.md) /
+[0121](../../docs/decisions/0121-crafting-reagent-consumption.md)). One addon snapshots
 each character's **persistent state** into account-wide SavedVariables
 (`CharacterTrackerDB`), refreshed just by playing. It began as SkillsTracker
 (skills only) and was generalized into a single character-state snapshotter — new
@@ -47,6 +48,7 @@ Sections (each carries its own capture timestamp):
 | `trainerSpend` | trainer-session gold spend (copper, last service), append-only | `TRAINER_SHOW`/`TRAINER_CLOSED` `GetMoney()` bracket + `BuyTrainerService` hook | `app/ingest_training.py` |
 | `xp_gains`  | XP grants by source (kill/exploration, rested-bonus portion, mob name), append-only history | `CHAT_MSG_COMBAT_XP_GAIN` (each grant); `PLAYER_XP_UPDATE` keeps an in-memory running total for gap-detection only | `app/ingest_xp.py` |
 | `deaths`    | death events (location zone/subzone/coords, level, killer guid+name+spell from an in-memory self-damage ring, resurrection time), append-only history | `PLAYER_DEAD` (open) + `PLAYER_ALIVE`/`PLAYER_UNGHOST` (close) + `PLAYER_LOGOUT` (flush); always-on world-wide `COMBAT_LOG_EVENT_UNFILTERED` feeds the killer ring | `app/ingest_death.py` |
+| `crafts`    | craft reagent consumption (profession, product id+qty, reagents `[{id,qty},…]`), append-only history | `UNIT_SPELLCAST_SUCCEEDED` from the player, reading the open TradeSkill/Craft frame's SELECTED recipe | `app/ingest_craft.py` |
 
 `bank`, `recipes`, `auctions`, and `mail` are **opportunistic**: their source is only
 readable while the relevant window is open, so a section is overwritten only when
@@ -136,6 +138,20 @@ two rows. Bounded ring buffer (~60 dings/character — every level fits). **Attr
 analysis only** (TTL between dings is `played` differences, derived at query) — never
 summed into net worth, never an engine input (ADRs 0026/0034).
 
+`crafts` (ADR 0121) is an **append-only** ledger of the reagent side of every tradeskill
+craft — the input `character_loot` (`src=craft`) cannot see. On `UNIT_SPELLCAST_SUCCEEDED`
+for the player, the handler reads whichever craft frame is open (TradeSkill/Profession
+primary, legacy Craft/Enchanting fallback) and its SELECTED recipe: each entry is
+`{ ts, profession, productId, productQty, reagents=[{id,qty},…] }`. Neither frame open with
+a selected recipe → the cast is skipped (conservative, like the `consumables` cache-miss); a
+recipe that resolves a product but zero readable reagent slots still appends **product-only**
+with an empty `reagents` array rather than being dropped. Covers prospect/mill/disenchant
+identically — those transforms' outputs are already captured by `loot`, so this ledger plus
+the existing output events give the full input→output picture. Bounded ring buffer (~1000
+crafts/character). **Attribution / analysis only** — reagents consumed already show up as a
+decrease in the next `bags`/`bank` snapshot, so this is never an additive outflow term in
+net-worth arithmetic, and like every facet it is never an engine input (ADRs 0026/0034).
+
 This addon **captures** only. Using the data to gate/annotate strategy signals
 (ADR 0026) is done as a read-time overlay by separate ADRs (0034/0040 and a
 deferred inventory-consumption ADR) — current-state data must never enter the
@@ -192,6 +208,7 @@ python -m app.ingest_levelup     # ["levelups"] -> character_levelup (level-up d
 python -m app.ingest_training    # ["spellLearns"]/["trainerSpend"] -> character_spell_learn / character_training_spend (append-only)
 python -m app.ingest_xp          # ["xp_gains"] -> character_xp (kill/exploration/rested-bonus XP grants, append-only)
 python -m app.ingest_death       # ["deaths"]   -> character_death (death events: location/killer/rez, append-only)
+python -m app.ingest_craft       # ["crafts"]   -> character_craft / character_craft_reagent (reagent consumption, append-only)
 # or the wow-ingest-* console scripts; /ingest-data runs them alongside the AHDB scan
 ```
 

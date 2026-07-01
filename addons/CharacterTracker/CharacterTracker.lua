@@ -34,10 +34,12 @@
 --   ["lootCoords"] — loot coordinate-context stream (ADR 0118; CHAT_MSG_LOOT self "loot" lines, open-world only; {ts, x, y, mapid}, coalesced ≤1/sec, append-only)
 --   ["consumables"]— consumable-use ledger                   (ADR 0122; COMBAT_LOG_EVENT_UNFILTERED SPELL_CAST_SUCCESS from player, spellId→itemId cache-hit; {ts, itemId, itemName, spellId}, ring capped CONSUMABLE_BUFFER_CAP, append-only)
 --   ["destroyed"] — item-destroy event ledger                (ADR 0125; DELETE_ITEM_CONFIRM; {ts, itemId, name, qty}, ring capped DESTROY_BUFFER_CAP, append-only)
+--   ["crafts"]    — craft reagent-consumption ledger          (ADR 0121; UNIT_SPELLCAST_SUCCEEDED from player, open TradeSkill/Craft frame SELECTED recipe; {ts, profession, productId, productQty, reagents=[{id,qty}]}, ring capped CRAFT_BUFFER_CAP, append-only)
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
--- ["spellLearns"], ["trainerSpend"], ["xp_gains"], ["deaths"], ["consumables"], and ["destroyed"] are the
--- append-only sections: an ARRAY of samples/events, not a latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
+-- ["spellLearns"], ["trainerSpend"], ["xp_gains"], ["deaths"], ["consumables"], ["destroyed"],
+-- and ["crafts"] are the append-only sections: an ARRAY of samples/events, not a
+-- latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
 -- where a time series is the point (net-worth-over-time; a coarse cross-check on
 -- Journalator realized P&L, ADR 0033). ["loot"] ({ ts=, id=, qty=, src='create', m='craft' })
 -- is the craft-production ledger (ADR 0070, narrowed by ADR 0160): only "You create: …" lines
@@ -65,7 +67,8 @@
 -- app/ingest_training.py (["spellLearns"]/["trainerSpend"] -> character_spell_learn/character_training_spend),
 -- app/ingest_xp.py (["xp_gains"] -> character_xp),
 -- app/ingest_death.py (["deaths"] -> character_death),
--- app/ingest_consumables.py (["consumables"] -> character_consumable_use). We own this
+-- app/ingest_consumables.py (["consumables"] -> character_consumable_use),
+-- app/ingest_craft.py (["crafts"] -> character_craft/character_craft_reagent). We own this
 -- schema, so it is shaped for a clean line-oriented parse (mirrors how we parse AHDB).
 --
 -- Scope (ADRs 0031/0036/0038): CAPTURE only. Nothing here consumes the data; the
@@ -73,7 +76,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 29
+local SCHEMA_VERSION = 30
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -118,6 +121,9 @@ local CONSUMABLE_BUFFER_CAP = 2000 -- ring-buffer use-event rows per character (
 
 -- item-destroy ledger (ADR 0125)
 local DESTROY_BUFFER_CAP = 500     -- ring-buffer destroy-event rows per character (FIFO; ingest before eviction)
+
+-- craft reagent-consumption ledger (ADR 0121)
+local CRAFT_BUFFER_CAP = 1000      -- ring-buffer craft-event rows per character (FIFO; ingest before eviction)
 
 -- "only overwrite what's currently readable": a section is rewritten only when its
 -- source is live. So a normal login (bank closed, no profession window) refreshes
@@ -1571,6 +1577,100 @@ local function onDestroyItem()
     while #log > DESTROY_BUFFER_CAP do table.remove(log, 1) end
 end
 
+-- ── crafting reagent-consumption capture (ADR 0121) ──────────────────────────
+-- Append-only craft-event ledger: on UNIT_SPELLCAST_SUCCEEDED for the player, read the
+-- currently-open TradeSkill (Profession) frame's SELECTED recipe (primary path) or, if
+-- none is open, the legacy Craft frame's SELECTED recipe (Enchanting fallback). Reuses
+-- the same frame-reading idiom as the ADR 0038 recipe capture (snapshotLegacyTradeSkill/
+-- snapshotLegacyCraft above) but targets the SELECTED recipe (GetTradeSkillSelectionIndex/
+-- GetCraftSelectionIndex) rather than enumerating every known recipe.
+
+-- Read the SELECTED TradeSkill recipe `i`'s product + reagents. Returns nil (productId)
+-- when the product link doesn't resolve (no recipe selected / not readable). Gotcha 1: a
+-- product that resolves but has zero readable reagent slots still returns an EMPTY
+-- reagents table rather than nil, so the caller can append a product-only partial record.
+local function readTradeSkillCraftEvent(i)
+    local productId = itemIdFromLink(GetTradeSkillItemLink and GetTradeSkillItemLink(i))
+    if not productId then return nil end
+    local productQty = (GetTradeSkillNumMade and GetTradeSkillNumMade(i)) or 1
+    local reagents = {}
+    local n = (GetTradeSkillNumReagents and GetTradeSkillNumReagents(i)) or 0
+    for j = 1, n do
+        local _, _, reqCount = GetTradeSkillReagentInfo(i, j)
+        if reqCount and reqCount > 0 then
+            local rid = itemIdFromLink(GetTradeSkillReagentItemLink and GetTradeSkillReagentItemLink(i, j))
+            if rid then reagents[#reagents + 1] = { ["id"] = rid, ["qty"] = reqCount } end
+        end
+    end
+    return productId, productQty, reagents
+end
+
+-- Parallel Craft (legacy Enchanting) frame reader — same shape as readTradeSkillCraftEvent
+-- above but over the GetCraft* API family.
+local function readCraftCraftEvent(i)
+    local productId = itemIdFromLink(GetCraftItemLink and GetCraftItemLink(i))
+    if not productId then return nil end
+    local productQty = (GetCraftNumMade and GetCraftNumMade(i)) or 1
+    local reagents = {}
+    local n = (GetCraftNumReagents and GetCraftNumReagents(i)) or 0
+    for j = 1, n do
+        local _, _, reqCount = GetCraftReagentInfo(i, j)
+        if reqCount and reqCount > 0 then
+            local rid = itemIdFromLink(GetCraftReagentItemLink and GetCraftReagentItemLink(i, j))
+            if rid then reagents[#reagents + 1] = { ["id"] = rid, ["qty"] = reqCount } end
+        end
+    end
+    return productId, productQty, reagents
+end
+
+-- UNIT_SPELLCAST_SUCCEEDED(unit, castGUID, spellID): gated on the player's own cast.
+-- Reads the open TradeSkill frame first, then the Craft frame; neither open with a
+-- SELECTED recipe that resolves a product → skip (no row) — a regular, non-craft spell
+-- cast is conservatively ignored, exactly like the consumables cache-miss (ADR 0122).
+-- Appends {ts=time(), profession, productId, productQty, reagents=[{id,qty},…]} to
+-- ["crafts"]. FIFO ring capped at CRAFT_BUFFER_CAP. Never an engine input (ADRs 0026/0034
+-- backtest purity) — attribution/analysis only.
+local function onCraftSpellcastSucceeded(unit)
+    if unit ~= "player" then return end
+
+    local profession, productId, productQty, reagents
+
+    local tsProf = GetTradeSkillLine and GetTradeSkillLine()
+    if tsProf then
+        local sel = GetTradeSkillSelectionIndex and GetTradeSkillSelectionIndex()
+        if sel then
+            local pid, pqty, rg = readTradeSkillCraftEvent(sel)
+            if pid then profession, productId, productQty, reagents = tsProf, pid, pqty, rg end
+        end
+    end
+
+    if not productId then
+        local cfProf = GetCraftDisplaySkillLine and GetCraftDisplaySkillLine()
+        if cfProf then
+            local sel = GetCraftSelectionIndex and GetCraftSelectionIndex()
+            if sel then
+                local pid, pqty, rg = readCraftCraftEvent(sel)
+                if pid then profession, productId, productQty, reagents = cfProf, pid, pqty, rg end
+            end
+        end
+    end
+
+    if not productId then return end   -- neither frame open with a resolvable selection
+
+    local c = entry()
+    local log = c["crafts"]
+    if type(log) ~= "table" then log = {}; c["crafts"] = log end
+    log[#log + 1] = {
+        ["ts"]         = time(),
+        ["profession"] = profession,
+        ["productId"]  = productId,
+        ["productQty"] = productQty,
+        ["reagents"]   = reagents,
+    }
+    -- FIFO ring: evict the oldest entry past the cap.
+    while #log > CRAFT_BUFFER_CAP do table.remove(log, 1) end
+end
+
 -- ── event wiring ─────────────────────────────────────────────────────────────
 -- One frame, dispatch by event so each section recomputes only when its data
 -- changed. PLAYER_LOGIN seeds every currently-readable section.
@@ -1703,6 +1803,10 @@ local handlers = {
     -- Item-destroy capture (ADR 0125): DELETE_ITEM_CONFIRM fires when the player
     -- confirms the destroy popup. The handler reads the cursor FIRST (gotcha 2).
     DELETE_ITEM_CONFIRM = onDestroyItem,
+    -- Craft reagent-consumption capture (ADR 0121): UNIT_SPELLCAST_SUCCEEDED fires for
+    -- the player when any spell (including a tradeskill craft) finishes; the handler
+    -- reads the open TradeSkill/Craft frame's SELECTED recipe at that instant.
+    UNIT_SPELLCAST_SUCCEEDED = onCraftSpellcastSucceeded,
 }
 
 -- `frame` is forward-declared in the dungeon section (the run state machine registers the
