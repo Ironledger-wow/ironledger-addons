@@ -37,6 +37,7 @@
 --   ["crafts"]    — craft reagent-consumption ledger          (ADR 0121; UNIT_SPELLCAST_SUCCEEDED from player, open TradeSkill/Craft frame SELECTED recipe; {ts, profession, productId, productQty, reagents=[{id,qty}]}, ring capped CRAFT_BUFFER_CAP, append-only)
 --   ["groupSessions"]— world group-formation episode ledger    (ADR 0128; always-on GROUP_ROSTER_UPDATE, open-world only (not in any instance); {startTs, endTs, zone, members=[{guid,name,class,level,self}]}, ring capped GROUP_SESSION_CAP, append-only)
 --   ["skill_events"]— per-point skill-up event stream            (ADR 0116; CHAT_MSG_SKILL primary + SKILL_LINES_CHANGED diff safety net; {ts, skill, level}, ring capped SKILL_EVENT_CAP, append-only)
+--   ["flightpoints"]— known flight-point set (latest-wins, accumulate-by-name MAP)  (ADR 0127; TAXIMAP_OPENED, merge-accumulate — never cleared; taxi SPEND is intentionally NOT captured here, it is canonical in Journalator's journal_taxi, ADR 0158)
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
 -- ["spellLearns"], ["trainerSpend"], ["xp_gains"], ["deaths"], ["consumables"], ["destroyed"],
@@ -73,6 +74,7 @@
 -- app/ingest_craft.py (["crafts"] -> character_craft/character_craft_reagent),
 -- app/ingest_group.py (["groupSessions"] -> character_group_session/character_group_member),
 -- app/ingest_skill_events.py (["skill_events"] -> character_skill_event).
+-- app/ingest_flightpoints.py (["flightpoints"] -> character_flightpoint).
 -- We own this schema, so it is shaped for a clean line-oriented parse (mirrors how we
 -- parse AHDB).
 --
@@ -81,7 +83,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 32
+local SCHEMA_VERSION = 33
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -653,6 +655,34 @@ local function captureReputation()
     local ok, factions = pcall(snapshotReputation)
     if not ok or type(factions) ~= "table" or #factions == 0 then return end
     entry()["reputation"] = { ["ts"] = time(), ["factions"] = factions }
+end
+
+-- Known flight points (ADR 0127, flight-points half). The taxi-map node API
+-- (NumTaxiNodes/TaxiNodeName/TaxiNodeGetType) is only valid WHILE the map is open, and
+-- only exposes the character's CURRENT continent's nodes with per-open, unstable indices
+-- — so this MERGES each visible node into an accumulate-by-name MAP rather than wholesale-
+-- replacing (a Kalimdor open must not drop the previously-learned Eastern Kingdoms nodes).
+-- A zero-node read (map closed / API dark) is a harmless no-op: it must NEVER clear the
+-- accumulated set. Taxi SPEND is deliberately NOT captured here — it is canonical in
+-- Journalator's journal_taxi (ADR 0158); building a ["taxispend"] facet would duplicate it.
+local function captureFlightpoints()
+    local num = NumTaxiNodes and NumTaxiNodes() or 0
+    if not num or num == 0 then return end  -- map not open / dark API: no-op, never clears
+
+    local c = entry()
+    c["flightpoints"] = c["flightpoints"] or { ["nodes"] = {} }
+    c["flightpoints"]["nodes"] = c["flightpoints"]["nodes"] or {}
+    local nodes = c["flightpoints"]["nodes"]
+    local now = time()
+    c["flightpoints"]["ts"] = now
+
+    for i = 1, num do
+        local name = TaxiNodeName(i)
+        local ntype = TaxiNodeGetType(i)
+        if name and name ~= "" then
+            nodes[name] = { ["type"] = ntype, ["ts"] = now }
+        end
+    end
 end
 
 -- Equipped-item links are usually UNCACHED at PLAYER_LOGIN: the client has the item
@@ -1997,6 +2027,10 @@ local handlers = {
     -- the player when any spell (including a tradeskill craft) finishes; the handler
     -- reads the open TradeSkill/Craft frame's SELECTED recipe at that instant.
     UNIT_SPELLCAST_SUCCEEDED = onCraftSpellcastSucceeded,
+    -- Known flight points (ADR 0127): merge-accumulate the visible taxi nodes by name on
+    -- every map open. Taxi SPEND is NOT captured here (canonical in Journalator journal_taxi,
+    -- ADR 0158).
+    TAXIMAP_OPENED = captureFlightpoints,
 }
 
 -- `frame` is forward-declared in the dungeon section (the run state machine registers the

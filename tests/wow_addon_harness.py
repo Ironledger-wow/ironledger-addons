@@ -106,6 +106,15 @@ MOCK = {
     -- every existing spec relies on. Populated via MOCK_SET_SKILL; read via the skill-line
     -- getters below (GetNumSkillLines / GetSkillLineInfo / ExpandSkillHeader). Purely additive.
     skillLines = {},
+    -- Known flight points (ADR 0127, flight-points half). The taxi-map node list the
+    -- addon reads on TAXIMAP_OPENED via NumTaxiNodes()/TaxiNodeName(i)/TaxiNodeGetType(i).
+    -- An ordered array of { name = <node name>, type = <"CURRENT"/"REACHABLE"/"NONE"> },
+    -- representing the nodes visible for the character's CURRENT continent while the map is
+    -- open. Empty by default so NumTaxiNodes() == 0 (the map-closed / no-op read) — every
+    -- pre-0127 spec, none of which opens the taxi map, is byte-for-byte unaffected. The API
+    -- only exposes the current continent's nodes per open (gotcha 1), which is exactly why
+    -- the addon must ACCUMULATE by node NAME across opens rather than replace by index.
+    taxiNodes = {},
 }
 
 -- ── test setters (called from Python) ──────────────────────────────────────
@@ -311,6 +320,18 @@ function MOCK_SET_SKILL(header, name, rank, max)
 end
 function MOCK_CLEAR_SKILLS() MOCK.skillLines = {} end
 
+-- Flight-point / taxi-node setters (ADR 0127). --------------------------------
+-- Replace the taxi-node list the map exposes on the NEXT TAXIMAP_OPENED. This models
+-- ONE continent's node set (the API only shows the current continent per open), so a
+-- spec drives cross-continent accumulation by calling this again with a DISJOINT set
+-- before a second taximap_opened() — the addon must keep both, keyed by name. Passing
+-- an empty list models the map-closed read (NumTaxiNodes() == 0), which must NOT clear
+-- the accumulated set. MOCK_ADD_TAXI_NODE appends one node; MOCK_CLEAR_TAXI_NODES resets.
+function MOCK_CLEAR_TAXI_NODES() MOCK.taxiNodes = {} end
+function MOCK_ADD_TAXI_NODE(name, ntype)
+    MOCK.taxiNodes[#MOCK.taxiNodes + 1] = { name = name, type = ntype }
+end
+
 -- ── mocked WoW API the addon reads ─────────────────────────────────────────
 function time() return MOCK.now end
 function GetTime() return MOCK.now end
@@ -500,6 +521,19 @@ end
 function ExpandSkillHeader(i)
     local ln = MOCK.skillLines[i]
     if ln then ln.isExpanded = true end
+end
+-- Taxi-node reads the flight-points capture queries on TAXIMAP_OPENED (ADR 0127). These
+-- are valid only while the map is open in the live client; MOCK.taxiNodes defaults to empty
+-- so NumTaxiNodes() returns 0 outside an open (the harmless no-op merge, gotcha). TaxiNodeName
+-- returns the node's display name (the stable accumulation key); TaxiNodeGetType returns its
+-- type string ("CURRENT" where the character stands / "REACHABLE" directly flyable / "NONE"
+-- multi-hop-only). Bare globals, exactly as the live client exposes them.
+function NumTaxiNodes() return #MOCK.taxiNodes end
+function TaxiNodeName(i)
+    local n = MOCK.taxiNodes[i]; return n and n.name or nil
+end
+function TaxiNodeGetType(i)
+    local n = MOCK.taxiNodes[i]; return n and n.type or nil
 end
 -- C_Container: bag-backed so the consumable-use cache (ADR 0122) and captureBags (ADR
 -- 0036/0099) can scan stocked bags. Both default to empty (size 0) when no bag is
@@ -1105,6 +1139,37 @@ class Addon:
         if not isinstance(raw, dict):
             return []
         return [raw[k] for k in sorted(raw)]
+
+    # known flight points (ADR 0127) ----------------------------------------
+    def set_taxi_nodes(self, nodes: list[dict]) -> None:
+        """Set the taxi-node list the map exposes on the NEXT ``taximap_opened()`` (ADR
+        0127). ``nodes`` is a list of ``{"name": <str>, "type": <str>}`` where ``type`` is
+        ``"CURRENT"`` (where the character stands), ``"REACHABLE"`` (directly flyable /
+        known), or ``"NONE"`` (multi-hop-only waypoint). This REPLACES the current list,
+        modelling ONE continent's visible set — the live API only exposes the current
+        continent per open, so drive cross-continent accumulation by calling this again with
+        a DISJOINT set before a second ``taximap_opened()``. Pass ``[]`` to model the
+        map-closed read (``NumTaxiNodes()`` == 0), which must NOT clear the accumulated set."""
+        self.g.MOCK_CLEAR_TAXI_NODES()
+        for n in nodes:
+            self.g.MOCK_ADD_TAXI_NODE(n["name"], n.get("type"))
+
+    def taximap_opened(self) -> None:
+        """Fire TAXIMAP_OPENED — the flight-point snapshot trigger (ADR 0127). The addon
+        iterates ``1..NumTaxiNodes()``, reading ``TaxiNodeName(i)`` / ``TaxiNodeGetType(i)``,
+        and MERGES each node (keyed by name) into the accumulated ``["flightpoints"]`` map
+        (never clears). Set the visible nodes first with ``set_taxi_nodes``. Dispatches
+        through the real OnEvent only if the addon registered TAXIMAP_OPENED (so the
+        registration is itself under test)."""
+        self.fire("TAXIMAP_OPENED")
+
+    def flightpoints(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+        """The character's ``["flightpoints"]`` latest-wins accumulator (ADR 0127) as a
+        Python dict ``{ts, nodes={<nodeName>: {type, ts}}}``, or None if no TAXIMAP_OPENED has
+        written it yet (the section is unwritten). Unlike the append-only ledgers this is a
+        keyed MAP, so ``nodes`` reads back keyed by node-name strings (not 1-indexed)."""
+        raw = self.char(realm, name).get("flightpoints")
+        return raw if isinstance(raw, dict) else None
 
     def is_registered(self, event: str) -> bool:
         return bool(self.g.IS_REGISTERED(event))
