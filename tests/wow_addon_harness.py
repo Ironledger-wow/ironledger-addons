@@ -109,8 +109,23 @@ function MOCK_CLEAR_GROUP()
     if p then MOCK.units["player"] = p end
 end
 function MOCK_SET_RAID(b) MOCK.inRaid = b and true or false end
-function MOCK_KILL(guid, name)
-    MOCK.clog = { subevent = "UNIT_DIED", destGUID = guid, destName = name, ts = MOCK.now }
+-- A creature death (ADR 0108 dungeon census / 0119 world census). `srcGUID` is the killer
+-- (the unit credited with the kill); when nil it DEFAULTS to the player's own GUID so the
+-- common "I killed it" case passes the ADR 0119 player/pet source filter AND every pre-0119
+-- dungeon spec (which never sets a source and whose run-gated census ignores srcGUID anyway)
+-- is unaffected. Pass another unit's GUID for a bystander kill, or UnitGUID("pet") for a pet
+-- kill, to exercise the 0119 source filter.
+function MOCK_KILL(guid, name, srcGUID, srcName)
+    local sg = srcGUID
+    if sg == nil then sg = UnitGUID("player") end
+    MOCK.clog = { subevent = "UNIT_DIED", srcGUID = sg, srcName = srcName or "Src",
+                  destGUID = guid, destName = name, ts = MOCK.now }
+end
+-- Register a player PET unit so UnitGUID("pet") resolves (ADR 0119 pet-kill source filter).
+-- Unlike MOCK_ADD_UNIT this does NOT bump groupNum (a pet is not a group member), so adding a
+-- pet leaves dungeon roster counts untouched.
+function MOCK_SET_PET(guid, name)
+    MOCK.units["pet"] = { guid = guid, name = name }
 end
 -- Set a DAMAGE combat-log payload (ADR 0114 self-damage ring). `subevent` is a damage
 -- type (SWING_DAMAGE / SPELL_DAMAGE / RANGE_DAMAGE / ENVIRONMENTAL_DAMAGE); srcGUID/
@@ -201,9 +216,11 @@ function CombatLogGetCurrentEventInfo()
     -- specific in the real WoW combat log; reproduce it faithfully so the addon's real
     -- unpacking is under test.
     if sub == "UNIT_DIED" then
-        -- Unchanged dungeon kill-census path (ADR 0108): src is fixed, no tail. Byte-for-byte
-        -- the pre-0114 return shape so every existing dungeon spec is unaffected.
-        return c.ts, sub, false, "src", "Src", 0, 0, c.destGUID, c.destName, 0, 0
+        -- Kill-census path (ADRs 0108/0119): src is now carried so the world census's
+        -- player/pet source filter (ADR 0119) is testable. The run-gated dungeon census
+        -- ignores srcGUID, and MOCK_KILL defaults src to the player GUID, so every existing
+        -- dungeon spec is byte-for-byte unaffected. No subevent-specific tail for UNIT_DIED.
+        return c.ts, sub, false, c.srcGUID, c.srcName, 0, 0, c.destGUID, c.destName, 0, 0
     elseif sub == "SPELL_DAMAGE" or sub == "RANGE_DAMAGE" or sub == "SPELL_PERIODIC_DAMAGE" then
         -- 12=spellId, 13=spellName, 14=spellSchool, 15=amount, …
         return c.ts, sub, false, c.srcGUID, c.srcName, 0, 0, c.destGUID, c.destName, 0, 0,
@@ -482,10 +499,29 @@ class Addon:
     def fire(self, event: str, *args) -> None:
         self.g.FIRE(event, *args)
 
-    def kill(self, guid: str, name: str) -> None:
-        """Record one creature death: set the combat-log payload and fire the event."""
-        self.g.MOCK_KILL(guid, name)
+    def kill(self, guid: str, name: str, src_guid: str | None = None) -> None:
+        """Record one creature death: set the combat-log payload and fire the event.
+
+        `src_guid` is the killer's GUID (the ADR 0119 source filter: only the player's own
+        or pet's GUID is counted into the world census). It DEFAULTS to the player's own
+        GUID, so a bare `kill(guid, name)` models "I killed it" — passing every pre-0119
+        dungeon spec unchanged. Pass another player's GUID for a bystander kill (skipped by
+        the world census) or `pet_guid()` for a pet kill (counted)."""
+        self.g.MOCK_KILL(guid, name, src_guid)
         self.fire("COMBAT_LOG_EVENT_UNFILTERED")
+
+    def set_pet(self, guid: str, name: str = "Pet") -> None:
+        """Register a player pet so `UnitGUID("pet")` resolves (ADR 0119 pet-kill source
+        filter). Does not affect group/roster counts."""
+        self.g.MOCK_SET_PET(guid, name)
+
+    def pet_guid(self) -> str | None:
+        """The current `UnitGUID("pet")` (None until `set_pet`)."""
+        return self.g.UnitGUID("pet")
+
+    def player_guid(self) -> str | None:
+        """The current `UnitGUID("player")`."""
+        return self.g.UnitGUID("player")
 
     def self_damage(self, subevent: str = "SPELL_DAMAGE", src_guid: str | None = None,
                     src_name: str | None = None, spell_id: int | None = None,
@@ -511,6 +547,15 @@ class Addon:
         if not isinstance(raw, dict):
             return []
         return [raw[k] for k in sorted(raw)]
+
+    def world_kills(self, realm: str = "Whitemane", name: str = "Bob") -> dict:
+        """The character's `["world_kills"]` coalesced census (ADR 0119) as a Python dict
+        keyed by the string `"<npcID>:<zoneID>"`, each value
+        `{npc, name, zone, n, firstTs, lastTs}`. Empty if no world kill has been captured
+        yet (the section is unwritten). Unlike `deaths()`/`loot()` this is a flat keyed
+        dict, not an array, so it reads back keyed by its string keys (not 1-indexed)."""
+        raw = self.char(realm, name).get("world_kills")
+        return raw if isinstance(raw, dict) else {}
 
     def time_played(self, total_time: int) -> None:
         """Fire TIME_PLAYED_MSG(totalTime, levelTime) — the /played anchor (ADR 0080) that

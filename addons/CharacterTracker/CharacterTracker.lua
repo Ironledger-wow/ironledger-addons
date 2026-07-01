@@ -30,6 +30,7 @@
 --   ["trainerSpend"]— trainer-session spend ledger       (ADR 0113; TRAINER_SHOW/TRAINER_CLOSED bracket + BuyTrainerService hook; ts/copper/service, append-only)
 --   ["xp_gains"]  — XP-grant event ledger                (ADR 0117; CHAT_MSG_COMBAT_XP_GAIN; ts/amount/restedBonus/source/mob, append-only)
 --   ["deaths"]    — death-event ledger                   (ADR 0114; PLAYER_DEAD open + PLAYER_ALIVE/PLAYER_UNGHOST close + PLAYER_LOGOUT flush; always-on self-damage ring; ts/level/zone/subzone/x/y/mapid/killerGuid/killerName/spellId/spellName/rezTs, append-only)
+--   ["world_kills"]— open-world mob-kill census (flat dict keyed by "npcID:zoneID") (ADR 0119; UNIT_DIED outside a dungeon run, player/pet source only; {npc,name,zone,n,firstTs,lastTs}, cap-bounded)
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
 -- ["spellLearns"], ["trainerSpend"], ["xp_gains"], and ["deaths"] are the
@@ -68,7 +69,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 25
+local SCHEMA_VERSION = 26
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -90,6 +91,9 @@ local MAX_TRADE_SLOTS = 6          -- slots 1–6 actually transfer; slot 7 is t
 -- dungeon-run capture (ADR 0108)
 local DUNGEON_BUFFER_CAP = 200     -- ring-buffer completed run rows per character (each carries members + kills)
 local RUN_KILL_CAP = 300           -- distinct creature npcIDs recorded per run (dedup, then capped)
+
+-- open-world mob-kill census (ADR 0119)
+local WORLD_KILL_CAP = 2000        -- distinct (npc,zone) buckets per character; new keys dropped past cap, existing keep incrementing
 
 -- level-up ding ledger (ADR 0112)
 local LEVELUP_BUFFER_CAP = 60      -- levels 2–60 ding once each; cap holds them all and never wraps in practice
@@ -1221,9 +1225,11 @@ local DEATH_DAMAGE_SUBEVENTS = {
 local selfDmgRing = {}
 local selfDmgIdx  = 0
 
--- Fan-out combat-log handler (ADR 0114 reconciliation with 0108):
+-- Fan-out combat-log handler (ADR 0114 reconciliation with 0108 + 0119):
 --   1. Always-on self-damage ring: updates on every damage event destined for the player.
---   2. Run-gated kill census: 0108's UNIT_DIED kill dedup, self-gated on an open run.
+--   2. Open-world kill census (ADR 0119): UNIT_DIED when NO run is open, player/pet source
+--      only, creature/vehicle destinations only; coalesces into ["world_kills"] by (npc,zone).
+--   3. Run-gated kill census: 0108's UNIT_DIED kill dedup, self-gated on an open run.
 -- Called for EVERY COMBAT_LOG_EVENT_UNFILTERED (now registered statically, not dynamically).
 local function onCombatLogEvent()
     if not CombatLogGetCurrentEventInfo then return end
@@ -1250,7 +1256,40 @@ local function onCombatLogEvent()
         }
     end
 
-    -- ── 2. Kill census (ADR 0108) — run-gated ───────────────────────────────
+    -- ── 2. Open-world kill census (ADR 0119) — open-world only, player/pet source ──
+    if subevent == "UNIT_DIED" and not openRun and type(destGUID) == "string" then
+        local playerGUID = UnitGUID("player")
+        local petGUID    = UnitGUID("pet")
+        if srcGUID == playerGUID or (petGUID and srcGUID == petGUID) then
+            local npcID = npcIDFromGUID(destGUID)
+            if npcID then
+                local zoneID = (C_Map and C_Map.GetBestMapForUnit and
+                                C_Map.GetBestMapForUnit("player")) or 0
+                local key = npcID .. ":" .. zoneID
+                local now = time()
+                local c = entry()
+                if type(c["world_kills"]) ~= "table" then c["world_kills"] = {} end
+                local wk = c["world_kills"]
+                local bucket = wk[key]
+                if bucket then
+                    bucket["n"]      = bucket["n"] + 1
+                    bucket["lastTs"] = now
+                else
+                    -- count distinct keys; only add if under cap
+                    local count = 0
+                    for _ in pairs(wk) do count = count + 1 end
+                    if count < WORLD_KILL_CAP then
+                        wk[key] = { ["npc"] = npcID, ["name"] = destName,
+                                    ["zone"] = zoneID, ["n"] = 1,
+                                    ["firstTs"] = now, ["lastTs"] = now }
+                    end
+                    -- else: new key past cap — dropped silently
+                end
+            end
+        end
+    end
+
+    -- ── 3. Kill census (ADR 0108) — run-gated ───────────────────────────────
     if not openRun then return end
     if subevent ~= "UNIT_DIED" or type(destGUID) ~= "string" then return end
     local npcID = npcIDFromGUID(destGUID)
