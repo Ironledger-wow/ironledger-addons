@@ -27,12 +27,21 @@ under test.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import lupa
 from lupa import LuaRuntime
 
 _ADDON = Path(__file__).resolve().parent.parent / "addons" / "CharacterTracker" / "CharacterTracker.lua"
+
+# Single source of truth for the addon schema version. The addon's `SCHEMA_VERSION`
+# (bumped once per new facet) is the ONLY place this number lives; specs derive the
+# expected `CharacterTrackerDB["v"]` from it here, so a schema bump touches exactly one
+# line (the addon Lua) and never drags the facet specs' version pins along with it.
+# (Mirrors how the docs registry derives layer members / gap tables / counts rather than
+# hand-typing them.) Parsed from source, not imported, since the addon is Lua.
+SCHEMA_VERSION = int(re.search(r"SCHEMA_VERSION\s*=\s*(\d+)", _ADDON.read_text()).group(1))
 
 # Mock WoW client. Defined in Lua so the addon's `:method()` / multi-return call sites work
 # with no Python↔Lua marshalling. `MOCK` is the control surface; `MOCK_*` are test setters.
