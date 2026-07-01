@@ -958,6 +958,28 @@ class Addon:
             return []
         return [raw[k] for k in sorted(raw)]
 
+    # world group-formation capture (ADR 0128) ------------------------------
+    def group_roster_update(self) -> None:
+        """Fire GROUP_ROSTER_UPDATE — the group-composition change event (ADRs 0108/0128).
+        Under ADR 0128 this is an always-on subscription: outside a party/raid instance it
+        drives the world group-episode accumulator; during a dungeon run it refreshes the
+        run roster (0108 preserved). Mutate the group first with ``add_unit`` /
+        ``clear_group`` / ``set_raid`` and the zone with ``set_location(zone=…)``, then call
+        this. (Only dispatches if the addon has the event registered — so the always-on
+        registration is itself under test.)"""
+        self.fire("GROUP_ROSTER_UPDATE")
+
+    def group_sessions(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's ``["groupSessions"]`` append-only world-episode array as a Python
+        list in key order (ADR 0128). parse_file yields the bare array as {1:…, 2:…}; flatten
+        to a list. Empty if no world group episode has been committed yet (the section is
+        unwritten). Each entry's ``members`` sub-array reads back the same way ({1:…, 2:…}).
+        Mirrors ``deaths()`` / ``consumables()`` / ``crafts()``."""
+        raw = self.char(realm, name).get("groupSessions")
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
+
     def is_registered(self, event: str) -> bool:
         return bool(self.g.IS_REGISTERED(event))
 

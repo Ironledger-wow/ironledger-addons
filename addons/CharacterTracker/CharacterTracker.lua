@@ -35,10 +35,11 @@
 --   ["consumables"]— consumable-use ledger                   (ADR 0122; COMBAT_LOG_EVENT_UNFILTERED SPELL_CAST_SUCCESS from player, spellId→itemId cache-hit; {ts, itemId, itemName, spellId}, ring capped CONSUMABLE_BUFFER_CAP, append-only)
 --   ["destroyed"] — item-destroy event ledger                (ADR 0125; DELETE_ITEM_CONFIRM; {ts, itemId, name, qty}, ring capped DESTROY_BUFFER_CAP, append-only)
 --   ["crafts"]    — craft reagent-consumption ledger          (ADR 0121; UNIT_SPELLCAST_SUCCEEDED from player, open TradeSkill/Craft frame SELECTED recipe; {ts, profession, productId, productQty, reagents=[{id,qty}]}, ring capped CRAFT_BUFFER_CAP, append-only)
+--   ["groupSessions"]— world group-formation episode ledger    (ADR 0128; always-on GROUP_ROSTER_UPDATE, open-world only (not in any instance); {startTs, endTs, zone, members=[{guid,name,class,level,self}]}, ring capped GROUP_SESSION_CAP, append-only)
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
 -- ["spellLearns"], ["trainerSpend"], ["xp_gains"], ["deaths"], ["consumables"], ["destroyed"],
--- and ["crafts"] are the append-only sections: an ARRAY of samples/events, not a
+-- ["crafts"], and ["groupSessions"] are the append-only sections: an ARRAY of samples/events, not a
 -- latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
 -- where a time series is the point (net-worth-over-time; a coarse cross-check on
 -- Journalator realized P&L, ADR 0033). ["loot"] ({ ts=, id=, qty=, src='create', m='craft' })
@@ -68,15 +69,17 @@
 -- app/ingest_xp.py (["xp_gains"] -> character_xp),
 -- app/ingest_death.py (["deaths"] -> character_death),
 -- app/ingest_consumables.py (["consumables"] -> character_consumable_use),
--- app/ingest_craft.py (["crafts"] -> character_craft/character_craft_reagent). We own this
--- schema, so it is shaped for a clean line-oriented parse (mirrors how we parse AHDB).
+-- app/ingest_craft.py (["crafts"] -> character_craft/character_craft_reagent),
+-- app/ingest_group.py (["groupSessions"] -> character_group_session/character_group_member).
+-- We own this schema, so it is shaped for a clean line-oriented parse (mirrors how we
+-- parse AHDB).
 --
 -- Scope (ADRs 0031/0036/0038): CAPTURE only. Nothing here consumes the data; the
 -- strategy engine (ADR 0026) does that as a read-time overlay via separate ADRs
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 30
+local SCHEMA_VERSION = 31
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -124,6 +127,9 @@ local DESTROY_BUFFER_CAP = 500     -- ring-buffer destroy-event rows per charact
 
 -- craft reagent-consumption ledger (ADR 0121)
 local CRAFT_BUFFER_CAP = 1000      -- ring-buffer craft-event rows per character (FIFO; ingest before eviction)
+
+-- world group-formation episode capture (ADR 0128)
+local GROUP_SESSION_CAP = 300      -- ring-buffer completed world-episode rows per character (FIFO)
 
 -- "only overwrite what's currently readable": a section is rewritten only when its
 -- source is live. So a normal login (bank closed, no profession window) refreshes
@@ -1202,10 +1208,16 @@ end
 -- COMBAT_LOG_EVENT_UNFILTERED is now a STATIC, always-on, world-wide subscription
 -- (ADR 0114 "Reconciliation with ADR 0108") so the self-damage ring is fed in the open world;
 -- 0108's dungeon kill-tracking still self-gates on an open run, so always-on delivery is a
--- no-op for it outside instances. GROUP_ROSTER_UPDATE stays DYNAMIC — registered only while
--- a run is open. `frame` is forward-declared here and created with the main dispatch frame below.
+-- no-op for it outside instances. GROUP_ROSTER_UPDATE is now ALSO STATIC (ADR 0128 —
+-- previously it was the sole DYNAMIC_EVENTS member, registered only while a run was open):
+-- the world group-formation episode capture (below) needs it live outside instances too,
+-- so it is now registered at load and stays registered before/during/after a run. This
+-- leaves DYNAMIC_EVENTS empty; openNewRun/commitRun's register/unregister loops over it
+-- become harmless no-ops, kept for shape symmetry should a future facet need per-run
+-- dynamic registration again. `frame` is forward-declared here and created with the main
+-- dispatch frame below.
 local frame
-local DYNAMIC_EVENTS = { ["GROUP_ROSTER_UPDATE"] = true }
+local DYNAMIC_EVENTS = {}
 
 -- The party/raid instance the player is currently in, or nil (not in one, or in a
 -- pvp/arena instance — battlegrounds/arenas are excluded, only dungeons and raids count).
@@ -1251,6 +1263,92 @@ end
 local function refreshRunRoster()
     if not openRun then return end
     forEachGroupUnit(addRunMember)
+end
+
+-- ── world group-formation episode capture (ADR 0128) ────────────────────────────
+-- Questing partners, grind parties, outdoor-raid members — invisible to the dungeon-run
+-- facet above (0108 only captures membership *while inside* a party/raid instance). The
+-- world episode brackets group membership seen OUTSIDE any instance: it opens on the
+-- first non-self roster member, unions members by GUID (last-seen wins, mirroring
+-- addRunMember), and closes/commits when the group dissolves, on instance entry
+-- (handoff — the two legs are disjoint), or at logout. `openGroupSession` holds the open
+-- accumulator in memory; nil when none is open. Attribution/display only — NEVER an
+-- engine input (ADRs 0026/0034).
+local openGroupSession = nil   -- { startTs, zone, members = { [guid] = {name,class,level,self} } } or nil
+
+-- Add/refresh one unit in the open world episode's member set, keyed by GUID (last-seen
+-- name/class/level wins). Mirrors addRunMember exactly, just against openGroupSession.
+local function addGroupMember(unit, isSelf)
+    if not openGroupSession then return end
+    local guid = UnitGUID and UnitGUID(unit)
+    if not guid then return end
+    openGroupSession.members[guid] = {
+        ["name"]  = UnitName(unit),
+        ["class"] = select(2, UnitClass(unit)),   -- class token (ADR 0054)
+        ["level"] = UnitLevel(unit),
+        ["self"]  = isSelf or nil,
+    }
+end
+
+-- The open/close driver is the count of NON-SELF units that resolve a GUID in the
+-- forEachGroupUnit roster walk — NOT the raw GetNumGroupMembers() integer (its
+-- self-inclusion semantics are an ambiguous seam we must not depend on; ADR 0128).
+local function countNonSelfGroupUnits()
+    local n = 0
+    forEachGroupUnit(function(unit, isSelf)
+        if not isSelf and UnitGUID and UnitGUID(unit) then n = n + 1 end
+    end)
+    return n
+end
+
+-- Close (commit) the open world episode: stamp endTs, serialize the member map to an
+-- ARRAY, append {startTs, endTs, zone, members} to ["groupSessions"], clear the
+-- accumulator, FIFO-cap at GROUP_SESSION_CAP. A no-op when nothing is open (idempotent
+-- close, like closeDeathWith/commitRun).
+local function closeGroupSession()
+    if not openGroupSession then return end
+    local g = openGroupSession
+    openGroupSession = nil
+    local endTs = time()
+
+    local members = {}
+    for guid, m in pairs(g.members) do
+        members[#members + 1] = { ["guid"] = guid, ["name"] = m["name"], ["class"] = m["class"],
+                                  ["level"] = m["level"], ["self"] = m["self"] }
+    end
+
+    local c = entry()
+    local log = c["groupSessions"]
+    if type(log) ~= "table" then log = {}; c["groupSessions"] = log end
+    log[#log + 1] = {
+        ["startTs"] = g.startTs, ["endTs"] = endTs, ["zone"] = g.zone, ["members"] = members,
+    }
+    while #log > GROUP_SESSION_CAP do table.remove(log, 1) end
+end
+
+-- Drive the world-episode state machine from a GROUP_ROSTER_UPDATE fire (ADR 0128).
+-- OPEN-WORLD ONLY: gated on the player being in NO instance at all (IsInInstance() false)
+-- — not merely "not a party/raid instance". Any instance (dungeon/raid AND pvp/arena)
+-- suppresses the world episode: party/raid is owned by the dungeon facet (0108), and
+-- pvp/arena is excluded entirely (0128 gotcha 3, ADR 0108 precedent). Solo guard: never
+-- opens with only self present (nonSelf == 0 never opens).
+local function refreshWorldGroupRoster()
+    local inInstance = IsInInstance and IsInInstance() or false
+    if inInstance then
+        closeGroupSession()
+        return
+    end
+    local nonSelf = countNonSelfGroupUnits()
+    if nonSelf == 0 then
+        closeGroupSession()
+        return
+    end
+    if not openGroupSession then
+        openGroupSession = { ["startTs"] = time(),
+                             ["zone"] = GetRealZoneText and GetRealZoneText() or nil,
+                             ["members"] = {} }
+    end
+    forEachGroupUnit(addGroupMember)
 end
 
 -- Parse a WoW GUID string and return the npcID for Creature/Vehicle units, else nil.
@@ -1486,7 +1584,15 @@ end
 -- PLAYER_ENTERING_WORLD edge handler (ADR 0108 gotcha 1): open on entering a party/raid id
 -- that differs from the open run; close on leaving party/raid instances; a same-id re-entry
 -- (reload inside the instance) is no edge.
+--
+-- ADR 0128 handoff (gotcha 2): entering ANY instance (party/raid AND pvp/arena) closes an
+-- open world group episode FIRST, before the dungeon-run open edge below fires, so the
+-- world leg and the instance leg are disjoint time windows — no member is double-counted
+-- across the two facets.
 local function onEnteringWorld()
+    if IsInInstance and IsInInstance() then
+        closeGroupSession()
+    end
     local inst = currentPartyRaidInstance()
     if inst and inst.id then
         if not openRun or openRun.id ~= inst.id then
@@ -1705,8 +1811,9 @@ local handlers = {
     end,
     -- Logout/zone-out anchor: SavedVariables flush on logout, so this lands (ADR 0046/0080).
     -- closeDeathWith(nil) flushes any open death with rezTs=nil (ADR 0114); commitRun closes
-    -- any dungeon run open at logout (ADR 0108 gotcha 7), bounding it at logout.
-    PLAYER_LOGOUT = function() closeDeathWith(nil); commitRun(); appendMoney(true); appendSession() end,
+    -- any dungeon run open at logout (ADR 0108 gotcha 7); closeGroupSession closes any open
+    -- world group episode with endTs = logout time (ADR 0128, the same teardown anchor).
+    PLAYER_LOGOUT = function() closeDeathWith(nil); commitRun(); closeGroupSession(); appendMoney(true); appendSession() end,
     TIME_PLAYED_MSG = onTimePlayed,                       -- /played anchor (ADR 0080)
     PLAYER_MONEY = captureMoneyDebounced,
     PLAYER_EQUIPMENT_CHANGED = captureGear,  -- ADR 0049
@@ -1792,12 +1899,19 @@ local handlers = {
     PLAYER_ALIVE   = function() closeDeathWith(time()) end,
     PLAYER_UNGHOST = function() closeDeathWith(time()) end,
     -- Dungeon runs (ADR 0108): the entering-world edge opens/closes runs; while a run is open
-    -- the GROUP_ROSTER_UPDATE (dynamically-registered) refreshes the member set. Talents
-    -- (login seed above) also refresh on each point spent / talent update.
+    -- GROUP_ROSTER_UPDATE refreshes the member set. Talents (login seed above) also refresh
+    -- on each point spent / talent update.
     -- COMBAT_LOG_EVENT_UNFILTERED is now STATIC (always-on, ADR 0114) — no longer in DYNAMIC_EVENTS.
     PLAYER_ENTERING_WORLD = onEnteringWorld,
     COMBAT_LOG_EVENT_UNFILTERED = onCombatLogEvent,   -- STATIC: always-on (ADR 0114); fans out to ring + kill census
-    GROUP_ROSTER_UPDATE = function() refreshRunRoster() end,  -- DYNAMIC: only while a run is open
+    -- GROUP_ROSTER_UPDATE is now STATIC (ADR 0128, previously the sole DYNAMIC_EVENTS member):
+    -- refresh the dungeon-run roster when a run is open (0108 preserved), THEN always drive the
+    -- world group-formation episode state machine (0128) — the two are independent consumers
+    -- of the same event, never mutually exclusive.
+    GROUP_ROSTER_UPDATE = function()
+        if openRun then refreshRunRoster() end
+        refreshWorldGroupRoster()
+    end,
     CHARACTER_POINTS_CHANGED = captureTalents,
     PLAYER_TALENT_UPDATE = captureTalents,   -- modern-core event; pcall-guarded registration if absent
     -- Item-destroy capture (ADR 0125): DELETE_ITEM_CONFIRM fires when the player

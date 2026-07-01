@@ -17,7 +17,8 @@ First-party WoW Classic Era addon (ADRs
 [0112](../../docs/decisions/0112-levelup-event-capture.md) /
 [0113](../../docs/decisions/0113-spell-learn-and-trainer-spend.md) /
 [0117](../../docs/decisions/0117-xp-gain-source-breakdown.md) /
-[0121](../../docs/decisions/0121-crafting-reagent-consumption.md)). One addon snapshots
+[0121](../../docs/decisions/0121-crafting-reagent-consumption.md) /
+[0128](../../docs/decisions/0128-group-formation-world.md)). One addon snapshots
 each character's **persistent state** into account-wide SavedVariables
 (`CharacterTrackerDB`), refreshed just by playing. It began as SkillsTracker
 (skills only) and was generalized into a single character-state snapshotter — new
@@ -49,6 +50,7 @@ Sections (each carries its own capture timestamp):
 | `xp_gains`  | XP grants by source (kill/exploration, rested-bonus portion, mob name), append-only history | `CHAT_MSG_COMBAT_XP_GAIN` (each grant); `PLAYER_XP_UPDATE` keeps an in-memory running total for gap-detection only | `app/ingest_xp.py` |
 | `deaths`    | death events (location zone/subzone/coords, level, killer guid+name+spell from an in-memory self-damage ring, resurrection time), append-only history | `PLAYER_DEAD` (open) + `PLAYER_ALIVE`/`PLAYER_UNGHOST` (close) + `PLAYER_LOGOUT` (flush); always-on world-wide `COMBAT_LOG_EVENT_UNFILTERED` feeds the killer ring | `app/ingest_death.py` |
 | `crafts`    | craft reagent consumption (profession, product id+qty, reagents `[{id,qty},…]`), append-only history | `UNIT_SPELLCAST_SUCCEEDED` from the player, reading the open TradeSkill/Craft frame's SELECTED recipe | `app/ingest_craft.py` |
+| `groupSessions` | world group-formation episodes (start/end ts, zone at formation, member roster `[{guid,name,class,level,self},…]`), append-only history | always-on `GROUP_ROSTER_UPDATE`, open-world only (not in any instance); closed on group dissolve, instance-entry handoff, or `PLAYER_LOGOUT` | `app/ingest_group.py` |
 
 `bank`, `recipes`, `auctions`, and `mail` are **opportunistic**: their source is only
 readable while the relevant window is open, so a section is overwritten only when
@@ -209,6 +211,7 @@ python -m app.ingest_training    # ["spellLearns"]/["trainerSpend"] -> character
 python -m app.ingest_xp          # ["xp_gains"] -> character_xp (kill/exploration/rested-bonus XP grants, append-only)
 python -m app.ingest_death       # ["deaths"]   -> character_death (death events: location/killer/rez, append-only)
 python -m app.ingest_craft       # ["crafts"]   -> character_craft / character_craft_reagent (reagent consumption, append-only)
+python -m app.ingest_group       # ["groupSessions"] -> character_group_session / _member (world group episodes, append-only)
 # or the wow-ingest-* console scripts; /ingest-data runs them alongside the AHDB scan
 ```
 
