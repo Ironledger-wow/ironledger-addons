@@ -131,16 +131,32 @@ function MOCK_CLEAR_GROUP()
     if p then MOCK.units["player"] = p end
 end
 function MOCK_SET_RAID(b) MOCK.inRaid = b and true or false end
--- A creature death (ADR 0108 dungeon census / 0119 world census). `srcGUID` is the killer
--- (the unit credited with the kill); when nil it DEFAULTS to the player's own GUID so the
--- common "I killed it" case passes the ADR 0119 player/pet source filter AND every pre-0119
--- dungeon spec (which never sets a source and whose run-gated census ignores srcGUID anyway)
--- is unaffected. Pass another unit's GUID for a bystander kill, or UnitGUID("pet") for a pet
--- kill, to exercise the 0119 source filter.
-function MOCK_KILL(guid, name, srcGUID, srcName)
+-- A creature death, modelled the way the REAL WoW Era combat log emits it. Two DISTINCT
+-- subevents fire for a kill you get credit for, and the harness stages each separately:
+--
+--   * PARTY_KILL (attribution) — carries `srcGUID` (the KILLER: the player, a pet, or a
+--     groupmate) AND `destGUID`/`destName` (the victim). This is the ONLY subevent that
+--     carries a source, so it is where killer attribution (ADR 0119 world census source
+--     filter, ADR 0143 mob-level context) MUST come from.
+--   * UNIT_DIED (the death itself) — carries ONLY destination fields (`destGUID`/
+--     `destName`). In real WoW `srcGUID`/`srcName` are ALWAYS nil on UNIT_DIED, so a
+--     `srcGUID == player` test can NEVER be true on it in-game. The run-gated dungeon
+--     census (ADR 0108) counts UNIT_DIED and (correctly) ignores the source.
+--
+-- MOCK_PARTY_KILL stages the attribution subevent (srcGUID defaults to the player GUID for
+-- the common "I killed it" case; pass another unit's GUID for a bystander/groupmate kill,
+-- or UnitGUID("pet") for a pet kill). MOCK_UNIT_DIED stages a bare death with NO source —
+-- the faithful UNIT_DIED shape. `Addon.kill()` fires BOTH in sequence; `Addon.unit_died()`
+-- fires ONLY the bare death (a kill the player got no credit for — no PARTY_KILL).
+function MOCK_PARTY_KILL(guid, name, srcGUID, srcName)
     local sg = srcGUID
     if sg == nil then sg = UnitGUID("player") end
-    MOCK.clog = { subevent = "UNIT_DIED", srcGUID = sg, srcName = srcName or "Src",
+    MOCK.clog = { subevent = "PARTY_KILL", srcGUID = sg, srcName = srcName or "Killer",
+                  destGUID = guid, destName = name, ts = MOCK.now }
+end
+function MOCK_UNIT_DIED(guid, name)
+    -- Real Era UNIT_DIED carries NO source — srcGUID/srcName are nil.
+    MOCK.clog = { subevent = "UNIT_DIED", srcGUID = nil, srcName = nil,
                   destGUID = guid, destName = name, ts = MOCK.now }
 end
 -- Register a player PET unit so UnitGUID("pet") resolves (ADR 0119 pet-kill source filter).
@@ -296,10 +312,15 @@ function CombatLogGetCurrentEventInfo()
     -- specific in the real WoW combat log; reproduce it faithfully so the addon's real
     -- unpacking is under test.
     if sub == "UNIT_DIED" then
-        -- Kill-census path (ADRs 0108/0119): src is now carried so the world census's
-        -- player/pet source filter (ADR 0119) is testable. The run-gated dungeon census
-        -- ignores srcGUID, and MOCK_KILL defaults src to the player GUID, so every existing
-        -- dungeon spec is byte-for-byte unaffected. No subevent-specific tail for UNIT_DIED.
+        -- The death itself (ADR 0108 dungeon census). In real WoW UNIT_DIED carries NO
+        -- source — srcGUID/srcName are ALWAYS nil (MOCK_UNIT_DIED leaves them nil), so a
+        -- `srcGUID == player` gate can never fire on it in-game. Killer attribution comes
+        -- from PARTY_KILL (below), not here. No subevent-specific tail for UNIT_DIED.
+        return c.ts, sub, false, c.srcGUID, c.srcName, 0, 0, c.destGUID, c.destName, 0, 0
+    elseif sub == "PARTY_KILL" then
+        -- Killer attribution (ADRs 0119/0143): PARTY_KILL DOES carry srcGUID (the killer)
+        -- plus destGUID/destName (the victim). Same 11 base params as UNIT_DIED, no
+        -- subevent-specific tail.
         return c.ts, sub, false, c.srcGUID, c.srcName, 0, 0, c.destGUID, c.destName, 0, 0
     elseif sub == "SPELL_DAMAGE" or sub == "RANGE_DAMAGE" or sub == "SPELL_PERIODIC_DAMAGE" then
         -- 12=spellId, 13=spellName, 14=spellSchool, 15=amount, …
@@ -681,14 +702,36 @@ class Addon:
         self.g.FIRE(event, *args)
 
     def kill(self, guid: str, name: str, src_guid: str | None = None) -> None:
-        """Record one creature death: set the combat-log payload and fire the event.
+        """Record one creature death the way real WoW Era does: an ATTRIBUTED kill fires TWO
+        combat-log subevents in sequence — first `PARTY_KILL` (attribution: carries the
+        killer's `srcGUID` + the victim's destGUID/destName), then `UNIT_DIED` (the death
+        itself, carrying NO source). Both dispatch through the real OnEvent.
 
-        `src_guid` is the killer's GUID (the ADR 0119 source filter: only the player's own
-        or pet's GUID is counted into the world census). It DEFAULTS to the player's own
-        GUID, so a bare `kill(guid, name)` models "I killed it" — passing every pre-0119
-        dungeon spec unchanged. Pass another player's GUID for a bystander kill (skipped by
-        the world census) or `pet_guid()` for a pet kill (counted)."""
-        self.g.MOCK_KILL(guid, name, src_guid)
+        `src_guid` is the killer's GUID, stamped on the PARTY_KILL (the ADR 0119 source
+        filter / ADR 0143 mob-level context: only the player's own or pet's GUID is
+        credited). It DEFAULTS to the player's own GUID, so a bare `kill(guid, name)` models
+        "I killed it". Pass another player's GUID for a bystander/groupmate kill (skipped by
+        the world census) or `pet_guid()` for a pet kill (counted). Firing UNIT_DIED too
+        keeps the run-gated dungeon census (ADR 0108, which counts UNIT_DIED and ignores the
+        source) driven by one `kill()` call.
+
+        To model a death the player did NOT get credit for (a bare UNIT_DIED with no
+        accompanying PARTY_KILL — real WoW's shape for a mob someone else killed), use
+        `unit_died()` instead."""
+        self.g.MOCK_PARTY_KILL(guid, name, src_guid)
+        self.fire("COMBAT_LOG_EVENT_UNFILTERED")
+        self.g.MOCK_UNIT_DIED(guid, name)
+        self.fire("COMBAT_LOG_EVENT_UNFILTERED")
+
+    def unit_died(self, guid: str, name: str) -> None:
+        """Fire a BARE `UNIT_DIED` — the death itself with NO source and NO accompanying
+        `PARTY_KILL`. This is the faithful real-WoW shape for a creature death the player got
+        no kill credit for (killed by someone outside the group): UNIT_DIED never carries a
+        source, so nothing attributes the kill to the player. The run-gated dungeon census
+        (ADR 0108) still counts it (it ignores the source), but the player/pet-gated world
+        census (ADR 0119) and mob-level context (ADR 0143) must NOT — this is the regression
+        guard for the ADR 0119 bug where block 2 was wrongly gated on UNIT_DIED."""
+        self.g.MOCK_UNIT_DIED(guid, name)
         self.fire("COMBAT_LOG_EVENT_UNFILTERED")
 
     def set_pet(self, guid: str, name: str = "Pet") -> None:

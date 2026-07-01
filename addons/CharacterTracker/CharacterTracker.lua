@@ -30,7 +30,7 @@
 --   ["trainerSpend"]— trainer-session spend ledger       (ADR 0113; TRAINER_SHOW/TRAINER_CLOSED bracket + BuyTrainerService hook; ts/copper/service, append-only)
 --   ["xp_gains"]  — XP-grant event ledger                (ADR 0117; CHAT_MSG_COMBAT_XP_GAIN; ts/amount/restedBonus/source/mob, append-only)
 --   ["deaths"]    — death-event ledger                   (ADR 0114; PLAYER_DEAD open + PLAYER_ALIVE/PLAYER_UNGHOST close + PLAYER_LOGOUT flush; always-on self-damage ring; ts/level/zone/subzone/x/y/mapid/killerGuid/killerName/spellId/spellName/rezTs, append-only)
---   ["world_kills"]— open-world mob-kill census (flat dict keyed by "npcID:zoneID") (ADR 0119; UNIT_DIED outside a dungeon run, player/pet source only; {npc,name,zone,n,firstTs,lastTs}, cap-bounded)
+--   ["world_kills"]— open-world mob-kill census (flat dict keyed by "npcID:zoneID") (ADR 0119; PARTY_KILL outside a dungeon run, player/pet source only; {npc,name,zone,n,firstTs,lastTs}, cap-bounded; uses PARTY_KILL not UNIT_DIED because Era UNIT_DIED carries no source)
 --   ["lootCoords"] — loot coordinate-context stream (ADR 0118; CHAT_MSG_LOOT self "loot" lines, open-world only; {ts, x, y, mapid}, coalesced ≤1/sec, append-only)
 --   ["consumables"]— consumable-use ledger                   (ADR 0122; COMBAT_LOG_EVENT_UNFILTERED SPELL_CAST_SUCCESS from player, spellId→itemId cache-hit; {ts, itemId, itemName, spellId}, ring capped CONSUMABLE_BUFFER_CAP, append-only)
 --   ["destroyed"] — item-destroy event ledger                (ADR 0125; DELETE_ITEM_CONFIRM; {ts, itemId, name, qty}, ring capped DESTROY_BUFFER_CAP, append-only)
@@ -1024,9 +1024,10 @@ end
 -- format ("(%s exp %s bonus)") and the ADR prose variant ("(rested bonus: N)").
 -- Never an engine input (ADR 0026/0034) — pure capture.
 local lastXpTotal = nil   -- in-memory running total for gap detection (no SV write)
--- ADR 0143: short-lived kill context for mob-level stamping. Stashed on UNIT_DIED
+-- ADR 0143: short-lived kill context for mob-level stamping. Stashed on PARTY_KILL
 -- (player/pet source, target GUID matches); consumed by the next matching kill XP line
 -- within the 5-second recency window. In-memory only — never written to SavedVariables.
+-- Uses PARTY_KILL (not UNIT_DIED) because real Era UNIT_DIED carries no source fields.
 local lastKill = nil      -- { name=, level=, t= } or nil
 
 local function captureXpGain(msg)
@@ -1411,7 +1412,10 @@ end
 
 -- Fan-out combat-log handler (ADR 0114 reconciliation with 0108/0119/0143/0122):
 --   1. Always-on self-damage ring: updates on every damage event destined for the player.
---   2. Player/pet UNIT_DIED block (one GUID lookup shared across both sub-legs):
+--   2. Player/pet PARTY_KILL block (one GUID lookup shared across both sub-legs):
+--      PARTY_KILL is the only subevent that carries srcGUID (the killer); real Era
+--      UNIT_DIED carries NO source (srcGUID/srcName are always nil), so kill attribution
+--      (world census + mob-level context) MUST come from PARTY_KILL, not UNIT_DIED.
 --      a. Open-world kill census (ADR 0119): when NO run is open; coalesces into
 --         ["world_kills"] by (npc,zone).
 --      b. Mob-level kill context (ADR 0143): always-on; stashes lastKill so the
@@ -1448,13 +1452,15 @@ local function onCombatLogEvent()
         }
     end
 
-    -- ── 2. Player/pet UNIT_DIED block — GUIDs computed once for both sub-legs ──
-    if subevent == "UNIT_DIED" and type(destGUID) == "string" then
+    -- ── 2. Player/pet PARTY_KILL block — GUIDs computed once for both sub-legs ──
+    -- PARTY_KILL carries srcGUID (killer) + destGUID/destName (victim). Real Era
+    -- UNIT_DIED carries NO source, so attribution (world census, mob-level) rides here.
+    if subevent == "PARTY_KILL" and type(destGUID) == "string" then
         local playerGUID = UnitGUID("player")
         local petGUID    = UnitGUID("pet")
         if srcGUID == playerGUID or (petGUID and srcGUID == petGUID) then
 
-            -- ── 2a. Open-world kill census (ADR 0119) — open-world only ──────────
+            -- ── 2a. Open-world kill census (ADR 0119) — open-world only, PARTY_KILL source ──
             if not openRun then
                 local npcID = npcIDFromGUID(destGUID)
                 if npcID then
@@ -1483,12 +1489,14 @@ local function onCombatLogEvent()
                 end
             end
 
-            -- ── 2b. Mob-level kill context (ADR 0143) — always-on ────────────────
+            -- ── 2b. Mob-level kill context (ADR 0143) — always-on, PARTY_KILL source ──
             -- Stash { name, level, t } so the next matching CHAT_MSG_COMBAT_XP_GAIN
             -- line can stamp mobLevel. Level is read from the current target ONLY when
             -- its GUID matches the dying unit (derivable); otherwise level is nil and
             -- the XP entry degrades gracefully to 0117's name-only shape.
             -- Runs regardless of openRun (kill XP fires in dungeons too).
+            -- Note: PARTY_KILL carries destGUID, so the UnitGUID("target") == destGUID
+            -- check works identically here as it would on UNIT_DIED.
             local mobLvl = nil
             if UnitGUID("target") == destGUID then
                 mobLvl = UnitLevel("target")
