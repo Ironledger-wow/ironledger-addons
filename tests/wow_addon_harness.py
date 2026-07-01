@@ -115,6 +115,17 @@ MOCK = {
     -- only exposes the current continent's nodes per open (gotcha 1), which is exactly why
     -- the addon must ACCUMULATE by node NAME across opens rather than replace by index.
     taxiNodes = {},
+    -- Received-mail item inflow (ADR 0129). The mailbox INBOX model the collect hooks
+    -- (TakeInboxItem / AutoLootMailItem) read at collect time. An ordered array of mails,
+    -- each { sender = <str>, money = <copper>, items = { [attachIndex] = {itemId, name,
+    -- qty, link} } }. Empty by default so GetInboxNumItems() == 0 (no mail) — every pre-0129
+    -- spec, none of which opens the inbox, is byte-for-byte unaffected. Modelled faithfully
+    -- to the reliability note (ADR 0129): the local inbox cache is NOT cleared by the collect
+    -- call itself (the server acks later via MAIL_INBOX_UPDATE), so the base TakeInboxItem/
+    -- AutoLootMailItem no-ops below leave `inbox` intact — the hook reads the attachment that
+    -- is still present at hook time. A mail with an empty `items` table models a money-only
+    -- mail (GetInboxItem returns nil → the addon appends NO row; gotcha 1).
+    inbox = {},
 }
 
 -- ── test setters (called from Python) ──────────────────────────────────────
@@ -332,6 +343,21 @@ function MOCK_ADD_TAXI_NODE(name, ntype)
     MOCK.taxiNodes[#MOCK.taxiNodes + 1] = { name = name, type = ntype }
 end
 
+-- Received-mail inbox setters (ADR 0129). ------------------------------------
+-- Build the inbox the collect hooks read. MOCK_ADD_INBOX_MAIL appends one mail (sender +
+-- optional money) and returns its 1-based inbox index; MOCK_ADD_INBOX_ITEM appends one item
+-- attachment to that mail (in attachment-slot order). A mail with no attachments models a
+-- money-only mail (gotcha 1). MOCK_CLEAR_INBOX resets.
+function MOCK_CLEAR_INBOX() MOCK.inbox = {} end
+function MOCK_ADD_INBOX_MAIL(sender, money)
+    MOCK.inbox[#MOCK.inbox + 1] = { sender = sender, money = money or 0, items = {} }
+    return #MOCK.inbox
+end
+function MOCK_ADD_INBOX_ITEM(mailIndex, itemId, name, qty, link)
+    local m = MOCK.inbox[mailIndex]
+    m.items[#m.items + 1] = { itemId = itemId, name = name, qty = qty or 1, link = link }
+end
+
 -- ── mocked WoW API the addon reads ─────────────────────────────────────────
 function time() return MOCK.now end
 function GetTime() return MOCK.now end
@@ -535,6 +561,43 @@ end
 function TaxiNodeGetType(i)
     local n = MOCK.taxiNodes[i]; return n and n.type or nil
 end
+
+-- Mailbox inbox reads + hookable collect calls the received-mail capture uses (ADR 0129).
+-- These mirror the live Classic mail API the addon's snapshotInbox (ADR 0065) already reads,
+-- so the shapes match what the addon expects. All return nil/0 while the inbox is empty
+-- (MOCK.inbox defaults to {}), so every pre-0129 spec (none opens the inbox) is unaffected.
+--
+-- GetInboxNumItems() — number of MAILS in the inbox (numItems, numUnread). NOT the per-mail
+-- attachment count; the addon bounds the attachment loop with ATTACHMENTS_MAX_RECEIVE.
+function GetInboxNumItems() return #MOCK.inbox, 0 end
+-- Classic GetInboxHeaderInfo(index): the sender is the THIRD return (the addon reads
+-- `local _, _, sender, subject, money, cod, daysLeft, itemCount = GetInboxHeaderInfo(i)`).
+function GetInboxHeaderInfo(index)
+    local m = MOCK.inbox[index]
+    if not m then return end
+    -- packageIcon, stationeryIcon, sender, subject, money, cod, daysLeft, itemCount
+    return nil, nil, m.sender, "Subject", m.money or 0, 0, 30, #m.items
+end
+-- Classic GetInboxItem(index, itemIndex) -> name, itemID, itemTexture, count, quality, canUse.
+-- Returns nil for a money-only mail slot (no attachment) — the gotcha-1 gate input.
+function GetInboxItem(index, itemIndex)
+    local m = MOCK.inbox[index]; if not m then return nil end
+    local it = m.items[itemIndex]; if not it then return nil end
+    return it.name, it.itemId, "texture", it.qty, 1, true
+end
+-- The attachment's full item link (the itemIdFromLink fallback source when itemID is nil).
+function GetInboxItemLink(index, itemIndex)
+    local m = MOCK.inbox[index]; if not m then return nil end
+    local it = m.items[itemIndex]; return it and it.link or nil
+end
+ATTACHMENTS_MAX_RECEIVE = 16
+-- Base no-op collect calls so the addon's `hooksecurefunc("TakeInboxItem", …)` /
+-- `hooksecurefunc("AutoLootMailItem", …)` wrap them. Faithful to the reliability note (ADR
+-- 0129): the collect call does NOT clear the local inbox cache (the server acks later via
+-- MAIL_INBOX_UPDATE), so these leave MOCK.inbox intact and the post-hook reads the still-
+-- present attachment.
+function TakeInboxItem(index, itemIndex) end
+function AutoLootMailItem(index) end
 -- C_Container: bag-backed so the consumable-use cache (ADR 0122) and captureBags (ADR
 -- 0036/0099) can scan stocked bags. Both default to empty (size 0) when no bag is
 -- stocked, so every pre-0122 login-cascade spec keeps the old no-op behaviour.
@@ -955,6 +1018,49 @@ class Addon:
 
     def mail_closed(self) -> None:
         self.fire("MAIL_CLOSED")
+
+    # received-mail item inflow (ADR 0129) -----------------------------------
+    def set_inbox(self, mails: list[dict]) -> None:
+        """Stage the mailbox inbox the collect hooks read (ADR 0129). ``mails`` is a list of
+        ``{"sender": <str>, "items": [{"item_id", "name", "qty", "link"?}], "money"?}`` in
+        inbox order (index 1 = first mail). Each item's attachment slot is its position in
+        ``items``. A mail with an empty/absent ``items`` list models a MONEY-ONLY mail
+        (``GetInboxItem`` returns nil → the addon appends no row; gotcha 1). If ``link`` is
+        omitted a parseable ``|Hitem:<item_id>|h[<name>]|h`` link is synthesized so the
+        addon's ``itemIdFromLink`` fallback resolves it when ``item_id`` is nil."""
+        self.g.MOCK_CLEAR_INBOX()
+        for m in mails:
+            idx = self.g.MOCK_ADD_INBOX_MAIL(m.get("sender"), m.get("money", 0))
+            for it in m.get("items", []) or []:
+                item_id = it.get("item_id")
+                name = it.get("name", "Item")
+                link = it.get("link")
+                if link is None and item_id is not None:
+                    link = "|Hitem:%d:0|h[%s]|h" % (item_id, name)
+                self.g.MOCK_ADD_INBOX_ITEM(idx, item_id, name, it.get("qty", 1), link)
+
+    def take_inbox_item(self, index: int, item_index: int) -> None:
+        """Collect ONE attachment: call the global ``TakeInboxItem(index, itemIndex)``
+        directly so the addon's secure post-hook fires (a FUNCTION-CALL hook, not an event —
+        like ``buy_trainer_service``). Stage the inbox with ``set_inbox`` first."""
+        self.g.TakeInboxItem(index, item_index)
+
+    def auto_loot_mail(self, index: int) -> None:
+        """Collect ALL attachments of one mail: call the global ``AutoLootMailItem(index)``
+        directly so the addon's post-hook fires. The hook iterates the mail's attachment slots
+        and records EACH non-nil item as its own entry, sharing one ``ts`` (ADR 0129 gotcha
+        2). Stage the inbox with ``set_inbox`` first."""
+        self.g.AutoLootMailItem(index)
+
+    def mail_received(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's ``["mailReceived"]`` append-only item-inflow ring as a Python list
+        in key order (ADR 0129). parse_file yields the bare array as {1:…, 2:…}; flatten to a
+        list. Empty if no attachment has been collected yet. Each entry is
+        ``{ts, sender, itemId, name, qty}``. Mirrors ``loot()`` / ``consumables()``."""
+        raw = self.char(realm, name).get("mailReceived")
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
 
     # quest completion (ADR 0096 / 0160) -------------------------------------
     def set_completed_quests(self, *quest_ids: int) -> None:

@@ -38,10 +38,11 @@
 --   ["groupSessions"]— world group-formation episode ledger    (ADR 0128; always-on GROUP_ROSTER_UPDATE, open-world only (not in any instance); {startTs, endTs, zone, members=[{guid,name,class,level,self}]}, ring capped GROUP_SESSION_CAP, append-only)
 --   ["skill_events"]— per-point skill-up event stream            (ADR 0116; CHAT_MSG_SKILL primary + SKILL_LINES_CHANGED diff safety net; {ts, skill, level}, ring capped SKILL_EVENT_CAP, append-only)
 --   ["flightpoints"]— known flight-point set (latest-wins, accumulate-by-name MAP)  (ADR 0127; TAXIMAP_OPENED, merge-accumulate — never cleared; taxi SPEND is intentionally NOT captured here, it is canonical in Journalator's journal_taxi, ADR 0158)
+--   ["mailReceived"]— received-mail item-inflow ledger              (ADR 0129; TakeInboxItem/AutoLootMailItem post-hooks; {ts, sender, itemId, name, qty}, ring capped MAIL_RECEIVED_CAP, append-only)
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
 -- ["spellLearns"], ["trainerSpend"], ["xp_gains"], ["deaths"], ["consumables"], ["destroyed"],
--- ["crafts"], ["groupSessions"], and ["skill_events"] are the append-only sections: an ARRAY of samples/events, not a
+-- ["crafts"], ["groupSessions"], ["skill_events"], and ["mailReceived"] are the append-only sections: an ARRAY of samples/events, not a
 -- latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
 -- where a time series is the point (net-worth-over-time; a coarse cross-check on
 -- Journalator realized P&L, ADR 0033). ["loot"] ({ ts=, id=, qty=, src='create', m='craft' })
@@ -75,6 +76,7 @@
 -- app/ingest_group.py (["groupSessions"] -> character_group_session/character_group_member),
 -- app/ingest_skill_events.py (["skill_events"] -> character_skill_event).
 -- app/ingest_flightpoints.py (["flightpoints"] -> character_flightpoint).
+-- app/ingest_mail_received.py (["mailReceived"] -> character_mail_received_item).
 -- We own this schema, so it is shaped for a clean line-oriented parse (mirrors how we
 -- parse AHDB).
 --
@@ -83,7 +85,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 33
+local SCHEMA_VERSION = 34
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -137,6 +139,9 @@ local GROUP_SESSION_CAP = 300      -- ring-buffer completed world-episode rows p
 
 -- skill-up event stream (ADR 0116)
 local SKILL_EVENT_CAP = 1000       -- ring-buffer per-point skill-up rows per character (FIFO; ingest before eviction)
+
+-- received-mail item-inflow ledger (ADR 0129)
+local MAIL_RECEIVED_CAP = 1000     -- ring-buffer collected-attachment rows per character (FIFO; ingest before eviction)
 
 -- "only overwrite what's currently readable": a section is rewritten only when its
 -- source is live. So a normal login (bank closed, no profession window) refreshes
@@ -734,6 +739,60 @@ local function captureMail()
     local mails = snapshotInbox()
     if not mails then return end  -- inbox API not readable yet
     entry()["mail"] = { ["ts"] = time(), ["list"] = mails }
+end
+
+-- ── received-mail item inflow (ADR 0129) ─────────────────────────────────────
+-- Append-only per-item collect ledger: one entry per ATTACHMENT actually collected,
+-- {ts, sender, itemId, name, qty}. Populated by SECURE POST-HOOKS on the two calls the
+-- UI (or any auto-loot addon) makes to collect mail — TakeInboxItem(index, itemIndex)
+-- (one attachment) and AutoLootMailItem(index) (ALL of one mail's attachments; the
+-- caller below iterates the slots, gotcha 2). hooksecurefunc runs the post-hook
+-- SYNCHRONOUSLY right after the original call; the local inbox cache is NOT cleared
+-- until the server acks later (MAIL_INBOX_UPDATE), so GetInboxItem/GetInboxHeaderInfo
+-- still read the attachment at hook time — the reliability note this ADR relies on.
+--
+-- Money-only mail has no item slot: GetInboxItem returns a nil itemID and no link, so
+-- itemId resolves nil and NO row is appended (gotcha 1; Journalator BasicMailReceived
+-- already covers the cash leg). `ts` defaults to time() but may be passed explicitly so
+-- every item collected by one AutoLootMailItem call shares the SAME timestamp (gotcha 2).
+local function captureMailReceived(index, itemIndex, ts)
+    local name, itemID, _, count = GetInboxItem(index, itemIndex)
+    local _, _, sender = GetInboxHeaderInfo(index)
+    local link = GetInboxItemLink and GetInboxItemLink(index, itemIndex)
+    local itemId = itemID or itemIdFromLink(link)
+    if itemId == nil then return end  -- money-only slot: no attachment to record (gotcha 1)
+
+    local c = entry()
+    local log = c["mailReceived"]
+    if type(log) ~= "table" then log = {}; c["mailReceived"] = log end
+    log[#log + 1] = { ["ts"] = ts or time(), ["sender"] = sender, ["itemId"] = itemId,
+                      ["name"] = name, ["qty"] = count }
+    while #log > MAIL_RECEIVED_CAP do table.remove(log, 1) end
+end
+
+-- Hook TakeInboxItem/AutoLootMailItem to snapshot the attachment BEFORE the server
+-- moves it. Guarded exactly like the BuyTrainerService hook (only installs if both the
+-- global function and hooksecurefunc exist).
+if TakeInboxItem and hooksecurefunc then
+    hooksecurefunc("TakeInboxItem", function(index, itemIndex)
+        captureMailReceived(index, itemIndex)
+    end)
+end
+if AutoLootMailItem and hooksecurefunc then
+    hooksecurefunc("AutoLootMailItem", function(index)
+        -- AutoLootMailItem takes only (index) and collects ALL of that mail's
+        -- attachments at once, so iterate the attachment slots — bounded by
+        -- ATTACHMENTS_MAX_RECEIVE (the SAME bound snapshotInbox uses), NOT
+        -- GetInboxNumItems() (that is the mail COUNT, not the per-mail attachment
+        -- count). Every item shares ONE ts (gotcha 2); nil-item slots (past the
+        -- mail's real attachment count) are skipped naturally by
+        -- captureMailReceived's itemId == nil gate.
+        local ts = time()
+        local maxAttach = ATTACHMENTS_MAX_RECEIVE or 16
+        for a = 1, maxAttach do
+            captureMailReceived(index, a, ts)
+        end
+    end)
 end
 
 -- ── money (ADR 0046) ─────────────────────────────────────────────────────────
