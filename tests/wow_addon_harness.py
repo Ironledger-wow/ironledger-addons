@@ -339,6 +339,16 @@ function MOCK_SET_SKILL(header, name, rank, max)
         { name = name, isHeader = false, isExpanded = false, rank = rank, max = max })
 end
 function MOCK_CLEAR_SKILLS() MOCK.skillLines = {} end
+-- Collapse a header (ADR 0169): flip an existing header's isExpanded to false so its child
+-- rows are HIDDEN from GetNumSkillLines/GetSkillLineInfo (the faithful skill-window behavior
+-- the live client exposes) until the addon's walk calls ExpandSkillHeader. Set the header's
+-- lines with MOCK_SET_SKILL first, then collapse it. A no-op if the header doesn't exist.
+function MOCK_COLLAPSE_HEADER(header)
+    for i = 1, #MOCK.skillLines do
+        local ln = MOCK.skillLines[i]
+        if ln.isHeader and ln.name == header then ln.isExpanded = false; return end
+    end
+end
 
 -- Flight-point / taxi-node setters (ADR 0127). --------------------------------
 -- Replace the taxi-node list the map exposes on the NEXT TAXIMAP_OPENED. This models
@@ -542,20 +552,46 @@ function GetQuestReward(choiceIndex) end   -- base fn so the addon's hooksecuref
 -- actually executes. captureReputation is pcall-guarded and captureTalents/appendMoney
 -- already have mocks, so no further stubs are needed. Purely additive: no existing spec
 -- fires PLAYER_LOGIN, so defining these changes nothing for them.
--- Skill-line reads (ADR 0116). MOCK.skillLines defaults to empty, so GetNumSkillLines()
--- returns 0 — the pre-0116 login-cascade no-op (0 skill lines). GetSkillLineInfo mirrors the
--- live Classic multi-return the addon's snapshotSkills unpacks: name, isHeader, isExpanded,
--- rank(=skillRank), _, _, maxRank (slots 4 and 7). ExpandSkillHeader marks a header expanded
--- (headers are already expanded by default, so it's a harmless no-op the addon may still call).
-function GetNumSkillLines() return #MOCK.skillLines end
+-- Skill-line reads (ADR 0116, collapsed-header model added by ADR 0169). MOCK.skillLines
+-- defaults to empty, so GetNumSkillLines() returns 0 — the pre-0116 login-cascade no-op (0
+-- skill lines). The skill window enumerates only VISIBLE rows: a header is always visible,
+-- but a child row is hidden while its owning header is COLLAPSED (isExpanded == false), exactly
+-- as the live client hides it — so the addon MUST ExpandSkillHeader before it can read the
+-- children. `_visibleSkillLines()` computes that visible projection from the flat model, and
+-- the getters index into it (headers default expanded, so a spec that never collapses one sees
+-- the full list unchanged — pre-0169 skill/skill-event specs are byte-for-byte unaffected).
+-- GetSkillLineInfo mirrors the live Classic multi-return the addon's snapshotSkills unpacks:
+-- name, isHeader, isExpanded, rank(=skillRank), _, _, maxRank (slots 4 and 7). ExpandSkillHeader
+-- expands the header at the given VISIBLE index (or ALL headers when index 0, the expand-all
+-- convention), un-hiding its children on the next read.
+local function _visibleSkillLines()
+    local vis, shown = {}, true
+    for i = 1, #MOCK.skillLines do
+        local ln = MOCK.skillLines[i]
+        if ln.isHeader then
+            shown = (ln.isExpanded ~= false)
+            vis[#vis + 1] = ln
+        elseif shown then
+            vis[#vis + 1] = ln
+        end
+    end
+    return vis
+end
+function GetNumSkillLines() return #_visibleSkillLines() end
 function GetSkillLineInfo(i)
-    local ln = MOCK.skillLines[i]
+    local ln = _visibleSkillLines()[i]
     if not ln then return end
     return ln.name, ln.isHeader or false, ln.isExpanded, ln.rank, 0, 0, ln.max
 end
 function ExpandSkillHeader(i)
-    local ln = MOCK.skillLines[i]
-    if ln then ln.isExpanded = true end
+    if i == 0 then
+        for _, ln in ipairs(MOCK.skillLines) do
+            if ln.isHeader then ln.isExpanded = true end
+        end
+        return
+    end
+    local ln = _visibleSkillLines()[i]
+    if ln and ln.isHeader then ln.isExpanded = true end
 end
 -- Taxi-node reads the flight-points capture queries on TAXIMAP_OPENED (ADR 0127). These
 -- are valid only while the map is open in the live client; MOCK.taxiNodes defaults to empty
@@ -1401,6 +1437,23 @@ class Addon:
 
     def clear_skills(self) -> None:
         self.g.MOCK_CLEAR_SKILLS()
+
+    def collapse_header(self, header: str) -> None:
+        """Collapse a skill-window header so its child rows are HIDDEN from
+        GetNumSkillLines/GetSkillLineInfo until the addon's walk calls ExpandSkillHeader —
+        the live client's real collapsed-header behavior (ADR 0169). Set the header's lines
+        with ``set_skill(..., header=<header>)`` first, then collapse it. A header defaults to
+        EXPANDED, so a spec that never calls this sees the full skill list (pre-0169 behavior)."""
+        self.g.MOCK_COLLAPSE_HEADER(header)
+
+    def weapon_skills(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+        """The character's ``["weapon_skills"]`` latest-wins facet (ADR 0169): the lines under
+        the "Weapon Skills" header, in the SAME name-keyed ``{<skill>: {rank, max}}`` shape as
+        ``["skills"]``. Returns ``{}`` after a login with no Weapon Skills header (mirroring how
+        ``["skills"]`` yields ``{}`` with no profession headers), or None if the section was
+        never written. Read directly off the char record — the facet is a keyed MAP, not an
+        append-only ring, so it reads back keyed by skill-name strings."""
+        return self.char(realm, name).get("weapon_skills")
 
     def skill_up_message(self, skill: str, level: int) -> None:
         """Fire the enUS CHAT_MSG_SKILL skill-up line ("Your skill in <skill> has increased

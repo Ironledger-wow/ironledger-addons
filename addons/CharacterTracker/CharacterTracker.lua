@@ -47,6 +47,7 @@
 --   ["pvpStanding"]  — rank/honor standing snapshot (latest-wins)         (ADR 0124; PLAYER_LOGIN + HONOR_XP_UPDATE, fallback PLAYER_ENTERING_WORLD; {ts, rank, rankName, rankProgress, honorThisWeek, honorLastWeek, honorCurrency, kills, killsToday, killsYesterday}; all Era honor API reads pcall-guarded — a missing/erroring core rank read skips the write without clobbering a prior snapshot)
 --   ["bgResults"]    — battleground result ledger (append-only)          (ADR 0124; UPDATE_BATTLEFIELD_SCORE at confirmed BG end (GetBattlefieldWinner() ~= nil); {ts, map, win, objectives, honorEarned, kills, deaths, healingDone, damageDone}, ring capped BG_RESULT_CAP, append-only)
 --   ["stats"]        — resolved stat-sheet snapshot (latest-wins)          (ADR 0126; DEBOUNCED — a single shared one-shot ~0.5s timer collapses PLAYER_LOGIN/PLAYER_EQUIPMENT_CHANGED/UNIT_STATS/COMBAT_RATING_UPDATE bursts into one settled write; {ts, str, agi, sta, int, spi, ap, rap, sp, critPct, hitPct, defense, dodgePct, parryPct, blockPct, armor, fireRes, frostRes, arcaneRes, shadowRes, natureRes, hpMax, manaMax}, wholesale overwrite, no ring)
+--   ["weapon_skills"] — weapon-proficiency training + ranks (latest-wins)   (ADR 0169; PLAYER_LOGIN + SKILL_LINES_CHANGED, same one-walk header expansion as ["skills"]; { [weaponType] = {rank=, max=} }, sibling facet — extends, not replaces, ["skills"])
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
 -- ["spellLearns"], ["trainerSpend"], ["xp_gains"], ["deaths"], ["consumables"], ["destroyed"],
@@ -90,6 +91,7 @@
 -- app/ingest_guild.py (["guild"]/["guildRoster"] -> character_guild/guild_member).
 -- app/ingest_pvp.py (["pvpKills"]/["pvpStanding"]/["bgResults"] -> character_pvp_kill/character_pvp_standing/character_bg_result).
 -- app/ingest_stats.py (["stats"] -> character_stats, the resolved stat-sheet snapshot).
+-- app/ingest_weapon_skills.py (["weapon_skills"] -> character_weapon_skill).
 -- We own this schema, so it is shaped for a clean line-oriented parse (mirrors how we
 -- parse AHDB).
 --
@@ -98,7 +100,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 39
+local SCHEMA_VERSION = 40
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -173,18 +175,31 @@ local STAT_DEBOUNCE_SEC = 0.5
 -- skills + bags and leaves the last-known bank/recipes snapshots intact.
 
 -- ── skills (ADR 0031) ───────────────────────────────────────────────────────
--- We capture only trade skills, not weapon/armor/language skills. WoW groups the
--- skill list under localized headers; on this single enUS account these are the
--- two that hold professions. Header-based selection means we never enumerate
--- individual profession names — a newly trained profession is captured for free.
+-- Trade skills only here (armor/language skills stay out of scope; weapon
+-- skills are a sibling facet just below, ADR 0169). WoW groups the skill list
+-- under localized headers; on this single enUS account these are the two that
+-- hold professions. Header-based selection means we never enumerate individual
+-- profession names — a newly trained profession is captured for free.
 local PROFESSION_HEADERS = {
     ["Professions"] = true,       -- primary: Mining, Tailoring, Enchanting, ...
     ["Secondary Skills"] = true,  -- Cooking, First Aid, Fishing
 }
 
--- Walk the skill lines and return a { [profession] = { rank=, max= } } table for
--- the current character. Headers are expanded bottom-up first so every skill is
--- visible; iterating from the end avoids the index shift ExpandSkillHeader causes.
+-- Weapon-proficiency skills (ADR 0169), collected into the sibling ["weapon_skills"]
+-- facet by the SAME header-walk below. Header-based selection (not a hand-maintained
+-- weapon-name list) means a newly TRAINED weapon type is captured for free, the same
+-- rationale as PROFESSION_HEADERS above. Armor proficiencies / languages / class
+-- skills stay out of scope (ADR 0169 Decision) — everything under any OTHER header is
+-- simply not walked into either facet.
+local WEAPON_HEADERS = {
+    ["Weapon Skills"] = true,
+}
+
+-- Walk the skill lines ONCE and return TWO tables: professions
+-- ({ [profession] = { rank=, max= } }) and weapon trainings
+-- ({ [weaponType] = { rank=, max= } }, ADR 0169), for the current character. Headers
+-- are expanded bottom-up first so every skill is visible; iterating from the end
+-- avoids the index shift ExpandSkillHeader causes.
 local function snapshotSkills()
     for i = GetNumSkillLines(), 1, -1 do
         local _, isHeader, isExpanded = GetSkillLineInfo(i)
@@ -194,6 +209,7 @@ local function snapshotSkills()
     end
 
     local skills = {}
+    local weaponSkills = {}
     local currentHeader = nil
     for i = 1, GetNumSkillLines() do
         local name, isHeader, _, rank, _, _, maxRank = GetSkillLineInfo(i)
@@ -201,9 +217,11 @@ local function snapshotSkills()
             currentHeader = name
         elseif name and PROFESSION_HEADERS[currentHeader] then
             skills[name] = { ["rank"] = rank or 0, ["max"] = maxRank or 0 }
+        elseif name and WEAPON_HEADERS[currentHeader] then
+            weaponSkills[name] = { ["rank"] = rank or 0, ["max"] = maxRank or 0 }
         end
     end
-    return skills
+    return skills, weaponSkills
 end
 
 -- ── inventory: bags + bank (ADRs 0036/0099) ─────────────────────────────────
@@ -574,7 +592,10 @@ local function entry()
 end
 
 local function captureSkills()
-    entry()["skills"] = snapshotSkills()
+    local skills, weaponSkills = snapshotSkills()
+    local c = entry()
+    c["skills"] = skills
+    c["weapon_skills"] = weaponSkills   -- ADR 0169: same event, same latest-wins overwrite
 end
 
 -- ── skill-up event stream (ADR 0116) ────────────────────────────────────────
