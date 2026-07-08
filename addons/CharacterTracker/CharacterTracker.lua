@@ -15,6 +15,7 @@
 --   ["recipes"] — learned recipes per profession  (ADR 0038; only while a profession window is open)
 --   ["money"]   — liquid gold (copper) over time   (ADR 0046; login/logout + debounced change + heartbeat)
 --   ["auctions"]— my own open auctions             (ADR 0048; only while the AH owner list is loaded)
+--   ["bids"]    — auctions I have an active BID on   (ADR 0175; only while the AH bidder list is loaded)
 --   ["gear"]    — what each character is wearing     (ADR 0049; PLAYER_LOGIN + PLAYER_EQUIPMENT_CHANGED)
 --   ["mail"]    — uncollected inbox mail            (ADR 0065; only while a mailbox is open)
 --   ["loot"]    — crafted items only (create rows)    (ADRs 0070/0160; CHAT_MSG_LOOT "You create:", append-only)
@@ -67,6 +68,7 @@
 -- app/ingest_recipes.py (["recipes"] -> character_recipe),
 -- app/ingest_money.py (["money"] -> character_money),
 -- app/ingest_auctions.py (["auctions"] -> character_auction),
+-- app/ingest_bids.py (["bids"] -> character_bid, ADR 0175: self-bid suppression),
 -- app/ingest_gear.py (["gear"] -> character_gear),
 -- app/ingest_mail_inbox.py (["mail"] -> character_mail),
 -- app/ingest_loot.py (["loot"] -> character_loot),
@@ -100,7 +102,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 40
+local SCHEMA_VERSION = 41
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -423,6 +425,41 @@ local function snapshotOwnerAuctions()
     return list
 end
 
+-- ── bidder-tab auctions (ADR 0175) ───────────────────────────────────────────
+-- Snapshot auctions THIS character has an active BID on, from the "bidder" list — a
+-- mirror of snapshotOwnerAuctions above but reading GetNumAuctionItems("bidder") /
+-- GetAuctionItemInfo("bidder", i). highBidder (12th return) is truthy exactly when THIS
+-- character currently holds the leading bid — the fact the suppression semantics (ADR
+-- 0175 §3) need to distinguish "I lead" from "I was outbid".
+local function snapshotBidderAuctions()
+    if not GetNumAuctionItems then return nil end
+    local n = GetNumAuctionItems("bidder")
+    if not n then return nil end
+    local list = {}
+    for i = 1, n do
+        -- Classic returns (name, texture, count, quality, canUse, level, levelColHeader,
+        -- minBid, minIncrement, buyoutPrice, bidAmount, highBidder, bidderFullName,
+        -- owner, ownerFullName, saleStatus, itemId, hasAllInfo).
+        local name, _, count, _, _, _, _, minBid, _, buyout, bidAmount, highBidder = GetAuctionItemInfo("bidder", i)
+        local link = GetAuctionItemLink and GetAuctionItemLink("bidder", i)
+        local itemId = itemIdFromLink(link)
+        local timeLeft = GetAuctionItemTimeLeft and GetAuctionItemTimeLeft("bidder", i) or 0
+        if itemId then
+            list[#list + 1] = {
+                ["item"]        = itemId,
+                ["link"]        = link,
+                ["name"]        = name or "",
+                ["count"]       = count or 1,
+                ["buyout"]      = buyout or 0,
+                ["bid"]         = (bidAmount and bidAmount > 0) and bidAmount or (minBid or 0),
+                ["high_bidder"] = highBidder and true or false,
+                ["timeleft"]    = timeLeft,
+            }
+        end
+    end
+    return list
+end
+
 -- ── equipped gear (ADR 0049) ─────────────────────────────────────────────────
 -- Snapshot what THIS character is wearing: GetInventoryItemLink("player", slot) over
 -- the equipment slots 1–19 (INVSLOT_HEAD … INVSLOT_TABARD). Always readable (no
@@ -691,6 +728,16 @@ local function captureAuctions()
     local list = snapshotOwnerAuctions()
     if not list then return end  -- owner list not readable yet
     entry()["auctions"] = { ["ts"] = time(), ["list"] = list }
+end
+
+-- Only write the bids section while the AH is open — mirror of captureAuctions/ADR 0175.
+-- A stale prior snapshot is left intact while the AH is closed; an empty bidder list
+-- while the AH IS open is a genuine "no active bids" and clears it.
+local function captureBids()
+    if not ahOpen then return end
+    local list = snapshotBidderAuctions()
+    if not list then return end  -- bidder list not readable yet
+    entry()["bids"] = { ["ts"] = time(), ["list"] = list }
 end
 
 -- Gear is always readable, so (unlike bank/auctions) capture is unconditional.
@@ -2418,16 +2465,29 @@ local handlers = {
     -- Guarded + slightly delayed (the query can be throttled right at open).
     AUCTION_HOUSE_SHOW = function()
         ahOpen = true
-        if not GetOwnerAuctionItems then return end
-        local function requestOwn()
-            if not (ahOpen and GetOwnerAuctionItems) then return end
-            if CanSendAuctionQuery and not CanSendAuctionQuery() then return end
-            GetOwnerAuctionItems()  -- fires AUCTION_OWNED_LIST_UPDATE -> captureAuctions
+        if GetOwnerAuctionItems then
+            local function requestOwn()
+                if not (ahOpen and GetOwnerAuctionItems) then return end
+                if CanSendAuctionQuery and not CanSendAuctionQuery() then return end
+                GetOwnerAuctionItems()  -- fires AUCTION_OWNED_LIST_UPDATE -> captureAuctions
+            end
+            if C_Timer and C_Timer.After then C_Timer.After(0.5, requestOwn) else requestOwn() end
         end
-        if C_Timer and C_Timer.After then C_Timer.After(0.5, requestOwn) else requestOwn() end
+        -- Bids (ADR 0175): proactively request the bidder list too, same delayed +
+        -- CanSendAuctionQuery-guarded one-shot pattern, so capture never depends on the
+        -- player visiting the "Bids" tab.
+        if GetBidderAuctionItems then
+            local function requestBids()
+                if not (ahOpen and GetBidderAuctionItems) then return end
+                if CanSendAuctionQuery and not CanSendAuctionQuery() then return end
+                GetBidderAuctionItems()  -- fires AUCTION_BIDDER_LIST_UPDATE -> captureBids
+            end
+            if C_Timer and C_Timer.After then C_Timer.After(0.5, requestBids) else requestBids() end
+        end
     end,
     AUCTION_HOUSE_CLOSED = function() ahOpen = false end,
     AUCTION_OWNED_LIST_UPDATE = captureAuctions,
+    AUCTION_BIDDER_LIST_UPDATE = captureBids,
     -- Inbox mail (ADR 0065): gate on a mailbox being open; CheckInbox() requests the
     -- list (fires MAIL_INBOX_UPDATE), then capture on that update + a short delay so the
     -- attachments stream in (bank-style). MAIL_CLOSED stops capturing.
