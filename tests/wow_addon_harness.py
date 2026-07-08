@@ -139,6 +139,7 @@ MOCK = {
 
 -- ── test setters (called from Python) ──────────────────────────────────────
 function MOCK_SET_TIME(t) MOCK.now = t end
+function MOCK_SET_REALM(r) MOCK.realm = r end
 function MOCK_ENTER(id, name, itype, diff)
     MOCK.instance = { id = id, name = name, type = itype or "party", difficulty = diff or "Normal" }
 end
@@ -1775,5 +1776,6 @@ def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
     """Boot the addon with a player unit already present (the minimum every capture path
     needs: `entry()` reads realm/name/class to key the SavedVariables row)."""
     a = Addon()
+    a.g.MOCK_SET_REALM(realm)   # wire the advertised realm kwarg to GetRealmName()
     a.add_unit("player", player_guid, player_name, player_class, player_level)
     return a
