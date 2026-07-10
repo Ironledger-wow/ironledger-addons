@@ -102,7 +102,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 42
+local SCHEMA_VERSION = 43
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -738,11 +738,40 @@ end
 -- Only write the bids section while the AH is open — mirror of captureAuctions/ADR 0175.
 -- A stale prior snapshot is left intact while the AH is closed; an empty bidder list
 -- while the AH IS open is a genuine "no active bids" and clears it.
+--
+-- placed_ts carry-forward (ADR 0187 §1): stamp each row with a first-seen client
+-- timestamp so "how long has my bid led" is derivable later. Match each new row to the
+-- PREVIOUS saved snapshot by the stable auction identity item:count:buyout; inherit the
+-- prior placed_ts only when that prior entry existed, WAS leading, and the new row is
+-- STILL leading (an unbroken streak) — otherwise stamp a fresh time() now. That covers a
+-- brand-new bid, a bid currently outbid, and a reclaim after Classic drops an outbid
+-- bidder off the list entirely (reappearance is a genuine reset, not a continuation).
 local function captureBids()
     if not ahOpen then return end
     local list = snapshotBidderAuctions()
     if not list then return end  -- bidder list not readable yet
-    entry()["bids"] = { ["ts"] = time(), ["list"] = list }
+
+    local priorList = entry()["bids"]
+    local priorByKey = {}
+    if type(priorList) == "table" and type(priorList["list"]) == "table" then
+        for _, row in pairs(priorList["list"]) do
+            local key = row["item"] .. ":" .. row["count"] .. ":" .. row["buyout"]
+            priorByKey[key] = row
+        end
+    end
+
+    local now = time()
+    for _, row in ipairs(list) do
+        local key = row["item"] .. ":" .. row["count"] .. ":" .. row["buyout"]
+        local prior = priorByKey[key]
+        if row["high_bidder"] and prior and prior["high_bidder"] and prior["placed_ts"] then
+            row["placed_ts"] = prior["placed_ts"]
+        else
+            row["placed_ts"] = now
+        end
+    end
+
+    entry()["bids"] = { ["ts"] = now, ["list"] = list }
 end
 
 -- Gear is always readable, so (unlike bank/auctions) capture is unconditional.
