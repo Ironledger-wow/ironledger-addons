@@ -2457,6 +2457,10 @@ local handlers = {
         -- guild block), so trigger the async download here and snapshot in the
         -- GUILD_ROSTER_UPDATE callback once it lands.
         if GuildRoster then GuildRoster() end
+        -- Native chat logging (ADR 0193): /chatlog resets every session, so re-enable it on
+        -- every login. Writes nothing to CharacterTrackerDB — its only output is the client's
+        -- own Logs/WoWChatLog.txt, kept live for the out-of-client whisper notifier.
+        if LoggingChat then LoggingChat(true) end
         captureStanding()         -- ADR 0124: PvP rank/honor standing snapshot
         armStatsSnapshot()        -- ADR 0126: resolved stat-sheet snapshot (debounced)
     end,

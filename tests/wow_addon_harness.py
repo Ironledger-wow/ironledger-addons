@@ -476,6 +476,26 @@ end
 function GetMaxPlayerLevel() return 60 end
 function RequestTimePlayed() end
 
+-- Native chat-logging toggle (ADR 0193). The addon's PLAYER_LOGIN handler enables WoW's
+-- native chat logger — the /chatlog API — with a guarded `if LoggingChat then LoggingChat(true)
+-- end` (mirroring the sibling `if GuildRoster then GuildRoster() end`), so `WoWChatLog.txt` is
+-- written live. UNLIKE every other facet this emits an API CALL, not a CharacterTrackerDB write,
+-- so the mock RECORDS the toggle for a spec to read back rather than staging input: chatLogging
+-- holds the last set-value (nil until called → off/untouched), chatLoggingCalls counts the
+-- enabling calls. LoggingChat(enable): with an argument it SETS + counts; with NO argument it
+-- RETURNS the current state (the real API's read mode). Purely additive — every pre-0193 spec,
+-- none of which references LoggingChat, is byte-for-byte unaffected: the pre-0193 addon never
+-- calls it, so defining the global changes nothing until the green-phase adds the guarded line.
+MOCK.chatLogging = nil
+MOCK.chatLoggingCalls = 0
+function LoggingChat(enable)
+    if enable ~= nil then
+        MOCK.chatLogging = enable and true or false
+        MOCK.chatLoggingCalls = MOCK.chatLoggingCalls + 1
+    end
+    return MOCK.chatLogging
+end
+
 -- Rested-XP pool + rest-state reads (ADR 0133). All read off MOCK like UnitXP/UnitXPMax.
 -- GetXPExhaustion() returns nil when MOCK.rested is unset — exactly as the live API does
 -- when the character is not rested — so the addon's `rested or 0` coercion is exercised by
@@ -1106,6 +1126,20 @@ class Addon:
     def player_guid(self) -> str | None:
         """The current `UnitGUID("player")`."""
         return self.g.UnitGUID("player")
+
+    # native chat-logging toggle (ADR 0193) ---------------------------------
+    def chat_logging_enabled(self) -> bool | None:
+        """The current native chat-logging state (ADR 0193): the mock's `LoggingChat()` called
+        with NO argument returns the toggle's set-value — `True` once the addon's PLAYER_LOGIN
+        handler enabled it, `None` (nil) until then. A direct read off the mock via `self.g`,
+        mirroring `player_guid()`."""
+        return self.g.LoggingChat()
+
+    def chat_logging_calls(self) -> int:
+        """How many times the addon has ENABLED native chat logging (ADR 0193): the mock's
+        count of `LoggingChat(<arg>)` calls. 0 before any login; climbs once per PLAYER_LOGIN
+        the guarded `LoggingChat(true)` fires on."""
+        return int(self.g.MOCK.chatLoggingCalls)
 
     def self_damage(self, subevent: str = "SPELL_DAMAGE", src_guid: str | None = None,
                     src_name: str | None = None, spell_id: int | None = None,
