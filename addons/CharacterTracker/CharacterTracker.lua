@@ -40,6 +40,7 @@
 --   ["skill_events"]— per-point skill-up event stream            (ADR 0116; CHAT_MSG_SKILL primary + SKILL_LINES_CHANGED diff safety net; {ts, skill, level}, ring capped SKILL_EVENT_CAP, append-only)
 --   ["flightpoints"]— known flight-point set (latest-wins, accumulate-by-name MAP)  (ADR 0127; TAXIMAP_OPENED, merge-accumulate — never cleared; taxi SPEND is intentionally NOT captured here, it is canonical in Journalator's journal_taxi, ADR 0158)
 --   ["mailReceived"]— received-mail item-inflow ledger              (ADR 0129; TakeInboxItem/AutoLootMailItem post-hooks; {ts, sender, itemId, name, qty}, ring capped MAIL_RECEIVED_CAP, append-only)
+--   ["mailMoney"]— received-mail cash-receipt ledger                 (ADR 0202; TakeInboxMoney post-hook; {ts, sender, money, subject, cod}, ring capped MAIL_MONEY_CAP, append-only)
 --   ["respecs"]      — talent-respec history (abandoned build + cost)  (ADR 0115; fires INSIDE the CHARACTER_POINTS_CHANGED/PLAYER_TALENT_UPDATE handler, BEFORE the ["talents"] latest-wins overwrite, whenever total spent points regress; {ts, moneyBefore, moneyAfter, priorBuild={tabs={…}}}, unbounded-enough ring — respec_index is a STABLE position, never renumbered, append-only)
 --   ["guild"]        — own guild affiliation (latest-wins)             (ADR 0123; always-on PLAYER_GUILD_UPDATE + PLAYER_LOGIN call GuildRoster(), snapshotted in GUILD_ROSTER_UPDATE; {ts, guildName, rankName, rankIndex}, nil-safe: unguilded writes no block)
 --   ["guildRoster"]  — full guild-roster snapshot (latest-wins)        (ADR 0123; written in the SAME GUILD_ROSTER_UPDATE callback; array of {name, rankName, rankIndex, level, classStr, lastOnline}, overwrites the prior snapshot each flush; roster API calls pcall-guarded)
@@ -52,7 +53,7 @@
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
 -- ["spellLearns"], ["trainerSpend"], ["xp_gains"], ["deaths"], ["consumables"], ["destroyed"],
--- ["crafts"], ["groupSessions"], ["skill_events"], ["mailReceived"], ["respecs"],
+-- ["crafts"], ["groupSessions"], ["skill_events"], ["mailReceived"], ["mailMoney"], ["respecs"],
 -- ["zone_visits"], ["pvpKills"], and ["bgResults"] are the append-only sections: an ARRAY of samples/events, not a
 -- latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
 -- where a time series is the point (net-worth-over-time; a coarse cross-check on
@@ -89,6 +90,7 @@
 -- app/ingest_skill_events.py (["skill_events"] -> character_skill_event).
 -- app/ingest_flightpoints.py (["flightpoints"] -> character_flightpoint).
 -- app/ingest_mail_received.py (["mailReceived"] -> character_mail_received_item).
+-- app/ingest_mail_money.py (["mailMoney"] -> character_mail_money).
 -- app/ingest_respec.py (["respecs"] -> character_respec/character_respec_prior_talent).
 -- app/ingest_guild.py (["guild"]/["guildRoster"] -> character_guild/guild_member).
 -- app/ingest_pvp.py (["pvpKills"]/["pvpStanding"]/["bgResults"] -> character_pvp_kill/character_pvp_standing/character_bg_result).
@@ -102,7 +104,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 43
+local SCHEMA_VERSION = 44
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -159,6 +161,9 @@ local SKILL_EVENT_CAP = 1000       -- ring-buffer per-point skill-up rows per ch
 
 -- received-mail item-inflow ledger (ADR 0129)
 local MAIL_RECEIVED_CAP = 1000     -- ring-buffer collected-attachment rows per character (FIFO; ingest before eviction)
+
+-- received-mail cash receipt ledger (ADR 0202)
+local MAIL_MONEY_CAP = 1000        -- ring-buffer collected-cash-receipt rows per character (FIFO; ingest before eviction)
 
 -- zone/subzone transition log (ADR 0120)
 local ZONE_VISIT_CAP = 500         -- ring-buffer zone-crossing rows per character (FIFO; ingest before eviction)
@@ -936,9 +941,11 @@ end
 -- still read the attachment at hook time — the reliability note this ADR relies on.
 --
 -- Money-only mail has no item slot: GetInboxItem returns a nil itemID and no link, so
--- itemId resolves nil and NO row is appended (gotcha 1; Journalator BasicMailReceived
--- already covers the cash leg). `ts` defaults to time() but may be passed explicitly so
--- every item collected by one AutoLootMailItem call shares the SAME timestamp (gotcha 2).
+-- itemId resolves nil and NO row is appended (gotcha 1). The cash leg of a collect is no
+-- longer delegated to Journalator (ADR 0202 retracts that delegation — it was silently
+-- losing receipts): it is captured first-party below by captureMailMoney, a sibling hook
+-- on TakeInboxMoney. `ts` defaults to time() but may be passed explicitly so every item
+-- collected by one AutoLootMailItem call shares the SAME timestamp (gotcha 2).
 local function captureMailReceived(index, itemIndex, ts)
     local name, itemID, _, count = GetInboxItem(index, itemIndex)
     local _, _, sender = GetInboxHeaderInfo(index)
@@ -976,6 +983,42 @@ if AutoLootMailItem and hooksecurefunc then
         for a = 1, maxAttach do
             captureMailReceived(index, a, ts)
         end
+    end)
+end
+
+-- ── received-mail cash receipt (ADR 0202) ────────────────────────────────────
+-- Append-only per-collect cash ledger: one entry per COLLECT ACTION that moved money,
+-- {ts, sender, money, subject, cod}. Populated by a SECURE POST-HOOK on the one call
+-- that moves cash out of a mail — TakeInboxMoney(index) — mirroring captureMailReceived's
+-- reliability note: hooksecurefunc runs the post-hook SYNCHRONOUSLY right after the
+-- original call, before the server acks and clears the local inbox cache, so
+-- GetInboxHeaderInfo still reads the header at hook time. TakeInboxMoney takes ONLY
+-- (index) — there is no per-attachment iteration (unlike TakeInboxItem/AutoLootMailItem),
+-- and OpenAllMail routes cash collection through it, so this one hook covers both the
+-- manual coin button and mass-collect.
+--
+-- The whole header is captured, not bare money — sender/subject/cod are load-bearing for
+-- a future in-transit match (ADR 0065) and cost nothing extra to read. No dedup: two
+-- identical same-second receipts append two entries, content-keyed per ADR 0203 (an
+-- ordinal derived from array order disambiguates them downstream).
+local function captureMailMoney(index, ts)
+    local _, _, sender, subject, money, cod = GetInboxHeaderInfo(index)
+    if not money or money == 0 then return end  -- money-only receipt scoped to money > 0
+
+    local c = entry()
+    local log = c["mailMoney"]
+    if type(log) ~= "table" then log = {}; c["mailMoney"] = log end
+    log[#log + 1] = { ["ts"] = ts or time(), ["sender"] = sender, ["money"] = money,
+                      ["subject"] = subject, ["cod"] = cod }
+    while #log > MAIL_MONEY_CAP do table.remove(log, 1) end
+end
+
+-- Hook TakeInboxMoney to snapshot the header BEFORE the server moves the cash. Guarded
+-- exactly like the TakeInboxItem install above (only installs if both the global function
+-- and hooksecurefunc exist).
+if TakeInboxMoney and hooksecurefunc then
+    hooksecurefunc("TakeInboxMoney", function(index)
+        captureMailMoney(index)
     end)
 end
 

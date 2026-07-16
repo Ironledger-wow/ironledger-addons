@@ -363,14 +363,18 @@ function MOCK_ADD_TAXI_NODE(name, ntype)
     MOCK.taxiNodes[#MOCK.taxiNodes + 1] = { name = name, type = ntype }
 end
 
--- Received-mail inbox setters (ADR 0129). ------------------------------------
+-- Received-mail inbox setters (ADR 0129 items; ADR 0202 cash). --------------
 -- Build the inbox the collect hooks read. MOCK_ADD_INBOX_MAIL appends one mail (sender +
--- optional money) and returns its 1-based inbox index; MOCK_ADD_INBOX_ITEM appends one item
--- attachment to that mail (in attachment-slot order). A mail with no attachments models a
--- money-only mail (gotcha 1). MOCK_CLEAR_INBOX resets.
+-- optional money, and optional subject/cod — ADR 0202's cash-receipt hook reads the whole
+-- GetInboxHeaderInfo header, not bare money) and returns its 1-based inbox index;
+-- MOCK_ADD_INBOX_ITEM appends one item attachment to that mail (in attachment-slot order).
+-- A mail with no attachments models a money-only mail (0129 gotcha 1). subject/cod default
+-- to nil so every pre-0202 caller (which passes neither) reads the same "Subject"/0 the
+-- header mock returned before — purely backward-compatible. MOCK_CLEAR_INBOX resets.
 function MOCK_CLEAR_INBOX() MOCK.inbox = {} end
-function MOCK_ADD_INBOX_MAIL(sender, money)
-    MOCK.inbox[#MOCK.inbox + 1] = { sender = sender, money = money or 0, items = {} }
+function MOCK_ADD_INBOX_MAIL(sender, money, subject, cod)
+    MOCK.inbox[#MOCK.inbox + 1] = { sender = sender, money = money or 0,
+                                    subject = subject, cod = cod, items = {} }
     return #MOCK.inbox
 end
 function MOCK_ADD_INBOX_ITEM(mailIndex, itemId, name, qty, link)
@@ -638,11 +642,14 @@ end
 function GetInboxNumItems() return #MOCK.inbox, 0 end
 -- Classic GetInboxHeaderInfo(index): the sender is the THIRD return (the addon reads
 -- `local _, _, sender, subject, money, cod, daysLeft, itemCount = GetInboxHeaderInfo(i)`).
+-- ADR 0202's cash-receipt hook reads sender(3)/subject(4)/money(5)/cod(6) here, so subject
+-- and cod are served from the staged mail (defaulting to "Subject"/0 when a pre-0202 caller
+-- staged neither — byte-for-byte the shape this getter returned before).
 function GetInboxHeaderInfo(index)
     local m = MOCK.inbox[index]
     if not m then return end
     -- packageIcon, stationeryIcon, sender, subject, money, cod, daysLeft, itemCount
-    return nil, nil, m.sender, "Subject", m.money or 0, 0, 30, #m.items
+    return nil, nil, m.sender, m.subject or "Subject", m.money or 0, m.cod or 0, 30, #m.items
 end
 -- Classic GetInboxItem(index, itemIndex) -> name, itemID, itemTexture, count, quality, canUse.
 -- Returns nil for a money-only mail slot (no attachment) — the gotcha-1 gate input.
@@ -664,6 +671,14 @@ ATTACHMENTS_MAX_RECEIVE = 16
 -- present attachment.
 function TakeInboxItem(index, itemIndex) end
 function AutoLootMailItem(index) end
+-- Base no-op cash-collect call so the addon's `hooksecurefunc("TakeInboxMoney", …)` wraps it
+-- (ADR 0202). Faithful to the same reliability note (ADR 0129/0202): TakeInboxMoney does NOT
+-- clear the local inbox cache — the server acks the money move later via MAIL_INBOX_UPDATE —
+-- so this leaves MOCK.inbox intact and the post-hook reads the still-present header via
+-- GetInboxHeaderInfo at hook time. TakeInboxMoney takes ONLY `(index)`: there is no
+-- per-attachment iteration (unlike TakeInboxItem's itemIndex), and OpenAllMail routes cash
+-- collection through it, so the one hook covers the manual coin button and mass-collect alike.
+function TakeInboxMoney(index) end
 -- C_Container: bag-backed so the consumable-use cache (ADR 0122) and captureBags (ADR
 -- 0036/0099) can scan stocked bags. Both default to empty (size 0) when no bag is
 -- stocked, so every pre-0122 login-cascade spec keeps the old no-op behaviour.
@@ -1273,16 +1288,19 @@ class Addon:
 
     # received-mail item inflow (ADR 0129) -----------------------------------
     def set_inbox(self, mails: list[dict]) -> None:
-        """Stage the mailbox inbox the collect hooks read (ADR 0129). ``mails`` is a list of
-        ``{"sender": <str>, "items": [{"item_id", "name", "qty", "link"?}], "money"?}`` in
-        inbox order (index 1 = first mail). Each item's attachment slot is its position in
-        ``items``. A mail with an empty/absent ``items`` list models a MONEY-ONLY mail
-        (``GetInboxItem`` returns nil → the addon appends no row; gotcha 1). If ``link`` is
-        omitted a parseable ``|Hitem:<item_id>|h[<name>]|h`` link is synthesized so the
-        addon's ``itemIdFromLink`` fallback resolves it when ``item_id`` is nil."""
+        """Stage the mailbox inbox the collect hooks read (ADRs 0129 items / 0202 cash).
+        ``mails`` is a list of ``{"sender": <str>, "items": [{"item_id", "name", "qty",
+        "link"?}], "money"?, "subject"?, "cod"?}`` in inbox order (index 1 = first mail). Each
+        item's attachment slot is its position in ``items``. A mail with an empty/absent
+        ``items`` list models a MONEY-ONLY mail (``GetInboxItem`` returns nil → the 0129 item
+        hook appends no row; gotcha 1). ``subject`` / ``cod`` are optional (default "Subject" /
+        0 in the header mock) — they feed ADR 0202's whole-header cash-receipt capture. If
+        ``link`` is omitted a parseable ``|Hitem:<item_id>|h[<name>]|h`` link is synthesized so
+        the addon's ``itemIdFromLink`` fallback resolves it when ``item_id`` is nil."""
         self.g.MOCK_CLEAR_INBOX()
         for m in mails:
-            idx = self.g.MOCK_ADD_INBOX_MAIL(m.get("sender"), m.get("money", 0))
+            idx = self.g.MOCK_ADD_INBOX_MAIL(m.get("sender"), m.get("money", 0),
+                                             m.get("subject"), m.get("cod"))
             for it in m.get("items", []) or []:
                 item_id = it.get("item_id")
                 name = it.get("name", "Item")
@@ -1310,6 +1328,26 @@ class Addon:
         list. Empty if no attachment has been collected yet. Each entry is
         ``{ts, sender, itemId, name, qty}``. Mirrors ``loot()`` / ``consumables()``."""
         raw = self.char(realm, name).get("mailReceived")
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
+
+    # cash-mail receipt capture (ADR 0202) -----------------------------------
+    def take_inbox_money(self, index: int) -> None:
+        """Collect the CASH leg of one mail: call the global ``TakeInboxMoney(index)`` directly
+        so the addon's secure post-hook fires (a FUNCTION-CALL hook, not an event — like
+        ``take_inbox_item``). ``TakeInboxMoney`` takes ONLY ``(index)`` — there is no
+        per-attachment iteration, and OpenAllMail routes through it, so this one call covers
+        both the manual coin button and mass-collect (ADR 0202). Stage the inbox with
+        ``set_inbox`` first (a money-only mail: ``{"sender": …, "money": …, "items": []}``)."""
+        self.g.TakeInboxMoney(index)
+
+    def mail_money(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's ``["mailMoney"]`` append-only cash-receipt ring as a Python list in
+        key order (ADR 0202). parse_file yields the bare array as {1:…, 2:…}; flatten to a
+        list. Empty if no cash mail has been collected yet. Each entry is
+        ``{ts, sender, money, subject, cod}``. Mirrors ``mail_received()``."""
+        raw = self.char(realm, name).get("mailMoney")
         if not isinstance(raw, dict):
             return []
         return [raw[k] for k in sorted(raw)]
