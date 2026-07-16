@@ -979,24 +979,28 @@ if AutoLootMailItem and hooksecurefunc then
     end)
 end
 
--- ── money (ADR 0046) ─────────────────────────────────────────────────────────
+-- ── money (ADR 0046/0200) ─────────────────────────────────────────────────────
 -- Append-only history, not overwrite. GetMoney() is always readable, so money is a
 -- "fresh" facet — but we don't append on every PLAYER_MONEY (it fires per copper).
 -- Three capture paths feed one bounded ring buffer:
 --   * login/logout anchors + the heartbeat append unconditionally (liveness),
 --   * the debounced PLAYER_MONEY path appends only when the value actually changed.
-local function appendMoney(force)
+-- ADR 0200: appendMoney takes an optional cached VALUE (what the debounce path already
+-- read at PLAYER_MONEY) in place of a live GetMoney() read. A live read at PLAYER_LOGOUT
+-- teardown is unreliable (usually 0, occasionally a stale repeat of the prior sample — the
+-- account can never trust it), so the debounce timer and the logout flush both pass their
+-- cached value here instead of re-reading; login/heartbeat still read live (no value arg).
+local function appendMoney(force, value)
     local c = entry()
     local log = c["money"]
     if type(log) ~= "table" then log = {}; c["money"] = log end
-    local copper = GetMoney()
+    local copper = value or GetMoney()
     local last = log[#log]
-    -- Guard the unreliable-zero read: GetMoney() returns 0 during the logout/`/reload`
-    -- teardown (the PLAYER_LOGOUT anchor), which would otherwise append a spurious 0 that
-    -- masquerades as the current balance (query_layer derives "current gold" as the latest
-    -- sample, so an inactive character would read as broke). A real drain to *exactly* 0
-    -- copper is implausible, and the next login/heartbeat re-reads the true value anyway —
-    -- so skip a 0 read whenever we already have a non-zero balance on record.
+    -- Guard the unreliable-zero read: a real drain to *exactly* 0 copper is implausible,
+    -- and the next login/heartbeat re-reads the true value anyway — so skip a 0 (whether a
+    -- live GetMoney() or a cached value) whenever we already have a non-zero balance on
+    -- record (query_layer derives "current gold" as the latest sample, so an inactive
+    -- character would otherwise read as broke).
     if copper == 0 and last and (last["copper"] or 0) > 0 then return end
     -- Change-gate the noisy path; anchors/heartbeat pass force=true to record liveness
     -- even when the balance is unchanged. Coalesce to <=1 row per second (PK granularity).
@@ -1007,14 +1011,19 @@ local function appendMoney(force)
     while #log > MONEY_BUFFER_CAP do table.remove(log, 1) end
 end
 
--- Debounce a PLAYER_MONEY burst: (re)arm a one-shot timer; append the settled balance
--- when it quiets. Falls back to an immediate change-gated append without C_Timer.
+-- Debounce a PLAYER_MONEY burst: cache the fresh GetMoney() read FIRST, before the
+-- moneyPending throttle guard below (ADR 0200) — every PLAYER_MONEY refreshes the cache,
+-- so a burst caches its NEWEST value rather than freezing on the first. Then (re)arm a
+-- one-shot timer that flushes that cached value when it fires (or, without C_Timer,
+-- append it immediately, change-gated as usual).
 local moneyPending = false
+local pendingMoney = 0
 local function captureMoneyDebounced()
-    if not (C_Timer and C_Timer.After) then appendMoney(false); return end
+    pendingMoney = GetMoney()
+    if not (C_Timer and C_Timer.After) then appendMoney(false, pendingMoney); return end
     if moneyPending then return end
     moneyPending = true
-    C_Timer.After(MONEY_DEBOUNCE_SEC, function() moneyPending = false; appendMoney(false) end)
+    C_Timer.After(MONEY_DEBOUNCE_SEC, function() moneyPending = false; appendMoney(false, pendingMoney) end)
 end
 
 -- ── loot ledger (ADR 0070) ────────────────────────────────────────────────────
@@ -2468,7 +2477,16 @@ local handlers = {
     -- closeDeathWith(nil) flushes any open death with rezTs=nil (ADR 0114); commitRun closes
     -- any dungeon run open at logout (ADR 0108 gotcha 7); closeGroupSession closes any open
     -- world group episode with endTs = logout time (ADR 0128, the same teardown anchor).
-    PLAYER_LOGOUT = function() closeDeathWith(nil); commitRun(); closeGroupSession(); appendMoney(true); appendSession() end,
+    -- ADR 0200: this REPLACES the old teardown appendMoney(true) live read rather than
+    -- running alongside it — GetMoney() at teardown is unreliable, so there is no live
+    -- read left in the logout path. Flush the PLAYER_MONEY cache only when moneyPending is
+    -- still set (a burst the 5s timer hasn't drained yet); when nothing is pending, the last
+    -- debounce/heartbeat sample already landed, so logout appends no money row at all.
+    PLAYER_LOGOUT = function()
+        closeDeathWith(nil); commitRun(); closeGroupSession()
+        if moneyPending then moneyPending = false; appendMoney(true, pendingMoney) end
+        appendSession()
+    end,
     TIME_PLAYED_MSG = onTimePlayed,                       -- /played anchor (ADR 0080)
     PLAYER_MONEY = captureMoneyDebounced,
     -- ADR 0126: equipment changes also arm the debounced stat-sheet snapshot.
