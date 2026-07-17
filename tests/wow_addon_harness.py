@@ -1584,6 +1584,77 @@ class Addon:
         raw = self.char(realm, name).get("flightpoints")
         return raw if isinstance(raw, dict) else None
 
+    # open-run recovery across disconnect (ADR 0136) ------------------------
+    def reload(self) -> None:
+        """Model a ``/reload`` (or a hard disconnect + relogin) by RE-EXECUTING the addon
+        Lua chunk in the SAME ``self.lua`` runtime (ADR 0136). Every addon file-local —
+        ``openRun``, ``frame``, ``DYNAMIC_EVENTS``, the money/session/stat caches, … — resets
+        to its initial value, while the ``CharacterTrackerDB`` SavedVariables global (guarded
+        by the addon's own ``if not CharacterTrackerDB`` init) and ALL ``MOCK.*`` world state
+        PERSIST — exactly the state a real reload leaves (SV on disk, client world unchanged).
+        The re-run ``CreateFrame(...)`` yields a FRESH mock frame, so ``is_registered()`` /
+        ``fire()`` reflect the fresh registration slate the re-executed file repopulates.
+        Queued ``C_Timer.After`` closures from before the reload are DISCARDED (a real reload
+        drops pre-reload timers). ``self.g`` is refreshed.
+
+        This does NOT fire PLAYER_LOGIN — call ``login()`` afterwards to drive the login
+        cascade (and, once ADR 0136's feature exists, its orphan-recovery step). The in-memory
+        ``openRun`` is gone after this, so a run only survives across it via the SV slot."""
+        self.lua.execute(_ADDON.read_text())
+        self.g = self.lua.globals()
+        self.g._PENDING_TIMERS = self.lua.table()   # drop pre-reload timer closures
+
+    def _py_to_lua(self, obj):
+        """Recursively convert a pure-Python structure into a Lua table — the inverse of the
+        module-level ``_to_py``. Dicts become key/value tables; lists/tuples become 1-indexed
+        arrays; a ``None`` value is DROPPED (Lua tables can't hold nil), which faithfully
+        models an ABSENT field. Scalars pass through unchanged."""
+        if isinstance(obj, dict):
+            t = self.lua.table()
+            for k, v in obj.items():
+                if v is None:
+                    continue
+                t[k] = self._py_to_lua(v)
+            return t
+        if isinstance(obj, (list, tuple)):
+            t = self.lua.table()
+            for i, v in enumerate(obj, start=1):
+                t[i] = self._py_to_lua(v)
+            return t
+        return obj
+
+    def open_run_slot(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+        """The character's ``["openRun"]`` write-through SV scratch slot (ADR 0136) as a
+        pure-Python dict, or None when the slot is absent/cleared. This is the recoverable
+        marker the addon mirrors the live ``openRun`` into as it mutates (open / roster / kill)
+        and clears on a clean close or a login-time recovery — read straight off the char
+        record (parse_file-shaped), like ``flightpoints()`` / ``pvp_standing()``."""
+        return self.char(realm, name).get("openRun")
+
+    def seed_open_run(self, slot: dict, realm: str = "Whitemane",
+                      name: str = "Bob") -> None:
+        """Inject ``slot`` directly into the char record's ``["openRun"]`` (ADR 0136) WITHOUT
+        running the addon's write-through, so a spec can stage ADVERSARIAL leftover slots — a
+        malformed one (missing id) or an empty-but-valid one (no roster/kills) — that the
+        PLAYER_LOGIN recovery must handle. Builds the
+        ``CharacterTrackerDB["chars"]["<realm>.<name>"]`` shell if no capture has created it
+        yet (a fresh ``load_addon()`` hasn't). ``slot`` is converted py->Lua by ``_py_to_lua``
+        (a ``None`` field is dropped, i.e. stored as absent)."""
+        if lupa.lua_type(self.g.CharacterTrackerDB) != "table":
+            shell = self.lua.table()
+            shell["v"] = 0
+            shell["chars"] = self.lua.table()
+            self.g.CharacterTrackerDB = shell
+        db = self.g.CharacterTrackerDB
+        if lupa.lua_type(db["chars"]) != "table":
+            db["chars"] = self.lua.table()
+        key = f"{realm}.{name}"
+        rec = db["chars"][key]
+        if lupa.lua_type(rec) != "table":
+            rec = self.lua.table()
+            db["chars"][key] = rec
+        rec["openRun"] = self._py_to_lua(slot)
+
     def is_registered(self, event: str) -> bool:
         return bool(self.g.IS_REGISTERED(event))
 

@@ -25,6 +25,7 @@
 --   ["reputation"] — faction standings (latest-wins)  (ADR 0100; PLAYER_LOGIN + UPDATE_FACTION)
 --   ["trades"]  — completed face-to-face trades        (ADR 0107; TRADE_ACCEPT_UPDATE snapshot + ERR_TRADE_COMPLETE commit, append-only)
 --   ["dungeons"]— completed instance runs               (ADR 0108; PLAYER_ENTERING_WORLD open/close edge; per-run combat-log kill census + group roster, append-only)
+--   ["openRun"] — write-through open-run scratch slot (latest-wins, sibling of ["dungeons"]) (ADR 0136; mirrors the live in-memory run synchronously on open/roster-refresh/kill-census so a crash/reload/disconnect before the normal close edge is recoverable at the NEXT PLAYER_LOGIN — same instance -> restore into memory and keep the slot; elsewhere -> commit as a ["dungeons"] row with `leftTs` omitted (NULL close) and clear the slot; cleared on every normal close too)
 --   ["talents"] — talent allocation (played-role source) (ADR 0108; PLAYER_LOGIN + CHARACTER_POINTS_CHANGED + PLAYER_TALENT_UPDATE, latest-wins; ADR 0115 adds a `gold` field stamped at write time)
 --   ["levelups"]— level-up ding ledger                  (ADR 0112; PLAYER_LEVEL_UP; ts/lvl/played/location/stat-deltas/talentPts, append-only)
 --   ["spellLearns"]— spell/ability learn ledger          (ADR 0113; LEARNED_SPELL_IN_TAB; ts/spellId/name/rank/source, append-only)
@@ -104,7 +105,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 44
+local SCHEMA_VERSION = 45
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -1686,11 +1687,82 @@ local function forEachGroupUnit(fn)
     end
 end
 
+-- Serialize the open run's GUID-/npcID-keyed member/kill MAPS into the ARRAYS the
+-- committed ["dungeons"] row (and the ADR 0136 write-through slot) store — shared by
+-- commitRun's close write, writeThroughOpenRun's live mirror, and the login-recovery
+-- commit path (recoverOpenRun), so all three agree on one shape.
+local function serializeRunMembers(membersMap)
+    local out = {}
+    for guid, m in pairs(membersMap) do
+        out[#out + 1] = { ["guid"] = guid, ["name"] = m["name"], ["class"] = m["class"],
+                          ["level"] = m["level"], ["self"] = m["self"] }
+    end
+    return out
+end
+
+local function serializeRunKills(killsMap)
+    local out = {}
+    for npc, k in pairs(killsMap) do
+        out[#out + 1] = { ["npc"] = npc, ["name"] = k["name"], ["n"] = k["n"],
+                          ["firstTs"] = k["firstTs"], ["lastTs"] = k["lastTs"] }
+    end
+    return out
+end
+
+-- Deserialize a write-through slot's ARRAY-shaped members/kills back into the GUID-/
+-- npcID-keyed MAPS the live `openRun` uses (ADR 0136 same-instance restore) — the inverse
+-- of serializeRunMembers/serializeRunKills. Returns the kills map plus the running
+-- killCount (so a restored run's cap bookkeeping picks up where it left off). Tolerant of
+-- a missing/malformed array (nil or non-table) — yields an empty map rather than erroring.
+local function deserializeRunMembers(arr)
+    local out = {}
+    if type(arr) == "table" then
+        for _, m in pairs(arr) do
+            if type(m) == "table" and m["guid"] then
+                out[m["guid"]] = { ["name"] = m["name"], ["class"] = m["class"],
+                                   ["level"] = m["level"], ["self"] = m["self"] }
+            end
+        end
+    end
+    return out
+end
+
+local function deserializeRunKills(arr)
+    local out, count = {}, 0
+    if type(arr) == "table" then
+        for _, k in pairs(arr) do
+            if type(k) == "table" and k["npc"] then
+                out[k["npc"]] = { ["name"] = k["name"], ["n"] = k["n"],
+                                  ["firstTs"] = k["firstTs"], ["lastTs"] = k["lastTs"] }
+                count = count + 1
+            end
+        end
+    end
+    return out, count
+end
+
+-- Write-through the live `openRun` into the per-character SV scratch slot (ADR 0136), so a
+-- disconnect/reload/crash-after-flush doesn't silently lose the run. SYNCHRONOUS — no timer:
+-- called directly at every mutation point (open, roster refresh, kill census), never on a
+-- debounce. Commit-shaped: the SAME member/kill array serialization commitRun uses, so a
+-- PLAYER_LOGIN recovery can promote the slot straight into a ["dungeons"] row, or restore it
+-- back into memory, with no extra shape work. A no-op when no run is open.
+local function writeThroughOpenRun()
+    if not openRun then return end
+    entry()["openRun"] = {
+        ["id"] = openRun.id, ["name"] = openRun.name, ["type"] = openRun.type,
+        ["difficulty"] = openRun.difficulty, ["enteredTs"] = openRun.enteredTs,
+        ["members"] = serializeRunMembers(openRun.members),
+        ["kills"] = serializeRunKills(openRun.kills),
+    }
+end
+
 -- Snapshot the whole group into the run's member set (union over the run, ADR 0108 gotcha
 -- 6). Always includes the player; a solo run records just the self row.
 local function refreshRunRoster()
     if not openRun then return end
     forEachGroupUnit(addRunMember)
+    writeThroughOpenRun()   -- ADR 0136: mirror the refreshed roster into the SV slot
 end
 
 -- ── world group-formation episode capture (ADR 0128) ────────────────────────────
@@ -1967,6 +2039,7 @@ local function onCombatLogEvent()
         openRun.kills[npcID] = { ["name"] = destName, ["n"] = 1, ["firstTs"] = now, ["lastTs"] = now }
         openRun.killCount = openRun.killCount + 1
     end
+    writeThroughOpenRun()   -- ADR 0136: mirror the updated kill census into the SV slot
 end
 
 -- Close the open run: stamp leftTs + the played class/spec, serialize the member/kill maps
@@ -1982,16 +2055,8 @@ local function commitRun()
     r.pclass = select(2, UnitClass("player"))   -- class token (ADR 0054)
     r.pspec, r.pspecPts = dominantSpec()
 
-    local members = {}
-    for guid, m in pairs(r.members) do
-        members[#members + 1] = { ["guid"] = guid, ["name"] = m["name"], ["class"] = m["class"],
-                                  ["level"] = m["level"], ["self"] = m["self"] }
-    end
-    local kills = {}
-    for npc, k in pairs(r.kills) do
-        kills[#kills + 1] = { ["npc"] = npc, ["name"] = k["name"], ["n"] = k["n"],
-                              ["firstTs"] = k["firstTs"], ["lastTs"] = k["lastTs"] }
-    end
+    local members = serializeRunMembers(r.members)
+    local kills = serializeRunKills(r.kills)
 
     local c = entry()
     local log = c["dungeons"]
@@ -2003,6 +2068,7 @@ local function commitRun()
         ["members"] = members, ["kills"] = kills,
     }
     while #log > DUNGEON_BUFFER_CAP do table.remove(log, 1) end
+    c["openRun"] = nil   -- ADR 0136: every clean close clears the write-through slot (no orphan)
 end
 
 -- Open a new run for `inst`, seed its roster, and register the per-run combat-log/roster events.
@@ -2014,6 +2080,7 @@ local function openNewRun(inst)
         for e in pairs(DYNAMIC_EVENTS) do pcall(frame.RegisterEvent, frame, e) end
     end
     refreshRunRoster()
+    writeThroughOpenRun()   -- ADR 0136: seed the SV slot the instant the run opens
 end
 
 -- PLAYER_ENTERING_WORLD edge handler (ADR 0108 gotcha 1): open on entering a party/raid id
@@ -2038,6 +2105,57 @@ local function onEnteringWorld()
         commitRun()
     end
     captureStanding()   -- ADR 0124: PLAYER_ENTERING_WORLD fallback refresh
+end
+
+-- ── open-run recovery across disconnect (ADR 0136) ───────────────────────────────
+-- A leftover write-through ["openRun"] slot at PLAYER_LOGIN means the prior run never
+-- reached its normal close (a crash, a disconnect, or a reload that raced the close edge —
+-- WoW only flushes SavedVariables on a clean logout/reload, so this is the recoverable
+-- subset gotcha 7 describes). Guard the "no usable id" case FIRST, before comparing
+-- against the current instance: a malformed slot's nil id must never be compared against a
+-- nil currentPartyRaidInstance() id (both "nil" would wrongly read as "same instance" and
+-- wedge the garbage slot onto every future login instead of dropping it).
+local function recoverOpenRun()
+    local c = entry()
+    local slot = c["openRun"]
+    if type(slot) ~= "table" or slot["id"] == nil then
+        if slot ~= nil then c["openRun"] = nil end   -- drop a malformed/unusable leftover
+        return
+    end
+
+    local here = currentPartyRaidInstance()
+    if here and here.id == slot["id"] then
+        -- Still inside the SAME instance: RESTORE into memory, KEEP the slot, commit
+        -- nothing. The run continues and closes once, later, through the normal edges,
+        -- with its ORIGINAL enteredTs and pre-crash roster/kills.
+        local kills, killCount = deserializeRunKills(slot["kills"])
+        openRun = { ["id"] = slot["id"], ["name"] = slot["name"], ["type"] = slot["type"],
+                    ["difficulty"] = slot["difficulty"], ["enteredTs"] = slot["enteredTs"],
+                    ["members"] = deserializeRunMembers(slot["members"]),
+                    ["kills"] = kills, ["killCount"] = killCount }
+        if frame then
+            for e in pairs(DYNAMIC_EVENTS) do pcall(frame.RegisterEvent, frame, e) end
+        end
+        return
+    end
+
+    -- Elsewhere (a different instance) or nowhere at all: the run is orphaned. Commit it as
+    -- a closed ["dungeons"] row with the `leftTs` key OMITTED (unknown close -> NULL
+    -- duration, the same shape gotcha 7 already models for a logout race), then clear the
+    -- slot. members/kills are already ARRAY-shaped (the write-through's commit-shaped
+    -- mirror), so they carry straight through with no re-serialization.
+    local pspec, pspecPts = dominantSpec()
+    local log = c["dungeons"]
+    if type(log) ~= "table" then log = {}; c["dungeons"] = log end
+    log[#log + 1] = {
+        ["id"] = slot["id"], ["name"] = slot["name"], ["type"] = slot["type"],
+        ["difficulty"] = slot["difficulty"], ["enteredTs"] = slot["enteredTs"],
+        ["pclass"] = select(2, UnitClass("player")),
+        ["pspec"] = pspec, ["pspecPts"] = pspecPts,
+        ["members"] = slot["members"] or {}, ["kills"] = slot["kills"] or {},
+    }
+    while #log > DUNGEON_BUFFER_CAP do table.remove(log, 1) end
+    c["openRun"] = nil
 end
 
 -- ── death-event capture (ADR 0114) ───────────────────────────────────────────
@@ -2482,6 +2600,8 @@ local handlers = {
         local c = CharacterTrackerDB and CharacterTrackerDB["chars"]
             and CharacterTrackerDB["chars"][GetRealmName() .. "." .. UnitName("player")]
         if c and c["recipes"] then c["recipes"]["UNKNOWN"] = nil end
+
+        recoverOpenRun()    -- ADR 0136: recover (or drop) a leftover open-run slot first
 
         captureSkills()
         seedSkillRanks()    -- ADR 0116: forward-only baseline for the SKILL_LINES_CHANGED safety net
