@@ -1565,12 +1565,18 @@ local QUESTLOG_FREQ = { [1] = "default", [2] = "daily", [3] = "weekly" }
 local function snapshotQuestLog()
     local quests = {}
     local num = GetNumQuestLogEntries()
+    local zone = nil   -- the quest log groups quests under zone HEADER rows; each quest
+                       -- belongs to the most-recent header seen while walking (ADR 0211
+                       -- amendment). nil for a quest that precedes any header.
     for i = 1, num do
         local title, level, _, isHeader, _, isComplete, frequency, questID = GetQuestLogTitle(i)
-        if not isHeader and questID then
+        if isHeader then
+            zone = title
+        elseif questID then
             quests[questID] = {
                 ["title"]      = title,
                 ["level"]      = level or 0,
+                ["zone"]       = zone,
                 ["frequency"]  = QUESTLOG_FREQ[frequency],
                 ["complete"]   = isComplete == 1,
                 ["failed"]     = isComplete == -1,
