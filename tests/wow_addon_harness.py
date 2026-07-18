@@ -569,6 +569,98 @@ function GetQuestID() return MOCK.currentQuestID end
 function GetQuestItemLink(which, idx) return MOCK.questChoiceLink[idx] end
 function GetQuestReward(choiceIndex) end   -- base fn so the addon's hooksecurefunc post-hook wraps it
 
+-- Active quest-log walk (ADR 0211). MOCK.questLog is an ORDERED ARRAY mirroring the entries
+-- C_QuestLog.GetNumQuestLogEntries()/GetInfo(i) enumerate: a HEADER entry
+-- {isHeader=true, title=<zone label>}; a real QUEST entry {isHeader=false, questID=, title=,
+-- level=, frequency=, complete=, failed=, objectives={ {text=,type=,numFulfilled=,numRequired=,
+-- finished=}, … }}; or the bare value `false` for an UNREADABLE slot (GetInfo(i) returns nil —
+-- the "GetInfo nil mid-walk" resilience case). `false` (not nil) keeps the slot inside the `#`
+-- sequence so GetNumQuestLogEntries() still counts it, exactly like a real unreadable index.
+-- MOCK.questLogObjErrors[questID]=true makes GetQuestObjectives(questID) error() (the inner-
+-- pcall-degrades-one-quest case). MOCK.questLogApiAbsent, toggled via
+-- MOCK_SET_QUESTLOG_API_ABSENT, NILS OUT the 5 functions below entirely (not "return nil") so
+-- the addon's up-front guard (checking the fns for genuine absence) sees a client build that
+-- lacks the API, per ADR 0211's up-front-guard contract. `GetAllCompletedQuestIDs` above is
+-- left untouched. All empty/false by default, so pre-0211 specs (none of which touch
+-- questlog) are byte-for-byte unaffected.
+MOCK.questLog = {}
+MOCK.questLogObjErrors = {}
+MOCK.questLogApiAbsent = false
+
+local function _QL_findQuest(questID)
+    for _, e in ipairs(MOCK.questLog) do
+        if e ~= false and not e.isHeader and e.questID == questID then return e end
+    end
+    return nil
+end
+local function _QL_GetNumQuestLogEntries() return #MOCK.questLog end
+local function _QL_GetInfo(i)
+    local e = MOCK.questLog[i]
+    if e == nil or e == false then return nil end
+    return e
+end
+local function _QL_GetQuestObjectives(questID)
+    if MOCK.questLogObjErrors[questID] then
+        error("GetQuestObjectives unavailable for questID " .. tostring(questID))
+    end
+    local e = _QL_findQuest(questID)
+    return (e and e.objectives) or {}
+end
+local function _QL_IsComplete(questID)
+    local e = _QL_findQuest(questID)
+    if not e then return nil end
+    return e.complete
+end
+local function _QL_IsFailed(questID)
+    local e = _QL_findQuest(questID)
+    if not e then return nil end
+    return e.failed
+end
+C_QuestLog.GetNumQuestLogEntries = _QL_GetNumQuestLogEntries
+C_QuestLog.GetInfo               = _QL_GetInfo
+C_QuestLog.GetQuestObjectives    = _QL_GetQuestObjectives
+C_QuestLog.IsComplete             = _QL_IsComplete
+C_QuestLog.IsFailed               = _QL_IsFailed
+
+function MOCK_CLEAR_QUEST_LOG() MOCK.questLog = {} end
+function MOCK_ADD_QUEST_HEADER(title)
+    MOCK.questLog[#MOCK.questLog + 1] = { isHeader = true, title = title }
+end
+function MOCK_ADD_QUEST(id, title, level, freq, complete, failed)
+    MOCK.questLog[#MOCK.questLog + 1] = {
+        isHeader = false, questID = id, title = title, level = level,
+        frequency = freq, complete = complete, failed = failed, objectives = {},
+    }
+end
+function MOCK_ADD_UNREADABLE_ENTRY()
+    MOCK.questLog[#MOCK.questLog + 1] = false
+end
+function MOCK_ADD_QUEST_OBJECTIVE(id, text, otype, numFulfilled, numRequired, finished)
+    local e = _QL_findQuest(id)
+    if not e then return end
+    e.objectives[#e.objectives + 1] = {
+        text = text, type = otype, numFulfilled = numFulfilled,
+        numRequired = numRequired, finished = finished,
+    }
+end
+function MOCK_SET_QUEST_OBJECTIVES_ERROR(id) MOCK.questLogObjErrors[id] = true end
+function MOCK_SET_QUESTLOG_API_ABSENT(b)
+    MOCK.questLogApiAbsent = b and true or false
+    if MOCK.questLogApiAbsent then
+        C_QuestLog.GetNumQuestLogEntries = nil
+        C_QuestLog.GetInfo = nil
+        C_QuestLog.GetQuestObjectives = nil
+        C_QuestLog.IsComplete = nil
+        C_QuestLog.IsFailed = nil
+    else
+        C_QuestLog.GetNumQuestLogEntries = _QL_GetNumQuestLogEntries
+        C_QuestLog.GetInfo               = _QL_GetInfo
+        C_QuestLog.GetQuestObjectives    = _QL_GetQuestObjectives
+        C_QuestLog.IsComplete            = _QL_IsComplete
+        C_QuestLog.IsFailed              = _QL_IsFailed
+    end
+end
+
 -- Login-cascade no-op stubs (ADR 0096 / 0160). PLAYER_LOGIN seeds EVERY readable section
 -- (skills, bags, gear, …) before it reaches captureQuestsCompleted at the tail. These three
 -- globals — absent from the pre-0160 harness, whose specs never fired PLAYER_LOGIN — let the
@@ -1010,9 +1102,15 @@ class Addon:
     """A booted CharacterTracker instance over a mock WoW client. Set state with the
     `mock_*` helpers, `fire()` events, and read `db()`."""
 
-    def __init__(self):
+    def __init__(self, c_timer: bool = True):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         self.lua.execute(_PRELUDE)
+        if not c_timer:
+            # Model a client build lacking C_Timer entirely (ADR 0211 sync-fallback case).
+            # Nil the global AFTER the prelude (which defines it) and BEFORE the addon loads,
+            # so the addon's own `if C_Timer and C_Timer.After then … else <sync capture> end`
+            # style guard sees a genuinely absent C_Timer, exactly like a client without it.
+            self.lua.globals().C_Timer = None
         self.lua.execute(_ADDON.read_text())
         self.g = self.lua.globals()
 
@@ -1748,6 +1846,126 @@ class Addon:
             return []
         return [raw[k] for k in sorted(raw)]
 
+    # active quest-log snapshot (ADR 0211) -----------------------------------
+    def clear_quest_log(self) -> None:
+        """Empty the staged quest-log entries (headers + quests). ``set_quest_log`` calls
+        this before restaging; use directly to model turning in/abandoning down to zero."""
+        self.g.MOCK_CLEAR_QUEST_LOG()
+
+    def add_quest_header(self, title: str) -> None:
+        """Stage a zone-group HEADER entry (no questID) — the walk must skip it."""
+        self.g.MOCK_ADD_QUEST_HEADER(title)
+
+    def add_quest(self, quest_id: int, title: str | None = "Quest", level: int | None = 10,
+                 frequency: str | None = "default", complete: bool | None = False,
+                 failed: bool | None = False) -> None:
+        """Stage one real quest-log entry the walk reads via ``GetInfo``/``IsComplete``/
+        ``IsFailed`` (ADR 0211). Any field left ``None`` models the live API's nil return for
+        that slot (e.g. an untitled/unleveled ``GetInfo`` row, or a nil ``IsComplete``/
+        ``IsFailed``) — the addon's nil-coercion contract is exercised, not the harness'."""
+        self.g.MOCK_ADD_QUEST(quest_id, title, level, frequency, complete, failed)
+
+    def add_quest_objective(self, quest_id: int, text: str | None = None,
+                            obj_type: str | None = None, fulfilled: int | None = None,
+                            required: int | None = None,
+                            finished: bool | None = None) -> None:
+        """Append one objective to ``quest_id`` (must already be staged via ``add_quest``).
+        Field names mirror the RATIFIED output names (``fulfilled``/``required``); the mock
+        stores them under the live API's own ``numFulfilled``/``numRequired`` slots, so the
+        addon's rename is exercised, not bypassed."""
+        self.g.MOCK_ADD_QUEST_OBJECTIVE(quest_id, text, obj_type, fulfilled, required, finished)
+
+    def add_unreadable_quest_slot(self) -> None:
+        """Stage an UNREADABLE log slot (``GetInfo(i)`` returns nil for it) — the "GetInfo nil
+        mid-walk" resilience case (ADR 0211): the walk must skip it and keep reading past it."""
+        self.g.MOCK_ADD_UNREADABLE_ENTRY()
+
+    def set_quest_objectives_error(self, quest_id: int) -> None:
+        """Make ``GetQuestObjectives(quest_id)`` ERROR — the inner-pcall-degrades-one-quest
+        case (ADR 0211): that quest's ``objectives`` must land ``[]`` and its
+        ``complete``/``failed`` must land ``False`` while its already-read GetInfo scalars
+        and every OTHER quest are unaffected."""
+        self.g.MOCK_SET_QUEST_OBJECTIVES_ERROR(quest_id)
+
+    def set_questlog_api_absent(self, absent: bool = True) -> None:
+        """Nil out the whole ``C_QuestLog`` walk surface (``GetNumQuestLogEntries``/
+        ``GetInfo``/``GetQuestObjectives``/``IsComplete``/``IsFailed``), modelling a client
+        build without it — the up-front guard (ADR 0211) must return WITHOUT writing (never
+        clobbering a prior snapshot). Mirrors ``set_pvp_api_absent``."""
+        self.g.MOCK_SET_QUESTLOG_API_ABSENT(absent)
+
+    def set_quest_log(self, quests: list[dict]) -> None:
+        """Convenience: clear the staged log, then stage each entry of ``quests`` in order.
+        Each entry is either ``{"header": <title>}`` or a full quest dict
+        ``{"id", "title"?, "level"?, "frequency"?, "complete"?, "failed"?, "objectives"?}``
+        where ``objectives`` is a list of ``{"text"?, "type"?, "fulfilled"?, "required"?,
+        "finished"?}`` (field names mirror the ratified output). Pass ``[]`` to model a fully
+        empty active log (the "just turned in the last quest" case)."""
+        self.clear_quest_log()
+        for q in quests:
+            if "header" in q:
+                self.add_quest_header(q["header"])
+                continue
+            self.add_quest(
+                q["id"], q.get("title", "Quest"), q.get("level", 10),
+                q.get("frequency", "default"), q.get("complete", False),
+                q.get("failed", False),
+            )
+            for obj in q.get("objectives", []):
+                self.add_quest_objective(
+                    q["id"], obj.get("text"), obj.get("type"),
+                    obj.get("fulfilled"), obj.get("required"), obj.get("finished"),
+                )
+
+    def quest_accepted(self, quest_id: int) -> None:
+        """Fire QUEST_ACCEPTED(questID) — one of the six arm sources feeding the ONE shared
+        debounce flag (ADR 0211)."""
+        self.fire("QUEST_ACCEPTED", quest_id)
+
+    def quest_removed(self, quest_id: int) -> None:
+        """Fire QUEST_REMOVED(questID) — a turn-in OR an abandon; either way an arm source."""
+        self.fire("QUEST_REMOVED", quest_id)
+
+    def unit_quest_log_changed(self, unit: str = "player") -> None:
+        """Fire UNIT_QUEST_LOG_CHANGED(unit). Only ``unit == "player"`` may arm the snapshot
+        (ADR 0211) — pass another unit token to model the must-NOT-capture guard."""
+        self.fire("UNIT_QUEST_LOG_CHANGED", unit)
+
+    def quest_log_update(self) -> None:
+        """Fire the broad, spammy QUEST_LOG_UPDATE — an arm source that must debounce, not
+        re-snapshot per fire (ADR 0211)."""
+        self.fire("QUEST_LOG_UPDATE")
+
+    def pending_timer_count(self) -> int:
+        """Number of queued ``C_Timer.After`` closures awaiting a ``flush_timers()`` — lets a
+        spec prove a burst of arm sources collapses onto ONE shared debounce timer (ADR
+        0211), not one per trigger."""
+        return len(self.g._PENDING_TIMERS)
+
+    def questlog(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+        """The character's ``["questlog"]`` latest-wins active-quest-log snapshot (ADR 0211)
+        as a Python dict ``{captured, ts, quests}``, or None if no walk has ever written the
+        section (never captured). ``quests`` stays keyed by int questID (a keyed map, like
+        `world_kills()` — not 1-indexed); each quest's ``objectives`` — a 1-indexed Lua array
+        — is flattened to a Python list in position order, mirroring `loot()` / `deaths()`."""
+        raw = self.char(realm, name).get("questlog")
+        if not isinstance(raw, dict):
+            return None
+        quests_raw = raw.get("quests")
+        quests = {}
+        if isinstance(quests_raw, dict):
+            for qid, q in quests_raw.items():
+                if not isinstance(q, dict):
+                    continue
+                q = dict(q)
+                objs = q.get("objectives")
+                if isinstance(objs, dict):
+                    q["objectives"] = [objs[k] for k in sorted(objs)]
+                else:
+                    q["objectives"] = []
+                quests[qid] = q
+        return {"captured": raw.get("captured"), "ts": raw.get("ts"), "quests": quests}
+
     # PvP record: honor kills, rank standing, battlegrounds (ADR 0124) -------
     def honor_gain(self, message: str) -> None:
         """Fire CHAT_MSG_COMBAT_HONOR_GAIN(arg1=message) — one honorable-kill combat line
@@ -1915,10 +2133,12 @@ class Addon:
 
 def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
                player_class: str = "DRUID", player_level: int = 21,
-               realm: str = "Whitemane") -> Addon:
+               realm: str = "Whitemane", c_timer: bool = True) -> Addon:
     """Boot the addon with a player unit already present (the minimum every capture path
-    needs: `entry()` reads realm/name/class to key the SavedVariables row)."""
-    a = Addon()
+    needs: `entry()` reads realm/name/class to key the SavedVariables row). Pass
+    ``c_timer=False`` to model a client build lacking ``C_Timer`` entirely (ADR 0211
+    sync-fallback case) — see ``Addon.__init__``."""
+    a = Addon(c_timer=c_timer)
     a.g.MOCK_SET_REALM(realm)   # wire the advertised realm kwarg to GetRealmName()
     a.add_unit("player", player_guid, player_name, player_class, player_level)
     return a

@@ -51,6 +51,7 @@
 --   ["bgResults"]    — battleground result ledger (append-only)          (ADR 0124; UPDATE_BATTLEFIELD_SCORE at confirmed BG end (GetBattlefieldWinner() ~= nil); {ts, map, win, objectives, honorEarned, kills, deaths, healingDone, damageDone}, ring capped BG_RESULT_CAP, append-only)
 --   ["stats"]        — resolved stat-sheet snapshot (latest-wins)          (ADR 0126; DEBOUNCED — a single shared one-shot ~0.5s timer collapses PLAYER_LOGIN/PLAYER_EQUIPMENT_CHANGED/UNIT_STATS/COMBAT_RATING_UPDATE bursts into one settled write; {ts, str, agi, sta, int, spi, ap, rap, sp, critPct, hitPct, defense, dodgePct, parryPct, blockPct, armor, fireRes, frostRes, arcaneRes, shadowRes, natureRes, hpMax, manaMax}, wholesale overwrite, no ring)
 --   ["weapon_skills"] — weapon-proficiency training + ranks (latest-wins)   (ADR 0169; PLAYER_LOGIN + SKILL_LINES_CHANGED, same one-walk header expansion as ["skills"]; { [weaponType] = {rank=, max=} }, sibling facet — extends, not replaces, ["skills"])
+--   ["questlog"]     — active quest log snapshot (latest-wins)               (ADR 0211; DEBOUNCED — a single shared one-shot ~1s timer collapses PLAYER_LOGIN/PLAYER_ENTERING_WORLD/QUEST_ACCEPTED/QUEST_REMOVED/QUEST_LOG_UPDATE/UNIT_QUEST_LOG_CHANGED(player) bursts into one settled write; { captured=bool, ts=, quests = { [questID] = {title=, level=, frequency=, complete=bool, failed=bool, objectives = { {text=, type=, fulfilled=, required=, finished=bool}, … }}, … } }, wholesale overwrite via C_QuestLog.GetNumQuestLogEntries/GetInfo/GetQuestObjectives/IsComplete/IsFailed, header rows skipped; sibling of ["quests"] — the lifetime completed SET — not nested under it)
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
 -- ["spellLearns"], ["trainerSpend"], ["xp_gains"], ["deaths"], ["consumables"], ["destroyed"],
@@ -105,7 +106,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 45
+local SCHEMA_VERSION = 46
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -177,6 +178,11 @@ local BG_RESULT_CAP = 200          -- ring-buffer completed-BG rows per characte
 -- (PLAYER_LOGIN/PLAYER_EQUIPMENT_CHANGED/UNIT_STATS/COMBAT_RATING_UPDATE) so a burst of
 -- per-stat updates during one equip swap collapses into a single settled write.
 local STAT_DEBOUNCE_SEC = 0.5
+
+-- active quest log snapshot (ADR 0211): settle window shared by all six triggers
+-- (PLAYER_LOGIN/PLAYER_ENTERING_WORLD/QUEST_ACCEPTED/QUEST_REMOVED/QUEST_LOG_UPDATE/
+-- UNIT_QUEST_LOG_CHANGED) so a burst of quest-log churn collapses into one settled write.
+local QUESTLOG_DEBOUNCE_SEC = 1
 
 -- "only overwrite what's currently readable": a section is rewritten only when its
 -- source is live. So a normal login (bank closed, no profession window) refreshes
@@ -1508,6 +1514,92 @@ local function captureQuestsCompleted()
     c["quests"]["completed"] = { ["queried"] = true, ["ts"] = time(), ["ids"] = ids }
 end
 
+-- ── active quest log (ADR 0211) ───────────────────────────────────────────────
+-- Latest-wins snapshot of the character's ACTIVE quest log — current, mutable state
+-- (in-progress quests + per-objective k/N progress), a sibling of ["quests"]'
+-- lifetime completed-quest SET above, NOT nested under it. Walk
+-- C_QuestLog.GetNumQuestLogEntries()/GetInfo(i), skip isHeader rows / an unreadable
+-- (nil) slot, and for each real quest read IsComplete/IsFailed/GetQuestObjectives,
+-- renaming the API's numFulfilled/numRequired -> fulfilled/required. An empty active
+-- log is a LEGITIMATE state (gotcha 1): ["captured"]=true is written on EVERY
+-- successful walk, including a zero-quest one, and is NEVER written false.
+--
+-- Each quest's objectives/status reads are individually pcall-guarded (mirrors
+-- captureStats) so ONE erroring read (e.g. GetQuestObjectives throwing) degrades
+-- only that read — objectives=[] on an objectives failure — while the quest's
+-- already-read GetInfo scalars and its OTHER status reads still land, and every
+-- other quest in the log is unaffected.
+local function questObjectives(questID)
+    local ok, raw = pcall(C_QuestLog.GetQuestObjectives, questID)
+    if not ok or type(raw) ~= "table" then return {} end
+    local objs = {}
+    for idx, o in ipairs(raw) do
+        objs[idx] = {
+            ["text"]      = o.text,
+            ["type"]      = o.type,
+            ["fulfilled"] = o.numFulfilled or 0,
+            ["required"]  = o.numRequired or 0,
+            ["finished"]  = o.finished and true or false,
+        }
+    end
+    return objs
+end
+
+local function questStatus(questID)
+    local okC, complete = pcall(C_QuestLog.IsComplete, questID)
+    local okF, failed = pcall(C_QuestLog.IsFailed, questID)
+    return (okC and complete) and true or false, (okF and failed) and true or false
+end
+
+-- The walk itself: NOT pcall-guarded here (the caller wraps the whole settle-capture
+-- in an outer pcall as a total-failure backstop, mirroring captureGuild's nested
+-- pcall shape) — a bad GetInfo/GetNumQuestLogEntries read is the up-front-guard's job.
+local function snapshotQuestLog()
+    local quests = {}
+    local num = C_QuestLog.GetNumQuestLogEntries()
+    for i = 1, num do
+        local info = C_QuestLog.GetInfo(i)
+        if info and not info.isHeader and info.questID then
+            local questID = info.questID
+            local complete, failed = questStatus(questID)
+            quests[questID] = {
+                ["title"]      = info.title,
+                ["level"]      = info.level or 0,
+                ["frequency"]  = info.frequency,
+                ["complete"]   = complete,
+                ["failed"]     = failed,
+                ["objectives"] = questObjectives(questID),
+            }
+        end
+    end
+    return quests
+end
+
+-- Settle-capture: the up-front guard skips the WHOLE capture (writing nothing, never
+-- clobbering a prior snapshot) when this client build lacks the walk surface; the
+-- outer pcall backstops a total failure of the walk itself. `ts` is stamped at settle
+-- time (mirrors captureStats), not at whichever trigger armed the debounce.
+local function captureQuestLog()
+    if not (C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo
+            and C_QuestLog.GetQuestObjectives and C_QuestLog.IsComplete and C_QuestLog.IsFailed) then
+        return
+    end
+    local ok, quests = pcall(snapshotQuestLog)
+    if not ok or type(quests) ~= "table" then return end
+    entry()["questlog"] = { ["captured"] = true, ["ts"] = time(), ["quests"] = quests }
+end
+
+-- Debounce the six quest-log-change triggers: (re)arm ONE shared one-shot timer;
+-- unconditional overwrite on settle (no change-gate), exactly like armStatsSnapshot.
+-- Falls back to an immediate synchronous capture without C_Timer.
+local questLogPending = false
+local function armQuestLogSnapshot()
+    if not (C_Timer and C_Timer.After) then captureQuestLog(); return end
+    if questLogPending then return end
+    questLogPending = true
+    C_Timer.After(QUESTLOG_DEBOUNCE_SEC, function() questLogPending = false; captureQuestLog() end)
+end
+
 -- ── trade-window (ADR 0158: capture retired) ─────────────────────────────────
 -- Face-to-face trades are now ingested from Journalator's Trades section (richer:
 -- includes item contents, ADR 0158). The ["trades"] section is no longer written.
@@ -2104,7 +2196,8 @@ local function onEnteringWorld()
     else
         commitRun()
     end
-    captureStanding()   -- ADR 0124: PLAYER_ENTERING_WORLD fallback refresh
+    captureStanding()      -- ADR 0124: PLAYER_ENTERING_WORLD fallback refresh
+    armQuestLogSnapshot()  -- ADR 0211: active quest-log snapshot (debounced)
 end
 
 -- ── open-run recovery across disconnect (ADR 0136) ───────────────────────────────
@@ -2635,6 +2728,7 @@ local handlers = {
         if LoggingChat then LoggingChat(true) end
         captureStanding()         -- ADR 0124: PvP rank/honor standing snapshot
         armStatsSnapshot()        -- ADR 0126: resolved stat-sheet snapshot (debounced)
+        armQuestLogSnapshot()     -- ADR 0211: active quest-log snapshot (debounced)
     end,
     -- Logout/zone-out anchor: SavedVariables flush on logout, so this lands (ADR 0046/0080).
     -- closeDeathWith(nil) flushes any open death with rezTs=nil (ADR 0114); commitRun closes
@@ -2733,6 +2827,13 @@ local handlers = {
     CHAT_MSG_SKILL = function(msg) captureSkillMsg(msg) end,
     -- Quest completion (ADR 0096/0160): the completed SET only — captured on login (above).
     -- QUEST_TURNED_IN live turn-ins retired (ADR 0160; canonical in Journalator journal_quest).
+    -- Active quest log (ADR 0211): all four log-change events feed the ONE shared debounced
+    -- snapshot (armQuestLogSnapshot); PLAYER_LOGIN/PLAYER_ENTERING_WORLD arm it inline above.
+    -- UNIT_QUEST_LOG_CHANGED fires for whichever unit's log changed — only "player" is ours.
+    QUEST_ACCEPTED = armQuestLogSnapshot,
+    QUEST_REMOVED = armQuestLogSnapshot,
+    QUEST_LOG_UPDATE = armQuestLogSnapshot,
+    UNIT_QUEST_LOG_CHANGED = function(unit) if unit == "player" then armQuestLogSnapshot() end end,
     -- Reputation (ADR 0100): standings refresh on UPDATE_FACTION (and the login seed).
     UPDATE_FACTION = captureReputation,
     -- Trade completion (ADR 0158: retired capture): seeds the character identity section
