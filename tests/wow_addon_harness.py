@@ -569,20 +569,25 @@ function GetQuestID() return MOCK.currentQuestID end
 function GetQuestItemLink(which, idx) return MOCK.questChoiceLink[idx] end
 function GetQuestReward(choiceIndex) end   -- base fn so the addon's hooksecurefunc post-hook wraps it
 
--- Active quest-log walk (ADR 0211). MOCK.questLog is an ORDERED ARRAY mirroring the entries
--- C_QuestLog.GetNumQuestLogEntries()/GetInfo(i) enumerate: a HEADER entry
--- {isHeader=true, title=<zone label>}; a real QUEST entry {isHeader=false, questID=, title=,
--- level=, frequency=, complete=, failed=, objectives={ {text=,type=,numFulfilled=,numRequired=,
--- finished=}, … }}; or the bare value `false` for an UNREADABLE slot (GetInfo(i) returns nil —
--- the "GetInfo nil mid-walk" resilience case). `false` (not nil) keeps the slot inside the `#`
--- sequence so GetNumQuestLogEntries() still counts it, exactly like a real unreadable index.
+-- Active quest-log walk (ADR 0211; API VERIFIED IN-GAME — see the ADR amendment). Classic
+-- Era 1.15 exposes the ENUMERATION + title/status through the LEGACY GLOBAL functions
+-- GetNumQuestLogEntries()/GetQuestLogTitle(i) — NOT C_QuestLog (only GetQuestObjectives was
+-- modernized). The original mock modeled C_QuestLog.GetNumQuestLogEntries/GetInfo/IsComplete/
+-- IsFailed, which the real client LACKS, so the suite passed against an API that doesn't exist.
+-- MOCK.questLog is an ORDERED ARRAY mirroring the entries GetNumQuestLogEntries()/
+-- GetQuestLogTitle(i) enumerate: a HEADER entry {isHeader=true, title=<zone label>}; a real
+-- QUEST entry {isHeader=false, questID=, title=, level=, frequency=, complete=, failed=,
+-- objectives={ {text=,type=,numFulfilled=,numRequired=, finished=}, … }}; or the bare value
+-- `false` for an UNREADABLE slot (GetQuestLogTitle(i) returns nil — the "nil mid-walk"
+-- resilience case). `false` (not nil) keeps the slot inside the `#` sequence so
+-- GetNumQuestLogEntries() still counts it, exactly like a real unreadable index.
 -- MOCK.questLogObjErrors[questID]=true makes GetQuestObjectives(questID) error() (the inner-
 -- pcall-degrades-one-quest case). MOCK.questLogApiAbsent, toggled via
--- MOCK_SET_QUESTLOG_API_ABSENT, NILS OUT the 5 functions below entirely (not "return nil") so
--- the addon's up-front guard (checking the fns for genuine absence) sees a client build that
--- lacks the API, per ADR 0211's up-front-guard contract. `GetAllCompletedQuestIDs` above is
--- left untouched. All empty/false by default, so pre-0211 specs (none of which touch
--- questlog) are byte-for-byte unaffected.
+-- MOCK_SET_QUESTLOG_API_ABSENT, NILS OUT the walk surface (the two globals + GetQuestObjectives)
+-- entirely (not "return nil") so the addon's up-front guard sees a client build that lacks the
+-- API, per ADR 0211's up-front-guard contract. `GetAllCompletedQuestIDs` above is left
+-- untouched. All empty/false by default, so pre-0211 specs (none of which touch questlog) are
+-- byte-for-byte unaffected.
 MOCK.questLog = {}
 MOCK.questLogObjErrors = {}
 MOCK.questLogApiAbsent = false
@@ -593,11 +598,27 @@ local function _QL_findQuest(questID)
     end
     return nil
 end
-local function _QL_GetNumQuestLogEntries() return #MOCK.questLog end
-local function _QL_GetInfo(i)
+-- Frequency string (test-author friendly) -> the INT the real GetQuestLogTitle returns.
+local _QL_FREQ_TO_INT = { default = 1, daily = 2, weekly = 3 }
+local function _QL_GetNumQuestLogEntries()
+    -- Classic Era GLOBAL: (numEntries, numQuests). numEntries counts headers + unreadable
+    -- slots (the whole array); numQuests counts real quests only.
+    local nq = 0
+    for _, e in ipairs(MOCK.questLog) do
+        if e ~= false and not e.isHeader then nq = nq + 1 end
+    end
+    return #MOCK.questLog, nq
+end
+local function _QL_GetQuestLogTitle(i)
+    -- Classic Era GLOBAL, POSITIONAL return (verified in-game, ADR 0211 amendment):
+    --   title, level, suggestedGroup, isHeader, isCollapsed, isComplete, frequency, questID
+    -- isComplete: 1 complete / -1 failed / nil in-progress. frequency: 1/2/3 int.
     local e = MOCK.questLog[i]
-    if e == nil or e == false then return nil end
-    return e
+    if e == nil or e == false then return nil end            -- unreadable slot -> nil
+    if e.isHeader then return e.title, nil, nil, true, false end
+    local isComplete = (e.complete and 1) or (e.failed and -1) or nil
+    return e.title, e.level, nil, false, false, isComplete,
+           _QL_FREQ_TO_INT[e.frequency], e.questID
 end
 local function _QL_GetQuestObjectives(questID)
     if MOCK.questLogObjErrors[questID] then
@@ -606,21 +627,13 @@ local function _QL_GetQuestObjectives(questID)
     local e = _QL_findQuest(questID)
     return (e and e.objectives) or {}
 end
-local function _QL_IsComplete(questID)
-    local e = _QL_findQuest(questID)
-    if not e then return nil end
-    return e.complete
-end
-local function _QL_IsFailed(questID)
-    local e = _QL_findQuest(questID)
-    if not e then return nil end
-    return e.failed
-end
-C_QuestLog.GetNumQuestLogEntries = _QL_GetNumQuestLogEntries
-C_QuestLog.GetInfo               = _QL_GetInfo
-C_QuestLog.GetQuestObjectives    = _QL_GetQuestObjectives
-C_QuestLog.IsComplete             = _QL_IsComplete
-C_QuestLog.IsFailed               = _QL_IsFailed
+-- Classic Era 1.15 surface (verified in-game): the ENUMERATION + title/status are LEGACY
+-- GLOBALS; only GetQuestObjectives is modern (C_QuestLog). C_QuestLog.GetNumQuestLogEntries/
+-- GetInfo/IsComplete/IsFailed are DELIBERATELY NOT defined — the real client lacks them, so
+-- an addon that reaches for them (the original modern-core guess) captures nothing and reds.
+GetNumQuestLogEntries = _QL_GetNumQuestLogEntries
+GetQuestLogTitle      = _QL_GetQuestLogTitle
+C_QuestLog.GetQuestObjectives = _QL_GetQuestObjectives
 
 function MOCK_CLEAR_QUEST_LOG() MOCK.questLog = {} end
 function MOCK_ADD_QUEST_HEADER(title)
@@ -647,17 +660,13 @@ function MOCK_SET_QUEST_OBJECTIVES_ERROR(id) MOCK.questLogObjErrors[id] = true e
 function MOCK_SET_QUESTLOG_API_ABSENT(b)
     MOCK.questLogApiAbsent = b and true or false
     if MOCK.questLogApiAbsent then
-        C_QuestLog.GetNumQuestLogEntries = nil
-        C_QuestLog.GetInfo = nil
+        GetNumQuestLogEntries = nil
+        GetQuestLogTitle = nil
         C_QuestLog.GetQuestObjectives = nil
-        C_QuestLog.IsComplete = nil
-        C_QuestLog.IsFailed = nil
     else
-        C_QuestLog.GetNumQuestLogEntries = _QL_GetNumQuestLogEntries
-        C_QuestLog.GetInfo               = _QL_GetInfo
-        C_QuestLog.GetQuestObjectives    = _QL_GetQuestObjectives
-        C_QuestLog.IsComplete            = _QL_IsComplete
-        C_QuestLog.IsFailed              = _QL_IsFailed
+        GetNumQuestLogEntries = _QL_GetNumQuestLogEntries
+        GetQuestLogTitle      = _QL_GetQuestLogTitle
+        C_QuestLog.GetQuestObjectives = _QL_GetQuestObjectives
     end
 end
 
@@ -1859,10 +1868,10 @@ class Addon:
     def add_quest(self, quest_id: int, title: str | None = "Quest", level: int | None = 10,
                  frequency: str | None = "default", complete: bool | None = False,
                  failed: bool | None = False) -> None:
-        """Stage one real quest-log entry the walk reads via ``GetInfo``/``IsComplete``/
-        ``IsFailed`` (ADR 0211). Any field left ``None`` models the live API's nil return for
-        that slot (e.g. an untitled/unleveled ``GetInfo`` row, or a nil ``IsComplete``/
-        ``IsFailed``) — the addon's nil-coercion contract is exercised, not the harness'."""
+        """Stage one real quest-log entry the walk reads via ``GetQuestLogTitle`` (ADR 0211;
+        the legacy global — complete/failed derive from its ``isComplete`` field, frequency
+        from its int). Any field left ``None`` models the live API's nil return for that slot
+        (an untitled/unleveled row, or a nil status) — exercising the addon's nil-coercion."""
         self.g.MOCK_ADD_QUEST(quest_id, title, level, frequency, complete, failed)
 
     def add_quest_objective(self, quest_id: int, text: str | None = None,
@@ -1876,22 +1885,22 @@ class Addon:
         self.g.MOCK_ADD_QUEST_OBJECTIVE(quest_id, text, obj_type, fulfilled, required, finished)
 
     def add_unreadable_quest_slot(self) -> None:
-        """Stage an UNREADABLE log slot (``GetInfo(i)`` returns nil for it) — the "GetInfo nil
+        """Stage an UNREADABLE log slot (``GetQuestLogTitle(i)`` returns nil for it) — the "nil
         mid-walk" resilience case (ADR 0211): the walk must skip it and keep reading past it."""
         self.g.MOCK_ADD_UNREADABLE_ENTRY()
 
     def set_quest_objectives_error(self, quest_id: int) -> None:
         """Make ``GetQuestObjectives(quest_id)`` ERROR — the inner-pcall-degrades-one-quest
         case (ADR 0211): that quest's ``objectives`` must land ``[]`` and its
-        ``complete``/``failed`` must land ``False`` while its already-read GetInfo scalars
-        and every OTHER quest are unaffected."""
+        ``complete``/``failed`` must land ``False`` while its already-read GetQuestLogTitle
+        scalars and every OTHER quest are unaffected."""
         self.g.MOCK_SET_QUEST_OBJECTIVES_ERROR(quest_id)
 
     def set_questlog_api_absent(self, absent: bool = True) -> None:
-        """Nil out the whole ``C_QuestLog`` walk surface (``GetNumQuestLogEntries``/
-        ``GetInfo``/``GetQuestObjectives``/``IsComplete``/``IsFailed``), modelling a client
-        build without it — the up-front guard (ADR 0211) must return WITHOUT writing (never
-        clobbering a prior snapshot). Mirrors ``set_pvp_api_absent``."""
+        """Nil out the whole quest-log walk surface — the legacy globals
+        ``GetNumQuestLogEntries``/``GetQuestLogTitle`` plus ``C_QuestLog.GetQuestObjectives`` —
+        modelling a client build without it; the up-front guard (ADR 0211) must return WITHOUT
+        writing (never clobbering a prior snapshot). Mirrors ``set_pvp_api_absent``."""
         self.g.MOCK_SET_QUESTLOG_API_ABSENT(absent)
 
     def set_quest_log(self, quests: list[dict]) -> None:

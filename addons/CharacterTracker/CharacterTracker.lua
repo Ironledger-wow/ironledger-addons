@@ -1545,29 +1545,35 @@ local function questObjectives(questID)
     return objs
 end
 
-local function questStatus(questID)
-    local okC, complete = pcall(C_QuestLog.IsComplete, questID)
-    local okF, failed = pcall(C_QuestLog.IsFailed, questID)
-    return (okC and complete) and true or false, (okF and failed) and true or false
-end
+-- Classic Era 1.15 frequency enum -> our stored string. GetQuestLogTitle returns an INT
+-- (1 default / 2 daily / 3 weekly); an unknown value maps to nil (free-form passthrough).
+local QUESTLOG_FREQ = { [1] = "default", [2] = "daily", [3] = "weekly" }
 
--- The walk itself: NOT pcall-guarded here (the caller wraps the whole settle-capture
--- in an outer pcall as a total-failure backstop, mirroring captureGuild's nested
--- pcall shape) — a bad GetInfo/GetNumQuestLogEntries read is the up-front-guard's job.
+-- The walk itself: NOT pcall-guarded here (the caller wraps the whole settle-capture in an
+-- outer pcall as a total-failure backstop, mirroring captureGuild's nested pcall shape).
+--
+-- Classic Era 1.15 API (VERIFIED IN-GAME — ADR 0211 amendment): the quest-log ENUMERATION
+-- and per-quest title/status live in the LEGACY GLOBAL functions, NOT C_QuestLog. Only
+-- GetQuestObjectives was modernized into C_QuestLog. The original modern-core guess
+-- (C_QuestLog.GetNumQuestLogEntries/GetInfo/IsComplete/IsFailed) does not exist on this
+-- client, so the up-front guard bailed and nothing was ever captured.
+--   GetNumQuestLogEntries()  -> numEntries (headers + quests), numQuests
+--   GetQuestLogTitle(index)  -> title, level, suggestedGroup, isHeader, isCollapsed,
+--                               isComplete, frequency, questID, …   (positional)
+--     isComplete: 1 = complete/ready-to-turn-in · -1 = failed · nil = in progress
+--     frequency : 1 = default · 2 = daily · 3 = weekly
 local function snapshotQuestLog()
     local quests = {}
-    local num = C_QuestLog.GetNumQuestLogEntries()
+    local num = GetNumQuestLogEntries()
     for i = 1, num do
-        local info = C_QuestLog.GetInfo(i)
-        if info and not info.isHeader and info.questID then
-            local questID = info.questID
-            local complete, failed = questStatus(questID)
+        local title, level, _, isHeader, _, isComplete, frequency, questID = GetQuestLogTitle(i)
+        if not isHeader and questID then
             quests[questID] = {
-                ["title"]      = info.title,
-                ["level"]      = info.level or 0,
-                ["frequency"]  = info.frequency,
-                ["complete"]   = complete,
-                ["failed"]     = failed,
+                ["title"]      = title,
+                ["level"]      = level or 0,
+                ["frequency"]  = QUESTLOG_FREQ[frequency],
+                ["complete"]   = isComplete == 1,
+                ["failed"]     = isComplete == -1,
                 ["objectives"] = questObjectives(questID),
             }
         end
@@ -1580,8 +1586,8 @@ end
 -- outer pcall backstops a total failure of the walk itself. `ts` is stamped at settle
 -- time (mirrors captureStats), not at whichever trigger armed the debounce.
 local function captureQuestLog()
-    if not (C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo
-            and C_QuestLog.GetQuestObjectives and C_QuestLog.IsComplete and C_QuestLog.IsFailed) then
+    if not (GetNumQuestLogEntries and GetQuestLogTitle
+            and C_QuestLog and C_QuestLog.GetQuestObjectives) then
         return
     end
     local ok, quests = pcall(snapshotQuestLog)
