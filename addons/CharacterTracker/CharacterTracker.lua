@@ -40,7 +40,7 @@
 --   ["groupSessions"]— world group-formation episode ledger    (ADR 0128; always-on GROUP_ROSTER_UPDATE, open-world only (not in any instance); {startTs, endTs, zone, members=[{guid,name,class,level,self}]}, ring capped GROUP_SESSION_CAP, append-only)
 --   ["skill_events"]— per-point skill-up event stream            (ADR 0116; CHAT_MSG_SKILL primary + SKILL_LINES_CHANGED diff safety net; {ts, skill, level}, ring capped SKILL_EVENT_CAP, append-only)
 --   ["flightpoints"]— known flight-point set (latest-wins, accumulate-by-name MAP)  (ADR 0127; TAXIMAP_OPENED, merge-accumulate — never cleared; taxi SPEND is intentionally NOT captured here, it is canonical in Journalator's journal_taxi, ADR 0158)
---   ["mailReceived"]— received-mail item-inflow ledger              (ADR 0129; TakeInboxItem/AutoLootMailItem post-hooks; {ts, sender, itemId, name, qty}, ring capped MAIL_RECEIVED_CAP, append-only)
+--   ["mailReceived"]— received-mail item-inflow ledger              (ADR 0129/0243; TakeInboxItem/AutoLootMailItem post-hooks; {ts, sender, itemId, name, qty, subject}, ring capped MAIL_RECEIVED_CAP, append-only)
 --   ["mailMoney"]— received-mail cash-receipt ledger                 (ADR 0202; TakeInboxMoney post-hook; {ts, sender, money, subject, cod}, ring capped MAIL_MONEY_CAP, append-only)
 --   ["respecs"]      — talent-respec history (abandoned build + cost)  (ADR 0115; fires INSIDE the CHARACTER_POINTS_CHANGED/PLAYER_TALENT_UPDATE handler, BEFORE the ["talents"] latest-wins overwrite, whenever total spent points regress; {ts, moneyBefore, moneyAfter, priorBuild={tabs={…}}}, unbounded-enough ring — respec_index is a STABLE position, never renumbered, append-only)
 --   ["guild"]        — own guild affiliation (latest-wins)             (ADR 0123; always-on PLAYER_GUILD_UPDATE + PLAYER_LOGIN call GuildRoster(), snapshotted in GUILD_ROSTER_UPDATE; {ts, guildName, rankName, rankIndex}, nil-safe: unguilded writes no block)
@@ -106,7 +106,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 46
+local SCHEMA_VERSION = 47
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -955,7 +955,7 @@ end
 -- collected by one AutoLootMailItem call shares the SAME timestamp (gotcha 2).
 local function captureMailReceived(index, itemIndex, ts)
     local name, itemID, _, count = GetInboxItem(index, itemIndex)
-    local _, _, sender = GetInboxHeaderInfo(index)
+    local _, _, sender, subject = GetInboxHeaderInfo(index)
     local link = GetInboxItemLink and GetInboxItemLink(index, itemIndex)
     local itemId = itemID or itemIdFromLink(link)
     if itemId == nil then return end  -- money-only slot: no attachment to record (gotcha 1)
@@ -964,7 +964,7 @@ local function captureMailReceived(index, itemIndex, ts)
     local log = c["mailReceived"]
     if type(log) ~= "table" then log = {}; c["mailReceived"] = log end
     log[#log + 1] = { ["ts"] = ts or time(), ["sender"] = sender, ["itemId"] = itemId,
-                      ["name"] = name, ["qty"] = count }
+                      ["name"] = name, ["qty"] = count, ["subject"] = subject }
     while #log > MAIL_RECEIVED_CAP do table.remove(log, 1) end
 end
 
