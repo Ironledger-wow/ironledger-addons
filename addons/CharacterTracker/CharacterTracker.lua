@@ -106,7 +106,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 47
+local SCHEMA_VERSION = 48
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -926,6 +926,14 @@ end
 -- stale snapshot is left intact, bank/auction-style). An empty inbox while the mailbox
 -- IS open is a genuine "nothing to collect" and clears the section.
 local mailOpen = false
+-- Per-inbox-slot double-capture guard (ADR 0247). captureMailReceived is a post-hook
+-- that reads the inbox slot synchronously, and the slot still holds its attachment
+-- until the server's ack (MAIL_INBOX_UPDATE) — so a retried hook call over the SAME
+-- unchanged slot (an "open all mail" retry, or both hooks firing over one attachment)
+-- re-reads and would re-append it. Keyed "index|itemIndex" -> a content fingerprint of
+-- what was last recorded for that slot; wiped wholesale on MAIL_INBOX_UPDATE/MAIL_CLOSED,
+-- at which point a slot is a genuinely fresh occupancy again.
+local mailGuard = {}
 -- The current open dungeon/raid run, if any (ADR 0108). Forward-declared here, above
 -- captureLoot, because the loot handler stamps the run's instanceID onto each pickup
 -- (dungeon-attributed loot). The run state machine that owns it is defined far below.
@@ -960,12 +968,23 @@ local function captureMailReceived(index, itemIndex, ts)
     local itemId = itemID or itemIdFromLink(link)
     if itemId == nil then return end  -- money-only slot: no attachment to record (gotcha 1)
 
+    -- Double-capture guard (ADR 0247): a fingerprint of what this slot last recorded,
+    -- built nil-safe (sender/subject can legitimately be nil) so a mismatched retry
+    -- over the SAME still-populated slot returns without appending. The guard is keyed
+    -- per slot, not globally, so distinct slots (a two-attachment mail, seven identical
+    -- mails at seven indices) are unaffected; it is cleared wholesale elsewhere on
+    -- MAIL_INBOX_UPDATE/MAIL_CLOSED, at which point the slot is a fresh occupancy.
+    local key = index .. "|" .. itemIndex
+    local fp = (sender or "") .. "|" .. (subject or "") .. "|" .. tostring(itemId) .. "|" .. tostring(count)
+    if mailGuard[key] == fp then return end  -- same attachment already recorded for this slot
+
     local c = entry()
     local log = c["mailReceived"]
     if type(log) ~= "table" then log = {}; c["mailReceived"] = log end
     log[#log + 1] = { ["ts"] = ts or time(), ["sender"] = sender, ["itemId"] = itemId,
                       ["name"] = name, ["qty"] = count, ["subject"] = subject }
     while #log > MAIL_RECEIVED_CAP do table.remove(log, 1) end
+    mailGuard[key] = fp
 end
 
 -- Hook TakeInboxItem/AutoLootMailItem to snapshot the attachment BEFORE the server
@@ -2822,8 +2841,11 @@ local handlers = {
         captureMail()
         if C_Timer and C_Timer.After then C_Timer.After(0.3, captureMail) end
     end,
-    MAIL_CLOSED = function() mailOpen = false end,
-    MAIL_INBOX_UPDATE = captureMail,
+    -- Both handlers also wipe the ADR 0247 double-capture guard wholesale, UNCONDITIONALLY
+    -- (independent of mailOpen) -- MAIL_INBOX_UPDATE is the server's ack that slot contents
+    -- have re-shuffled, and MAIL_CLOSED is the other point a reopened mailbox starts fresh.
+    MAIL_CLOSED = function() mailOpen = false; mailGuard = {} end,
+    MAIL_INBOX_UPDATE = function() mailGuard = {}; captureMail() end,
     -- XP-gain ledger (ADR 0117): each XP grant (kill or exploration) appends to
     -- ["xp_gains"]; PLAYER_XP_UPDATE maintains the in-memory running total only.
     CHAT_MSG_COMBAT_XP_GAIN = captureXpGain,
