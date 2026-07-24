@@ -527,6 +527,15 @@ function GetSpellInfo(id)
     -- name, rank, icon, castTime, minRange, maxRange, spellId (legacy Classic order)
     return s.name, s.rank, "icon", 0, 0, 0, id
 end
+-- ADR 0260 ground truth (Era 1.15.9, verified in-game 2026-07-24): GetSpellInfo's OWN rank
+-- return is ALWAYS nil live (e.g. `GetSpellInfo(5187)` -> `("Healing Touch", nil, …)`); the
+-- rank TEXT ("Rank 3") comes from this SEPARATE call. Deliberately independent of
+-- MOCK.spells[id].rank (which the legacy GetSpellInfo mock above still serves unchanged,
+-- for the ADR 0113 spell-learn facet's own, separately-verified resolver contract) — keyed
+-- by its own table so a spec can stage the two sources to DIFFERENT values.
+MOCK.spellSubtext = {}
+function GetSpellSubtext(id) return MOCK.spellSubtext[id] end
+function MOCK_SET_SPELL_SUBTEXT(id, rank) MOCK.spellSubtext[id] = rank end
 -- GetTrainerServiceInfo(index): name is the first return; the BuyTrainerService hook
 -- reads it BEFORE the purchase moves money (ADR 0113 trainer protocol).
 function GetTrainerServiceInfo(index)
@@ -1109,15 +1118,32 @@ function UnitPowerMax(unit, powerType) return MOCK.stats.manaMax end
 --
 -- Bar/button frames are modeled as DATA-ONLY tables assigned directly into `_G[name]` — NOT
 -- `CreateFrame()` results. Real action buttons are pre-existing Blizzard UI objects the
--- addon only READS (`GetRect`/`IsShown`/`GetEffectiveScale`/`GetAttribute`), never creates,
--- so this keeps the existing single-`_MOCK_FRAME` event-dispatch contract every OTHER
--- facet's specs depend on completely undisturbed. `MOCK_SEED_BAR` models a bar container
--- frame (e.g. "ActionBar1"); `MOCK_SEED_BUTTON` models one action button (e.g.
--- "ActionButton1"), carrying a resolvable (or, with `actionSlot=nil`, UNRESOLVABLE per D3)
--- `action` attribute plus an optional keybinding COMMAND NAME consumed by `GetBindingKey`
--- below (not stored on the frame — real bindings are keyed by command name, not by frame).
--- `MOCK_CLEAR_FRAMES` removes every seeded frame from `_G` for test isolation (mirrors
--- `MOCK_CLEAR_TAXI_NODES`).
+-- addon only READS (`GetRect`/`IsShown`/`GetEffectiveScale`/`.action`), never creates, so
+-- this keeps the existing single-`_MOCK_FRAME` event-dispatch contract every OTHER facet's
+-- specs depend on completely undisturbed. `MOCK_SEED_BAR` models a bar container frame
+-- (e.g. "MainMenuBar" — see the frame-name note below); `MOCK_SEED_BUTTON` models one
+-- action button (e.g. "ActionButton1"), carrying a resolvable (or, with `actionSlot=nil`,
+-- UNRESOLVABLE per D3) `action` FIELD plus an optional keybinding COMMAND NAME consumed by
+-- `GetBindingKey` below (not stored on the frame — real bindings are keyed by command name,
+-- not by frame). `MOCK_CLEAR_FRAMES` removes every seeded frame from `_G` for test
+-- isolation (mirrors `MOCK_CLEAR_TAXI_NODES`).
+--
+-- Ground truth (Era 1.15.9, verified in-game 2026-07-24):
+--   1. A button's action slot is the plain FIELD `button.action` — NOT
+--      `button:GetAttribute("action")`, which is nil on EVERY real action button
+--      (`/run print(ActionButton1.action, ActionButton1:GetAttribute("action"))` -> `1 nil`).
+--      So `f.action` is set directly on the frame table below; `GetAttribute` is left
+--      GENERIC (reads `self._attrs`, which nothing ever populates the "action" key of) —
+--      it faithfully returns nil for "action", exactly like the live client, so a
+--      GetAttribute-based implementation CANNOT pass against this mock.
+--   2. The frame named "ActionBar1" DOES NOT EXIST in the real client — the main bar's
+--      actual container frame is "MainMenuBar" (`ActionBar1 MISSING`, `MainMenuBar
+--      EXISTS`). The LOGICAL bar name "ActionBar1" stays a good name for captured data to
+--      key off of; only the FRAME an implementation must consult for geometry changes. So
+--      `MOCK_SEED_BAR` takes the frame NAME it assigns into `_G` directly — a spec seeds
+--      under whatever frame name the real client actually exposes (e.g. "MainMenuBar"),
+--      independent of whatever logical bar name the addon's own candidate table reports it
+--      under.
 MOCK.frames = {}   -- name -> seeded frame table (bar or button), tracked for MOCK_CLEAR_FRAMES
 local function _MOCK_MAKE_FRAME(name, left, bottom, width, height, shown, scale)
     if shown == nil then shown = true end
@@ -1135,12 +1161,17 @@ local function _MOCK_MAKE_FRAME(name, left, bottom, width, height, shown, scale)
     MOCK.frames[name] = f
     return f
 end
+-- `name` here is the FRAME name actually assigned into `_G` (ground truth point 2 above) —
+-- callers pass whichever frame name the real client exposes for that bar (e.g.
+-- "MainMenuBar" for the main bar, "MultiBarRight" for a real multibar frame).
 function MOCK_SEED_BAR(name, left, bottom, width, height, shown, scale)
     return _MOCK_MAKE_FRAME(name, left, bottom, width, height, shown, scale)
 end
+-- `actionSlot` is exposed as the plain FIELD `f.action` (ground truth point 1 above) — NOT
+-- staged into `_attrs`, so `GetAttribute("action")` stays nil exactly like the live client.
 function MOCK_SEED_BUTTON(name, actionSlot, left, bottom, width, height, shown, scale, bindingCommand)
     local f = _MOCK_MAKE_FRAME(name, left, bottom, width, height, shown, scale)
-    f._attrs.action = actionSlot
+    f.action = actionSlot
     f._bindingCommand = bindingCommand
     return f
 end
@@ -1327,8 +1358,23 @@ class Addon:
 
     def set_spell(self, spell_id: int, name: str, rank: str | None = None) -> None:
         """Register a spell so the addon's resolver (legacy `GetSpellInfo(id)`) returns
-        `(name, rank)` for it (ADR 0113). `rank` may be a rank string ("Rank 2") or None."""
+        `(name, rank)` for it (ADR 0113). `rank` may be a rank string ("Rank 2") or None.
+        NOTE (ground truth, verified in-game 2026-07-24): the REAL Era 1.15.9 client's
+        `GetSpellInfo` rank return is ALWAYS nil — this `rank` arg exists only to preserve
+        the ADR 0113 spell-learn facet's own, separately-verified resolver contract
+        unchanged. The action-bar facet's rank TEXT (ADR 0260 D5) comes from the
+        independent `GetSpellSubtext` call — stage it with `set_spell_subtext`."""
         self.g.MOCK_SET_SPELL(spell_id, name, rank)
+
+    def set_spell_subtext(self, spell_id: int, rank: str | None) -> None:
+        """Register a spell's rank TEXT via `GetSpellSubtext(id)` — the REAL Era 1.15.9
+        source of rank text (ground truth, verified in-game 2026-07-24: `GetSpellInfo`'s
+        own rank return is ALWAYS nil, e.g. `GetSpellInfo(5187)` -> `("Healing Touch", nil,
+        …)` while `GetSpellSubtext(5187)` -> `"Rank 3"`). Deliberately INDEPENDENT of
+        `set_spell`'s `rank` arg (which feeds only the unrelated legacy `GetSpellInfo` mock,
+        ADR 0113's concern) — so a spec can stage a DIFFERENT (or absent) `GetSpellInfo`
+        rank to prove an implementation reads the correct API."""
+        self.g.MOCK_SET_SPELL_SUBTEXT(spell_id, rank)
 
     def set_trainer_service(self, index: int, name: str) -> None:
         """Register a trainer service so `GetTrainerServiceInfo(index)` returns its name —
@@ -2277,22 +2323,29 @@ class Addon:
 
     # action bars, resolved UI geometry, Edit Mode metadata (ADR 0260) -----
     def seed_bar(self, name: str, rect: tuple[float, float, float, float],
-                shown: bool = True, scale: float = 1.0) -> None:
-        """Seed a named BAR container frame (``_G[name]``, e.g. "ActionBar1") with a
-        resolved rect/shown/scale — a DATA-ONLY table, NOT a ``CreateFrame()`` result (D6/
-        D7). ``rect`` is ``(left, bottom, width, height)``."""
+                shown: bool = True, scale: float = 1.0,
+                frame_name: str | None = None) -> None:
+        """Seed a bar container frame with a resolved rect/shown/scale — a DATA-ONLY table,
+        NOT a ``CreateFrame()`` result (D6/D7). ``rect`` is ``(left, bottom, width,
+        height)``. ``name`` is the LOGICAL bar name (e.g. "ActionBar1" — the name captured
+        data is keyed under); ``frame_name``, if given, is the REAL frame name assigned into
+        ``_G`` instead (e.g. "MainMenuBar" — ground truth, verified in-game 2026-07-24: no
+        frame named "ActionBar1" exists live; the main bar's actual container is
+        "MainMenuBar"). Defaults to ``name`` for bars whose logical name IS its real frame
+        name (e.g. "MultiBarRight", confirmed to exist as such in-game)."""
         left, bottom, width, height = rect
-        self.g.MOCK_SEED_BAR(name, left, bottom, width, height, shown, scale)
+        self.g.MOCK_SEED_BAR(frame_name or name, left, bottom, width, height, shown, scale)
 
     def seed_button(self, name: str, action_slot: int | None,
                     rect: tuple[float, float, float, float], shown: bool = True,
                     scale: float = 1.0, binding_command: str | None = None) -> None:
         """Seed a named action BUTTON frame (``_G[name]``, e.g. "ActionButton1") whose
-        ``GetAttribute("action")`` resolves to ``action_slot`` (D3) — pass
-        ``action_slot=None`` to model a button with NO resolvable action attribute (the D3
-        bar=NULL case). ``binding_command``, if given, is the binding COMMAND NAME (e.g.
-        "ACTIONBUTTON1") this button's key is registered under (D9), consumed by
-        ``GetBindingKey`` — not stored on the frame itself."""
+        ``action`` FIELD (ground truth, verified in-game 2026-07-24 — NOT
+        ``GetAttribute("action")``, which is nil on every real button) resolves to
+        ``action_slot`` (D3) — pass ``action_slot=None`` to model a button with no
+        resolvable action (the D3 bar=NULL case). ``binding_command``, if given, is the
+        binding COMMAND NAME (e.g. "ACTIONBUTTON1") this button's key is registered under
+        (D9), consumed by ``GetBindingKey`` — not stored on the frame itself."""
         left, bottom, width, height = rect
         self.g.MOCK_SEED_BUTTON(name, action_slot, left, bottom, width, height, shown,
                                 scale, binding_command)

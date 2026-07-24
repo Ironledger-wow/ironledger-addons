@@ -2610,12 +2610,17 @@ end
 -- GetAttribute("action") read, not from the candidate list's position. `bindPrefix` is a
 -- SEPARATE, supplementary concern (D9 keybinding lookup only) — it plays no part in D3's
 -- bar/slot derivation.
+-- `bar` is the LOGICAL name captured data keys off (ingest/query layer contract); `frame`
+-- is the REAL frame name in `_G` its rect/shown/scale are read from. Era's main bar has no
+-- frame literally named "ActionBar1" — its container is "MainMenuBar" — so the two differ
+-- for that one row; every MultiBar* row's frame matches its logical name. Expressed as a
+-- per-row field, never a special case in the walk below.
 local ACTIONBAR_CANDIDATES = {
-    { bar = "ActionBar1",           buttonPrefix = "ActionButton",             n = 12, bindPrefix = "ACTIONBUTTON" },
-    { bar = "MultiBarBottomLeft",   buttonPrefix = "MultiBarBottomLeftButton", n = 12, bindPrefix = "MULTIACTIONBAR1BUTTON" },
-    { bar = "MultiBarBottomRight",  buttonPrefix = "MultiBarBottomRightButton", n = 12, bindPrefix = "MULTIACTIONBAR2BUTTON" },
-    { bar = "MultiBarRight",        buttonPrefix = "MultiBarRightButton",      n = 12, bindPrefix = "MULTIACTIONBAR3BUTTON" },
-    { bar = "MultiBarLeft",         buttonPrefix = "MultiBarLeftButton",       n = 12, bindPrefix = "MULTIACTIONBAR4BUTTON" },
+    { bar = "ActionBar1",           frame = "MainMenuBar",          buttonPrefix = "ActionButton",             n = 12, bindPrefix = "ACTIONBUTTON" },
+    { bar = "MultiBarBottomLeft",   frame = "MultiBarBottomLeft",   buttonPrefix = "MultiBarBottomLeftButton", n = 12, bindPrefix = "MULTIACTIONBAR1BUTTON" },
+    { bar = "MultiBarBottomRight",  frame = "MultiBarBottomRight",  buttonPrefix = "MultiBarBottomRightButton", n = 12, bindPrefix = "MULTIACTIONBAR2BUTTON" },
+    { bar = "MultiBarRight",        frame = "MultiBarRight",        buttonPrefix = "MultiBarRightButton",      n = 12, bindPrefix = "MULTIACTIONBAR3BUTTON" },
+    { bar = "MultiBarLeft",         frame = "MultiBarLeft",         buttonPrefix = "MultiBarLeftButton",       n = 12, bindPrefix = "MULTIACTIONBAR4BUTTON" },
 }
 -- D10: possession slots (121-132) and the pet/stance bars are out of scope. Possession
 -- slots are excluded by simply never walking past the top of the real action-bar range;
@@ -2642,7 +2647,11 @@ local function walkActionBars()
             local btn = _G[cand.buttonPrefix .. i]
             if btn then
                 n = n + 1
-                local slot = btn:GetAttribute("action")
+                -- The plain FIELD `button.action` is the authoritative slot source live —
+                -- `GetAttribute("action")` is nil on every real action button. Fall back to
+                -- GetAttribute only when the field itself is absent (costs nothing).
+                local slot = btn.action
+                if slot == nil then slot = btn:GetAttribute("action") end
                 local l, b, w, h = btn:GetRect()
                 if slot then
                     if first == nil or slot < first then first = slot end
@@ -2651,7 +2660,7 @@ local function walkActionBars()
                 end
             end
         end
-        local barFrame = _G[cand.bar]
+        local barFrame = _G[cand.frame]
         if barFrame then
             bars[cand.bar] = {
                 first = first, n = n,
@@ -2674,12 +2683,15 @@ local function slotContentEntry(slot, buttonMap)
     if not okInfo or not atype then return nil end
     local out = { ["t"] = atype, ["id"] = aid }
     if atype == "spell" then
-        -- D5: rank-specific spellID (already `aid`) + rank TEXT together.
-        local okS, name, rank, icon = pcall(GetSpellInfo, aid)
+        -- D5: rank-specific spellID (already `aid`) + rank TEXT together. GetSpellInfo's
+        -- own rank return is ALWAYS nil live (verified in-game) — the rank TEXT comes from
+        -- the separate GetSpellSubtext(spellID) call, never GetSpellInfo's rank slot.
+        local okS, name, _, icon = pcall(GetSpellInfo, aid)
         if okS then
             out["name"] = name
-            out["rank"] = rank
             out["icon"] = icon
+            local okR, subtext = pcall(GetSpellSubtext, aid)
+            if okR then out["rank"] = subtext end
         end
     elseif atype == "item" then
         -- D2/ADR 0021: full item link, never a bare id; nil (uncached) is never fabricated.
