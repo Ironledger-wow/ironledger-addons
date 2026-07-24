@@ -95,6 +95,10 @@ MOCK = {
     bags = {},         -- bag(0..4) -> { size = N, slots = { [slot] = {itemID, stackCount, hyperlink} } }
     itemSpells = {},   -- itemID -> { id = spellID, name = spellName }  (GetItemSpell reverse lookup)
     itemNames = {},    -- itemID -> itemName                            (GetItemInfo first return)
+    -- itemID -> item link (GetItemInfo 2nd return, ADR 0260). nil (unset) models an item
+    -- link uncached at capture time (D2/R7) — extending GetItemInfo to a 2nd return is
+    -- purely additive: every pre-0260 caller reads only the first return and is unaffected.
+    itemLinks = {},
     -- Crafting reagent-consumption capture (ADR 0121). The open TradeSkill (Profession)
     -- or Craft (legacy Enchanting) frame the UNIT_SPELLCAST_SUCCEEDED craft handler reads
     -- its SELECTED recipe from at cast time. BOTH default to nil (closed), so every pre-0121
@@ -801,7 +805,9 @@ function GetItemSpell(itemID)
     if not s then return nil end
     return s.name, s.id   -- (spellName, spellID) — Classic return order
 end
-function GetItemInfo(itemID) return MOCK.itemNames[itemID] end
+-- ADR 0260: 2nd return is the item's full link (nil while uncached — R7 no-fabrication).
+function GetItemInfo(itemID) return MOCK.itemNames[itemID], MOCK.itemLinks[itemID] end
+function MOCK_SET_ITEM_LINK(itemID, link) MOCK.itemLinks[itemID] = link end
 
 -- Location API the addon's currentLocation() reads (ADR 0097 / 0112). All return the MOCK
 -- fields, which default to nil — so currentLocation() yields all-nil with no location set,
@@ -1094,6 +1100,136 @@ end
 function UnitResistance(unit, school) return MOCK.stats.resist[school] or 0 end
 function UnitHealthMax(unit)          return MOCK.stats.hpMax end
 function UnitPowerMax(unit, powerType) return MOCK.stats.manaMax end
+
+-- ── Action bars, resolved UI geometry, Edit Mode metadata (ADR 0260) ─────────
+-- Purely ADDITIVE. Every field defaults to empty/nil so pre-0260 specs (which never touch
+-- action bars) are byte-for-byte unaffected: no action-bar/geometry/editmode event is
+-- registered by the pre-0260 addon, so a FIRE of one is a no-op, and the getters below just
+-- sit unused.
+--
+-- Bar/button frames are modeled as DATA-ONLY tables assigned directly into `_G[name]` — NOT
+-- `CreateFrame()` results. Real action buttons are pre-existing Blizzard UI objects the
+-- addon only READS (`GetRect`/`IsShown`/`GetEffectiveScale`/`GetAttribute`), never creates,
+-- so this keeps the existing single-`_MOCK_FRAME` event-dispatch contract every OTHER
+-- facet's specs depend on completely undisturbed. `MOCK_SEED_BAR` models a bar container
+-- frame (e.g. "ActionBar1"); `MOCK_SEED_BUTTON` models one action button (e.g.
+-- "ActionButton1"), carrying a resolvable (or, with `actionSlot=nil`, UNRESOLVABLE per D3)
+-- `action` attribute plus an optional keybinding COMMAND NAME consumed by `GetBindingKey`
+-- below (not stored on the frame — real bindings are keyed by command name, not by frame).
+-- `MOCK_CLEAR_FRAMES` removes every seeded frame from `_G` for test isolation (mirrors
+-- `MOCK_CLEAR_TAXI_NODES`).
+MOCK.frames = {}   -- name -> seeded frame table (bar or button), tracked for MOCK_CLEAR_FRAMES
+local function _MOCK_MAKE_FRAME(name, left, bottom, width, height, shown, scale)
+    if shown == nil then shown = true end
+    if scale == nil then scale = 1.0 end
+    local f = {
+        _left = left, _bottom = bottom, _width = width, _height = height,
+        _shown = shown and true or false, _scale = scale, _name = name, _attrs = {},
+        GetRect = function(self) return self._left, self._bottom, self._width, self._height end,
+        IsShown = function(self) return self._shown end,
+        GetEffectiveScale = function(self) return self._scale end,
+        GetName = function(self) return self._name end,
+        GetAttribute = function(self, key) return self._attrs[key] end,
+    }
+    _G[name] = f
+    MOCK.frames[name] = f
+    return f
+end
+function MOCK_SEED_BAR(name, left, bottom, width, height, shown, scale)
+    return _MOCK_MAKE_FRAME(name, left, bottom, width, height, shown, scale)
+end
+function MOCK_SEED_BUTTON(name, actionSlot, left, bottom, width, height, shown, scale, bindingCommand)
+    local f = _MOCK_MAKE_FRAME(name, left, bottom, width, height, shown, scale)
+    f._attrs.action = actionSlot
+    f._bindingCommand = bindingCommand
+    return f
+end
+function MOCK_CLEAR_FRAMES()
+    for name, _ in pairs(MOCK.frames) do
+        _G[name] = nil
+    end
+    MOCK.frames = {}
+end
+
+-- Screen dimensions + UIParent scale — D7's coordinate space every geometry snapshot
+-- records. Defaults keep every pre-0260 spec (none reads them) unaffected.
+MOCK.screen = { w = 1920.0, h = 1080.0, scale = 1.0 }
+function GetScreenWidth() return MOCK.screen.w end
+function GetScreenHeight() return MOCK.screen.h end
+UIParent = { GetEffectiveScale = function(self) return MOCK.screen.scale end }
+function MOCK_SET_SCREEN(w, h, scale)
+    MOCK.screen.w = w
+    MOCK.screen.h = h
+    if scale ~= nil then MOCK.screen.scale = scale end
+end
+
+-- Per-button keybinding (D9). `GetBindingKey(command)` returns the staged key or nil
+-- (unbound) — never an empty string. Keyed by the binding COMMAND NAME, not the frame.
+MOCK.bindings = {}
+function GetBindingKey(command) return MOCK.bindings[command] end
+function MOCK_SET_BINDING(command, key) MOCK.bindings[command] = key end
+
+-- Flat 1..N action-slot contents (D2/D3). `GetActionInfo`/`HasAction` need NO button
+-- frame — contents are keyed by the flat slot id alone, independent of the frame walk.
+MOCK.actions = {}
+function GetActionInfo(slot)
+    local a = MOCK.actions[slot]
+    if not a then return nil end
+    return a.type, a.id, a.subType
+end
+function HasAction(slot) return MOCK.actions[slot] ~= nil end
+function MOCK_SET_ACTION(slot, atype, id, subType)
+    MOCK.actions[slot] = { type = atype, id = id, subType = subType }
+end
+function MOCK_CLEAR_ACTION(slot) MOCK.actions[slot] = nil end
+
+-- Macro durable identity (D4): `GetMacroInfo(index)` -> name, icon, body, keyed by the
+-- UNSTABLE macro index — re-read at every capture, never cached.
+MOCK.macros = {}
+function GetMacroInfo(index)
+    local m = MOCK.macros[index]
+    if not m then return nil end
+    return m.name, m.icon, m.body
+end
+function MOCK_SET_MACRO(index, name, icon, body)
+    MOCK.macros[index] = { name = name, icon = icon, body = body }
+end
+
+-- C_EditMode mock (D8). `GetLayouts()` mirrors the real shape
+-- `{layoutInfo={activeLayout=, layouts={ {name=,type=,systems=}, … }}}`. `apiAbsent` nils
+-- the WHOLE `C_EditMode` global (existence-guard path, mirrors
+-- `MOCK_SET_QUESTLOG_API_ABSENT`/`MOCK_SET_PVP_API_ABSENT`); `apiError` makes
+-- `GetLayouts()` error() while `C_EditMode` itself stays defined (pcall-guard path,
+-- mirrors `MOCK.pvpApiAbsent`'s `UnitPVPRank` error pattern) — the two are deliberately
+-- distinct failure modes (D8). `readCallCount` lets a spec assert the "never polled"
+-- contract (D8/D12).
+MOCK.editMode = { activeLayout = nil, layouts = {}, apiAbsent = false, apiError = false,
+                  readCallCount = 0, active = false }
+local function _EM_GetLayouts()
+    MOCK.editMode.readCallCount = MOCK.editMode.readCallCount + 1
+    if MOCK.editMode.apiError then
+        error("C_EditMode.GetLayouts unavailable on this client")
+    end
+    return { layoutInfo = { activeLayout = MOCK.editMode.activeLayout,
+                            layouts = MOCK.editMode.layouts } }
+end
+local function _EM_IsEditModeActive() return MOCK.editMode.active end
+C_EditMode = { GetLayouts = _EM_GetLayouts, IsEditModeActive = _EM_IsEditModeActive }
+function MOCK_SET_EDITMODE_LAYOUTS(activeLayout, layouts)
+    MOCK.editMode.activeLayout = activeLayout
+    MOCK.editMode.layouts = layouts or {}
+end
+function MOCK_SET_EDITMODE_API_ABSENT(b)
+    MOCK.editMode.apiAbsent = b and true or false
+    if MOCK.editMode.apiAbsent then
+        C_EditMode = nil
+    else
+        C_EditMode = { GetLayouts = _EM_GetLayouts, IsEditModeActive = _EM_IsEditModeActive }
+    end
+end
+function MOCK_SET_EDITMODE_ERROR(b) MOCK.editMode.apiError = b and true or false end
+function MOCK_SET_EDITMODE_ACTIVE(b) MOCK.editMode.active = b and true or false end
+function MOCK_EDITMODE_READ_CALL_COUNT() return MOCK.editMode.readCallCount end
 """
 
 
@@ -2137,6 +2273,171 @@ class Addon:
         natureRes, hpMax, manaMax}``, or None if no snapshot has been written yet (the section
         is unwritten). Mirrors ``pvp_standing()``."""
         raw = self.char(realm, name).get("stats")
+        return raw if isinstance(raw, dict) else None
+
+    # action bars, resolved UI geometry, Edit Mode metadata (ADR 0260) -----
+    def seed_bar(self, name: str, rect: tuple[float, float, float, float],
+                shown: bool = True, scale: float = 1.0) -> None:
+        """Seed a named BAR container frame (``_G[name]``, e.g. "ActionBar1") with a
+        resolved rect/shown/scale — a DATA-ONLY table, NOT a ``CreateFrame()`` result (D6/
+        D7). ``rect`` is ``(left, bottom, width, height)``."""
+        left, bottom, width, height = rect
+        self.g.MOCK_SEED_BAR(name, left, bottom, width, height, shown, scale)
+
+    def seed_button(self, name: str, action_slot: int | None,
+                    rect: tuple[float, float, float, float], shown: bool = True,
+                    scale: float = 1.0, binding_command: str | None = None) -> None:
+        """Seed a named action BUTTON frame (``_G[name]``, e.g. "ActionButton1") whose
+        ``GetAttribute("action")`` resolves to ``action_slot`` (D3) — pass
+        ``action_slot=None`` to model a button with NO resolvable action attribute (the D3
+        bar=NULL case). ``binding_command``, if given, is the binding COMMAND NAME (e.g.
+        "ACTIONBUTTON1") this button's key is registered under (D9), consumed by
+        ``GetBindingKey`` — not stored on the frame itself."""
+        left, bottom, width, height = rect
+        self.g.MOCK_SEED_BUTTON(name, action_slot, left, bottom, width, height, shown,
+                                scale, binding_command)
+
+    def clear_frames(self) -> None:
+        """Remove every frame seeded via ``seed_bar``/``seed_button`` from ``_G`` (mirrors
+        ``MOCK_CLEAR_TAXI_NODES``'s isolation role)."""
+        self.g.MOCK_CLEAR_FRAMES()
+
+    def set_screen(self, w: float, h: float, scale: float | None = None) -> None:
+        """Set ``GetScreenWidth()``/``GetScreenHeight()`` and (optionally) ``UIParent``'s
+        ``GetEffectiveScale()`` — D7's coordinate space every geometry snapshot records."""
+        self.g.MOCK_SET_SCREEN(w, h, scale)
+
+    def set_binding(self, command: str, key: str | None) -> None:
+        """Register ``GetBindingKey(command)`` (D9). ``key=None`` models an unbound
+        command — ``GetBindingKey`` returns nil, never an empty string."""
+        self.g.MOCK_SET_BINDING(command, key)
+
+    def set_action(self, slot: int, action_type: str, action_id: int,
+                   sub_type: str | None = None) -> None:
+        """Stage one action slot's contents (``GetActionInfo(slot)``/``HasAction(slot)``,
+        D2/D3) — needs NO button frame; contents are keyed by the flat slot id alone,
+        independent of the frame walk."""
+        self.g.MOCK_SET_ACTION(slot, action_type, action_id, sub_type)
+
+    def clear_action(self, slot: int) -> None:
+        """Clear one staged action slot (models a slot cleared in game — D1 latest-wins)."""
+        self.g.MOCK_CLEAR_ACTION(slot)
+
+    def set_macro(self, index: int, name: str, icon, body: str) -> None:
+        """Register ``GetMacroInfo(index)`` (D4) — the durable name+icon+body identity,
+        keyed by the UNSTABLE macro index; re-register at a NEW index to model a renumber
+        (the addon must re-read through the current index, not cache the old one)."""
+        self.g.MOCK_SET_MACRO(index, name, icon, body)
+
+    def set_item_info(self, item_id: int, name: str, link: str | None = None) -> None:
+        """Register an item's ``GetItemInfo(itemID)`` name + (optionally) link — the
+        fixture an occupied item slot resolves against. ``link=None`` models an item link
+        uncached at capture time (D2/R7: no fabrication)."""
+        self.g.MOCK_SET_ITEM_NAME(item_id, name)
+        if link is not None:
+            self.g.MOCK_SET_ITEM_LINK(item_id, link)
+
+    def set_edit_mode_layouts(self, active_layout: str | None,
+                              layouts: list[dict]) -> None:
+        """Stage ``C_EditMode.GetLayouts()``'s readable content (D8): ``active_layout``
+        plus a list of ``{"name", "type"?, "systems"?}`` dicts — omit ``"type"`` on an
+        entry to model shape drift (an unverified/older API returning a layout with no
+        ``type`` field, D8's honor-API posture)."""
+        self.g.MOCK_SET_EDITMODE_LAYOUTS(active_layout, self._py_to_lua(layouts))
+
+    def set_edit_mode_api_absent(self, absent: bool = True) -> None:
+        """Nil out the whole ``C_EditMode`` global (D8 existence-guard path). Mirrors
+        ``set_pvp_api_absent``/``set_questlog_api_absent``."""
+        self.g.MOCK_SET_EDITMODE_API_ABSENT(absent)
+
+    def set_edit_mode_error(self, error: bool = True) -> None:
+        """Make ``C_EditMode.GetLayouts()`` error() while ``C_EditMode`` itself stays
+        defined (D8 pcall-guard path — distinct from outright absence)."""
+        self.g.MOCK_SET_EDITMODE_ERROR(error)
+
+    def editmode_read_call_count(self) -> int:
+        """How many times ``C_EditMode.GetLayouts()`` has been called — lets a spec assert
+        the "never polled" contract (D8/R12: read only on PLAYER_LOGIN +
+        EDIT_MODE_LAYOUTS_UPDATED)."""
+        return int(self.g.MOCK_EDITMODE_READ_CALL_COUNT())
+
+    def edit_mode_layouts_updated(self) -> None:
+        """Fire EDIT_MODE_LAYOUTS_UPDATED — the editmode-metadata refresh trigger (D8)."""
+        self.fire("EDIT_MODE_LAYOUTS_UPDATED")
+
+    def actionbar_slot_changed(self, slot: int | None = None) -> None:
+        """Fire ACTIONBAR_SLOT_CHANGED (optionally with the changed slot number)."""
+        if slot is None:
+            self.fire("ACTIONBAR_SLOT_CHANGED")
+        else:
+            self.fire("ACTIONBAR_SLOT_CHANGED", slot)
+
+    def update_macros(self) -> None:
+        """Fire UPDATE_MACROS — a contents-refresh trigger (D1)."""
+        self.fire("UPDATE_MACROS")
+
+    def update_bindings(self) -> None:
+        """Fire UPDATE_BINDINGS — a contents-refresh trigger (D1/D9)."""
+        self.fire("UPDATE_BINDINGS")
+
+    def ui_scale_changed(self) -> None:
+        """Fire UI_SCALE_CHANGED — a geometry-refresh trigger (D6/D7; ADR 0260 amendment
+        A3)."""
+        self.fire("UI_SCALE_CHANGED")
+
+    def display_size_changed(self) -> None:
+        """Fire DISPLAY_SIZE_CHANGED — a geometry-refresh trigger (D6/D7; ADR 0260
+        amendment A3)."""
+        self.fire("DISPLAY_SIZE_CHANGED")
+
+    @staticmethod
+    def _rect_to_list(v):
+        """A Lua bare rect array (``{left,bottom,w,h}``, read back as ``{1:.,2:.,3:.,4:.}``
+        per the harness's Lua-table-keying convention) -> a plain 4-element Python list,
+        matching the ADR's own worked rect samples. Narrowly targeted (only ``rect`` values
+        and ``["uiframes"]["buttons"]`` entries are rects) so it never mis-flattens a
+        genuinely keyed map (``bars``/``slots``/``layouts``)."""
+        if isinstance(v, dict) and v:
+            return [v.get(i) for i in range(1, 5)]
+        return v
+
+    def action_bars(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+        """The character's ``["actionbars"]`` latest-wins contents snapshot (ADR 0260) as a
+        Python dict ``{ts, bars={barName:{first,n}}, slots={slotNum:{t,id,name,...}}}``, or
+        None if never written. Mirrors ``stats()``/``pvp_standing()``."""
+        raw = self.char(realm, name).get("actionbars")
+        return raw if isinstance(raw, dict) else None
+
+    def ui_frames(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+        """The character's ``["uiframes"]`` latest-wins resolved-geometry snapshot (ADR
+        0260) as a Python dict ``{ts, screen={w,h,scale}, bars={barName:{shown,scale,
+        rect=[l,b,w,h]}}, buttons={slotNum:[l,b,w,h]}}``, or None if never written. Each
+        ``rect`` and each ``buttons`` entry is flattened to a plain 4-element list via
+        ``_rect_to_list`` (everything else — ``bars``/``buttons`` keys, ``screen`` fields —
+        is a direct passthrough of the raw char record, like ``stats()``)."""
+        raw = self.char(realm, name).get("uiframes")
+        if not isinstance(raw, dict):
+            return None
+        out = dict(raw)
+        bars = out.get("bars")
+        if isinstance(bars, dict):
+            new_bars = {}
+            for bar_name, bar in bars.items():
+                if isinstance(bar, dict) and "rect" in bar:
+                    bar = dict(bar)
+                    bar["rect"] = self._rect_to_list(bar["rect"])
+                new_bars[bar_name] = bar
+            out["bars"] = new_bars
+        buttons = out.get("buttons")
+        if isinstance(buttons, dict):
+            out["buttons"] = {slot: self._rect_to_list(rect) for slot, rect in buttons.items()}
+        return out
+
+    def edit_mode(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+        """The character's ``["editmode"]`` latest-wins metadata snapshot (ADR 0260), or
+        None if never captured OR omitted per D8 (an absent or erroring ``C_EditMode``
+        read)."""
+        raw = self.char(realm, name).get("editmode")
         return raw if isinstance(raw, dict) else None
 
 

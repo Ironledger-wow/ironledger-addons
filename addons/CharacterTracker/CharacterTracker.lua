@@ -52,6 +52,9 @@
 --   ["stats"]        — resolved stat-sheet snapshot (latest-wins)          (ADR 0126; DEBOUNCED — a single shared one-shot ~0.5s timer collapses PLAYER_LOGIN/PLAYER_EQUIPMENT_CHANGED/UNIT_STATS/COMBAT_RATING_UPDATE bursts into one settled write; {ts, str, agi, sta, int, spi, ap, rap, sp, critPct, hitPct, defense, dodgePct, parryPct, blockPct, armor, fireRes, frostRes, arcaneRes, shadowRes, natureRes, hpMax, manaMax}, wholesale overwrite, no ring)
 --   ["weapon_skills"] — weapon-proficiency training + ranks (latest-wins)   (ADR 0169; PLAYER_LOGIN + SKILL_LINES_CHANGED, same one-walk header expansion as ["skills"]; { [weaponType] = {rank=, max=} }, sibling facet — extends, not replaces, ["skills"])
 --   ["questlog"]     — active quest log snapshot (latest-wins)               (ADR 0211; DEBOUNCED — a single shared one-shot ~1s timer collapses PLAYER_LOGIN/PLAYER_ENTERING_WORLD/QUEST_ACCEPTED/QUEST_REMOVED/QUEST_LOG_UPDATE/UNIT_QUEST_LOG_CHANGED(player) bursts into one settled write; { captured=bool, ts=, quests = { [questID] = {title=, level=, frequency=, complete=bool, failed=bool, objectives = { {text=, type=, fulfilled=, required=, finished=bool}, … }}, … } }, wholesale overwrite via C_QuestLog.GetNumQuestLogEntries/GetInfo/GetQuestObjectives/IsComplete/IsFailed, header rows skipped; sibling of ["quests"] — the lifetime completed SET — not nested under it)
+--   ["actionbars"]   — action-bar slot contents (latest-wins)                  (ADR 0260; DEBOUNCED — shares ONE one-shot timer with ["uiframes"] (amendment A1), same `ts`; PLAYER_LOGIN/ACTIONBAR_SLOT_CHANGED/UPDATE_MACROS/UPDATE_BINDINGS; { ts=, bars = { [barName] = {first=, n=} }, slots = { [slot] = {t=, id=, name=, rank=, icon=, link=, body=, key=} } } — bars lists every WALKED bar frame, slots carries OCCUPIED slots only; bar->{first,n} DERIVED from real button frames (D3), never a hardcoded slot-range)
+--   ["uiframes"]     — resolved action-bar/button geometry (latest-wins)       (ADR 0260; DEBOUNCED on the SAME shared timer as ["actionbars"] (amendment A1); PLAYER_LOGIN/PLAYER_LOGOUT/UI_SCALE_CHANGED/DISPLAY_SIZE_CHANGED (amendment A3, supersedes the original Edit-Mode-exit trigger); { ts=, screen={w=,h=,scale=}, bars = { [barName] = {shown=, scale=, rect={l,b,w,h}} }, buttons = { [slot] = {l,b,w,h} } } — every walked button gets a rect, occupied or not (D6/amendment A2))
+--   ["editmode"]     — Edit Mode layout metadata (latest-wins)                 (ADR 0260; independent clock — PLAYER_LOGIN + EDIT_MODE_LAYOUTS_UPDATED ONLY, never polled (D8); every C_EditMode read pcall-guarded behind an existence check; { ts=, activeLayout=, layouts = { [i] = {name=, type=, systems=} } }; OMITTED ENTIRELY — never partial — when C_EditMode is absent or a read errors)
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
 -- ["spellLearns"], ["trainerSpend"], ["xp_gains"], ["deaths"], ["consumables"], ["destroyed"],
@@ -98,6 +101,8 @@
 -- app/ingest_pvp.py (["pvpKills"]/["pvpStanding"]/["bgResults"] -> character_pvp_kill/character_pvp_standing/character_bg_result).
 -- app/ingest_stats.py (["stats"] -> character_stats, the resolved stat-sheet snapshot).
 -- app/ingest_weapon_skills.py (["weapon_skills"] -> character_weapon_skill).
+-- app/ingest_actionbars.py (["actionbars"]/["uiframes"]/["editmode"] -> character_action_slot/
+--   character_action_bar/character_ui_viewport/character_editmode_system, ADR 0260).
 -- We own this schema, so it is shaped for a clean line-oriented parse (mirrors how we
 -- parse AHDB).
 --
@@ -106,7 +111,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 48
+local SCHEMA_VERSION = 49
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -178,6 +183,12 @@ local BG_RESULT_CAP = 200          -- ring-buffer completed-BG rows per characte
 -- (PLAYER_LOGIN/PLAYER_EQUIPMENT_CHANGED/UNIT_STATS/COMBAT_RATING_UPDATE) so a burst of
 -- per-stat updates during one equip swap collapses into a single settled write.
 local STAT_DEBOUNCE_SEC = 0.5
+
+-- action-bar contents + resolved UI geometry (ADR 0260): settle window shared by BOTH
+-- ["actionbars"] and ["uiframes"] (amendment A1 — one coupled capture pass, one clock) across
+-- PLAYER_LOGIN/ACTIONBAR_SLOT_CHANGED/UPDATE_MACROS/UPDATE_BINDINGS/PLAYER_LOGOUT/
+-- UI_SCALE_CHANGED/DISPLAY_SIZE_CHANGED (amendment A3).
+local ACTIONBAR_DEBOUNCE_SEC = 1
 
 -- active quest log snapshot (ADR 0211): settle window shared by all six triggers
 -- (PLAYER_LOGIN/PLAYER_ENTERING_WORLD/QUEST_ACCEPTED/QUEST_REMOVED/QUEST_LOG_UPDATE/
@@ -2588,6 +2599,189 @@ local function armStatsSnapshot()
     C_Timer.After(STAT_DEBOUNCE_SEC, function() statsPending = false; captureStats() end)
 end
 
+-- ── action bars, resolved UI geometry, Edit Mode metadata (ADR 0260) ─────────
+-- Requirement 1 (standing invariant): this facet NEVER writes to the game — no
+-- PlaceAction/PickupSpell/PickupItem/PickupMacro/SetBinding/C_EditMode.SaveLayouts, ever.
+--
+-- D3: the slot->bar mapping is DERIVED at runtime by walking real button FRAMES (never a
+-- hardcoded slot-range convention) and reading each button's `action` attribute. Era has
+-- no frame-enumeration API, so a candidate frame-NAME list is necessary — but the mapping
+-- itself (which slot a given button actually holds) always comes from the live
+-- GetAttribute("action") read, not from the candidate list's position. `bindPrefix` is a
+-- SEPARATE, supplementary concern (D9 keybinding lookup only) — it plays no part in D3's
+-- bar/slot derivation.
+local ACTIONBAR_CANDIDATES = {
+    { bar = "ActionBar1",           buttonPrefix = "ActionButton",             n = 12, bindPrefix = "ACTIONBUTTON" },
+    { bar = "MultiBarBottomLeft",   buttonPrefix = "MultiBarBottomLeftButton", n = 12, bindPrefix = "MULTIACTIONBAR1BUTTON" },
+    { bar = "MultiBarBottomRight",  buttonPrefix = "MultiBarBottomRightButton", n = 12, bindPrefix = "MULTIACTIONBAR2BUTTON" },
+    { bar = "MultiBarRight",        buttonPrefix = "MultiBarRightButton",      n = 12, bindPrefix = "MULTIACTIONBAR3BUTTON" },
+    { bar = "MultiBarLeft",         buttonPrefix = "MultiBarLeftButton",       n = 12, bindPrefix = "MULTIACTIONBAR4BUTTON" },
+}
+-- D10: possession slots (121-132) and the pet/stance bars are out of scope. Possession
+-- slots are excluded by simply never walking past the top of the real action-bar range;
+-- the pet/stance bars are excluded by construction (their frame names are not in the
+-- candidate list above).
+local ACTIONBAR_MAX_SLOT = 120
+
+-- Walk every candidate bar/button frame ONCE. Returns:
+--   bars       — { [barName] = {first=, n=, shown=, scale=, rect={l,b,w,h}} }, one entry per
+--                 WALKED bar (a bar frame that actually exists in _G), even one with zero
+--                 occupied slots (R5).
+--   buttonMap  — { [slot] = {rect={l,b,w,h}, bindCmd=<string|nil>} }, one entry per walked
+--                 button whose `action` attribute resolved to a real slot number (D6:
+--                 occupied or not — geometry coverage is independent of contents coverage).
+-- Not pcall-guarded here (the two settle-capture callers below wrap the whole walk).
+local function walkActionBars()
+    local bars, buttonMap = {}, {}
+    for _, cand in ipairs(ACTIONBAR_CANDIDATES) do
+        -- Buttons are walked regardless of whether the BAR container frame itself is
+        -- present — contents/geometry coverage for a button is independent of the bar's own
+        -- geometry (a spec may seed only a button, or only a bar, in isolation).
+        local n, first = 0, nil
+        for i = 1, cand.n do
+            local btn = _G[cand.buttonPrefix .. i]
+            if btn then
+                n = n + 1
+                local slot = btn:GetAttribute("action")
+                local l, b, w, h = btn:GetRect()
+                if slot then
+                    if first == nil or slot < first then first = slot end
+                    local bindCmd = cand.bindPrefix and (cand.bindPrefix .. i) or nil
+                    buttonMap[slot] = { rect = { l, b, w, h }, bindCmd = bindCmd }
+                end
+            end
+        end
+        local barFrame = _G[cand.bar]
+        if barFrame then
+            bars[cand.bar] = {
+                first = first, n = n,
+                shown = barFrame:IsShown(), scale = barFrame:GetEffectiveScale(),
+                rect = { barFrame:GetRect() },
+            }
+        end
+    end
+    return bars, buttonMap
+end
+
+-- One occupied slot's contents (D2/D4/D5/R7). Contents are keyed by the flat slot id ALONE
+-- (GetActionInfo/HasAction need no button frame — D2), independent of `walkActionBars`
+-- above. Every read is individually pcall-guarded so a resolver hiccup degrades one field
+-- to nil rather than dropping the row (mirrors captureStats). Never fabricates an absent
+-- rank/link/key (R7) — a missing value is left nil, never a synthesized default.
+local function slotContentEntry(slot, buttonMap)
+    if not HasAction(slot) then return nil end
+    local okInfo, atype, aid = pcall(GetActionInfo, slot)
+    if not okInfo or not atype then return nil end
+    local out = { ["t"] = atype, ["id"] = aid }
+    if atype == "spell" then
+        -- D5: rank-specific spellID (already `aid`) + rank TEXT together.
+        local okS, name, rank, icon = pcall(GetSpellInfo, aid)
+        if okS then
+            out["name"] = name
+            out["rank"] = rank
+            out["icon"] = icon
+        end
+    elseif atype == "item" then
+        -- D2/ADR 0021: full item link, never a bare id; nil (uncached) is never fabricated.
+        local okI, name, link = pcall(GetItemInfo, aid)
+        if okI then
+            out["name"] = name
+            out["link"] = link
+        end
+    elseif atype == "macro" then
+        -- D4: durable name+body+icon identity, re-read through the CURRENT (unstable)
+        -- macro index every capture — never cached across a renumber.
+        local okM, name, icon, body = pcall(GetMacroInfo, aid)
+        if okM then
+            out["name"] = name
+            out["icon"] = icon
+            out["body"] = body
+        end
+    end
+    -- D9: one GetBindingKey per button during the walk already done above. A missing
+    -- binding resolves to nil (GetBindingKey's own contract), never an empty string.
+    local m = buttonMap[slot]
+    if m and m.bindCmd then
+        local okKey, key = pcall(GetBindingKey, m.bindCmd)
+        if okKey and key and key ~= "" then out["key"] = key end
+    end
+    return out
+end
+
+-- Settle-capture: ONE coupled pass writes BOTH ["actionbars"] and ["uiframes"] off the SAME
+-- walk, stamping the SAME `ts` (amendment A1) — they describe one instant (a slot's icon and
+-- the box it sits in), so capturing them together is the honest thing. `["actionbars"]["slots"]`
+-- carries OCCUPIED slots only (R2); `["uiframes"]["buttons"]` carries a rect for EVERY walked
+-- button, occupied or not (D6/amendment A2) — geometry coverage is independent of contents.
+local function captureActionBarsAndUiFrames()
+    local bars, buttonMap = walkActionBars()
+    local ts = time()
+
+    local abBars = {}
+    for name, info in pairs(bars) do
+        abBars[name] = { first = info.first, n = info.n }
+    end
+    local slots = {}
+    for slot = 1, ACTIONBAR_MAX_SLOT do
+        local e = slotContentEntry(slot, buttonMap)
+        if e then slots[slot] = e end
+    end
+    entry()["actionbars"] = { ["ts"] = ts, ["bars"] = abBars, ["slots"] = slots }
+
+    local ufBars = {}
+    for name, info in pairs(bars) do
+        ufBars[name] = { ["shown"] = info.shown, ["scale"] = info.scale, ["rect"] = info.rect }
+    end
+    local buttons = {}
+    for slot, m in pairs(buttonMap) do
+        buttons[slot] = m.rect
+    end
+    entry()["uiframes"] = {
+        ["ts"] = ts,
+        ["screen"] = { ["w"] = GetScreenWidth(), ["h"] = GetScreenHeight(),
+                       ["scale"] = UIParent:GetEffectiveScale() },
+        ["bars"] = ufBars,
+        ["buttons"] = buttons,
+    }
+end
+
+-- Debounce the seven contents/geometry triggers onto ONE shared one-shot timer (amendment
+-- A1): PLAYER_LOGIN/ACTIONBAR_SLOT_CHANGED/UPDATE_MACROS/UPDATE_BINDINGS (contents) and
+-- PLAYER_LOGIN/PLAYER_LOGOUT/UI_SCALE_CHANGED/DISPLAY_SIZE_CHANGED (geometry, amendment A3)
+-- all arm the SAME timer, exactly like armStatsSnapshot/armQuestLogSnapshot. Falls back to
+-- an immediate synchronous capture without C_Timer.
+local actionBarsPending = false
+local function armActionBarsSnapshot()
+    if not (C_Timer and C_Timer.After) then captureActionBarsAndUiFrames(); return end
+    if actionBarsPending then return end
+    actionBarsPending = true
+    C_Timer.After(ACTIONBAR_DEBOUNCE_SEC, function() actionBarsPending = false; captureActionBarsAndUiFrames() end)
+end
+
+-- D8: Edit Mode is supplementary metadata only — geometry (above) no longer depends on it.
+-- Read ONLY on PLAYER_LOGIN + EDIT_MODE_LAYOUTS_UPDATED (never polled, never debounced — its
+-- own independent clock, sibling of ["actionbars"]/["uiframes"] per D1). Every C_EditMode
+-- read is pcall-guarded behind an existence check; a missing or erroring read OMITS the
+-- ["editmode"] key entirely — never partial, never throwing (the ADR 0124 honor-API posture).
+local function snapshotEditMode()
+    local raw = C_EditMode.GetLayouts()
+    local info = raw and raw.layoutInfo
+    if type(info) ~= "table" then return nil end
+    local layouts = {}
+    for i, l in ipairs(info.layouts or {}) do
+        layouts[i] = { ["name"] = l.name, ["type"] = l.type, ["systems"] = l.systems }
+    end
+    return { ["activeLayout"] = info.activeLayout, ["layouts"] = layouts }
+end
+
+local function captureEditMode()
+    if not (C_EditMode and C_EditMode.GetLayouts) then return end
+    local ok, result = pcall(snapshotEditMode)
+    if not ok or type(result) ~= "table" then return end
+    entry()["editmode"] = { ["ts"] = time(), ["activeLayout"] = result.activeLayout,
+                            ["layouts"] = result.layouts }
+end
+
 -- ── item-destroy capture (ADR 0125) ──────────────────────────────────────────
 -- Append-only destroy-event ledger. On DELETE_ITEM_CONFIRM, read item id + name
 -- from GetCursorInfo() FIRST (gotcha 2: the cursor clears immediately after
@@ -2760,6 +2954,8 @@ local handlers = {
         captureStanding()         -- ADR 0124: PvP rank/honor standing snapshot
         armStatsSnapshot()        -- ADR 0126: resolved stat-sheet snapshot (debounced)
         armQuestLogSnapshot()     -- ADR 0211: active quest-log snapshot (debounced)
+        armActionBarsSnapshot()   -- ADR 0260: action-bar contents + resolved geometry (debounced)
+        captureEditMode()         -- ADR 0260/D8: Edit Mode metadata (synchronous, own clock)
     end,
     -- Logout/zone-out anchor: SavedVariables flush on logout, so this lands (ADR 0046/0080).
     -- closeDeathWith(nil) flushes any open death with rezTs=nil (ADR 0114); commitRun closes
@@ -2774,6 +2970,7 @@ local handlers = {
         closeDeathWith(nil); commitRun(); closeGroupSession()
         if moneyPending then moneyPending = false; appendMoney(true, pendingMoney) end
         appendSession()
+        armActionBarsSnapshot()   -- ADR 0260/amendment A3: geometry trigger, same shared timer
     end,
     TIME_PLAYED_MSG = onTimePlayed,                       -- /played anchor (ADR 0080)
     PLAYER_MONEY = captureMoneyDebounced,
@@ -2938,6 +3135,16 @@ local handlers = {
     -- PLAYER_LOGIN/PLAYER_EQUIPMENT_CHANGED above so the burst settles to one write.
     UNIT_STATS = armStatsSnapshot,
     COMBAT_RATING_UPDATE = armStatsSnapshot,
+    -- Action-bar contents + resolved UI geometry (ADR 0260): all seven triggers arm the SAME
+    -- shared debounced settle-capture (armActionBarsSnapshot); PLAYER_LOGIN/PLAYER_LOGOUT are
+    -- wired inline above (alongside their other teardown/seed work). D8's Edit Mode metadata
+    -- has its own independent, non-debounced trigger below.
+    ACTIONBAR_SLOT_CHANGED = armActionBarsSnapshot,
+    UPDATE_MACROS = armActionBarsSnapshot,
+    UPDATE_BINDINGS = armActionBarsSnapshot,
+    UI_SCALE_CHANGED = armActionBarsSnapshot,
+    DISPLAY_SIZE_CHANGED = armActionBarsSnapshot,
+    EDIT_MODE_LAYOUTS_UPDATED = captureEditMode,
 }
 
 -- `frame` is forward-declared in the dungeon section (the run state machine registers the
