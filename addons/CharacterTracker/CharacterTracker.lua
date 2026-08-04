@@ -35,8 +35,8 @@
 --   ["world_kills"]— open-world mob-kill census (flat dict keyed by "npcID:zoneID") (ADR 0119; PARTY_KILL outside a dungeon run, player/pet source only; {npc,name,zone,n,firstTs,lastTs}, cap-bounded; uses PARTY_KILL not UNIT_DIED because Era UNIT_DIED carries no source)
 --   ["lootCoords"] — loot coordinate-context stream (ADR 0118; CHAT_MSG_LOOT self "loot" lines, open-world only; {ts, x, y, mapid}, coalesced ≤1/sec, append-only)
 --   ["consumables"]— consumable-use ledger                   (ADR 0122; COMBAT_LOG_EVENT_UNFILTERED SPELL_CAST_SUCCESS from player, spellId→itemId cache-hit; {ts, itemId, itemName, spellId}, ring capped CONSUMABLE_BUFFER_CAP, append-only)
---   ["destroyed"] — item-destroy event ledger                (ADR 0125; DELETE_ITEM_CONFIRM; {ts, itemId, name, qty}, ring capped DESTROY_BUFFER_CAP, append-only)
---   ["crafts"]    — craft reagent-consumption ledger          (ADR 0121; UNIT_SPELLCAST_SUCCEEDED from player, open TradeSkill/Craft frame SELECTED recipe; {ts, profession, productId, productQty, reagents=[{id,qty}]}, ring capped CRAFT_BUFFER_CAP, append-only)
+--   ["destroyed"] — item-destroy event ledger                (ADR 0125/0268 D2; stashed on DELETE_ITEM_CONFIRM, committed on the DeleteCursorItem hook; {ts, itemId, name, qty}, ring capped DESTROY_BUFFER_CAP, append-only)
+--   ["crafts"]    — craft-cast ledger, spell id keyed          (ADR 0121/0268 D1; UNIT_SPELLCAST_SUCCEEDED from player; {ts, spellId, profession} — profession read live, spellId resolved against the seeded craft_spell map by INGEST, not the addon; ring capped CRAFT_BUFFER_CAP, append-only; v50 PLAYER_LOGIN prunes pre-0268 poisoned entries)
 --   ["groupSessions"]— world group-formation episode ledger    (ADR 0128; always-on GROUP_ROSTER_UPDATE, open-world only (not in any instance); {startTs, endTs, zone, members=[{guid,name,class,level,self}]}, ring capped GROUP_SESSION_CAP, append-only)
 --   ["skill_events"]— per-point skill-up event stream            (ADR 0116; CHAT_MSG_SKILL primary + SKILL_LINES_CHANGED diff safety net; {ts, skill, level}, ring capped SKILL_EVENT_CAP, append-only)
 --   ["flightpoints"]— known flight-point set (latest-wins, accumulate-by-name MAP)  (ADR 0127; TAXIMAP_OPENED, merge-accumulate — never cleared; taxi SPEND is intentionally NOT captured here, it is canonical in Journalator's journal_taxi, ADR 0158)
@@ -111,7 +111,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 49
+local SCHEMA_VERSION = 50
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -331,11 +331,20 @@ local function spellIdFromLink(link)
     return id and tonumber(id) or nil
 end
 
+-- A profession-name read is untrustworthy in two ways: the API can answer nil
+-- (no window open) or the literal string "UNKNOWN" (a frame still loading/
+-- transitioning between selections, ADR 0038/0268). Every profession read in
+-- this file rejects both the same way; shared here so the predicate is stated
+-- once instead of re-derived at each call site.
+local function unknownProfession(name)
+    return name == nil or name == "UNKNOWN"
+end
+
 -- Unified C_TradeSkillUI path (Classic Era 11508). recipeID == spell id.
 local function snapshotTradeSkillUI()
     if not (C_TradeSkillUI and C_TradeSkillUI.GetAllRecipeIDs) then return nil end
     local _, profName = C_TradeSkillUI.GetTradeSkillLine()
-    if not profName then return nil end
+    if unknownProfession(profName) then return nil end
     local known = {}
     for _, recipeID in ipairs(C_TradeSkillUI.GetAllRecipeIDs() or {}) do
         local info = C_TradeSkillUI.GetRecipeInfo(recipeID)
@@ -361,7 +370,7 @@ local function snapshotLegacyTradeSkill()
     -- GetTradeSkillLine() transiently returns the literal "UNKNOWN" while the frame
     -- is still loading; treat that as not-ready (a *_UPDATE event re-fires with the
     -- real name) so recipes are never filed under a bogus "UNKNOWN" profession.
-    if not profName or profName == "UNKNOWN" then return nil end
+    if unknownProfession(profName) then return nil end
     local n = GetNumTradeSkills()
     if not n or n == 0 then return nil end
     local known = {}
@@ -382,6 +391,7 @@ end
 local function snapshotLegacyCraft()
     if not (GetNumCrafts and GetCraftInfo) then return nil end
     local profName = GetCraftDisplaySkillLine and GetCraftDisplaySkillLine() or nil
+    if unknownProfession(profName) then return nil end
     local n = GetNumCrafts()
     if not n or n == 0 then return nil end
     local known = {}
@@ -2794,128 +2804,105 @@ local function captureEditMode()
                             ["layouts"] = result.layouts }
 end
 
--- ── item-destroy capture (ADR 0125) ──────────────────────────────────────────
--- Append-only destroy-event ledger. On DELETE_ITEM_CONFIRM, read item id + name
--- from GetCursorInfo() FIRST (gotcha 2: the cursor clears immediately after
--- confirm), then qty from StaticPopup1EditBox:GetText() when present (gotcha 1:
--- the confirmed quantity for a partial-stack destroy), else fall back to the
--- cursor item's stack count. Append {ts=time(), itemId, name, qty} to
--- ["destroyed"]. FIFO ring capped at DESTROY_BUFFER_CAP.
--- Never an engine input (ADRs 0026/0034 backtest purity).
+-- ── item-destroy capture (ADR 0125, split confirm/commit by ADR 0268 D2) ────
+-- DELETE_ITEM_CONFIRM fires when the confirmation popup APPEARS, not when the item is
+-- actually destroyed — writing the row there (the old behaviour) recorded a destroy even
+-- when the player clicked Cancel. D2 splits the capture in two:
+--   * DELETE_ITEM_CONFIRM reads GetCursorInfo() FIRST (gotcha 2: the cursor clears
+--     immediately after confirm) and the confirmed quantity by SCANNING StaticPopup1..N
+--     for the SHOWN popup that HAS an edit box (never hardcoding a slot — the dialog-
+--     template `.which` string is unverified against the real client), falling back to
+--     the cursor's own stack count — then STASHES {itemId, name, qty} in a file-local
+--     single-slot pending var. Nothing is written yet.
+--   * A new hooksecurefunc("DeleteCursorItem", …) post-hook — the call that actually
+--     destroys the item — commits the stash as one ["destroyed"] entry
+--     {ts=time() [at commit], itemId, name, qty} and clears the stash.
+-- Cancelling (the hook never fires) leaves the stash unconsumed: nothing is ever written.
+-- A second DELETE_ITEM_CONFIRM before any commit OVERWRITES the single-slot stash. The
+-- hook firing with no pending stash is a defensive no-op. FIFO ring capped at
+-- DESTROY_BUFFER_CAP. Never an engine input (ADRs 0026/0034 backtest purity).
+local pendingDestroy = nil
+
+-- Locate the SHOWN StaticPopup that has an edit box (the confirmed-quantity input),
+-- scanning StaticPopup1..STATICPOPUP_NUMDIALOGS — never hardcoding a slot. Identified by
+-- IsShown() + edit-box presence only; never keyed off an unverified `.which` dialog
+-- template string.
+local function findShownDestroyPopupQty()
+    local numDialogs = STATICPOPUP_NUMDIALOGS or 4
+    for i = 1, numDialogs do
+        local popup = _G["StaticPopup" .. i]
+        if popup and popup:IsShown() then
+            local editBox = _G["StaticPopup" .. i .. "EditBox"]
+            if editBox then
+                local qty = tonumber(editBox:GetText())
+                if qty then return qty end
+            end
+        end
+    end
+    return nil
+end
+
 local function onDestroyItem()
     -- Read cursor FIRST — it clears immediately after the event fires (gotcha 2).
     local infoType, itemId, itemLink, count = GetCursorInfo()
     if infoType ~= "item" or not itemId then return end
     -- Extract the item name from the link (|h[Name]|h).
     local name = itemLink and itemLink:match("|h%[(.-)%]|h") or nil
-    -- Confirmed quantity: popup edit box wins (partial-stack destroy, gotcha 1);
-    -- fall back to the cursor item's stack count when no popup is present.
-    local qty
-    if StaticPopup1EditBox then
-        local txt = StaticPopup1EditBox:GetText()
-        qty = txt and tonumber(txt) or count
-    else
-        qty = count
-    end
+    -- Confirmed quantity: the shown popup's edit box wins (partial-stack destroy);
+    -- fall back to the cursor item's stack count when no matching popup is found.
+    local qty = findShownDestroyPopupQty() or count
     if not qty then return end
-    local c = entry()
-    local log = c["destroyed"]
-    if type(log) ~= "table" then log = {}; c["destroyed"] = log end
-    log[#log + 1] = { ["ts"] = time(), ["itemId"] = itemId, ["name"] = name, ["qty"] = qty }
-    -- FIFO ring: evict the oldest entry past the cap.
-    while #log > DESTROY_BUFFER_CAP do table.remove(log, 1) end
+    -- Stash only — the actual destroy hasn't happened yet; DeleteCursorItem commits it.
+    pendingDestroy = { ["itemId"] = itemId, ["name"] = name, ["qty"] = qty }
 end
 
--- ── crafting reagent-consumption capture (ADR 0121) ──────────────────────────
--- Append-only craft-event ledger: on UNIT_SPELLCAST_SUCCEEDED for the player, read the
--- currently-open TradeSkill (Profession) frame's SELECTED recipe (primary path) or, if
--- none is open, the legacy Craft frame's SELECTED recipe (Enchanting fallback). Reuses
--- the same frame-reading idiom as the ADR 0038 recipe capture (snapshotLegacyTradeSkill/
--- snapshotLegacyCraft above) but targets the SELECTED recipe (GetTradeSkillSelectionIndex/
--- GetCraftSelectionIndex) rather than enumerating every known recipe.
-
--- Read the SELECTED TradeSkill recipe `i`'s product + reagents. Returns nil (productId)
--- when the product link doesn't resolve (no recipe selected / not readable). Gotcha 1: a
--- product that resolves but has zero readable reagent slots still returns an EMPTY
--- reagents table rather than nil, so the caller can append a product-only partial record.
-local function readTradeSkillCraftEvent(i)
-    local productId = itemIdFromLink(GetTradeSkillItemLink and GetTradeSkillItemLink(i))
-    if not productId then return nil end
-    local productQty = (GetTradeSkillNumMade and GetTradeSkillNumMade(i)) or 1
-    local reagents = {}
-    local n = (GetTradeSkillNumReagents and GetTradeSkillNumReagents(i)) or 0
-    for j = 1, n do
-        local _, _, reqCount = GetTradeSkillReagentInfo(i, j)
-        if reqCount and reqCount > 0 then
-            local rid = itemIdFromLink(GetTradeSkillReagentItemLink and GetTradeSkillReagentItemLink(i, j))
-            if rid then reagents[#reagents + 1] = { ["id"] = rid, ["qty"] = reqCount } end
-        end
-    end
-    return productId, productQty, reagents
+-- Commit the stashed destroy on the call that actually destroys the cursor item.
+-- Guarded exactly like the BuyTrainerService hook (only installs if both exist).
+if DeleteCursorItem and hooksecurefunc then
+    hooksecurefunc("DeleteCursorItem", function()
+        if not pendingDestroy then return end
+        local d = pendingDestroy
+        pendingDestroy = nil
+        local c = entry()
+        local log = c["destroyed"]
+        if type(log) ~= "table" then log = {}; c["destroyed"] = log end
+        log[#log + 1] = { ["ts"] = time(), ["itemId"] = d.itemId, ["name"] = d.name, ["qty"] = d.qty }
+        -- FIFO ring: evict the oldest entry past the cap.
+        while #log > DESTROY_BUFFER_CAP do table.remove(log, 1) end
+    end)
 end
 
--- Parallel Craft (legacy Enchanting) frame reader — same shape as readTradeSkillCraftEvent
--- above but over the GetCraft* API family.
-local function readCraftCraftEvent(i)
-    local productId = itemIdFromLink(GetCraftItemLink and GetCraftItemLink(i))
-    if not productId then return nil end
-    local productQty = (GetCraftNumMade and GetCraftNumMade(i)) or 1
-    local reagents = {}
-    local n = (GetCraftNumReagents and GetCraftNumReagents(i)) or 0
-    for j = 1, n do
-        local _, _, reqCount = GetCraftReagentInfo(i, j)
-        if reqCount and reqCount > 0 then
-            local rid = itemIdFromLink(GetCraftReagentItemLink and GetCraftReagentItemLink(i, j))
-            if rid then reagents[#reagents + 1] = { ["id"] = rid, ["qty"] = reqCount } end
-        end
-    end
-    return productId, productQty, reagents
-end
-
--- UNIT_SPELLCAST_SUCCEEDED(unit, castGUID, spellID): gated on the player's own cast.
--- Reads the open TradeSkill frame first, then the Craft frame; neither open with a
--- SELECTED recipe that resolves a product → skip (no row) — a regular, non-craft spell
--- cast is conservatively ignored, exactly like the consumables cache-miss (ADR 0122).
--- Appends {ts=time(), profession, productId, productQty, reagents=[{id,qty},…]} to
--- ["crafts"]. FIFO ring capped at CRAFT_BUFFER_CAP. Never an engine input (ADRs 0026/0034
--- backtest purity) — attribution/analysis only.
-local function onCraftSpellcastSucceeded(unit)
+-- ── crafting spell-id capture (ADR 0121, rewritten by ADR 0268 D1) ───────────
+-- Append-only craft-event ledger: on UNIT_SPELLCAST_SUCCEEDED for the player, the
+-- handler identifies the cast from the EVENT'S OWN PAYLOAD (`spellID`) rather than
+-- reading a selected-recipe frame — the frame-read gave a stale "UNKNOWN" profession
+-- and a stale selection index equal footing with a real craft, fabricating ~75% of the
+-- historical ledger (ADR 0268 Context). `spellID` is stored verbatim and resolved
+-- against the seeded `craft_spell` map by INGEST, never validated here — the addon
+-- performs zero craft-spell filtering (ADR 0268 Option E: a non-craft spell cast while
+-- a real profession frame is open still writes a row; the map is the filter, not this
+-- handler). Profession is still read LIVE at cast time: GetTradeSkillLine() first,
+-- falling back to GetCraftDisplaySkillLine() when that is nil/"UNKNOWN" (Enchanting has
+-- no TradeSkill window of its own) — both rejected on nil/"UNKNOWN". Appends
+-- {ts=time(), spellId=spellID, profession} to ["crafts"] — EXACTLY these three keys, no
+-- productId/productQty/reagents (ingest resolves those from the seeded map). FIFO ring
+-- capped at CRAFT_BUFFER_CAP, append-only, never coalesced. Never an engine input (ADRs
+-- 0026/0034 backtest purity) — attribution/analysis only.
+local function onCraftSpellcastSucceeded(unit, castGUID, spellID)
     if unit ~= "player" then return end
 
-    local profession, productId, productQty, reagents
-
-    local tsProf = GetTradeSkillLine and GetTradeSkillLine()
-    if tsProf then
-        local sel = GetTradeSkillSelectionIndex and GetTradeSkillSelectionIndex()
-        if sel then
-            local pid, pqty, rg = readTradeSkillCraftEvent(sel)
-            if pid then profession, productId, productQty, reagents = tsProf, pid, pqty, rg end
-        end
+    local profession = GetTradeSkillLine and GetTradeSkillLine()
+    if unknownProfession(profession) then
+        profession = GetCraftDisplaySkillLine and GetCraftDisplaySkillLine()
     end
+    if unknownProfession(profession) then return end
 
-    if not productId then
-        local cfProf = GetCraftDisplaySkillLine and GetCraftDisplaySkillLine()
-        if cfProf then
-            local sel = GetCraftSelectionIndex and GetCraftSelectionIndex()
-            if sel then
-                local pid, pqty, rg = readCraftCraftEvent(sel)
-                if pid then profession, productId, productQty, reagents = cfProf, pid, pqty, rg end
-            end
-        end
-    end
-
-    if not productId then return end   -- neither frame open with a resolvable selection
+    if not spellID then return end
 
     local c = entry()
     local log = c["crafts"]
     if type(log) ~= "table" then log = {}; c["crafts"] = log end
-    log[#log + 1] = {
-        ["ts"]         = time(),
-        ["profession"] = profession,
-        ["productId"]  = productId,
-        ["productQty"] = productQty,
-        ["reagents"]   = reagents,
-    }
+    log[#log + 1] = { ["ts"] = time(), ["spellId"] = spellID, ["profession"] = profession }
     -- FIFO ring: evict the oldest entry past the cap.
     while #log > CRAFT_BUFFER_CAP do table.remove(log, 1) end
 end
@@ -2930,6 +2917,33 @@ local handlers = {
         local c = CharacterTrackerDB and CharacterTrackerDB["chars"]
             and CharacterTrackerDB["chars"][GetRealmName() .. "." .. UnitName("player")]
         if c and c["recipes"] then c["recipes"]["UNKNOWN"] = nil end
+
+        -- v50 self-heal (ADR 0268): prune poisoned ["crafts"] entries — an old-shape
+        -- entry (no spellId, from before the D1 rewrite) would abort ingest's new
+        -- raise-on-unresolvable-spell-id path, and an "UNKNOWN"/nil-profession entry was
+        -- fabricated by the pre-fix phantom-craft defect. Keep ONLY entries that carry
+        -- BOTH a spellId AND a real (non-nil, non-"UNKNOWN") profession. Compacts in
+        -- place, preserving order (no nil holes); idempotent across repeated logins —
+        -- an already-clean array survives unchanged.
+        --
+        -- ACCOUNT-WIDE, not per-character (ADR 0268 amendment): CharacterTrackerDB is
+        -- account-wide and ingest reads EVERY character's ["crafts"] array, so a prune
+        -- scoped to only the logging-in character leaves poisoned entries on every other
+        -- character in the file, and a single one aborts the whole craft ingest. Walk
+        -- every character; skip one with no ["crafts"] section without erroring.
+        if CharacterTrackerDB and CharacterTrackerDB["chars"] then
+            for _, other in pairs(CharacterTrackerDB["chars"]) do
+                if other["crafts"] then
+                    local kept = {}
+                    for _, craft in ipairs(other["crafts"]) do
+                        if craft["spellId"] and not unknownProfession(craft["profession"]) then
+                            kept[#kept + 1] = craft
+                        end
+                    end
+                    other["crafts"] = kept
+                end
+            end
+        end
 
         recoverOpenRun()    -- ADR 0136: recover (or drop) a leftover open-run slot first
 
@@ -2982,7 +2996,10 @@ local handlers = {
         closeDeathWith(nil); commitRun(); closeGroupSession()
         if moneyPending then moneyPending = false; appendMoney(true, pendingMoney) end
         appendSession()
-        armActionBarsSnapshot()   -- ADR 0260/amendment A3: geometry trigger, same shared timer
+        -- ADR 0268 D3: SYNCHRONOUS at logout — armActionBarsSnapshot()'s C_Timer.After(1s)
+        -- never fires before the client writes SavedVariables and exits, so the logout
+        -- geometry trigger silently never ran. Every other trigger keeps the debounced arm.
+        captureActionBarsAndUiFrames()
     end,
     TIME_PLAYED_MSG = onTimePlayed,                       -- /played anchor (ADR 0080)
     PLAYER_MONEY = captureMoneyDebounced,

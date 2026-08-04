@@ -910,6 +910,120 @@ function GetCraftReagentItemLink(i, j)
     local g = r.reagents[j]; return g and g.link or nil
 end
 
+-- Recipe-ENUMERATION surfaces (ADR 0038 captureRecipes / ADR 0268 D4 guard-symmetry).
+-- Distinct from the SELECTION+product/reagent reads the craft-event handler (ADR 0121/
+-- 0268 D1) uses on the SAME MOCK.tradeskill/MOCK.craft tables above — these additional
+-- getters expose the FULL recipe list each frame's captureRecipes() enumeration walks.
+-- Reusing the existing recipe tables means `open_tradeskill()`/`open_craft()` (already
+-- used to drive the craft-event tests) also drive these enumeration reads, with no new
+-- Python-side recipe-staging method needed. Recipe *names* are recovered from each
+-- recipe's product link (`_linkName`), matching what `_load_recipes` encodes there.
+function GetNumTradeSkills()
+    local ts = MOCK.tradeskill; if not ts then return 0 end
+    return #ts.recipes
+end
+function GetTradeSkillInfo(i)
+    local ts = MOCK.tradeskill; if not ts then return nil end
+    local r = ts.recipes[i]; if not r then return nil end
+    return _linkName(r.productLink) or "Recipe", nil   -- name, skillType (never "header")
+end
+function GetNumCrafts()
+    local cf = MOCK.craft; if not cf then return 0 end
+    return #cf.recipes
+end
+function GetCraftInfo(i)
+    local cf = MOCK.craft; if not cf then return nil end
+    local r = cf.recipes[i]; if not r then return nil end
+    return _linkName(r.productLink) or "Recipe", "texture", nil   -- name, subText, craftType
+end
+
+-- Unified C_TradeSkillUI recipe-ENUMERATION path (ADR 0038 modern path; ADR 0268 D4
+-- guard target). A SEPARATE mock table (MOCK.tradeSkillUI) from the legacy
+-- GetTradeSkillLine()/MOCK.tradeskill model above, so a spec can stage the modern path
+-- without disturbing the legacy SELECTION/product mocks the craft-event tests use.
+-- GetRecipeItemLink is deliberately left undefined (existence-guarded in the addon), so
+-- a captured recipe's `item` defaults to 0 — minimal fidelity, sufficient for the D4
+-- guard-symmetry property this mock exists to test.
+MOCK.tradeSkillUI = nil   -- nil = closed/never opened; {profession=, recipes={ {id,learned,name}, … }}
+function MOCK_OPEN_TRADESKILLUI(profession, recipes)
+    MOCK.tradeSkillUI = { profession = profession, recipes = recipes or {} }
+end
+function MOCK_CLOSE_TRADESKILLUI() MOCK.tradeSkillUI = nil end
+C_TradeSkillUI = {
+    GetTradeSkillLine = function()
+        local t = MOCK.tradeSkillUI
+        if not t then return nil, nil end
+        return nil, t.profession   -- (id, name) — the addon reads only the 2nd return
+    end,
+    GetAllRecipeIDs = function()
+        local t = MOCK.tradeSkillUI
+        local ids = {}
+        if not t then return ids end
+        for _, r in ipairs(t.recipes) do ids[#ids + 1] = r.id end
+        return ids
+    end,
+    GetRecipeInfo = function(recipeID)
+        local t = MOCK.tradeSkillUI; if not t then return nil end
+        for _, r in ipairs(t.recipes) do
+            if r.id == recipeID then return { learned = r.learned, name = r.name } end
+        end
+        return nil
+    end,
+}
+
+-- Cursor object (ADR 0125/0268 D2 destroy capture). `GetCursorInfo()` returns
+-- (infoType, id, link, count) while an object is on the cursor, nil once cleared —
+-- `ClearCursor()` models the LIVE client's own behaviour (the cursor clears immediately
+-- on DELETE_ITEM_CONFIRM, ADR 0125 gotcha 2), and a spec can also call it directly to
+-- prove a value the handler already STASHED survives the clear. `infoType` other than
+-- "item" (e.g. "money") models a non-item cursor object the handler must ignore.
+MOCK.cursorItem = nil
+function GetCursorInfo()
+    local c = MOCK.cursorItem
+    if not c then return nil end
+    return c.infoType, c.id, c.link, c.count
+end
+function ClearCursor() MOCK.cursorItem = nil end
+function MOCK_SET_CURSOR(infoType, id, link, count)
+    MOCK.cursorItem = { infoType = infoType, id = id, link = link, count = count }
+end
+function MOCK_CLEAR_CURSOR() MOCK.cursorItem = nil end
+
+-- A no-op base global so the addon's `hooksecurefunc("DeleteCursorItem", …)` (ADR 0268
+-- D2) has something to wrap — mirrors the existing base `BuyTrainerService`/
+-- `GetQuestReward` no-ops. A spec calls it directly (`delete_cursor_item()`) to fire the
+-- addon's post-hook, exactly like `buy_trainer_service`.
+function DeleteCursorItem() end
+
+-- StaticPopup1..N pool (ADR 0268 D2). Each seeded slot is a DATA-ONLY table exposing
+-- `:IsShown()` and, when text is given, a SIBLING `StaticPopup<N>EditBox` global exposing
+-- `:GetText()` — mirroring the real client's naming (`StaticPopup1`, `StaticPopup1EditBox`,
+-- …) so a spec can prove the handler SCANS the pool for the shown popup that HAS an edit
+-- box, rather than hardcoding slot 1. Deliberately carries NO `.which`/dialog-key field —
+-- that string is unverified against the real client (ADR 0268 D2 flag), so identifying the
+-- active delete popup by IsShown()+editBox-presence is the only signal this mock offers.
+MOCK.staticPopups = {}   -- index -> frame name, tracked for MOCK_CLEAR_STATIC_POPUPS
+function MOCK_SEED_STATIC_POPUP(index, shown, text)
+    local name = "StaticPopup" .. index
+    _G[name] = {
+        _shown = shown and true or false,
+        IsShown = function(self) return self._shown end,
+    }
+    if text ~= nil then
+        _G[name .. "EditBox"] = { _t = text, GetText = function(self) return self._t end }
+    else
+        _G[name .. "EditBox"] = nil
+    end
+    MOCK.staticPopups[index] = name
+end
+function MOCK_CLEAR_STATIC_POPUPS()
+    for _, name in pairs(MOCK.staticPopups) do
+        _G[name] = nil
+        _G[name .. "EditBox"] = nil
+    end
+    MOCK.staticPopups = {}
+end
+
 -- frame: capture RegisterEvent / SetScript so FIRE can mimic the client's dispatch
 _MOCK_FRAME = nil
 function CreateFrame(kind)
@@ -1748,19 +1862,159 @@ class Addon:
                 add_reagent(i, self._link(g["id"], g.get("name", "Reagent")), g["qty"])
 
     def craft(self, spell_id: int = 0, unit: str = "player") -> None:
-        """Fire UNIT_SPELLCAST_SUCCEEDED(unit, castGUID, spellID) — a completed craft cast
-        (ADR 0121). The handler gates on ``unit == "player"`` and reads the open craft
-        frame's SELECTED recipe; pass ``unit != "player"`` for a non-player cast (skipped).
-        The spellID is not used to look anything up (the open frame is the source), so any
-        value drives a capture."""
+        """Fire UNIT_SPELLCAST_SUCCEEDED(unit, castGUID, spellID) — a completed cast (ADR
+        0121, signature/body rewritten by ADR 0268 D1). The handler gates on
+        ``unit == "player"``, then reads the live profession (``GetTradeSkillLine()``,
+        falling back to ``GetCraftDisplaySkillLine()``); ``spell_id`` is now emitted
+        VERBATIM as the row's ``spellId`` (no frame/selection read, no product/reagent
+        resolution — that is ingest's job against the seeded spell map)."""
         self.fire("UNIT_SPELLCAST_SUCCEEDED", unit, "Cast-1", spell_id)
 
     def crafts(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
         """The character's ``["crafts"]`` append-only craft-event array as a Python list in
-        key order (ADR 0121). parse_file yields the bare array as {1:…, 2:…}; flatten to a
-        list. Empty if no craft has been captured yet. Each entry's ``reagents`` sub-array
-        reads back the same way ({1:…, 2:…}). Mirrors ``consumables()`` / ``loot()``."""
+        key order (ADR 0121/0268). parse_file yields the bare array as {1:…, 2:…}; flatten
+        to a list. Empty if no craft has been captured yet. Post-ADR-0268 each entry is
+        exactly ``{ts, spellId, profession}``. Mirrors ``consumables()`` / ``loot()``."""
         raw = self.char(realm, name).get("crafts")
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
+
+    def seed_crafts(self, entries: list[dict], realm: str = "Whitemane",
+                    name: str = "Bob") -> None:
+        """Inject ``entries`` directly into the char record's ``["crafts"]`` array,
+        bypassing the normal ``craft()``-driven emit path entirely (mirrors
+        ``seed_open_run``). Lets a spec stage pre-existing legacy-shaped (``{ts,
+        profession, productId, productQty, reagents}``) or ``UNKNOWN``-profession craft
+        rows as pre-existing poisoned SavedVariables state — the v50 ``PLAYER_LOGIN``
+        prune migration's input (ADR 0268)."""
+        rec = self._char_shell(realm, name)
+        rec["crafts"] = self._py_to_lua(entries)
+
+    def seed_recipes(self, recipes: dict, realm: str = "Whitemane",
+                     name: str = "Bob") -> None:
+        """Inject ``recipes`` directly into the char record's ``["recipes"]`` map,
+        bypassing ``captureRecipes()`` entirely (mirrors ``seed_crafts``). Lets a spec
+        stage a stale pre-existing profession entry (e.g. ``{"UNKNOWN": {...}}``) the
+        ``PLAYER_LOGIN`` self-heal must remove, independent of whichever recipe-capture
+        path is (or isn't yet) guarded (ADR 0038/0268)."""
+        rec = self._char_shell(realm, name)
+        rec["recipes"] = self._py_to_lua(recipes)
+
+    def seed_character_shell(self, realm: str = "Whitemane", name: str = "Bob") -> None:
+        """Ensure a bare character record exists for ``(realm, name)`` with NO facet data
+        at all — models an account character already present in the SavedVariables file
+        (has logged in before) but with no ``["crafts"]`` section yet (e.g. has never
+        crafted). Thin wrapper over ``_char_shell`` that writes nothing further, unlike
+        ``seed_crafts``/``seed_recipes``. Used to prove the v50 crafts-prune walk SKIPS a
+        craft-less character without erroring, once that walk becomes account-wide (ADR
+        0268 Purge)."""
+        self._char_shell(realm, name)
+
+    def recipes(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+        """The character's ``["recipes"]`` latest-wins map (ADR 0038), keyed by profession
+        name, each value ``{ts, known=[{spell,item,name}, ...]}`` with ``known`` flattened
+        to a Python list in slot order (parse_file yields it as {1:…, 2:…}). ``None`` if
+        the section was never written. Mirrors ``questlog()``'s nested-array flattening."""
+        raw = self.char(realm, name).get("recipes")
+        if not isinstance(raw, dict):
+            return None
+        out = {}
+        for prof, prof_entry in raw.items():
+            if not isinstance(prof_entry, dict):
+                continue
+            prof_entry = dict(prof_entry)
+            known = prof_entry.get("known")
+            if isinstance(known, dict):
+                prof_entry["known"] = [known[k] for k in sorted(known)]
+            else:
+                prof_entry["known"] = []
+            out[prof] = prof_entry
+        return out
+
+    def open_tradeskill_ui(self, profession: str | None,
+                          recipes: list[dict] | None = None) -> None:
+        """Open the MODERN ``C_TradeSkillUI`` recipe-enumeration frame (ADR 0038's unified
+        path; ADR 0268 D4 guard target) — independent of ``open_tradeskill()``'s legacy
+        ``GetTradeSkillLine()``/selection model. ``recipes`` is a list of ``{"recipe_id",
+        "learned"?, "name"?}``; each recipe's product link is left unmocked
+        (``GetRecipeItemLink`` is not defined), so a captured ``item`` defaults to 0.
+        ``profession=None`` models the frame closed/not-ready (``GetTradeSkillLine()``
+        answers a nil profession)."""
+        payload = [
+            {"id": r["recipe_id"], "learned": r.get("learned", True),
+             "name": r.get("name", "Recipe")}
+            for r in (recipes or [])
+        ]
+        self.g.MOCK_OPEN_TRADESKILLUI(profession, self._py_to_lua(payload))
+
+    def close_tradeskill_ui(self) -> None:
+        """Close the modern ``C_TradeSkillUI`` frame (``GetTradeSkillLine()`` -> nil
+        profession afterward)."""
+        self.g.MOCK_CLOSE_TRADESKILLUI()
+
+    def trade_skill_show(self) -> None:
+        """Fire TRADE_SKILL_SHOW — the ADR 0038 recipe-capture trigger for the TradeSkill
+        (Profession) frame family (both the modern ``C_TradeSkillUI`` and legacy
+        ``GetNumTradeSkills`` paths)."""
+        self.fire("TRADE_SKILL_SHOW")
+
+    def craft_show(self) -> None:
+        """Fire CRAFT_SHOW — the ADR 0038 recipe-capture trigger for the legacy Craft
+        frame (Enchanting)."""
+        self.fire("CRAFT_SHOW")
+
+    # item-destroy capture (ADR 0125, split confirm/commit by ADR 0268 D2) ---
+    def set_cursor(self, info_type: str, item_id: int | None = None, name: str = "Item",
+                  count: int = 1) -> None:
+        """Stage ``GetCursorInfo()`` (ADR 0268 D2). ``info_type`` mirrors the real API's
+        first return (``"item"``, ``"money"``, ``"spell"``, …); ``item_id``/``name`` build
+        a parseable ``|Hitem:<id>|h[<name>]|h`` link when ``info_type == "item"``. Pass an
+        ``info_type`` other than ``"item"`` to model a non-item cursor object (the D2
+        guard: no stash, no row)."""
+        link = None
+        if item_id is not None:
+            link = "|Hitem:%d:0|h[%s]|h" % (item_id, name)
+        self.g.MOCK_SET_CURSOR(info_type, item_id, link, count)
+
+    def set_cursor_item(self, item_id: int, name: str, count: int) -> None:
+        """Stage an ITEM on the cursor (``GetCursorInfo()`` -> ``"item"``, item_id, link,
+        count) — the common D2 stash-read case."""
+        self.set_cursor("item", item_id, name, count)
+
+    def clear_cursor(self) -> None:
+        """Clear the cursor (``ClearCursor()``) — ``GetCursorInfo()`` -> nil afterward.
+        Models gotcha 2: the cursor clears immediately after ``DELETE_ITEM_CONFIRM``, so a
+        spec can prove the D2 stash (not a fresh cursor read) is what the commit hook
+        uses."""
+        self.g.MOCK_CLEAR_CURSOR()
+
+    def delete_cursor_item(self) -> None:
+        """Call the global ``DeleteCursorItem()`` directly so the addon's post-hook fires
+        (ADR 0268 D2) — a FUNCTION-CALL hook, not an event, mirroring
+        ``buy_trainer_service``/``take_inbox_item``."""
+        self.g.DeleteCursorItem()
+
+    def seed_static_popup(self, index: int, text: str | None = None,
+                          shown: bool = False) -> None:
+        """Seed one ``StaticPopup<index>`` frame (ADR 0268 D2): ``:IsShown()`` returns
+        ``shown``; when ``text`` is given, ``StaticPopup<index>EditBox:GetText()`` returns
+        it (models the confirmed-quantity edit box). ``text=None`` models a popup with NO
+        edit box (e.g. an unrelated shown dialog). The handler must SCAN the pool for the
+        shown popup that HAS an edit box — never hardcode slot 1, and never key off an
+        unverified ``.which`` dialog-template string (this mock deliberately carries none)."""
+        self.g.MOCK_SEED_STATIC_POPUP(index, shown, text)
+
+    def clear_static_popups(self) -> None:
+        """Remove every frame seeded via ``seed_static_popup`` (mirrors ``clear_frames``)."""
+        self.g.MOCK_CLEAR_STATIC_POPUPS()
+
+    def destroyed(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's ``["destroyed"]`` append-only destroy-event ring as a Python
+        list in key order (ADR 0125/0268). parse_file yields the bare array as {1:…, 2:…};
+        flatten to a list. Empty if no destroy has been committed yet. Mirrors
+        ``crafts()``/``deaths()``."""
+        raw = self.char(realm, name).get("destroyed")
         if not isinstance(raw, dict):
             return []
         return [raw[k] for k in sorted(raw)]
@@ -1911,6 +2165,27 @@ class Addon:
                 t[i] = self._py_to_lua(v)
             return t
         return obj
+
+    def _char_shell(self, realm: str, name: str):
+        """Return the char record TABLE for (realm, name), building the
+        ``CharacterTrackerDB``/``["chars"]`` shell first if no capture has created it yet
+        (the same bootstrap ``seed_open_run`` inlines). Used by ``seed_crafts``/
+        ``seed_recipes`` to stage pre-existing SavedVariables state without going through
+        the normal capture path."""
+        if lupa.lua_type(self.g.CharacterTrackerDB) != "table":
+            shell = self.lua.table()
+            shell["v"] = 0
+            shell["chars"] = self.lua.table()
+            self.g.CharacterTrackerDB = shell
+        db = self.g.CharacterTrackerDB
+        if lupa.lua_type(db["chars"]) != "table":
+            db["chars"] = self.lua.table()
+        key = f"{realm}.{name}"
+        rec = db["chars"][key]
+        if lupa.lua_type(rec) != "table":
+            rec = self.lua.table()
+            db["chars"][key] = rec
+        return rec
 
     def open_run_slot(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
         """The character's ``["openRun"]`` write-through SV scratch slot (ADR 0136) as a
