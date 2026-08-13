@@ -1469,6 +1469,30 @@ local lastXpTotal = nil   -- in-memory running total for gap detection (no SV wr
 -- Uses PARTY_KILL (not UNIT_DIED) because real Era UNIT_DIED carries no source fields.
 local lastKill = nil      -- { name=, level=, t= } or nil
 
+-- Append one XP-grant row to the bounded ring, shared by the kill and exploration legs.
+-- ADR 0143: only kill rows carry mobLevel, stamped iff the lastKill context is fresh
+-- (≤5 s) AND the mob name matches AND the captured level is a number (nil = unreadable
+-- at the kill instant). Exploration rows never carry one.
+local function appendXpGain(amount, restedBonus, source, mob)
+    local c = entry()
+    local log = c["xp_gains"]
+    if type(log) ~= "table" then log = {}; c["xp_gains"] = log end
+    local newEntry = {
+        ["ts"]          = time(),
+        ["amount"]      = amount,
+        ["restedBonus"] = restedBonus,
+        ["source"]      = source,
+        ["mob"]         = mob,
+    }
+    if source == "kill" and lastKill and lastKill.name == mob
+       and type(lastKill.level) == "number"
+       and (time() - lastKill.t) <= 5 then
+        newEntry["mobLevel"] = lastKill.level
+    end
+    log[#log + 1] = newEntry
+    while #log > XP_GAIN_CAP do table.remove(log, 1) end
+end
+
 local function captureXpGain(msg)
     if type(msg) ~= "string" then return end
 
@@ -1495,40 +1519,27 @@ local function captureXpGain(msg)
         restedBonus = tonumber(msg:match("%+(%d+) exp %a+ bonus")) or 0
     end
 
-    -- Try exploration format: "Discovered <Area>: <N> experience gained"
-    if not amount then
-        local explAmt = msg:match(": (%d+) experience gained")
-        if explAmt then
-            amount = tonumber(explAmt)
-            restedBonus = 0
-            source = "exploration"
-            mob = ""
-        end
-    end
-
     if not amount then return end   -- unrecognised format → ignore
 
-    local c = entry()
-    local log = c["xp_gains"]
-    if type(log) ~= "table" then log = {}; c["xp_gains"] = log end
-    -- ADR 0143: build the entry table first, then conditionally stamp mobLevel.
-    -- Only kill XP lines get a level; exploration rows never carry it. The level is
-    -- stamped iff the lastKill context is fresh (≤5 s) AND the mob name matches AND
-    -- the captured level is a number (nil = unreadable at the kill instant).
-    local newEntry = {
-        ["ts"]          = time(),
-        ["amount"]      = amount,
-        ["restedBonus"] = restedBonus,
-        ["source"]      = source,
-        ["mob"]         = mob,
-    }
-    if source == "kill" and lastKill and lastKill.name == mob
-       and type(lastKill.level) == "number"
-       and (time() - lastKill.t) <= 5 then
-        newEntry["mobLevel"] = lastKill.level
-    end
-    log[#log + 1] = newEntry
-    while #log > XP_GAIN_CAP do table.remove(log, 1) end
+    appendXpGain(amount, restedBonus, source, mob)
+end
+
+-- Zone/area discovery XP (ADR 0117's exploration leg), on CHAT_MSG_SYSTEM.
+--   ERR_ZONE_EXPLORED_XP = "Discovered %s: %d experience gained"
+-- This is a SYSTEM message, NOT a CHAT_MSG_COMBAT_XP_GAIN one — that event carries kill
+-- XP only. The leg shipped subscribed to the kill event and therefore never once fired:
+-- the operator's own client chat log (ADR 0193) holds 108 discovery lines that the very
+-- pattern below would have matched, against 0 exploration rows ever captured. Blizzard's
+-- own chat consumers split the two events the same way (ChatCleaner's Experience.lua
+-- matches ERR_ZONE_EXPLORED_XP under its CHAT_MSG_SYSTEM branch).
+-- CHAT_MSG_SYSTEM carries plenty besides discoveries (offline notices, /afk, skill-ups),
+-- so the pattern must anchor on the full "Discovered <area>: <N> experience gained"
+-- shape, not merely on a trailing number.
+local function captureExplorationXp(msg)
+    if type(msg) ~= "string" then return end
+    local amount = tonumber(msg:match("^Discovered .+: (%d+) experience gained"))
+    if not amount then return end
+    appendXpGain(amount, 0, "exploration", "")
 end
 
 -- PLAYER_XP_UPDATE: maintain the in-memory running total for gap detection only.
@@ -3087,6 +3098,8 @@ local handlers = {
     -- XP-gain ledger (ADR 0117): each XP grant (kill or exploration) appends to
     -- ["xp_gains"]; PLAYER_XP_UPDATE maintains the in-memory running total only.
     CHAT_MSG_COMBAT_XP_GAIN = captureXpGain,
+    -- ADR 0117's exploration leg lives on CHAT_MSG_SYSTEM, not on the kill event above.
+    CHAT_MSG_SYSTEM = captureExplorationXp,
     PLAYER_XP_UPDATE = onPlayerXpUpdate,
     -- Loot ledger (ADR 0070/0160): create-only ("You create: …"). captureLoot takes the
     -- message text, so the dispatch must forward the event's payload (below).
