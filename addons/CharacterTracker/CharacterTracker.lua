@@ -1473,7 +1473,7 @@ local lastKill = nil      -- { name=, level=, t= } or nil
 -- ADR 0143: only kill rows carry mobLevel, stamped iff the lastKill context is fresh
 -- (≤5 s) AND the mob name matches AND the captured level is a number (nil = unreadable
 -- at the kill instant). Exploration rows never carry one.
-local function appendXpGain(amount, restedBonus, source, mob)
+local function appendXpGain(amount, restedBonus, groupBonus, source, mob)
     local c = entry()
     local log = c["xp_gains"]
     if type(log) ~= "table" then log = {}; c["xp_gains"] = log end
@@ -1481,6 +1481,7 @@ local function appendXpGain(amount, restedBonus, source, mob)
         ["ts"]          = time(),
         ["amount"]      = amount,
         ["restedBonus"] = restedBonus,
+        ["groupBonus"]  = groupBonus,
         ["source"]      = source,
         ["mob"]         = mob,
     }
@@ -1496,7 +1497,7 @@ end
 local function captureXpGain(msg)
     if type(msg) ~= "string" then return end
 
-    local amount, restedBonus, source, mob
+    local amount, restedBonus, groupBonus, source, mob
 
     -- Try kill formats first: "<Mob> dies, you gain <N> experience[. (<R> exp <Type> bonus | rested bonus: <R>)]"
     -- Pattern: mob name, then the kill phrase, then optional rested suffix.
@@ -1517,11 +1518,15 @@ local function captureXpGain(msg)
         -- never matched either). The group clause is a DIFFERENT bonus and carries no
         -- "exp", which is what keeps a group-only line from reading as rested XP.
         restedBonus = tonumber(msg:match("%+(%d+) exp %a+ bonus")) or 0
+        -- The party bonus is a SECOND, distinct quantity riding the same suffix
+        -- (COMBATLOG_XPGAIN_FIRSTPERSON_GROUP / …_EXHAUSTION1_GROUP). It carries no
+        -- "exp", which is exactly what keeps the two clauses apart.
+        groupBonus = tonumber(msg:match("%+(%d+) group bonus")) or 0
     end
 
     if not amount then return end   -- unrecognised format → ignore
 
-    appendXpGain(amount, restedBonus, source, mob)
+    appendXpGain(amount, restedBonus, groupBonus or 0, source, mob)
 end
 
 -- Zone/area discovery XP (ADR 0117's exploration leg), on CHAT_MSG_SYSTEM.
@@ -1539,7 +1544,7 @@ local function captureExplorationXp(msg)
     if type(msg) ~= "string" then return end
     local amount = tonumber(msg:match("^Discovered .+: (%d+) experience gained"))
     if not amount then return end
-    appendXpGain(amount, 0, "exploration", "")
+    appendXpGain(amount, 0, 0, "exploration", "")
 end
 
 -- PLAYER_XP_UPDATE: maintain the in-memory running total for gap detection only.
