@@ -312,8 +312,14 @@ function MOCK_OPEN_CRAFT(profession, selection)
     MOCK.craft = { profession = profession, selection = selection, recipes = {} }
 end
 function MOCK_CLOSE_CRAFT() MOCK.craft = nil end
-function MOCK_CRAFT_RECIPE(i, productLink, productQty)
-    MOCK.craft.recipes[i] = { productLink = productLink, productQty = productQty, reagents = {} }
+-- `spellId`/`name` (ADR 0269 D4) are the recipe's OWN fields — the values
+-- `GetCraftItemLink` below synthesizes its enchant link from at call time. `productLink`
+-- is kept only as a legacy fallback for `GetCraftInfo`'s display-name read when no `name`
+-- is given (pre-0269 fixtures pass `product_name` only); it is NEVER read by
+-- `GetCraftItemLink` (D4: the mock must not be satisfiable from a product id).
+function MOCK_CRAFT_RECIPE(i, productLink, productQty, spellId, name)
+    MOCK.craft.recipes[i] = { productLink = productLink, productQty = productQty,
+                              reagents = {}, spellId = spellId, name = name }
 end
 function MOCK_CRAFT_REAGENT(i, link, req)
     local r = MOCK.craft.recipes[i].reagents
@@ -884,9 +890,27 @@ end
 function GetCraftSelectionIndex()
     return MOCK.craft and MOCK.craft.selection or nil
 end
+-- ADR 0269 D4: synthesize an ENCHANT link from the recipe's OWN spellId/name at call
+-- time — never return a stored item-link (today's pre-0269 behaviour, `r.productLink`
+-- verbatim). This mirrors the live probe (2026-08-04): every Craft-frame entry, including
+-- the four that genuinely create items, answers an `|Henchant:<spell>|h[<name>]|h` link,
+-- which the addon's `itemIdFromLink` (matches `|Hitem:` only) can never parse. No spec can
+-- hand this mock a `|Hitem:` link — `product_id` has no bearing on what this returns.
 function GetCraftItemLink(i)
     local cf = MOCK.craft; if not cf then return nil end
-    local r = cf.recipes[i]; return r and r.productLink or nil
+    local r = cf.recipes[i]; if not r then return nil end
+    return "|Henchant:" .. tostring(r.spellId or 0) .. "|h[" .. (r.name or "") .. "]|h"
+end
+-- ADR 0269 D4 point 3: DEFINED (not absent), returns nil for every index — matching the
+-- live probe's finding that the API exists but answers nil to addon callers. The counter
+-- is a call-count SPY (D4 point 4): because the return is unconditionally nil, no
+-- return-value assertion could ever detect a future re-introduced
+-- `... or spellIdFromLink(GetCraftRecipeLink(i))` fallback (D1: the call must be DELETED,
+-- not kept as a dead fallback) — only counting invocations can.
+MOCK.craftRecipeLinkCalls = 0
+function GetCraftRecipeLink(i)
+    MOCK.craftRecipeLinkCalls = MOCK.craftRecipeLinkCalls + 1
+    return nil
 end
 function GetCraftNumMade(i)
     local cf = MOCK.craft; if not cf then return nil end
@@ -934,7 +958,10 @@ end
 function GetCraftInfo(i)
     local cf = MOCK.craft; if not cf then return nil end
     local r = cf.recipes[i]; if not r then return nil end
-    return _linkName(r.productLink) or "Recipe", "texture", nil   -- name, subText, craftType
+    -- ADR 0269: prefer the recipe's own `name` (set whenever `product_id` is absent, i.e.
+    -- a pure enchant with no product link to recover a name from); falls back to the
+    -- product-link-derived name for pre-0269 fixtures that only set `product_id`.
+    return r.name or _linkName(r.productLink) or "Recipe", "texture", nil   -- name, subText, craftType
 end
 
 -- Unified C_TradeSkillUI recipe-ENUMERATION path (ADR 0038 modern path; ADR 0268 D4
@@ -1846,9 +1873,43 @@ class Addon:
     def open_craft(self, profession: str, recipes: list[dict],
                    selection: int | None = 1) -> None:
         """Open a legacy Craft frame (Classic Enchanting fallback path, ADR 0121) — the
-        parallel of ``open_tradeskill`` reading the ``GetCraft*`` API family."""
+        parallel of ``open_tradeskill`` reading the ``GetCraft*`` API family.
+
+        ADR 0269 D4 recipe-dict schema (distinct from ``open_tradeskill``'s): each dict is
+        ``{"spell_id": <int, REQUIRED>, "product_id"?: <int>, "name"|"product_name"?: <str>,
+        "product_qty"?: <int>, "reagents"?: [{"id", "qty", "name"?}, …]}``.
+
+        ``spell_id`` is REQUIRED — raise loudly if a recipe dict omits it, so a silent
+        0-fallback can't quietly re-open the exact capture gap this ADR closes.
+        ``product_id`` is now OPTIONAL: all five live-probed Craft recipes create no item,
+        and the pre-0269 harness could not express a pure enchant at all. ``name`` (or the
+        legacy ``product_name``) is the display text baked into the synthesized enchant
+        link's ``[…]`` body and into ``GetCraftInfo``'s name return — it is NOT derived
+        from ``product_id`` (``GetCraftItemLink`` ignores ``product_id`` entirely; see the
+        Lua prelude)."""
         self.g.MOCK_OPEN_CRAFT(profession, selection)
-        self._load_recipes(recipes, self.g.MOCK_CRAFT_RECIPE, self.g.MOCK_CRAFT_REAGENT)
+        for i, r in enumerate(recipes, start=1):
+            if "spell_id" not in r:
+                raise KeyError(
+                    "open_craft() recipe dict missing required 'spell_id' (ADR 0269 D4) — "
+                    "a silent 0-fallback would re-open the exact capture gap this ADR closes")
+            spell_id = r["spell_id"]
+            name = r.get("name", r.get("product_name", "Recipe"))
+            product_id = r.get("product_id")
+            plink = self._link(product_id, name) if product_id is not None else None
+            self.g.MOCK_CRAFT_RECIPE(i, plink, r.get("product_qty", 1), spell_id, name)
+            for g in r.get("reagents", []):
+                self.g.MOCK_CRAFT_REAGENT(i, self._link(g["id"], g.get("name", "Reagent")),
+                                         g["qty"])
+
+    def craft_recipe_link_call_count(self) -> int:
+        """How many times the mock's ``GetCraftRecipeLink`` has been invoked since
+        ``load_addon()`` (ADR 0269 D4 point 4). Load-bearing regression guard for D1
+        ("the ``GetCraftRecipeLink`` call is deleted, not kept as a fallback"): because the
+        API is unconditionally nil, no return-value assertion could ever detect a future
+        re-introduced ``... or spellIdFromLink(GetCraftRecipeLink(i))`` fallback — only a
+        call-count spy can. Mirrors ``chat_logging_calls()``."""
+        return int(self.g.MOCK.craftRecipeLinkCalls)
 
     @staticmethod
     def _link(item_id: int, item_name: str) -> str:

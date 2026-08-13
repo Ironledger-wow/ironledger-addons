@@ -111,7 +111,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 50
+local SCHEMA_VERSION = 51
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -305,14 +305,20 @@ end
 -- legacy TradeSkill / Craft globals, so each profession is captured by whichever
 -- API its window actually uses. Returns (professionName, knownList) or nil.
 --
--- Verified in-game on Classic Era 11508 (2026-06-12): the legacy TradeSkill frame
--- drives professions (C_TradeSkillUI.GetAllRecipeIDs is absent), and it reliably
--- exposes each recipe's PRODUCT item link + name but NOT a recipe/spell link
--- (GetTradeSkillRecipeLink returns nil). So `spell` stays 0 on this client and the
--- ingest keys recipes by product item id + name instead (ADR 0038 amendment,
--- 2026-06-12). We still populate `spell` best-effort for any client that exposes
--- it (e.g. C_TradeSkillUI, where the recipe id IS the spell id). Enchanting's Craft
--- frame is unverified — its recipe-link availability may differ.
+-- Verified in-game on Classic Era 11508 (2026-06-12, re-verified 2026-08-04 per ADR
+-- 0269): the legacy TradeSkill frame drives most professions (C_TradeSkillUI.GetAllRecipeIDs
+-- is absent), and it reliably exposes each recipe's PRODUCT item link + name but NOT a
+-- recipe/spell link (GetTradeSkillRecipeLink is defined but always returns nil to addon
+-- callers). So `spell` stays 0 for this frame and the ingest keys recipes by product item
+-- id + name instead (ADR 0038 amendment, 2026-06-12). We still populate `spell` best-effort
+-- for any client that exposes it (e.g. C_TradeSkillUI, where the recipe id IS the spell id).
+--
+-- The legacy Craft frame (Enchanting et al.) is DIFFERENT (ADR 0269): its own
+-- GetCraftRecipeLink is likewise always nil, but GetCraftItemLink returns an
+-- `|Henchant:<spellId>|h` link for EVERY entry (even the ones that create an item), so the
+-- spell id is read from there instead. That same link can never be parsed as an item link
+-- (`|Hitem:`), so this frame's `item` stays 0 too — a real product, where one exists, is
+-- resolved at query-read time via the `craft_spell` seed map, not captured here.
 
 -- itemID from an item hyperlink (|Hitem:12345:...|h[..]|h); nil if not an item link.
 local function itemIdFromLink(link)
@@ -399,7 +405,7 @@ local function snapshotLegacyCraft()
         local name, _, craftType = GetCraftInfo(i)
         if name and craftType ~= "header" then
             known[#known + 1] = {
-                ["spell"] = spellIdFromLink(GetCraftRecipeLink and GetCraftRecipeLink(i)) or 0,
+                ["spell"] = spellIdFromLink(GetCraftItemLink and GetCraftItemLink(i)) or 0,
                 ["item"]  = itemIdFromLink(GetCraftItemLink and GetCraftItemLink(i)) or 0,
                 ["name"]  = name,
             }
