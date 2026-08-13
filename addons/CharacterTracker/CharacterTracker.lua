@@ -1481,12 +1481,18 @@ local function captureXpGain(msg)
         mob = killMob
         amount = tonumber(killAmt)
         source = "kill"
-        -- Parse rested bonus: two alternate wordings
-        -- Primary format (Blizzard global): "(<R> exp Rested bonus)"
-        local r1 = msg:match("%((%d+) exp %a+ bonus%)")
-        -- Alt format (ADR prose): "(rested bonus: <R>)"
-        local r2 = msg:match("%(rested bonus: (%d+)%)")
-        restedBonus = tonumber(r1 or r2) or 0
+        -- Rested bonus. The three shapes the live Era 1.15 client actually emits, read
+        -- off its own chat log (ADR 0193 keeps `Logs/WoWChatLog.txt` on) over 2,130 XP
+        -- lines — 546 rested-only, 401 rested+group, 550 group-only:
+        --     "(+45 exp Rested bonus)"
+        --     "(+71 exp Rested bonus, +21 group bonus)"
+        --     "(+21 group bonus)"
+        -- Two details are load-bearing and both were wrong before: the figure carries a
+        -- LEADING PLUS (so a `%((%d+)` anchor never matched), and in a party the rested
+        -- clause is followed by a comma, not the closing paren (so a `bonus%)` anchor
+        -- never matched either). The group clause is a DIFFERENT bonus and carries no
+        -- "exp", which is what keeps a group-only line from reading as rested XP.
+        restedBonus = tonumber(msg:match("%+(%d+) exp %a+ bonus")) or 0
     end
 
     -- Try exploration format: "Discovered <Area>: <N> experience gained"
