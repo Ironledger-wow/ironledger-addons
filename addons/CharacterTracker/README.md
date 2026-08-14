@@ -51,7 +51,7 @@ Sections (each carries its own capture timestamp):
 | `trainerSpend` | trainer-session gold spend (copper, last service), append-only | `TRAINER_SHOW`/`TRAINER_CLOSED` `GetMoney()` bracket + `BuyTrainerService` hook | `app/ingest_training.py` |
 | `xp_gains`  | XP grants by source (kill/exploration, rested-bonus portion, mob name), append-only history | `CHAT_MSG_COMBAT_XP_GAIN` (each grant); `PLAYER_XP_UPDATE` keeps an in-memory running total for gap-detection only | `app/ingest_xp.py` |
 | `deaths`    | death events (location zone/subzone/coords, level, killer guid+name+spell from an in-memory self-damage ring, resurrection time), append-only history | `PLAYER_DEAD` (open) + `PLAYER_ALIVE`/`PLAYER_UNGHOST` (close) + `PLAYER_LOGOUT` (flush); always-on world-wide `COMBAT_LOG_EVENT_UNFILTERED` feeds the killer ring | `app/ingest_death.py` |
-| `crafts`    | craft reagent consumption (profession, product id+qty, reagents `[{id,qty},…]`), append-only history | `UNIT_SPELLCAST_SUCCEEDED` from the player, reading the open TradeSkill/Craft frame's SELECTED recipe | `app/ingest_craft.py` |
+| `crafts`    | craft-cast ledger keyed by the cast spell id (`{ts, spellId, profession}`), append-only history | `UNIT_SPELLCAST_SUCCEEDED` from the player; profession read live, `spellId` resolved against the seeded `craft_spell` map at ingest | `app/ingest_craft.py` |
 | `groupSessions` | world group-formation episodes (start/end ts, zone at formation, member roster `[{guid,name,class,level,self},…]`), append-only history | always-on `GROUP_ROSTER_UPDATE`, open-world only (not in any instance); closed on group dissolve, instance-entry handoff, or `PLAYER_LOGOUT` | `app/ingest_group.py` |
 | `zone_visits` | zone/subzone transition log — movement trail (ts, zone, subzone, mapid, x, y), append-only history | `ZONE_CHANGED_NEW_AREA`, `ZONE_CHANGED`, `ZONE_CHANGED_INDOORS`, `ZONE_CHANGED_SUBZONE` | `app/ingest_zone.py` |
 | `pvpKills`  | honor-kill event ledger (ts, victim, victimRank, honor), append-only history | `CHAT_MSG_COMBAT_HONOR_GAIN` (parsed from the combat-log message) | `app/ingest_pvp.py` |
@@ -147,14 +147,17 @@ two rows. Bounded ring buffer (~60 dings/character — every level fits). **Attr
 analysis only** (TTL between dings is `played` differences, derived at query) — never
 summed into net worth, never an engine input (ADRs 0026/0034).
 
-`crafts` (ADR 0121) is an **append-only** ledger of the reagent side of every tradeskill
-craft — the input `character_loot` (`src=craft`) cannot see. On `UNIT_SPELLCAST_SUCCEEDED`
-for the player, the handler reads whichever craft frame is open (TradeSkill/Profession
-primary, legacy Craft/Enchanting fallback) and its SELECTED recipe: each entry is
-`{ ts, profession, productId, productQty, reagents=[{id,qty},…] }`. Neither frame open with
-a selected recipe → the cast is skipped (conservative, like the `consumables` cache-miss); a
-recipe that resolves a product but zero readable reagent slots still appends **product-only**
-with an empty `reagents` array rather than being dropped. Covers prospect/mill/disenchant
+`crafts` (ADRs 0121/0268) is an **append-only** ledger of every tradeskill craft cast,
+keyed by the cast **spell id** — the input side `character_loot` (`src=craft`) cannot see.
+On `UNIT_SPELLCAST_SUCCEEDED` for the player the handler reads the profession live
+(`GetTradeSkillLine()`, falling back to `GetCraftDisplaySkillLine()` for Enchanting, which
+has no TradeSkill window of its own; both rejected on nil/`"UNKNOWN"`) and appends exactly
+`{ ts, spellId, profession }` — no product, quantity or reagents. It performs **zero
+craft-spell filtering** (ADR 0268 Option E): the seeded `craft_spell` map is the filter,
+applied by `app/ingest_craft.py`, so a spell id absent from that map is not a craft at all
+(a heal, a bandage, the profession-open ability itself) and the entry is dropped at ingest.
+Reading the open frame's SELECTED recipe — what the pre-0268 addon did — kept answering
+long after the frame closed and fabricated ~75% of the ledger. Covers prospect/mill/disenchant
 identically — those transforms' outputs are already captured by `loot`, so this ledger plus
 the existing output events give the full input→output picture. Bounded ring buffer (~1000
 crafts/character). **Attribution / analysis only** — reagents consumed already show up as a
