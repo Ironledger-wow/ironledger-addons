@@ -30,7 +30,7 @@
 --   ["levelups"]— level-up ding ledger                  (ADR 0112; PLAYER_LEVEL_UP; ts/lvl/played/location/stat-deltas/talentPts, append-only)
 --   ["spellLearns"]— spell/ability learn ledger          (ADR 0113; LEARNED_SPELL_IN_TAB; ts/spellId/name/rank/source, append-only)
 --   ["trainerSpend"]— trainer-session spend ledger       (ADR 0113; TRAINER_SHOW/TRAINER_CLOSED bracket + BuyTrainerService hook; ts/copper/service, append-only)
---   ["xp_gains"]  — XP-grant event ledger                (ADR 0117; CHAT_MSG_COMBAT_XP_GAIN; ts/amount/restedBonus/source/mob, append-only)
+--   ["xp_gains"]  — XP-grant event ledger                (ADR 0117; CHAT_MSG_COMBAT_XP_GAIN; ts/amount/restedBonus/source/mob, append-only; ADR 0281 D1/D2/D3 adds the unnamed party-kill shape, deferred behind a QUEST_TURNED_IN suppression window, source='kill'/mob='')
 --   ["deaths"]    — death-event ledger                   (ADR 0114; PLAYER_DEAD open + PLAYER_ALIVE/PLAYER_UNGHOST close + PLAYER_LOGOUT flush; always-on self-damage ring; ts/level/zone/subzone/x/y/mapid/killerGuid/killerName/spellId/spellName/rezTs, append-only)
 --   ["world_kills"]— open-world mob-kill census (flat dict keyed by "npcID:zoneID") (ADR 0119; PARTY_KILL outside a dungeon run, player/pet source only; {npc,name,zone,n,firstTs,lastTs}, cap-bounded; uses PARTY_KILL not UNIT_DIED because Era UNIT_DIED carries no source)
 --   ["lootCoords"] — loot coordinate-context stream (ADR 0118; CHAT_MSG_LOOT self "loot" lines, open-world only; {ts, x, y, mapid}, coalesced ≤1/sec, append-only)
@@ -111,7 +111,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 52
+local SCHEMA_VERSION = 53
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -146,6 +146,11 @@ local TRAINER_SPEND_CAP = 200      -- ring-buffer trainer-session spend rows per
 
 -- XP-gain ledger (ADR 0117)
 local XP_GAIN_CAP = 3000           -- ring-buffer XP-grant rows per character (kill XP is the highest-frequency capture)
+-- Unnamed party-kill XP suppression window (ADR 0281 D2): the unnamed "You gain N
+-- experience." shape is ALSO exactly what a quest turn-in emits, so a capture of it is
+-- held for this long before settling, and dropped outright if a QUEST_TURNED_IN lands
+-- within it (either order — see scheduleUnnamedXpGain/onQuestTurnedInForXp below).
+local QUEST_XP_SUPPRESS_SEC = 1.0
 
 -- death-event capture (ADR 0114)
 local DEATH_RING_SLOTS = 5         -- in-memory self-damage ring (never written to SavedVariables)
@@ -1472,15 +1477,20 @@ local lastXpTotal = nil   -- in-memory running total for gap detection (no SV wr
 local lastKill = nil      -- { name=, level=, t= } or nil
 
 -- Append one XP-grant row to the bounded ring, shared by the kill and exploration legs.
+-- `ts` is the event's ARRIVAL time — passed in rather than read live here, because the
+-- unnamed-shape leg below (ADR 0281 D2) defers its append past a suppression window, and
+-- a `time()` read at that later, settled moment would corrupt the row with the FLUSH
+-- time instead of when the grant actually happened.
 -- ADR 0143: only kill rows carry mobLevel, stamped iff the lastKill context is fresh
 -- (≤5 s) AND the mob name matches AND the captured level is a number (nil = unreadable
--- at the kill instant). Exploration rows never carry one.
-local function appendXpGain(amount, restedBonus, groupBonus, source, mob)
+-- at the kill instant). Exploration rows never carry one; nor do unnamed kill rows
+-- (ADR 0281 D3) — `mob` is always `''` there, which can never equal a real lastKill name.
+local function appendXpGain(amount, restedBonus, groupBonus, source, mob, ts)
     local c = entry()
     local log = c["xp_gains"]
     if type(log) ~= "table" then log = {}; c["xp_gains"] = log end
     local newEntry = {
-        ["ts"]          = time(),
+        ["ts"]          = ts,
         ["amount"]      = amount,
         ["restedBonus"] = restedBonus,
         ["groupBonus"]  = groupBonus,
@@ -1489,46 +1499,119 @@ local function appendXpGain(amount, restedBonus, groupBonus, source, mob)
     }
     if source == "kill" and lastKill and lastKill.name == mob
        and type(lastKill.level) == "number"
-       and (time() - lastKill.t) <= 5 then
+       and (ts - lastKill.t) <= 5 then
         newEntry["mobLevel"] = lastKill.level
     end
     log[#log + 1] = newEntry
     while #log > XP_GAIN_CAP do table.remove(log, 1) end
 end
 
+-- ── ADR 0281 D2: unnamed party-kill XP is deferred behind a quest-turn-in suppression
+-- window, order-agnostic in either direction ─────────────────────────────────────────
+-- The unnamed "You gain N experience." shape is ALSO exactly what a quest turn-in emits
+-- (no mob name to disambiguate at the addon layer — that's D6's job, at ingest, against
+-- journal_quest), so a capture of it never appends synchronously. Two structures share
+-- the work:
+--   * pendingXpAppends — records for lines seen so far whose settle timer hasn't fired
+--     yet. A `QUEST_TURNED_IN` arriving first cancels every one of them (amount-agnostic;
+--     "was this THE turn-in" is D6's problem, not the addon's).
+--   * xpSuppressUntil   — set by `QUEST_TURNED_IN` to `time() + QUEST_XP_SUPPRESS_SEC`;
+--     an unnamed line ARRIVING within that window is dropped outright rather than even
+--     being deferred (the turn-in-first ordering, which an empty pendingXpAppends cancel
+--     cannot reach — see the ADR's 2026-08-14 amendment).
+-- Cancellation is never retroactive: `rec.done` guards a record whose timer already fired
+-- (the row is already written) against a later turn-in undoing it.
+local pendingXpAppends = {}
+local xpSuppressUntil = nil
+
+local function scheduleUnnamedXpGain(ts, amount, restedBonus, groupBonus)
+    if xpSuppressUntil and ts <= xpSuppressUntil then
+        return   -- turn-in-first half of D2: dropped outright, never deferred
+    end
+    local rec = { cancelled = false, done = false }
+    pendingXpAppends[#pendingXpAppends + 1] = rec
+    rec.settle = function()
+        if rec.done then return end
+        rec.done = true
+        for i, r in ipairs(pendingXpAppends) do
+            if r == rec then table.remove(pendingXpAppends, i); break end
+        end
+        if rec.cancelled then return end
+        appendXpGain(amount, restedBonus, groupBonus, "kill", "", ts)
+    end
+    if C_Timer and C_Timer.After then
+        C_Timer.After(QUEST_XP_SUPPRESS_SEC, rec.settle)
+    else
+        rec.settle()
+    end
+end
+
+-- QUEST_TURNED_IN (re-registered here — ADR 0160 retired its LEDGER, not the event; the
+-- dated live turn-in row itself stays canonical in Journalator's journal_quest). Both
+-- halves of D2, order-agnostic: cancel whatever's currently pending, then arm the marker
+-- that catches an unnamed line still to arrive.
+local function onQuestTurnedInForXp()
+    for _, r in ipairs(pendingXpAppends) do r.cancelled = true end
+    pendingXpAppends = {}
+    xpSuppressUntil = time() + QUEST_XP_SUPPRESS_SEC
+end
+
+-- PLAYER_LOGOUT flush (ADR 0268 D3 precedent): a still-queued `C_Timer.After` closure
+-- never fires once the client is writing SavedVariables and exiting, so settle whatever
+-- remains pending right now — `rec.settle` re-applies the cancel check itself, so a
+-- record already cancelled by an in-window turn-in stays dropped.
+local function flushPendingXpAppends()
+    local snapshot = {}
+    for i, r in ipairs(pendingXpAppends) do snapshot[i] = r end
+    for _, r in ipairs(snapshot) do r.settle() end
+end
+
+-- Rested/group bonus suffix, shared by both captureXpGain branches below (named and
+-- unnamed kill lines carry the identical suffix grammar). The three shapes the live Era
+-- 1.15 client actually emits, read off its own chat log (ADR 0193 keeps
+-- `Logs/WoWChatLog.txt` on) over 2,130 XP lines — 546 rested-only, 401 rested+group, 550
+-- group-only:
+--     "(+45 exp Rested bonus)"
+--     "(+71 exp Rested bonus, +21 group bonus)"
+--     "(+21 group bonus)"
+-- Two details are load-bearing and both were wrong before: the figure carries a LEADING
+-- PLUS (so a `%((%d+)` anchor never matched), and in a party the rested clause is
+-- followed by a comma, not the closing paren (so a `bonus%)` anchor never matched
+-- either). The group clause is a DIFFERENT bonus and carries no "exp", which is what
+-- keeps a group-only line from reading as rested XP.
+local function parseXpBonusSuffix(msg)
+    local restedBonus = tonumber(msg:match("%+(%d+) exp %a+ bonus")) or 0
+    -- The party bonus is a SECOND, distinct quantity riding the same suffix
+    -- (COMBATLOG_XPGAIN_FIRSTPERSON_GROUP / …_EXHAUSTION1_GROUP). It carries no "exp",
+    -- which is exactly what keeps the two clauses apart.
+    local groupBonus = tonumber(msg:match("%+(%d+) group bonus")) or 0
+    return restedBonus, groupBonus
+end
+
 local function captureXpGain(msg)
     if type(msg) ~= "string" then return end
-
-    local amount, restedBonus, groupBonus, source, mob
 
     -- Try kill formats first: "<Mob> dies, you gain <N> experience[. (<R> exp <Type> bonus | rested bonus: <R>)]"
     -- Pattern: mob name, then the kill phrase, then optional rested suffix.
     local killMob, killAmt = msg:match("^(.+) dies, you gain (%d+) experience%.")
     if killMob and killAmt then
-        mob = killMob
-        amount = tonumber(killAmt)
-        source = "kill"
-        -- Rested bonus. The three shapes the live Era 1.15 client actually emits, read
-        -- off its own chat log (ADR 0193 keeps `Logs/WoWChatLog.txt` on) over 2,130 XP
-        -- lines — 546 rested-only, 401 rested+group, 550 group-only:
-        --     "(+45 exp Rested bonus)"
-        --     "(+71 exp Rested bonus, +21 group bonus)"
-        --     "(+21 group bonus)"
-        -- Two details are load-bearing and both were wrong before: the figure carries a
-        -- LEADING PLUS (so a `%((%d+)` anchor never matched), and in a party the rested
-        -- clause is followed by a comma, not the closing paren (so a `bonus%)` anchor
-        -- never matched either). The group clause is a DIFFERENT bonus and carries no
-        -- "exp", which is what keeps a group-only line from reading as rested XP.
-        restedBonus = tonumber(msg:match("%+(%d+) exp %a+ bonus")) or 0
-        -- The party bonus is a SECOND, distinct quantity riding the same suffix
-        -- (COMBATLOG_XPGAIN_FIRSTPERSON_GROUP / …_EXHAUSTION1_GROUP). It carries no
-        -- "exp", which is exactly what keeps the two clauses apart.
-        groupBonus = tonumber(msg:match("%+(%d+) group bonus")) or 0
+        local amount = tonumber(killAmt)
+        local restedBonus, groupBonus = parseXpBonusSuffix(msg)
+        -- Named kills are UNCHANGED (ADR 0281): still synchronous, never suppressed or
+        -- deferred — a named kill is never a quest grant.
+        appendXpGain(amount, restedBonus, groupBonus, "kill", killMob, time())
+        return
     end
 
-    if not amount then return end   -- unrecognised format → ignore
-
-    appendXpGain(amount, restedBonus, groupBonus or 0, source, mob)
+    -- ADR 0281 D1: the unnamed party-kill shape — credited for a kill the player neither
+    -- witnessed nor tagged (a groupmate's kill outside view). Reuses the SAME suffix
+    -- grammar verbatim. D2: NOT appended synchronously — see scheduleUnnamedXpGain above.
+    local unnamedAmt = msg:match("^You gain (%d+) experience%.")
+    if unnamedAmt then
+        local amount = tonumber(unnamedAmt)
+        local restedBonus, groupBonus = parseXpBonusSuffix(msg)
+        scheduleUnnamedXpGain(time(), amount, restedBonus, groupBonus)
+    end
 end
 
 -- Zone/area discovery XP (ADR 0117's exploration leg), on CHAT_MSG_SYSTEM.
@@ -1546,7 +1629,7 @@ local function captureExplorationXp(msg)
     if type(msg) ~= "string" then return end
     local amount = tonumber(msg:match("^Discovered .+: (%d+) experience gained"))
     if not amount then return end
-    appendXpGain(amount, 0, 0, "exploration", "")
+    appendXpGain(amount, 0, 0, "exploration", "", time())
 end
 
 -- PLAYER_XP_UPDATE: maintain the in-memory running total for gap detection only.
@@ -3030,6 +3113,9 @@ local handlers = {
         -- never fires before the client writes SavedVariables and exits, so the logout
         -- geometry trigger silently never ran. Every other trigger keeps the debounced arm.
         captureActionBarsAndUiFrames()
+        -- ADR 0281 D2, same ADR 0268 D3 precedent: flush any still-pending unnamed-kill-XP
+        -- append rather than lose it to a C_Timer.After that will never fire.
+        flushPendingXpAppends()
     end,
     TIME_PLAYED_MSG = onTimePlayed,                       -- /played anchor (ADR 0080)
     PLAYER_MONEY = captureMoneyDebounced,
@@ -3108,6 +3194,10 @@ local handlers = {
     -- ADR 0117's exploration leg lives on CHAT_MSG_SYSTEM, not on the kill event above.
     CHAT_MSG_SYSTEM = captureExplorationXp,
     PLAYER_XP_UPDATE = onPlayerXpUpdate,
+    -- ADR 0281 D2: re-registered — ADR 0160 retired QUEST_TURNED_IN's own LEDGER (the
+    -- dated turn-in row is canonical in Journalator journal_quest), not the event itself.
+    -- Here it drives the unnamed-kill-XP suppression window, nothing else.
+    QUEST_TURNED_IN = onQuestTurnedInForXp,
     -- Loot ledger (ADR 0070/0160): create-only ("You create: …"). captureLoot takes the
     -- message text, so the dispatch must forward the event's payload (below).
     -- Fan-out: captureLootCoord (ADR 0118) co-subscribes the same event; captureLoot
