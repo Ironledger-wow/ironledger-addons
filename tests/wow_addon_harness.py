@@ -373,7 +373,7 @@ function MOCK_ADD_TAXI_NODE(name, ntype)
     MOCK.taxiNodes[#MOCK.taxiNodes + 1] = { name = name, type = ntype }
 end
 
--- Received-mail inbox setters (ADR 0129 items; ADR 0202 cash). --------------
+-- Received-mail inbox setters (ADR 0129 items; ADR 0202 cash; ADR 0270 daysLeft/wasRead).
 -- Build the inbox the collect hooks read. MOCK_ADD_INBOX_MAIL appends one mail (sender +
 -- optional money, and optional subject/cod — ADR 0202's cash-receipt hook reads the whole
 -- GetInboxHeaderInfo header, not bare money) and returns its 1-based inbox index;
@@ -381,10 +381,17 @@ end
 -- A mail with no attachments models a money-only mail (0129 gotcha 1). subject/cod default
 -- to nil so every pre-0202 caller (which passes neither) reads the same "Subject"/0 the
 -- header mock returned before — purely backward-compatible. MOCK_CLEAR_INBOX resets.
+--
+-- daysLeft/wasRead (ADR 0270 D8): stored by LITERAL PASSTHROUGH, deliberately with NO `or`
+-- fallback here — a genuine Lua nil must reach the addon's GetInboxHeaderInfo read unaltered
+-- (ADR 0270 S1), or D4's "NULL days_left never resolves" path is untestable. The
+-- backward-compatible DEFAULT (30 when a spec never stages daysLeft at all) is applied on the
+-- PYTHON side, by key PRESENCE, before this call — never here (see Addon.set_inbox).
 function MOCK_CLEAR_INBOX() MOCK.inbox = {} end
-function MOCK_ADD_INBOX_MAIL(sender, money, subject, cod)
+function MOCK_ADD_INBOX_MAIL(sender, money, subject, cod, daysLeft, wasRead)
     MOCK.inbox[#MOCK.inbox + 1] = { sender = sender, money = money or 0,
-                                    subject = subject, cod = cod, items = {} }
+                                    subject = subject, cod = cod,
+                                    daysLeft = daysLeft, wasRead = wasRead, items = {} }
     return #MOCK.inbox
 end
 function MOCK_ADD_INBOX_ITEM(mailIndex, itemId, name, qty, link)
@@ -761,15 +768,23 @@ end
 -- attachment count; the addon bounds the attachment loop with ATTACHMENTS_MAX_RECEIVE.
 function GetInboxNumItems() return #MOCK.inbox, 0 end
 -- Classic GetInboxHeaderInfo(index): the sender is the THIRD return (the addon reads
--- `local _, _, sender, subject, money, cod, daysLeft, itemCount = GetInboxHeaderInfo(i)`).
+-- `local _, _, sender, subject, money, cod, daysLeft, itemCount, wasRead = GetInboxHeaderInfo(i)`).
 -- ADR 0202's cash-receipt hook reads sender(3)/subject(4)/money(5)/cod(6) here, so subject
 -- and cod are served from the staged mail (defaulting to "Subject"/0 when a pre-0202 caller
 -- staged neither — byte-for-byte the shape this getter returned before).
+--
+-- daysLeft(7)/wasRead(9) (ADR 0270 D8): served by LITERAL PASSTHROUGH from the staged mail —
+-- NO `or` fallback. Before this change this getter returned a hardcoded `30` for daysLeft and
+-- stopped at itemCount(8), so no spec could stage a mail of any other age and wasRead was
+-- never returned at all — exactly the "harness agrees with the addon" failure mode ADR 0269
+-- D4 already named once. The backward-compatible default (30 when a spec never stages
+-- daysLeft) is applied Python-side by key presence (Addon.set_inbox), not here.
 function GetInboxHeaderInfo(index)
     local m = MOCK.inbox[index]
     if not m then return end
-    -- packageIcon, stationeryIcon, sender, subject, money, cod, daysLeft, itemCount
-    return nil, nil, m.sender, m.subject or "Subject", m.money or 0, m.cod or 0, 30, #m.items
+    -- packageIcon, stationeryIcon, sender, subject, money, cod, daysLeft, itemCount, wasRead
+    return nil, nil, m.sender, m.subject or "Subject", m.money or 0, m.cod or 0,
+           m.daysLeft, #m.items, m.wasRead
 end
 -- Classic GetInboxItem(index, itemIndex) -> name, itemID, itemTexture, count, quality, canUse.
 -- Returns nil for a money-only mail slot (no attachment) — the gotcha-1 gate input.
@@ -1718,19 +1733,33 @@ class Addon:
 
     # received-mail item inflow (ADR 0129) -----------------------------------
     def set_inbox(self, mails: list[dict]) -> None:
-        """Stage the mailbox inbox the collect hooks read (ADRs 0129 items / 0202 cash).
-        ``mails`` is a list of ``{"sender": <str>, "items": [{"item_id", "name", "qty",
-        "link"?}], "money"?, "subject"?, "cod"?}`` in inbox order (index 1 = first mail). Each
-        item's attachment slot is its position in ``items``. A mail with an empty/absent
-        ``items`` list models a MONEY-ONLY mail (``GetInboxItem`` returns nil → the 0129 item
-        hook appends no row; gotcha 1). ``subject`` / ``cod`` are optional (default "Subject" /
-        0 in the header mock) — they feed ADR 0202's whole-header cash-receipt capture. If
-        ``link`` is omitted a parseable ``|Hitem:<item_id>|h[<name>]|h`` link is synthesized so
-        the addon's ``itemIdFromLink`` fallback resolves it when ``item_id`` is nil."""
+        """Stage the mailbox inbox the collect hooks read (ADRs 0129 items / 0202 cash / 0270
+        daysLeft+wasRead). ``mails`` is a list of ``{"sender": <str>, "items": [{"item_id",
+        "name", "qty", "link"?}], "money"?, "subject"?, "cod"?, "days_left"?, "was_read"?}`` in
+        inbox order (index 1 = first mail). Each item's attachment slot is its position in
+        ``items``. A mail with an empty/absent ``items`` list models a MONEY-ONLY mail
+        (``GetInboxItem`` returns nil → the 0129 item hook appends no row; gotcha 1).
+        ``subject`` / ``cod`` are optional (default "Subject" / 0 in the header mock) — they
+        feed ADR 0202's whole-header cash-receipt capture. If ``link`` is omitted a parseable
+        ``|Hitem:<item_id>|h[<name>]|h`` link is synthesized so the addon's ``itemIdFromLink``
+        fallback resolves it when ``item_id`` is nil.
+
+        ``days_left`` / ``was_read`` (ADR 0270 D8): the DEFAULT lives HERE, applied by KEY
+        PRESENCE, never in Lua (ruling S1 — a Lua ``m.daysLeft or 30`` idiom would make a
+        genuine nil unstageable and defeat the whole point of the harness fix). The
+        ``"days_left"`` key ABSENT means "this spec doesn't care" and serves today's
+        byte-compatible ``30.0``; the key PRESENT with value ``None`` means "stage a genuine
+        nil" and passes an actual Lua nil through untouched — the case D4 (a receipt whose
+        arrival can never be derived) needs to be testable at all. ``was_read`` has no
+        backward-compat constraint (the 9th return never existed before), so it simply
+        defaults to ``None`` whether the key is absent or explicitly ``None`` (ruling S4)."""
         self.g.MOCK_CLEAR_INBOX()
         for m in mails:
+            days_left = m["days_left"] if "days_left" in m else 30.0
+            was_read = m.get("was_read")
             idx = self.g.MOCK_ADD_INBOX_MAIL(m.get("sender"), m.get("money", 0),
-                                             m.get("subject"), m.get("cod"))
+                                             m.get("subject"), m.get("cod"),
+                                             days_left, was_read)
             for it in m.get("items", []) or []:
                 item_id = it.get("item_id")
                 name = it.get("name", "Item")

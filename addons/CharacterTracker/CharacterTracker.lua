@@ -111,7 +111,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 51
+local SCHEMA_VERSION = 52
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -990,7 +990,7 @@ end
 -- collected by one AutoLootMailItem call shares the SAME timestamp (gotcha 2).
 local function captureMailReceived(index, itemIndex, ts)
     local name, itemID, _, count = GetInboxItem(index, itemIndex)
-    local _, _, sender, subject = GetInboxHeaderInfo(index)
+    local _, _, sender, subject, _, _, daysLeft, _, wasRead = GetInboxHeaderInfo(index)
     local link = GetInboxItemLink and GetInboxItemLink(index, itemIndex)
     local itemId = itemID or itemIdFromLink(link)
     if itemId == nil then return end  -- money-only slot: no attachment to record (gotcha 1)
@@ -1009,7 +1009,8 @@ local function captureMailReceived(index, itemIndex, ts)
     local log = c["mailReceived"]
     if type(log) ~= "table" then log = {}; c["mailReceived"] = log end
     log[#log + 1] = { ["ts"] = ts or time(), ["sender"] = sender, ["itemId"] = itemId,
-                      ["name"] = name, ["qty"] = count, ["subject"] = subject }
+                      ["name"] = name, ["qty"] = count, ["subject"] = subject,
+                      ["daysLeft"] = daysLeft, ["wasRead"] = wasRead }
     while #log > MAIL_RECEIVED_CAP do table.remove(log, 1) end
     mailGuard[key] = fp
 end
@@ -1055,14 +1056,15 @@ end
 -- identical same-second receipts append two entries, content-keyed per ADR 0203 (an
 -- ordinal derived from array order disambiguates them downstream).
 local function captureMailMoney(index, ts)
-    local _, _, sender, subject, money, cod = GetInboxHeaderInfo(index)
+    local _, _, sender, subject, money, cod, daysLeft, _, wasRead = GetInboxHeaderInfo(index)
     if not money or money == 0 then return end  -- money-only receipt scoped to money > 0
 
     local c = entry()
     local log = c["mailMoney"]
     if type(log) ~= "table" then log = {}; c["mailMoney"] = log end
     log[#log + 1] = { ["ts"] = ts or time(), ["sender"] = sender, ["money"] = money,
-                      ["subject"] = subject, ["cod"] = cod }
+                      ["subject"] = subject, ["cod"] = cod,
+                      ["daysLeft"] = daysLeft, ["wasRead"] = wasRead }
     while #log > MAIL_MONEY_CAP do table.remove(log, 1) end
 end
 
