@@ -16,6 +16,8 @@
 --   ["money"]   — liquid gold (copper) over time   (ADR 0046; login/logout + debounced change + heartbeat)
 --   ["auctions"]— my own open auctions             (ADR 0048; only while the AH owner list is loaded)
 --   ["bids"]    — auctions I have an active BID on   (ADR 0175; only while the AH bidder list is loaded)
+--   ["auctionEndings"]— my auctions that VANISHED from the owner list, with the price
+--                 they last carried (ADR 0288; diffed against the prior owner snapshot)
 --   ["gear"]    — what each character is wearing     (ADR 0049; PLAYER_LOGIN + PLAYER_EQUIPMENT_CHANGED)
 --   ["mail"]    — uncollected inbox mail            (ADR 0065; only while a mailbox is open)
 --   ["loot"]    — crafted items only (create rows)    (ADRs 0070/0160; CHAT_MSG_LOOT "You create:", append-only)
@@ -59,6 +61,7 @@
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
 -- ["spellLearns"], ["trainerSpend"], ["xp_gains"], ["deaths"], ["consumables"], ["destroyed"],
 -- ["crafts"], ["groupSessions"], ["skill_events"], ["mailReceived"], ["mailMoney"], ["respecs"],
+-- ["auctionEndings"],
 -- ["zone_visits"], ["pvpKills"], and ["bgResults"] are the append-only sections: an ARRAY of samples/events, not a
 -- latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
 -- where a time series is the point (net-worth-over-time; a coarse cross-check on
@@ -75,6 +78,8 @@
 -- app/ingest_money.py (["money"] -> character_money),
 -- app/ingest_auctions.py (["auctions"] -> character_auction),
 -- app/ingest_bids.py (["bids"] -> character_bid, ADR 0175: self-bid suppression),
+-- app/ingest_auction_endings.py (["auctionEndings"] -> character_auction_ending,
+--   ADR 0288: the price an expiry/cancellation ended at),
 -- app/ingest_gear.py (["gear"] -> character_gear),
 -- app/ingest_mail_inbox.py (["mail"] -> character_mail),
 -- app/ingest_loot.py (["loot"] -> character_loot),
@@ -111,7 +116,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 53
+local SCHEMA_VERSION = 54
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -183,6 +188,9 @@ local ZONE_VISIT_CAP = 500         -- ring-buffer zone-crossing rows per charact
 -- PvP record: honor kills + battlegrounds (ADR 0124)
 local PVP_KILL_CAP = 500           -- ring-buffer honor-kill rows per character (FIFO; ingest before eviction)
 local BG_RESULT_CAP = 200          -- ring-buffer completed-BG rows per character (FIFO; ingest before eviction)
+
+-- own-auction endings ledger (ADR 0288)
+local AUCTION_ENDING_CAP = 1000    -- ring-buffer ended-auction rows per character (FIFO; ingest before eviction)
 
 -- resolved stat-sheet snapshot (ADR 0126): settle window shared by all four triggers
 -- (PLAYER_LOGIN/PLAYER_EQUIPMENT_CHANGED/UNIT_STATS/COMBAT_RATING_UPDATE) so a burst of
@@ -768,15 +776,116 @@ local function captureRecipes()
     c["recipes"][profName] = { ["ts"] = time(), ["known"] = known }
 end
 
+-- ── auction endings ledger (ADR 0288) ────────────────────────────────────────
+-- Group a list of owner-auction rows by the stable identity item:count:buyout — the
+-- same key captureBids already uses (ADR 0187 §1) — preserving each group's DOCUMENT
+-- order (the order the rows appear in `list`).
+local function groupAuctionsByIdentity(list)
+    local groups = {}
+    for _, row in ipairs(list) do
+        local key = row["item"] .. ":" .. row["count"] .. ":" .. row["buyout"]
+        local g = groups[key]
+        if not g then g = {}; groups[key] = g end
+        g[#g + 1] = row
+    end
+    return groups
+end
+
+-- D3: within each identity group, sort BOTH the prior and the fresh members by
+-- timeleft DESCENDING and greedily match each prior member to the LARGEST not-yet-
+-- consumed fresh member whose timeleft is at most the prior member's own (an
+-- auction's timeleft only ever falls across its life, so a freshly reposted stack —
+-- band 4 — can never absorb an about-to-expire one — band 1). Prior members left
+-- unmatched are the endings, returned in the ORIGINAL prior-list document order (never
+-- the sorted order) — a plain count subtraction (max(0, prior_n - now_n)) would
+-- silently lose an ending whenever a same-price repost masks it.
+local function byTimeleftDescending(a, b) return a["timeleft"] > b["timeleft"] end
+
+local function findAuctionEndings(priorList, freshList)
+    local priorGroups = groupAuctionsByIdentity(priorList)
+    local freshGroups = groupAuctionsByIdentity(freshList)
+
+    local matched = {}   -- set: matched[priorRow] = true (keyed by table identity)
+    for key, priorMembers in pairs(priorGroups) do
+        local freshMembers = freshGroups[key] or {}
+        -- priorMembers/freshMembers are per-group arrays freshly built by
+        -- groupAuctionsByIdentity above and read nowhere else, so sorting them
+        -- in place is safe: it never reorders priorList itself, whose OWN
+        -- document order the endings result below is read back in.
+        table.sort(priorMembers, byTimeleftDescending)
+        table.sort(freshMembers, byTimeleftDescending)
+
+        local consumed = {}
+        for _, priorRow in ipairs(priorMembers) do
+            for fi, freshRow in ipairs(freshMembers) do
+                if not consumed[fi] and freshRow["timeleft"] <= priorRow["timeleft"] then
+                    consumed[fi] = true
+                    matched[priorRow] = true
+                    break
+                end
+            end
+        end
+    end
+
+    local endings = {}
+    for _, row in ipairs(priorList) do
+        if not matched[row] then
+            endings[#endings + 1] = row
+        end
+    end
+    return endings
+end
+
+-- Append one row per ending to the lazily-created, FIFO-capped ["auctionEndings"] ring
+-- (the captureMailMoney idiom): every payload field is copied VERBATIM from the
+-- unmatched PRIOR row (its last observed state), never from a fresh row.
+local function appendAuctionEndings(c, endings, ts, prevTs)
+    if #endings == 0 then return end
+    local log = c["auctionEndings"]
+    if type(log) ~= "table" then log = {}; c["auctionEndings"] = log end
+    for _, row in ipairs(endings) do
+        log[#log + 1] = {
+            ["ts"] = ts, ["prevTs"] = prevTs, ["item"] = row["item"], ["link"] = row["link"],
+            ["name"] = row["name"], ["count"] = row["count"], ["buyout"] = row["buyout"],
+            ["bid"] = row["bid"], ["timeleft"] = row["timeleft"],
+        }
+    end
+    while #log > AUCTION_ENDING_CAP do table.remove(log, 1) end
+end
+
 -- Only write the auctions section while the AH is open (otherwise the prior,
 -- possibly-stale snapshot is left intact, as ADR 0048 requires — bank-style). An
 -- empty owner list while the AH IS open is a genuine "nothing posted" and clears it.
+--
+-- D2: BEFORE replacing ["auctions"], diff the fresh owner list against the PRIOR
+-- ["auctions"]["list"] still in SavedVariables (persists across a reload/relog, so an
+-- ending is caught across a logout the same way it is caught across a mailbox trip) and
+-- append a row per disappeared auction. D5: a phantom ending (the owner list reporting
+-- short while still streaming) is recorded raw, never guarded against here — capture
+-- stays faithful to what the API reported (ADR 0007); a phantom ending never matches a
+-- classifying mail downstream, so it is inert by construction.
 local ahOpen = false
 local function captureAuctions()
     if not ahOpen then return end
     local list = snapshotOwnerAuctions()
     if not list then return end  -- owner list not readable yet
-    entry()["auctions"] = { ["ts"] = time(), ["list"] = list }
+
+    -- One `now` for both writes (the captureBids idiom): an ending's `ts` MUST equal
+    -- the `ts` of the snapshot that observed it, because the NEXT diff reads that same
+    -- value back as its `prevTs` — two separate time() calls could straddle a second
+    -- and leave a one-second hole between consecutive observation windows.
+    local now = time()
+    local c = entry()
+    local prior = c["auctions"]
+    if type(prior) == "table" and type(prior["list"]) == "table" then
+        -- findAuctionEndings only READS priorList (via groupAuctionsByIdentity's
+        -- ipairs walk); it never mutates it, so the prior snapshot can be passed
+        -- straight through with no defensive copy.
+        local endings = findAuctionEndings(prior["list"], list)
+        appendAuctionEndings(c, endings, now, prior["ts"])
+    end
+
+    c["auctions"] = { ["ts"] = now, ["list"] = list }
 end
 
 -- Only write the bids section while the AH is open — mirror of captureAuctions/ADR 0175.
