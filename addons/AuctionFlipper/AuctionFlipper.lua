@@ -82,50 +82,76 @@ local function addMessage(msg)
     if print then print(msg) end
 end
 
--- Evaluate ONE scanned item id/link against AHDB's in-memory state + the D6
--- predicate + the D7 affordability rail. Returns (candidateRow, nil) on success,
--- (nil, reason) for a rail this addon can name a reason for, or (nil, nil) to
--- exclude the item silently (AHDB itself erroring on it, or reporting no live
--- listings -- neither is one of the pinned rejected reasons).
-local function evaluateCandidate(itemId, itemLink, money)
-    local itemDB = AuctionDBSaved and AuctionDBSaved["itemDB_" .. tostring(WOW_PROJECT_ID)]
-    local raw = itemDB and itemDB[itemId]
-    if not raw then return nil, "no vendor price" end
+-- itemDB (`AuctionDBSaved["itemDB_" .. WOW_PROJECT_ID]`) is keyed by AHDB's v4key
+-- (never a numeric item id) and its value is EITHER the resolved CSV+link AHDB's
+-- `AddToItemDB` writes once `GetItemInfo` has cached the item --
+-- "<sellPrice>,<stackCount>,<classID>,<subClassID>,<rarity>,<minLevel><itemLink>", no
+-- separator before the link -- OR, when uncached, a BARE link (always starts with "|",
+-- AHDB's own `HasItemInfo` discriminator). Returns (vendorPrice, itemLink) for a
+-- resolved entry, or (nil, itemLink) for an uncached one (D7 "no vendor price" refusal
+-- -- never coerced to 0), or (nil, nil) if `raw` doesn't match either real shape.
+local function parseItemDBEntry(raw)
+    if type(raw) ~= "string" or #raw == 0 then return nil, nil end
+    if raw:sub(1, 1) == "|" then return nil, raw end
+    local vendorPriceText, itemLink = raw:match("^(%d+),%d+,%d+,%d+,%d+,%d+(|.+)$")
+    if not vendorPriceText or not itemLink then return nil, nil end
+    return tonumber(vendorPriceText), itemLink
+end
 
-    local vendorPriceText = raw:match("^(%d+),")
-    local vendorPrice = vendorPriceText and tonumber(vendorPriceText) or nil
-    if not vendorPrice then return nil, "no vendor price" end
+-- Evaluate every LISTING in `AuctionDB:AHGetAuctionInfoByLink(itemLink)`'s rawData
+-- ladder against the D6 predicate + D7 affordability, and keep the qualifying listing
+-- with the greatest `listingMargin` (one press buys one listing, so this maximizes
+-- gold per press). Returns (candidateRow, nil) on success, (nil, reason) for a rail
+-- this addon can name a reason for, or (nil, nil) to exclude the item silently (AHDB
+-- itself erroring on it, reporting no live listings, or an empty/malformed ladder --
+-- none of those is one of the pinned rejected reasons).
+local function evaluateItem(itemId, itemLink, vendorPrice, money)
+    local res = AuctionDB:AHGetAuctionInfoByLink(itemLink)
+    if type(res) ~= "table" then return nil, nil end
+    if res.error then return nil, nil end          -- AHDB errored on this item
+    if res.found ~= true then return nil, nil end   -- not currently listed
+    if type(res.rawData) ~= "table" then return nil, nil end
 
-    local found, _ts, _quantity, _numAuctions, _numSellers, _minBid, _minBuyout, rawData =
-        AuctionDB:AHGetAuctionInfoByLink(itemLink)
-    if type(found) == "table" then return nil, nil end   -- AHDB errored on this item
-    if found ~= true then return nil, nil end             -- not currently listed
-    if type(rawData) ~= "table" or not rawData[1] then return nil, nil end
-
-    local qty = rawData[1].count
-    local buyoutTotal = rawData[1].buyout
-    if not qty or qty <= 0 then return nil, nil end
-    if not buyoutTotal or buyoutTotal <= 0 then return nil, "no buyout" end
-
-    local totalMargin = vendorPrice * qty - buyoutTotal
-    if totalMargin <= 0 or totalMargin < MIN_UNIT_MARGIN * qty then
-        return nil, "below margin"
+    local bestRow, reason = nil, nil
+    for _seller, auctionsBySeller in pairs(res.rawData) do
+        if type(auctionsBySeller) == "table" then
+            for _, auctionStr in ipairs(auctionsBySeller) do
+                local _timeLeft, itemCount, _minBid, buyoutPrice, _bidAmount =
+                    AuctionDB:extractAuctionData(auctionStr)
+                if itemCount and itemCount > 0 then
+                    if not buyoutPrice or buyoutPrice <= 0 then
+                        reason = reason or "no buyout"
+                    else
+                        local totalMargin = vendorPrice * itemCount - buyoutPrice
+                        if totalMargin <= 0 or totalMargin < MIN_UNIT_MARGIN * itemCount then
+                            reason = reason or "below margin"
+                        elseif (money or 0) < buyoutPrice then
+                            reason = reason or "unaffordable"
+                        else
+                            local unitMargin = math.floor(totalMargin / itemCount)
+                            local listingMargin = unitMargin * itemCount
+                            if not bestRow or listingMargin > bestRow.listingMargin then
+                                bestRow = {
+                                    itemId = itemId,
+                                    name = itemNameFromLink(itemLink) or "",
+                                    link = itemLink,
+                                    quantity = itemCount,
+                                    buyoutTotal = buyoutPrice,
+                                    buyoutPerUnit = math.floor(buyoutPrice / itemCount),
+                                    vendorPrice = vendorPrice,
+                                    unitMargin = unitMargin,
+                                    listingMargin = listingMargin,
+                                }
+                            end
+                        end
+                    end
+                end
+            end
+        end
     end
 
-    if (money or 0) < buyoutTotal then return nil, "unaffordable" end
-
-    local unitMargin = math.floor(totalMargin / qty)
-    return {
-        itemId = itemId,
-        name = itemNameFromLink(itemLink) or "",
-        link = itemLink,
-        quantity = qty,
-        buyoutTotal = buyoutTotal,
-        buyoutPerUnit = math.floor(buyoutTotal / qty),
-        vendorPrice = vendorPrice,
-        unitMargin = unitMargin,
-        listingMargin = unitMargin * qty,
-    }, nil
+    if bestRow then return bestRow, nil end
+    return nil, reason
 end
 
 -- Stage() -- pure over AHDB's in-memory scan, issues NO query (D3).
@@ -150,9 +176,13 @@ function AuctionFlipper.Stage(quiet)
         return
     end
 
+    -- A scan entry (`AuctionDBSaved.ah[i]`) carries scalar CONTEXT ONLY (realm/
+    -- faction/ts) -- the item UNIVERSE lives in itemDB, walked below. No scan yet
+    -- means nothing to stage from at all (the scan entry still supplies the strict
+    -- realm gate no item can be judged without).
     local scans = AuctionDBSaved and AuctionDBSaved.ah
     local scan = scans and scans[#scans]
-    if not scan or not scan.items then
+    if not scan then
         if not quiet then
             addMessage("AuctionFlipper: no AHDB scan available to stage from.")
         end
@@ -167,19 +197,33 @@ function AuctionFlipper.Stage(quiet)
 
     local money = GetMoney and GetMoney() or 0
     local staged = {}
-    for _, itemLink in ipairs(scan.items) do
-        local itemId = itemIdFromLink(itemLink)
-        if itemId then
-            if realmMismatch then
-                AuctionFlipper.rejected[#AuctionFlipper.rejected + 1] =
-                    { itemId = itemId, reason = "scan realm mismatch" }
-            else
-                local row, reason = evaluateCandidate(itemId, itemLink, money)
-                if row then
-                    staged[#staged + 1] = row
-                elseif reason then
-                    AuctionFlipper.rejected[#AuctionFlipper.rejected + 1] =
-                        { itemId = itemId, reason = reason }
+
+    -- The item UNIVERSE comes from itemDB, never the scan entry (which carries no
+    -- `items` field at all). Keyed by AHDB's v4key, not a numeric item id -- walk
+    -- VALUES, skipping AHDB's own `_count_`/`_infoCount_` housekeeping meta keys
+    -- (any key starting with "_").
+    local itemDB = AuctionDBSaved and AuctionDBSaved["itemDB_" .. tostring(WOW_PROJECT_ID)]
+    if type(itemDB) == "table" then
+        for v4key, raw in pairs(itemDB) do
+            if type(v4key) == "string" and v4key:sub(1, 1) ~= "_" then
+                local vendorPrice, itemLink = parseItemDBEntry(raw)
+                local itemId = itemLink and itemIdFromLink(itemLink) or nil
+                if itemId then
+                    if realmMismatch then
+                        AuctionFlipper.rejected[#AuctionFlipper.rejected + 1] =
+                            { itemId = itemId, reason = "scan realm mismatch" }
+                    elseif not vendorPrice then
+                        AuctionFlipper.rejected[#AuctionFlipper.rejected + 1] =
+                            { itemId = itemId, reason = "no vendor price" }
+                    else
+                        local row, reason = evaluateItem(itemId, itemLink, vendorPrice, money)
+                        if row then
+                            staged[#staged + 1] = row
+                        elseif reason then
+                            AuctionFlipper.rejected[#AuctionFlipper.rejected + 1] =
+                                { itemId = itemId, reason = reason }
+                        end
+                    end
                 end
             end
         end

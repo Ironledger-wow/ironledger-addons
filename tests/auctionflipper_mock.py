@@ -1,6 +1,49 @@
 """Shared test infrastructure for ADR 0291 (`addons/AuctionFlipper/`) — RED phase
 (`red-phase`, ADR 0139), authoring the synthesized/ratified `0291_red_plan.md` §3.2.
 
+**CORRECTION PASS (2026-08-26):** the original version of this module was written from a
+prose description of AHDB's API and invented FOUR data shapes that do not exist — all 180
+tests it drove passed against an AHDB that never ships, in-game. This version is rebuilt
+against **ground truth**: `tests/fixtures/ahdb_savedvars_shapes.json` (excerpted verbatim
+from the operator's live `AuctionDB.lua` SavedVariables) and the installed AHDB v1.09.0
+source (`MoLib/MoLibAH.lua`), not a description of it. `tests/test_auctionflipper_mock_fidelity.py`
+pins the shapes below against that fixture directly, so this module can never silently
+drift back to an invented one.
+
+The four corrected shapes:
+
+1. **A scan entry (`AuctionDBSaved.ah[i]`) has NO `items` field.** It is scalar CONTEXT
+   only (`realm`/`faction`/`ts` here — the real entry also carries `count`/`itemsCount`/
+   `elapsed`/… scalars this addon never reads, plus a private serialized `data` blob this
+   addon must never parse). `add_scan()` below takes no items list.
+2. **`AuctionDBSaved["itemDB_" .. WOW_PROJECT_ID]` is keyed by AHDB's compressed v4key**
+   (`"i7473?1030"`, `"i792:852"`, …), **never a numeric item id**, and carries the item
+   UNIVERSE + the vendor price both — this table, not the scan entry, is what `Stage()`
+   must walk. `_count_`/`_infoCount_` are AHDB's own housekeeping meta keys
+   (`MoLibAH.lua:76,91,195-196`), present from the start exactly as `InitItemDB` leaves
+   them — a `Stage()` that doesn't skip them is exercised. A KNOWN entry is the CSV
+   `"<sellPrice>,<stackCount>,<classID>,<subClassID>,<rarity>,<minLevel><itemLink>"` (no
+   separator before the link); an UNCACHED entry (`GetItemInfo` never resolved) is a BARE
+   link string, which always starts with `"|"` (AHDB's own `HasItemInfo` discriminator).
+   `set_item_db_known`/`set_item_db_bare` DERIVE a v4key from `item_id` (`_v4key`) rather
+   than taking one as a numeric key directly.
+3. **`AuctionDB:AHGetAuctionInfoByLink(link)` returns ONE TABLE, never a tuple:**
+   `{found, ts, quantity, numAuctions, numSellers, minBid, minBuyout, rawData}`, or
+   `{error="UNKNOWN_ITEM"}`/`{error="INVALID_ITEM_LINK"}`, or `{found=false}`. The mock's
+   accessor AGGREGATES this live from the staged `rawData` ladder — exactly as the real
+   `MoLibAH.lua:111-169` does — rather than trusting a caller-supplied aggregate, so a
+   stack's RAW total buyout and AHDB's own ROUNDED per-unit `minBuyout` can genuinely
+   differ (the case plan test 9 exercises) without this mock having to fake the
+   discrepancy by hand.
+4. **`rawData` is keyed by SELLER (always `""` in Classic Era), and each seller's
+   auctions are an array of comma-packed strings** `"timeleft,itemCount,minBid,
+   buyoutPrice,curBid"`, with a trailing ZERO field rendered EMPTY (`AuctionDB.lua`'s own
+   `zeroToEmpty`) rather than a literal `"0"` — `extractAuctionData` (real
+   `MoLibAH.lua:530`, reproduced verbatim below) turns an empty field back into `nil`,
+   never a fabricated `0`. `set_ladder()` below stages ONE auction per call (every plan
+   test buys exactly one listing per press, so one auction is the whole ladder a
+   candidate is evaluated against).
+
 Scoped to THESE specs, deliberately NOT folded into the CharacterTracker harness
 (`tests/wow_addon_harness.py`): this feature's WoW API surface (the AHDB accessors, the
 live "list" browse results QueryAuctionItems/PlaceAuctionBid work against) is unrelated
@@ -13,39 +56,22 @@ module would grow it for a concern only these specs exercise. It DOES reuse
 addon file boots into that same generic mock client, in its own fresh `LuaRuntime`
 (every `Addon()` already gets one — no cross-contamination with CharacterTracker specs).
 
-Ground truth for the mocked AHDB surface (ADR 0291 Context, read from the installed
-AHDB v1.09.0 source, not assumed):
-  * `AuctionDB:AHGetAuctionInfoByLink(link)` (`MoLib/MoLibAH.lua:111`) -> `(found, ts,
-    quantity, numAuctions, numSellers, minBid, minBuyout, rawData)`, `rawData` the full
-    per-seller ladder. Mocked here as a link-keyed table a spec stages directly with
-    `set_ladder` — `rawData` modeled as a ONE-ROW ladder `{ {count=, buyout=} }` so a
-    spec can pin an EXACT total buyout independent of the (rounded) `minBuyout`, the
-    fact plan test 9 exercises.
-  * `AuctionDBSaved["itemDB_" .. WOW_PROJECT_ID]` (`MoLib/MoLibAH.lua:56-65`) is an
-    item-id-keyed table: a KNOWN vendor price is the full CSV
-    `"<sellPrice>,<stackCount>,<classID>,<subClassID>,<rarity>,<minLevel><link>"`
-    (`set_item_db_known`); an item AHDB has seen listed but never resolved
-    `GetItemInfo` for is a BARE link string with no numeric prefix (`set_item_db_bare`,
-    plan test 10); an item AHDB has never seen at all is simply ABSENT from the table
-    (never call either setter for that id, plan test 11).
-  * `AuctionDBSaved.ah` (`MoLibAH.lua:748`) is the array of past SCAN SESSIONS, one
-    entry per completed sweep (not per item — the ADR forbids parsing `entry.data`, the
-    private serialized ladder blob). Modeled here with a PUBLIC `items` field (an array
-    of the item hyperlinks scanned that sweep — the "what to look at" driver named by
-    D3) alongside `realm`/`faction`/`ts`, so `Stage()` can discover candidates AND gate
-    on `AuctionDBSaved.ah[#AuctionDBSaved.ah].realm`/`.faction` (closing the
-    `AHRestoreData` "last scan entry regardless of realm/faction" gap, D7) without ever
-    touching the forbidden `entry.data`.
+Remaining (unaffected by the correction) mocked surfaces:
   * `GetNumAuctionItems("list")` / `GetAuctionItemInfo("list", i)` /
     `GetAuctionItemLink("list", i)` are the LIVE browse results `Verify()`/`Execute()`
     read — same positional `GetAuctionItemInfo` shape as `test_addon_bids.py`'s
     `_BID_MOCK` / `test_addon_auction_endings.py`'s `_AUCTION_MOCK` (this module follows
-    that idiom, per the plan).
+    that idiom, per the plan). Already faithful to the real client (see the source's own
+    "doc" comment at `MoLibAH.lua:7-9`) — not one of the four corrected shapes.
   * `QueryAuctionItems(...)` / `CanSendAuctionQuery()` mirror the CharacterTracker
     owner/bidder specs' idiom: a call-recording no-op + a settable throttle gate.
   * `PlaceAuctionBid(type, index, amount)` records every call's args, so a spec can
     assert the call COUNT (zero, or exactly one) and its exact arguments — the addon's
     ONLY spend surface (D4).
+  * `AuctionDB.AHendOfScanCB` (D10): the pre-existing MoLib override point
+    (`MoLibAH.lua:787`, itself overridden by AHDB at `AuctionDB.lua:411`), invoked by
+    AHDB after a sweep's scan entry is written (`MoLibAH.lua:760`). A call-recording
+    no-op so a D10 spec can prove the addon's wrap calls THROUGH to it.
 """
 from __future__ import annotations
 
@@ -76,8 +102,12 @@ WOW_PROJECT_ID = __WOW_PROJECT_ID__
 function SetOverrideBindingClick(owner, isPriority, key, buttonName, mouseClick) end
 function ClearOverrideBindings(owner) end
 
+-- ── ground-truth shape 1: a scan entry carries scalar CONTEXT ONLY, no `items` ──────
 AuctionDBSaved = { ah = {} }
-AuctionDBSaved["itemDB_" .. WOW_PROJECT_ID] = {}
+-- ── ground-truth shape 2: itemDB_<WOW_PROJECT_ID> is keyed by a v4key, never a
+-- numeric item id; `_count_`/`_infoCount_` are AHDB's own housekeeping meta keys,
+-- present from the start (`InitItemDB`, MoLibAH.lua:190-203) ─────────────────────────
+AuctionDBSaved["itemDB_" .. WOW_PROJECT_ID] = { _count_ = 0, _infoCount_ = 0 }
 
 -- ADR 0291 D10: the pre-existing MoLib override point (`MoLibAH.lua:787`, itself
 -- overridden by AHDB at `AuctionDB.lua:411`), invoked by AHDB after a sweep's scan
@@ -87,25 +117,67 @@ AuctionDBSaved["itemDB_" .. WOW_PROJECT_ID] = {}
 -- runs, whether invoked directly or reached via the addon's wrap.
 FLIPPER_AHEND_CALLS = 0
 
+local function mround(num, increment)
+    return math.floor(num / increment + 0.5) * increment
+end
+
 AuctionDB = {
+    -- ── ground-truth shape 3: ONE TABLE, never a tuple. Aggregated LIVE from the
+    -- staged `rawData` ladder (ground-truth shape 4) exactly as the real
+    -- `MoLibAH.lua:111-169` does, never a caller-supplied aggregate -- so a stack's raw
+    -- total buyout and AHDB's own ROUNDED per-unit minBuyout can genuinely differ. ──
     AHGetAuctionInfoByLink = function(self, link)
         local err = FLIPPER_LADDER_ERROR[link]
         if err then return { error = err } end
         local l = FLIPPER_LADDER[link]
-        if not l then return false end
-        return l.found, l.ts, l.quantity, l.numAuctions, l.numSellers,
-               l.minBid, l.minBuyout, l.rawData
+        if not l or not l.found then
+            return { found = false, ts = l and l.ts or nil }
+        end
+        local res = { found = true, ts = l.ts, rawData = l.rawData,
+                      quantity = 0, numAuctions = 0, numSellers = 0 }
+        for seller, auctionsBySeller in pairs(l.rawData or {}) do
+            res.numSellers = res.numSellers + 1
+            for _, auction in ipairs(auctionsBySeller) do
+                local _timeLeft, itemCount, minBid, buyoutPrice, bidAmount =
+                    self:extractAuctionData(auction)
+                itemCount = itemCount or 0
+                res.quantity = res.quantity + itemCount
+                res.numAuctions = res.numAuctions + 1
+                local bid = bidAmount or minBid
+                if bid and itemCount > 0 then
+                    local rBidPerItem = mround(bid / itemCount, 0.1)
+                    res.minBid = res.minBid and math.min(res.minBid, rBidPerItem) or rBidPerItem
+                end
+                if buyoutPrice and itemCount > 0 then
+                    local rBuyPerItem = mround(buyoutPrice / itemCount, 0.1)
+                    res.minBuyout = res.minBuyout and math.min(res.minBuyout, rBuyPerItem) or rBuyPerItem
+                end
+            end
+        end
+        return res
+    end,
+    -- ── ground-truth shape 4: reverse of AHDB's own `auctionEntry` -- real
+    -- `MoLibAH.lua:530` verbatim. A trailing zero field arrives EMPTY (never "0"),
+    -- which `ahStrToNum` turns back into nil, never a fabricated 0. ──────────────────
+    extractAuctionData = function(self, auction)
+        local function ahStrToNum(numS)
+            if not numS or #numS == 0 then return nil end
+            return tonumber(numS)
+        end
+        local timeLeftS, itemCountS, minBidS, buyoutPriceS, curBidS =
+            auction:match("^(.*),(.*),(.*),(.*),(.*)$")
+        return ahStrToNum(timeLeftS), ahStrToNum(itemCountS), ahStrToNum(minBidS),
+               ahStrToNum(buyoutPriceS), ahStrToNum(curBidS)
     end,
     AHendOfScanCB = function(self, ...)
         FLIPPER_AHEND_CALLS = FLIPPER_AHEND_CALLS + 1
     end,
 }
 
-FLIPPER_LADDER = {}       -- link -> {found, ts, quantity, numAuctions, numSellers,
-                           --          minBid, minBuyout, rawData}
+FLIPPER_LADDER = {}       -- link -> {found, ts, rawData={[seller]={auctionStr,...}}}
 FLIPPER_LADDER_ERROR = {} -- link -> error string (AHDB erroring on a corrupt/
                            -- unresolvable item -- the accessor returns a single
-                           -- {error=...} table instead of its normal 8-tuple)
+                           -- {error=...} table instead of its normal 8-field one)
 FLIPPER_LIST = {}         -- 1-based live browse "list" results:
                            -- { item=, link=, name=, count=, buyout= }
 FLIPPER_CAN_QUERY = true
@@ -113,9 +185,8 @@ FLIPPER_QUERY_CALLS = {}  -- recorded QueryAuctionItems calls
 FLIPPER_BID_CALLS = {}    -- recorded PlaceAuctionBid calls
 
 -- ── test setters (called from Python) ──────────────────────────────────────
-function MOCK_FLIPPER_ADD_SCAN(realm, faction, ts, items)
-    AuctionDBSaved.ah[#AuctionDBSaved.ah + 1] =
-        { realm = realm, faction = faction, ts = ts, items = items }
+function MOCK_FLIPPER_ADD_SCAN(realm, faction, ts)
+    AuctionDBSaved.ah[#AuctionDBSaved.ah + 1] = { realm = realm, faction = faction, ts = ts }
 end
 function MOCK_FLIPPER_CLEAR_SCANS() AuctionDBSaved.ah = {} end
 
@@ -124,22 +195,19 @@ function MOCK_FLIPPER_CLEAR_SCANS() AuctionDBSaved.ah = {} end
 function MOCK_FLIPPER_UNSET_AUCTIONDB() AuctionDB = nil end
 function MOCK_FLIPPER_UNSET_ACCESSOR() AuctionDB.AHGetAuctionInfoByLink = nil end
 
-function MOCK_FLIPPER_SET_ITEMDB(itemId, raw)
-    AuctionDBSaved["itemDB_" .. WOW_PROJECT_ID][itemId] = raw
+function MOCK_FLIPPER_SET_ITEMDB(v4key, raw)
+    AuctionDBSaved["itemDB_" .. WOW_PROJECT_ID][v4key] = raw
 end
-function MOCK_FLIPPER_CLEAR_ITEMDB() AuctionDBSaved["itemDB_" .. WOW_PROJECT_ID] = {} end
+function MOCK_FLIPPER_CLEAR_ITEMDB()
+    AuctionDBSaved["itemDB_" .. WOW_PROJECT_ID] = { _count_ = 0, _infoCount_ = 0 }
+end
 
-function MOCK_FLIPPER_SET_LADDER(link, found, ts, quantity, numAuctions, numSellers,
-                                 minBid, minBuyout, rawCount, rawBuyout)
-    local raw = nil
-    if rawCount ~= nil and rawBuyout ~= nil then
-        raw = { { count = rawCount, buyout = rawBuyout } }
-    end
-    FLIPPER_LADDER[link] = {
-        found = found, ts = ts, quantity = quantity, numAuctions = numAuctions,
-        numSellers = numSellers, minBid = minBid, minBuyout = minBuyout, rawData = raw,
-    }
+function MOCK_FLIPPER_SET_LADDER(link, found, ts, rawData)
+    FLIPPER_LADDER[link] = { found = found, ts = ts, rawData = rawData }
 end
+-- Wipe the live ladder wholesale -- models AHDB's own per-sweep replace
+-- (`ahAuctionInfoCache.ahKeyedResult` is REASSIGNED, not merged, at MoLibAH.lua:738).
+-- itemDB entries are never touched by this (the vendor-price catalog only grows).
 function MOCK_FLIPPER_CLEAR_LADDER() FLIPPER_LADDER = {} end
 
 function MOCK_FLIPPER_SET_LADDER_ERROR(link, err) FLIPPER_LADDER_ERROR[link] = err end
@@ -228,65 +296,116 @@ def boot_flipper(realm: str = "Whitemane", money: int = 10_000_000,
     return a
 
 
+def boot_ahdb_mock() -> Addon:
+    """Boot ONLY the mocked AHDB surface (`AuctionDBSaved`/`AuctionDB`), with NO
+    AuctionFlipper addon loaded — used solely by `tests/test_auctionflipper_mock_fidelity.py`,
+    which must be able to inspect the modeled shapes even before `addons/AuctionFlipper/`
+    exists. Rides the harness's DEFAULT addon (CharacterTracker, which already exists)
+    purely as a vehicle for the shared generic mock WoW client (`_PRELUDE`); CharacterTracker
+    itself is never exercised — no CharacterTracker-specific setter is ever called."""
+    a = Addon()
+    a.lua.execute(_FLIPPER_MOCK)
+    return a
+
+
 def link(item_id: int, name: str, quality: str = "ffffffff") -> str:
     """A realistic full item hyperlink `itemIdFromLink` parses `item_id` out of — same
-    idiom as `test_addon_bids.py`'s `BOOK_LINK`/`LINEN_LINK`."""
+    idiom as `test_addon_bids.py`'s `BOOK_LINK`/`LINEN_LINK`. Always starts with `|`
+    (the color code), matching AHDB's own `HasItemInfo` bare-link discriminator."""
     return f"|c{quality}|Hitem:{item_id}:0:0:0:0:0:0:0:0|h[{name}]|h|r"
 
 
-def add_scan(a: Addon, items: list[str], realm: str = "Whitemane",
-             faction: str = "Neutral", ts: int = 1000) -> None:
-    """Append one AHDB scan-session entry to `AuctionDBSaved.ah`. `faction` defaults to
-    "Neutral" (F1: AHDB's own `context.faction` degrades to "Neutral" with no target,
-    the common case) — deliberately NOT the player's own faction, so a spec that never
-    overrides it exercises the neutral-scan path plan test 14 pins as non-blocking."""
-    a.g.MOCK_FLIPPER_ADD_SCAN(realm, faction, ts, a.lua.table_from(items))
+def _v4key(item_id: int) -> str:
+    """A synthetic-but-shape-faithful AHDB v4key. The real client's `ItemLinkToId`
+    compresses a hyperlink into `i<baseId>[?<suffixId>|:<extra>]` (`MoLibAH.lua:24-48`);
+    none of these specs' items carry a random-property suffix, so `i<item_id>` alone
+    already satisfies every real-shape requirement `Stage()` must honour: an `"i"`
+    prefix, and a STRING key never equal to (nor parsed as) the bare numeric item id —
+    that comes from the ITEM LINK at the tail of the itemDB value instead, exactly as
+    `AddToItemDB` writes it, never from the key."""
+    return f"i{item_id}"
+
+
+def add_scan(a: Addon, *, realm: str = "Whitemane", faction: str = "Neutral",
+             ts: int = 1000) -> None:
+    """Append one AHDB scan-session entry to `AuctionDBSaved.ah` — CONTEXT ONLY
+    (ground-truth shape 1: a real scan entry has no `items` field at all; the item
+    universe lives in itemDB, walked via `set_item_db_known`/`set_item_db_bare` below).
+    `faction` defaults to "Neutral" (F1: AHDB's own `context.faction` degrades to
+    "Neutral" with no target, the common case) — deliberately NOT the player's own
+    faction, so a spec that never overrides it exercises the neutral-scan path plan
+    test 14 pins as non-blocking."""
+    a.g.MOCK_FLIPPER_ADD_SCAN(realm, faction, ts)
 
 
 def clear_scans(a: Addon) -> None:
-    """Discard every staged scan session — models the operator re-scanning between two
-    presses (a fresh `add_scan` replaces "what to look at", D3)."""
+    """Discard every staged scan-session entry."""
     a.g.MOCK_FLIPPER_CLEAR_SCANS()
+
+
+def clear_ladder(a: Addon) -> None:
+    """Wipe the live auction ladder wholesale — models AHDB's own per-sweep replace
+    (ground truth: `ahAuctionInfoCache.ahKeyedResult` is REASSIGNED, not merged, at the
+    end of every real scan, `MoLibAH.lua:738`). itemDB entries are NEVER cleared by this
+    call (the vendor-price catalog only grows); an item whose ladder is not re-staged
+    after this reverts to AHDB's own `{found=false}` "not currently listed" state —
+    models "the operator re-scanned" between two presses without inventing a shape."""
+    a.g.MOCK_FLIPPER_CLEAR_LADDER()
 
 
 def set_item_db_known(a: Addon, item_id: int, vendor_price: int, item_link: str,
                        stack_count: int = 1, class_id: int = 0, sub_class_id: int = 0,
                        rarity: int = 1, min_level: int = 0) -> None:
     """Stage a KNOWN vendor price for `item_id`: the full CSV+link AHDB's `AddToItemDB`
-    writes once `GetItemInfo` has resolved the item (Context 4)."""
+    writes once `GetItemInfo` has resolved the item (Context 4), keyed by a v4key
+    DERIVED from `item_id` (ground-truth shape 2 — never the bare numeric id itself)."""
     raw = f"{vendor_price},{stack_count},{class_id},{sub_class_id},{rarity},{min_level}{item_link}"
-    a.g.MOCK_FLIPPER_SET_ITEMDB(item_id, raw)
+    a.g.MOCK_FLIPPER_SET_ITEMDB(_v4key(item_id), raw)
 
 
 def set_item_db_bare(a: Addon, item_id: int, item_link: str) -> None:
     """Stage an UNCACHED itemDB entry: a bare link with no numeric vendor-price prefix
     (Context 4 / plan test 10) — `AuctionDB`'s own `HasItemInfo` distinguishes this from
-    a resolved entry; refuses with reason "no vendor price", never coerced to 0."""
-    a.g.MOCK_FLIPPER_SET_ITEMDB(item_id, item_link)
+    a resolved entry (it always starts with `"|"`); refuses with reason "no vendor
+    price", never coerced to 0."""
+    a.g.MOCK_FLIPPER_SET_ITEMDB(_v4key(item_id), item_link)
+
+
+def _ze(v) -> str:
+    """AHDB's own `zeroToEmpty`: a zero/nil field packs as the EMPTY string, never a
+    literal "0" — `extractAuctionData` turns that back into `nil`, never a fabricated 0."""
+    return "" if not v else str(v)
 
 
 def set_ladder(a: Addon, item_link: str, *, found: bool = True, ts: int = 1000,
-                quantity: int = 1, num_auctions: int = 1, num_sellers: int = 1,
-                min_bid: int = 0, min_buyout: float | None = None,
-                raw_count: int | None = None, raw_buyout: int | None = None) -> None:
-    """Stage `AuctionDB:AHGetAuctionInfoByLink(item_link)`'s return. `min_buyout`
-    defaults to the EXACT per-unit price (matching `raw_buyout // raw_count`) unless a
-    spec deliberately sets it to AHDB's own rounded value to model plan test 9 (a stack
-    whose rounded ppu*qty != buyoutTotal must be judged on `buyoutTotal`, never
-    `min_buyout * quantity`)."""
-    if raw_count is None:
-        raw_count = quantity
-    if min_buyout is None and raw_buyout is not None and raw_count:
-        min_buyout = raw_buyout / raw_count
-    a.g.MOCK_FLIPPER_SET_LADDER(item_link, found, ts, quantity, num_auctions,
-                                 num_sellers, min_bid, min_buyout, raw_count, raw_buyout)
+                count: int = 1, buyout: int | None = None, min_bid: int = 0,
+                cur_bid: int = 0, timeleft: int = 1, seller: str = "") -> None:
+    """Stage `AuctionDB:AHGetAuctionInfoByLink(item_link)`'s REAL return: a SINGLE table
+    the mock's accessor AGGREGATES LIVE from a seller-keyed `rawData` ladder of
+    comma-packed auction strings (ground-truth shapes 3 + 4) — never a caller-supplied
+    aggregate, so AHDB's own ROUNDED per-unit `minBuyout` and the RAW exact total can
+    genuinely differ without this mock faking the discrepancy by hand (plan test 9).
+    `count`/`buyout` describe ONE auction — every plan test buys exactly one listing per
+    press, so one auction is the whole ladder a candidate is evaluated against. Seller
+    defaults to `""` (Classic Era always uses the empty-string seller). `found=False`
+    stages a vendor-priced item with nothing currently listed (AHDB's own `{found=false}`
+    shape, no rawData at all); a link never staged here at all defaults to that SAME
+    `{found=false}` from the mock's accessor itself, not this setter."""
+    if not found:
+        a.g.MOCK_FLIPPER_SET_LADDER(item_link, False, ts, None)
+        return
+    if buyout is None:
+        raise ValueError("buyout is required when found=True")
+    auction = ",".join(_ze(v) for v in (timeleft, count, min_bid, buyout, cur_bid))
+    raw_data = a.lua.table_from({seller: a.lua.table_from([auction])})
+    a.g.MOCK_FLIPPER_SET_LADDER(item_link, True, ts, raw_data)
 
 
 def set_ladder_error(a: Addon, item_link: str, error: str = "UNKNOWN_ITEM") -> None:
     """Stage `AuctionDB:AHGetAuctionInfoByLink(item_link)` returning a SINGLE
-    `{error=...}` table instead of its normal 8-tuple -- AHDB erroring internally on a
-    corrupt/unresolvable item (plan test 17), rather than the ordinary `found=false`
-    "not currently listed" case (`set_ladder(found=False)`)."""
+    `{error=...}` table -- AHDB erroring internally on a corrupt/unresolvable item (plan
+    test 17), rather than the ordinary `found=false` "not currently listed" case
+    (`set_ladder(found=False)`)."""
     a.g.MOCK_FLIPPER_SET_LADDER_ERROR(item_link, error)
 
 
