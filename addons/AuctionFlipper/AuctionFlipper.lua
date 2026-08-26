@@ -129,7 +129,14 @@ local function evaluateCandidate(itemId, itemLink, money)
 end
 
 -- Stage() -- pure over AHDB's in-memory scan, issues NO query (D3).
-function AuctionFlipper.Stage()
+--
+-- `quiet` (D10): when Stage() is driven by an AUTOMATIC trigger (AUCTION_HOUSE_SHOW
+-- itself, or a restage from the wrapped AHendOfScanCB below) having no scan yet is an
+-- ordinary startup state, not something to report, so the "no AHDB scan available"
+-- message is suppressed. The manual /flip entry point always calls Stage() with no
+-- argument (quiet is nil, i.e. vocal): the operator asked and deserves to know why
+-- nothing happened.
+function AuctionFlipper.Stage(quiet)
     AuctionFlipper.candidates = {}
     AuctionFlipper.rejected = {}
     AuctionFlipper.ready = false
@@ -146,7 +153,9 @@ function AuctionFlipper.Stage()
     local scans = AuctionDBSaved and AuctionDBSaved.ah
     local scan = scans and scans[#scans]
     if not scan or not scan.items then
-        addMessage("AuctionFlipper: no AHDB scan available to stage from.")
+        if not quiet then
+            addMessage("AuctionFlipper: no AHDB scan available to stage from.")
+        end
         return
     end
 
@@ -261,6 +270,28 @@ function AuctionFlipper.Execute()
     AuctionFlipper.Stage()
 end
 
+-- D10: AHDB publishes its own end-of-sweep extension point, `AuctionDB.AHendOfScanCB`
+-- (MoLib's no-op override point, already overridden by AHDB itself) -- invoked once a
+-- scan's entry has been written, which is exactly the instant staging becomes
+-- possible. Installed on first AUCTION_HOUSE_SHOW, WRAPPING the pre-existing
+-- implementation (call through to it first, then restage) rather than replacing it,
+-- and guarded so it never stacks on repeated AH opens and never errors when AHDB (or
+-- its accessor) is absent.
+local ahEndOfScanWrapped = false
+
+local function installAHendOfScanWrap()
+    if ahEndOfScanWrapped then return end
+    if type(AuctionDB) ~= "table" then return end
+    if type(AuctionDB.AHendOfScanCB) ~= "function" then return end
+
+    local original = AuctionDB.AHendOfScanCB
+    AuctionDB.AHendOfScanCB = function(self, ...)
+        original(self, ...)
+        AuctionFlipper.Stage(true)
+    end
+    ahEndOfScanWrapped = true
+end
+
 -- One frame serves BOTH the event dispatch (AUCTION_HOUSE_SHOW to stage,
 -- AUCTION_ITEM_LIST_UPDATE to settle `ready`) and the D4 hardware-event button
 -- (OnClick -> Execute) -- deliberately never a second CreateFrame, so the button
@@ -281,7 +312,8 @@ button:RegisterEvent("AUCTION_HOUSE_SHOW")
 button:RegisterEvent("AUCTION_ITEM_LIST_UPDATE")
 button:SetScript("OnEvent", function(self, event, ...)
     if event == "AUCTION_HOUSE_SHOW" then
-        AuctionFlipper.Stage()
+        installAHendOfScanWrap()
+        AuctionFlipper.Stage(true)
     elseif event == "AUCTION_ITEM_LIST_UPDATE" then
         onAuctionItemListUpdate()
     end

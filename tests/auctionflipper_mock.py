@@ -79,6 +79,14 @@ function ClearOverrideBindings(owner) end
 AuctionDBSaved = { ah = {} }
 AuctionDBSaved["itemDB_" .. WOW_PROJECT_ID] = {}
 
+-- ADR 0291 D10: the pre-existing MoLib override point (`MoLibAH.lua:787`, itself
+-- overridden by AHDB at `AuctionDB.lua:411`), invoked by AHDB after a sweep's scan
+-- entry is written (`MoLibAH.lua:760`). Modeled as a CALL-RECORDING no-op so a D10
+-- spec can prove the addon's wrap calls THROUGH to it (never replaces it) --
+-- `FLIPPER_AHEND_CALLS` counts every time this pre-existing implementation actually
+-- runs, whether invoked directly or reached via the addon's wrap.
+FLIPPER_AHEND_CALLS = 0
+
 AuctionDB = {
     AHGetAuctionInfoByLink = function(self, link)
         local err = FLIPPER_LADDER_ERROR[link]
@@ -87,6 +95,9 @@ AuctionDB = {
         if not l then return false end
         return l.found, l.ts, l.quantity, l.numAuctions, l.numSellers,
                l.minBid, l.minBuyout, l.rawData
+    end,
+    AHendOfScanCB = function(self, ...)
+        FLIPPER_AHEND_CALLS = FLIPPER_AHEND_CALLS + 1
     end,
 }
 
@@ -133,6 +144,17 @@ function MOCK_FLIPPER_CLEAR_LADDER() FLIPPER_LADDER = {} end
 
 function MOCK_FLIPPER_SET_LADDER_ERROR(link, err) FLIPPER_LADDER_ERROR[link] = err end
 function MOCK_FLIPPER_CLEAR_LADDER_ERROR() FLIPPER_LADDER_ERROR = {} end
+
+-- ADR 0291 D10: model AHDB itself completing a sweep and invoking its OWN
+-- end-of-scan callback (`MoLibAH.lua:760`) -- whatever `AuctionDB.AHendOfScanCB`
+-- currently resolves to: the pre-existing no-op above (no wrap installed yet), or the
+-- addon's D10 wrap once `AUCTION_HOUSE_SHOW` has installed it.
+function MOCK_FLIPPER_CALL_AHEND_OF_SCAN_CB()
+    if AuctionDB and AuctionDB.AHendOfScanCB then
+        AuctionDB:AHendOfScanCB()
+    end
+end
+function MOCK_FLIPPER_AHEND_OF_SCAN_CB_CALLS() return FLIPPER_AHEND_CALLS end
 
 function MOCK_FLIPPER_SET_LIST(list) FLIPPER_LIST = list end
 
@@ -285,6 +307,20 @@ def unset_auction_db(a: Addon) -> None:
 
 def unset_accessor(a: Addon) -> None:
     a.g.MOCK_FLIPPER_UNSET_ACCESSOR()
+
+
+def call_ahend_of_scan_cb(a: Addon) -> None:
+    """Model AHDB itself finishing a sweep and invoking its own end-of-scan callback
+    (`MoLibAH.lua:760`, ADR 0291 D10) -- whatever `AuctionDB.AHendOfScanCB` currently
+    resolves to: the mock's pre-existing implementation (no wrap installed), or the
+    addon's D10 wrap once `AUCTION_HOUSE_SHOW` has installed it."""
+    a.g.MOCK_FLIPPER_CALL_AHEND_OF_SCAN_CB()
+
+
+def ahend_of_scan_cb_call_count(a: Addon) -> int:
+    """How many times the PRE-EXISTING (pre-wrap) `AHendOfScanCB` implementation has
+    actually run -- proves D10's wrap calls THROUGH to it rather than replacing it."""
+    return int(a.g.MOCK_FLIPPER_AHEND_OF_SCAN_CB_CALLS())
 
 
 def run_slash_flip(a: Addon) -> bool:
