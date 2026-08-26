@@ -1,0 +1,12 @@
+<Bindings>
+	<!--
+		This is the ONLY way a key reaches the buy action. The addon takes no override
+		binding and never grabs a key for itself, so no key changes meaning just because
+		the auction house happens to be open: the operator binds whatever key they want,
+		here, in the standard Key Bindings panel. A click on the button works too. Either
+		way the press is a real hardware event, which is all PlaceAuctionBid requires.
+	-->
+	<Binding name="AUCTIONFLIPPER_EXECUTE" header="BINDING_HEADER_AUCTIONFLIPPER"
+		description="Buy the top staged AuctionFlipper candidate"
+		click="AuctionFlipperExecuteButton:LeftButton" />
+</Bindings>

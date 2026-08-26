@@ -1,0 +1,7 @@
+## Interface: 11508
+## Title: AuctionFlipper
+## Notes: Stages AH vendor-flip candidates from AHDB's live scan and buys the top one, one keypress at a time.
+## Version: 1.0.0
+
+Bindings.xml
+AuctionFlipper.lua

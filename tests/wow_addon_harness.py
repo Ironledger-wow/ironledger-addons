@@ -48,6 +48,15 @@ SCHEMA_VERSION = int(re.search(r"SCHEMA_VERSION\s*=\s*(\d+)", _ADDON.read_text()
 # `FIRE(event, ...)` dispatches through the addon's real OnEvent, but only if the addon has
 # the event registered — so dynamic (un)registration (ADR 0108 combat-log/roster) is tested.
 _PRELUDE = r"""
+-- The real client always exposes this global table for an addon to register a slash
+-- command handler into (`SLASH_<KEY>1 = "/cmd"` + `SlashCmdList.<KEY> = fn`), typically
+-- as a top-level (file-load-time) statement -- so it must exist BEFORE any addon loads,
+-- not just be injectable afterward like a feature-specific mock. Generic WoW API, not
+-- specific to any one addon (CharacterTracker registers no slash command and is
+-- unaffected; ADR 0291's AuctionFlipper is the first addon this harness boots that
+-- does).
+SlashCmdList = {}
+
 MOCK = {
     now = 1000,
     realm = "Whitemane",
@@ -1434,7 +1443,16 @@ class Addon:
     """A booted CharacterTracker instance over a mock WoW client. Set state with the
     `mock_*` helpers, `fire()` events, and read `db()`."""
 
-    def __init__(self, c_timer: bool = True):
+    def __init__(self, c_timer: bool = True, addon_path: Path | None = None):
+        """`addon_path` (ADR 0291): boot a DIFFERENT addon `.lua` file into the SAME
+        generic mock WoW client (`_PRELUDE`) instead of CharacterTracker. Defaults to
+        `None`, which resolves to `_ADDON` (CharacterTracker) — every pre-0291 caller
+        passes no `addon_path` and is byte-for-byte unaffected. The mock client itself
+        (`CreateFrame`/`FIRE`/`IS_REGISTERED`, `C_Timer`, `GetMoney`, `GetRealmName`,
+        `UnitFactionGroup`, …) is generic across addons, not CharacterTracker-specific,
+        so a second addon boots into a FRESH `LuaRuntime` (each `Addon()` already gets
+        its own) with the same mock surface plus whatever feature-specific mock a spec
+        injects afterward (see `tests/auctionflipper_mock.py`)."""
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         self.lua.execute(_PRELUDE)
         if not c_timer:
@@ -1443,7 +1461,8 @@ class Addon:
             # so the addon's own `if C_Timer and C_Timer.After then … else <sync capture> end`
             # style guard sees a genuinely absent C_Timer, exactly like a client without it.
             self.lua.globals().C_Timer = None
-        self.lua.execute(_ADDON.read_text())
+        self._addon_path = addon_path or _ADDON
+        self.lua.execute(self._addon_path.read_text())
         self.g = self.lua.globals()
 
     # state setters ---------------------------------------------------------
@@ -2232,8 +2251,11 @@ class Addon:
 
         This does NOT fire PLAYER_LOGIN — call ``login()`` afterwards to drive the login
         cascade (and, once ADR 0136's feature exists, its orphan-recovery step). The in-memory
-        ``openRun`` is gone after this, so a run only survives across it via the SV slot."""
-        self.lua.execute(_ADDON.read_text())
+        ``openRun`` is gone after this, so a run only survives across it via the SV slot.
+
+        Re-executes whichever addon file THIS instance was booted with (`self._addon_path`,
+        ADR 0291) — CharacterTracker for every pre-0291 caller, unaffected."""
+        self.lua.execute(self._addon_path.read_text())
         self.g = self.lua.globals()
         self.g._PENDING_TIMERS = self.lua.table()   # drop pre-reload timer closures
 
