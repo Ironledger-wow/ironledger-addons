@@ -38,6 +38,8 @@
 
 local MIN_UNIT_MARGIN = 0
 
+local NO_FLIP_MESSAGE = "Nothing to flip."
+
 local MESSAGE_CAP = 50
 
 -- ADR 0291 D15 -- the game's own colour vocabulary the scan-age indicator borrows,
@@ -189,7 +191,7 @@ local function buildWindow()
 
     emptyText = window:CreateFontString(nil, "ARTWORK", "GameFontDisableLarge")
     emptyText:SetPoint("CENTER", window, "CENTER", 0, 10)
-    emptyText:SetText("Nothing to flip yet.")
+    emptyText:SetText(NO_FLIP_MESSAGE)
 
     for i = 1, WINDOW_ROWS do
         local face = (i == 1) and "GameFontNormal" or "GameFontHighlightSmall"
@@ -238,7 +240,7 @@ local function refreshWindow()
     end
 
     if #rows == 0 then
-        emptyText:SetText("Nothing to flip yet.")
+        emptyText:SetText(NO_FLIP_MESSAGE)
         emptyText:Show()
         if window.buyButton then window.buyButton:Disable() end
     else
