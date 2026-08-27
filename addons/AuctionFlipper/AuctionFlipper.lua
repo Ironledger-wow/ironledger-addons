@@ -184,6 +184,31 @@ function AuctionFlipper.HideWindow()
     if window then window:Hide() end
 end
 
+-- ── Listings this session has already resolved ───────────────────────────────
+--
+-- AHDB's cached scan cannot know about a purchase until its next sweep, so without
+-- this the addon re-offers the listing it just bought, forever: buy Silk Cloth, and
+-- Stage() puts the same Silk Cloth straight back on top. Two things prove a listing
+-- is gone and the addon witnesses both -- it bought it, or a press refused because
+-- the live browse no longer matched (someone else took it).
+--
+-- COUNTED, never a flag: several identical listings can share
+-- (item id, quantity, buyout), and buying one must leave the others buyable.
+-- Cleared whenever a fresh sweep lands, because a new scan IS ground truth.
+
+local consumed, consumedScanTs = {}, nil
+
+local function listingKey(itemId, quantity, buyoutTotal)
+    if not itemId or not quantity or not buyoutTotal then return nil end
+    return itemId .. ":" .. quantity .. ":" .. buyoutTotal
+end
+
+local function retireListing(c)
+    local key = c and listingKey(c.itemId, c.quantity, c.buyoutTotal)
+    if not key then return end
+    consumed[key] = (consumed[key] or 0) + 1
+end
+
 -- itemDB (`AuctionDBSaved["itemDB_" .. WOW_PROJECT_ID]`) is keyed by AHDB's v4key
 -- (never a numeric item id) and its value is EITHER the resolved CSV+link AHDB's
 -- `AddToItemDB` writes once `GetItemInfo` has cached the item --
@@ -207,7 +232,7 @@ end
 -- this addon can name a reason for, or (nil, nil) to exclude the item silently (AHDB
 -- itself erroring on it, reporting no live listings, or an empty/malformed ladder --
 -- none of those is one of the pinned rejected reasons).
-local function evaluateItem(itemId, itemLink, vendorPrice, money)
+local function evaluateItem(itemId, itemLink, vendorPrice, money, budget)
     local res = AuctionDB:AHGetAuctionInfoByLink(itemLink)
     if type(res) ~= "table" then return nil, nil end
     if res.error then return nil, nil end          -- AHDB errored on this item
@@ -220,7 +245,12 @@ local function evaluateItem(itemId, itemLink, vendorPrice, money)
             for _, auctionStr in ipairs(auctionsBySeller) do
                 local _timeLeft, itemCount, _minBid, buyoutPrice, _bidAmount =
                     AuctionDB:extractAuctionData(auctionStr)
-                if itemCount and itemCount > 0 then
+                local key = listingKey(itemId, itemCount, buyoutPrice)
+                if key and budget and (budget[key] or 0) > 0 then
+                    -- Bought, or proven gone, since AHDB last swept. Spend one unit of
+                    -- the retirement budget so identical duplicates still come through.
+                    budget[key] = budget[key] - 1
+                elseif itemCount and itemCount > 0 then
                     if not buyoutPrice or buyoutPrice <= 0 then
                         reason = reason or "no buyout"
                     else
@@ -231,7 +261,11 @@ local function evaluateItem(itemId, itemLink, vendorPrice, money)
                             reason = reason or "unaffordable"
                         else
                             local unitMargin = math.floor(totalMargin / itemCount)
-                            local listingMargin = unitMargin * itemCount
+                            -- The LISTING's margin is the exact integer, not the
+                            -- per-unit figure multiplied back up: flooring first loses
+                            -- the remainder, so a 67c stack of 2 displayed as 66c and
+                            -- sorted a copper light.
+                            local listingMargin = totalMargin
                             if not bestRow or listingMargin > bestRow.listingMargin then
                                 bestRow = {
                                     itemId = itemId,
@@ -297,6 +331,14 @@ function AuctionFlipper.Stage(quiet)
     -- whenever the auctioneer isn't targeted, which is the common case.
     local realmMismatch = scan.realm ~= nil and GetRealmName and scan.realm ~= GetRealmName()
 
+    -- A fresh sweep is ground truth: it already reflects whatever was bought, so the
+    -- retirement records go with the stale data they were compensating for.
+    if scan.ts ~= consumedScanTs then
+        consumed, consumedScanTs = {}, scan.ts
+    end
+    local budget = {}
+    for k, v in pairs(consumed) do budget[k] = v end
+
     local money = GetMoney and GetMoney() or 0
     local staged = {}
 
@@ -318,7 +360,7 @@ function AuctionFlipper.Stage(quiet)
                         AuctionFlipper.rejected[#AuctionFlipper.rejected + 1] =
                             { itemId = itemId, reason = "no vendor price" }
                     else
-                        local row, reason = evaluateItem(itemId, itemLink, vendorPrice, money)
+                        local row, reason = evaluateItem(itemId, itemLink, vendorPrice, money, budget)
                         if row then
                             staged[#staged + 1] = row
                         elseif reason then
@@ -391,6 +433,7 @@ function AuctionFlipper.Execute()
                                       itemId = c.itemId, quantity = c.quantity,
                                       totalPrice = c.buyoutTotal }
         addMessage("AuctionFlipper: " .. c.name .. " no longer matches the live listing, refusing.")
+        retireListing(c)   -- gone (someone else took it): never offer it again this sweep
         AuctionFlipper.Stage()
         return
     end
@@ -412,6 +455,7 @@ function AuctionFlipper.Execute()
     PlaceAuctionBid("list", index, c.buyoutTotal)
     AuctionFlipper.lastAction = { ok = true, itemId = c.itemId, quantity = c.quantity,
                                   totalPrice = c.buyoutTotal }
+    retireListing(c)   -- bought: AHDB will not know until its next sweep
     addMessage(string.format("AuctionFlipper: bought %dx %s for %s.",
         c.quantity, c.name, moneyString(c.buyoutTotal)))
     AuctionFlipper.Stage()
