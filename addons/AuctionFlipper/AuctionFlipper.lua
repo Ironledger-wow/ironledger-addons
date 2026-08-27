@@ -385,6 +385,23 @@ function AuctionFlipper.Stage(quiet)
     AuctionFlipper.Verify()
 end
 
+-- After a press, the board does not need rebuilding from 6,800 itemDB entries: exactly
+-- one row changed. Drop it, repaint, and re-verify the new top AFTER a short delay --
+-- querying in the same frame as PlaceAuctionBid is what the server answers with
+-- "Internal auction error", and rebuilding the whole board inside a click handler is
+-- what froze the client for several frames on every press.
+local function dropTopCandidateAndReverify()
+    local rows = AuctionFlipper.candidates
+    if rows and rows[1] then table.remove(rows, 1) end
+    AuctionFlipper.ready = false
+    refreshWindow()
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0.5, function() AuctionFlipper.Verify() end)
+    else
+        AuctionFlipper.Verify()
+    end
+end
+
 -- Does the CURRENT live "list" browse still hold the top staged candidate at the
 -- staged quantity/price? Shared by Verify()'s AUCTION_ITEM_LIST_UPDATE handling and
 -- Execute()'s synchronous re-derivation.
@@ -439,8 +456,12 @@ function AuctionFlipper.Execute()
         -- Deliberately NOT retired. "Not in the live browse" is ambiguous: it means
         -- gone OR simply not queried yet, and treating the second as the first deleted
         -- listings nobody had bought. Only a completed purchase retires a listing.
-        -- Stage() re-verifies, so the next press acts on fresh results.
-        AuctionFlipper.Stage()
+        AuctionFlipper.ready = false
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.5, function() AuctionFlipper.Verify() end)
+        else
+            AuctionFlipper.Verify()
+        end
         return
     end
 
@@ -451,6 +472,8 @@ function AuctionFlipper.Execute()
                                       totalPrice = c.buyoutTotal }
         addMessage("AuctionFlipper: not enough gold for " .. c.name .. " (needs "
                     .. moneyString(c.buyoutTotal) .. "), refusing.")
+        -- The ONE refusal that genuinely warrants a full restage (D7): the gold changed,
+        -- so every row's affordability changed with it, not just this one's.
         AuctionFlipper.Stage()
         return
     end
@@ -464,7 +487,7 @@ function AuctionFlipper.Execute()
     retireListing(c)   -- bought: AHDB will not know until its next sweep
     addMessage(string.format("AuctionFlipper: bought %dx %s for %s.",
         c.quantity, c.name, moneyString(c.buyoutTotal)))
-    AuctionFlipper.Stage()
+    dropTopCandidateAndReverify()
 end
 
 -- D10: AHDB publishes its own end-of-sweep extension point, `AuctionDB.AHendOfScanCB`
