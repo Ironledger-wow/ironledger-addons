@@ -1134,6 +1134,14 @@ function CreateFrame(kind, name, parent, template)
     if name then _G[name] = f end
     return f
 end
+-- Drop every frame created so far. A /reload re-executes the addon in the SAME Lua
+-- runtime, so without this the pre-reload frame stays in the dispatch list and receives
+-- every event a second time, alongside the fresh one the reloaded addon just created.
+function MOCK_RESET_FRAMES()
+    _MOCK_FRAMES = {}
+    _MOCK_FRAME = nil
+end
+
 -- Look up a created frame by its global name (a spec reading the addon's window/button).
 function MOCK_FRAME_BY_NAME(name)
     for i = 1, #_MOCK_FRAMES do
@@ -2312,6 +2320,7 @@ class Addon:
 
         Re-executes whichever addon file THIS instance was booted with (`self._addon_path`,
         ADR 0291) — CharacterTracker for every pre-0291 caller, unaffected."""
+        self.g.MOCK_RESET_FRAMES()   # the pre-reload frame must stop receiving events
         self.lua.execute(self._addon_path.read_text())
         self.g = self.lua.globals()
         self.g._PENDING_TIMERS = self.lua.table()   # drop pre-reload timer closures
