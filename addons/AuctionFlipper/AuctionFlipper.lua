@@ -93,7 +93,7 @@ end
 -- gold, prefixed, and larger. Every other row is quiet by comparison. That single
 -- emphasis IS the interface -- it answers "what am I about to buy" at a glance.
 
-local WINDOW_ROWS = 10
+local WINDOW_ROWS = 14
 local window, rowName, rowInfo, emptyText = nil, {}, {}, nil
 
 local function buildWindow()
@@ -101,7 +101,7 @@ local function buildWindow()
 
     window = CreateFrame("Frame", "AuctionFlipperWindow", UIParent,
                          "BasicFrameTemplateWithInset")
-    window:SetSize(340, 300)
+    window:SetSize(360, 390)
     window:SetPoint("CENTER", UIParent, "CENTER", 300, 0)
     window:SetFrameStrata("HIGH")
     window:SetMovable(true)
@@ -232,14 +232,14 @@ end
 -- this addon can name a reason for, or (nil, nil) to exclude the item silently (AHDB
 -- itself erroring on it, reporting no live listings, or an empty/malformed ladder --
 -- none of those is one of the pinned rejected reasons).
-local function evaluateItem(itemId, itemLink, vendorPrice, money, budget)
+local function evaluateItemListings(itemId, itemLink, vendorPrice, money, budget)
     local res = AuctionDB:AHGetAuctionInfoByLink(itemLink)
     if type(res) ~= "table" then return nil, nil end
     if res.error then return nil, nil end          -- AHDB errored on this item
     if res.found ~= true then return nil, nil end   -- not currently listed
     if type(res.rawData) ~= "table" then return nil, nil end
 
-    local bestRow, reason = nil, nil
+    local rows, reason = {}, nil
     for _seller, auctionsBySeller in pairs(res.rawData) do
         if type(auctionsBySeller) == "table" then
             for _, auctionStr in ipairs(auctionsBySeller) do
@@ -266,8 +266,7 @@ local function evaluateItem(itemId, itemLink, vendorPrice, money, budget)
                             -- the remainder, so a 67c stack of 2 displayed as 66c and
                             -- sorted a copper light.
                             local listingMargin = totalMargin
-                            if not bestRow or listingMargin > bestRow.listingMargin then
-                                bestRow = {
+                            rows[#rows + 1] = {
                                     itemId = itemId,
                                     name = itemNameFromLink(itemLink) or "",
                                     link = itemLink,
@@ -278,7 +277,6 @@ local function evaluateItem(itemId, itemLink, vendorPrice, money, budget)
                                     unitMargin = unitMargin,
                                     listingMargin = listingMargin,
                                 }
-                            end
                         end
                     end
                 end
@@ -286,7 +284,7 @@ local function evaluateItem(itemId, itemLink, vendorPrice, money, budget)
         end
     end
 
-    if bestRow then return bestRow, nil end
+    if #rows > 0 then return rows, nil end
     return nil, reason
 end
 
@@ -360,9 +358,10 @@ function AuctionFlipper.Stage(quiet)
                         AuctionFlipper.rejected[#AuctionFlipper.rejected + 1] =
                             { itemId = itemId, reason = "no vendor price" }
                     else
-                        local row, reason = evaluateItem(itemId, itemLink, vendorPrice, money, budget)
-                        if row then
-                            staged[#staged + 1] = row
+                        local itemRows, reason =
+                            evaluateItemListings(itemId, itemLink, vendorPrice, money, budget)
+                        if itemRows then
+                            for _, row in ipairs(itemRows) do staged[#staged + 1] = row end
                         elseif reason then
                             AuctionFlipper.rejected[#AuctionFlipper.rejected + 1] =
                                 { itemId = itemId, reason = reason }
