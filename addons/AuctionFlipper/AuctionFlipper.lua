@@ -379,6 +379,10 @@ function AuctionFlipper.Stage(quiet)
         "AuctionFlipper: staged %d candidate(s), %d rejected.",
         #staged, #AuctionFlipper.rejected))
     refreshWindow()
+    -- Ask the server for the row a press would buy. Execute() reads the LIVE browse
+    -- results, and nothing else populates them with this candidate: AHDB's sweep leaves
+    -- its own getAll dump there, which goes stale the moment anything else queries.
+    AuctionFlipper.Verify()
 end
 
 -- Does the CURRENT live "list" browse still hold the top staged candidate at the
@@ -431,8 +435,11 @@ function AuctionFlipper.Execute()
         AuctionFlipper.lastAction = { ok = false, reason = "no longer matches the live listing",
                                       itemId = c.itemId, quantity = c.quantity,
                                       totalPrice = c.buyoutTotal }
-        addMessage("AuctionFlipper: " .. c.name .. " no longer matches the live listing, refusing.")
-        retireListing(c)   -- gone (someone else took it): never offer it again this sweep
+        addMessage("AuctionFlipper: " .. c.name .. " is not in the current search results, refusing. Try again in a moment.")
+        -- Deliberately NOT retired. "Not in the live browse" is ambiguous: it means
+        -- gone OR simply not queried yet, and treating the second as the first deleted
+        -- listings nobody had bought. Only a completed purchase retires a listing.
+        -- Stage() re-verifies, so the next press acts on fresh results.
         AuctionFlipper.Stage()
         return
     end
