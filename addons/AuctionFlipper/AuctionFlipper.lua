@@ -40,6 +40,16 @@ local MIN_UNIT_MARGIN = 0
 
 local MESSAGE_CAP = 50
 
+-- ADR 0291 D15 -- the game's own colour vocabulary the scan-age indicator borrows,
+-- rather than inventing a private one: fresh is the same green this window already
+-- uses for a positive margin, aging is the gold already on the top row, stale is red,
+-- and grey (the client's poor-quality colour) covers every case where no age judgment
+-- can be asserted at all.
+local SCAN_AGE_COLOR_FRESH = "|cff40ff40"
+local SCAN_AGE_COLOR_AGING = "|cffffd100"
+local SCAN_AGE_COLOR_STALE = "|cffff2020"
+local SCAN_AGE_COLOR_GREY = "|cff9d9d9d"
+
 -- Identity is always the item id parsed from a hyperlink -- never the display name,
 -- which collides ("Trickster's Leggings of the Owl" vs "... of the Bear").
 local function itemIdFromLink(link)
@@ -82,6 +92,58 @@ local function addMessage(msg)
     if print then print(msg) end
 end
 
+-- FormatScanAge (ADR 0291 D15) -- PURE: reads no globals, touches no frame. Dot-
+-- declared (not colon) so it takes exactly the four listed arguments.
+--
+-- `state` short-circuits first: "no_scan"/"other_realm" ignore ts/tickerInterval
+-- entirely and read grey, since no age can be asserted either way. Otherwise the age
+-- is `now - ts`, clamped to zero on clock skew (never rendered as a scan from the
+-- future).
+--
+-- Returns TWO values on purpose: the display text is floored to its largest whole
+-- unit ("1m ago"), but the colour judgment is made on the clamped-but-NOT-floored age,
+-- so a 119-second age can print "1m ago" while still being judged aging rather than
+-- fresh. A fused pre-coloured string could not keep those two facts independently
+-- pinnable.
+--
+-- `tickerInterval` must be checked with `type(...) == "number"`, not a bare
+-- truthiness/relational test: Lua 5.1's relational operators (`<=`) RAISE on a
+-- number-vs-string comparison, unlike the arithmetic operators which coerce, so a
+-- malformed third-party `AuctionDB.tickerInterval` must not be able to error out of a
+-- 1-second ticker callback.
+function AuctionFlipper.FormatScanAge(state, ts, now, tickerInterval)
+    if state == "no_scan" then return "no scan", SCAN_AGE_COLOR_GREY end
+    if state == "other_realm" then return "other realm", SCAN_AGE_COLOR_GREY end
+
+    local age = now - ts
+    if age < 0 then age = 0 end
+
+    local text
+    if age < 60 then
+        text = age .. "s ago"
+    elseif age < 3600 then
+        text = math.floor(age / 60) .. "m ago"
+    elseif age < 86400 then
+        text = math.floor(age / 3600) .. "h ago"
+    else
+        text = math.floor(age / 86400) .. "d ago"
+    end
+
+    local t = tickerInterval
+    local color
+    if type(t) ~= "number" or t <= 0 then
+        color = SCAN_AGE_COLOR_GREY
+    elseif age <= t then
+        color = SCAN_AGE_COLOR_FRESH
+    elseif age <= 2 * t then
+        color = SCAN_AGE_COLOR_AGING
+    else
+        color = SCAN_AGE_COLOR_STALE
+    end
+
+    return text, color
+end
+
 -- ── The window ───────────────────────────────────────────────────────────────
 --
 -- Native Blizzard chrome (BasicFrameTemplateWithInset + UIPanelButtonTemplate) so it
@@ -95,6 +157,10 @@ end
 
 local WINDOW_ROWS = 14
 local window, rowName, rowInfo, emptyText = nil, {}, {}, nil
+
+-- ADR 0291 D15 -- the one-second repaint ticker for the scan-age indicator, started
+-- (idempotently) by ShowWindow() and cancelled by HideWindow().
+local scanAgeTicker = nil
 
 local function buildWindow()
     if window then return window end
@@ -113,6 +179,13 @@ local function buildWindow()
     window:Hide()
 
     if window.TitleText then window.TitleText:SetText("Vendor Flips") end
+
+    -- ADR 0291 D15 -- the scan-age indicator. Right-anchored in the title bar clear of
+    -- the close button, deliberately its own FontString rather than appended to
+    -- TitleText: TitleText keeps saying "Vendor Flips" so the window's name does not
+    -- slide sideways every repaint as the age's width changes.
+    window.scanAgeText = window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+    window.scanAgeText:SetPoint("TOPRIGHT", window, "TOPRIGHT", -34, -6)
 
     emptyText = window:CreateFontString(nil, "ARTWORK", "GameFontDisableLarge")
     emptyText:SetPoint("CENTER", window, "CENTER", 0, 10)
@@ -174,14 +247,43 @@ local function refreshWindow()
     end
 end
 
+-- RepaintScanAge (ADR 0291 D15) -- reads the CAPTURED staging state (never re-reads
+-- AuctionDBSaved.ah live) but the cadence LIVE off AuctionDB.tickerInterval, every
+-- time, since the ADR scopes "captured at staging time" to the timestamp only and
+-- treats the cadence as an ongoing property of AHDB's own configuration. Public so a
+-- spec (or the ticker below) can force a repaint without touching event plumbing.
+-- No-ops before the window/FontString exists.
+function AuctionFlipper.RepaintScanAge()
+    if not window or not window.scanAgeText then return end
+    local now = GetServerTime()
+    local tickerInterval = AuctionDB and AuctionDB.tickerInterval
+    local text, color = AuctionFlipper.FormatScanAge(
+        AuctionFlipper.stagedScanState, AuctionFlipper.stagedScanTs, now, tickerInterval)
+    window.scanAgeText:SetText(color .. text .. "|r")
+end
+
 function AuctionFlipper.ShowWindow()
     buildWindow()
     refreshWindow()
     window:Show()
+    -- Synchronous first paint (ADR 0291 D15): an alt-tab back in must read the true
+    -- age immediately, not up to a second stale while waiting on the ticker below.
+    AuctionFlipper.RepaintScanAge()
+    -- Idempotent: a second ShowWindow() while a live ticker handle already exists
+    -- (e.g. /flip while the auction house is already open) must not stack a second
+    -- one -- same non-stacking rule as the AHendOfScanCB wrap below, for the same
+    -- reason (a leaked repeating timer, not a visible behaviour change).
+    if not scanAgeTicker and C_Timer and C_Timer.NewTicker then
+        scanAgeTicker = C_Timer.NewTicker(1, AuctionFlipper.RepaintScanAge)
+    end
 end
 
 function AuctionFlipper.HideWindow()
     if window then window:Hide() end
+    if scanAgeTicker then
+        scanAgeTicker:Cancel()
+        scanAgeTicker = nil
+    end
 end
 
 -- ── Listings this session has already resolved ───────────────────────────────
@@ -303,10 +405,12 @@ function AuctionFlipper.Stage(quiet)
 
     if type(AuctionDB) ~= "table" then
         addMessage("AuctionFlipper: AHDB (AuctionDB) is not loaded, nothing to stage.")
+        AuctionFlipper.stagedScanState, AuctionFlipper.stagedScanTs = "no_scan", nil
         return
     end
     if type(AuctionDB.AHGetAuctionInfoByLink) ~= "function" then
         addMessage("AuctionFlipper: AHDB's item lookup is unavailable, nothing to stage.")
+        AuctionFlipper.stagedScanState, AuctionFlipper.stagedScanTs = "no_scan", nil
         return
     end
 
@@ -320,6 +424,7 @@ function AuctionFlipper.Stage(quiet)
         if not quiet then
             addMessage("AuctionFlipper: no AHDB scan available to stage from.")
         end
+        AuctionFlipper.stagedScanState, AuctionFlipper.stagedScanTs = "no_scan", nil
         return
     end
 
@@ -328,6 +433,17 @@ function AuctionFlipper.Stage(quiet)
     -- deliberately NOT checked: AHDB's own faction field degrades to "Neutral"
     -- whenever the auctioneer isn't targeted, which is the common case.
     local realmMismatch = scan.realm ~= nil and GetRealmName and scan.realm ~= GetRealmName()
+
+    -- ADR 0291 D15 -- the age is the SCAN's, captured HERE (never re-read live from
+    -- AuctionDBSaved.ah[#ah] at render time): if a newer sweep lands before the next
+    -- restage, the board's rows are still the older sweep's, and reporting the newer
+    -- timestamp would understate how stale they actually are. stagedScanTs stays nil
+    -- for every state but "ok" -- a populated-but-never-rendered timestamp is a trap.
+    if realmMismatch then
+        AuctionFlipper.stagedScanState, AuctionFlipper.stagedScanTs = "other_realm", nil
+    else
+        AuctionFlipper.stagedScanState, AuctionFlipper.stagedScanTs = "ok", scan.ts
+    end
 
     -- A fresh sweep is ground truth: it already reflects whatever was bought, so the
     -- retirement records go with the stale data they were compensating for.
@@ -379,6 +495,9 @@ function AuctionFlipper.Stage(quiet)
         "AuctionFlipper: staged %d candidate(s), %d rejected.",
         #staged, #AuctionFlipper.rejected))
     refreshWindow()
+    -- ADR 0291 D15 -- a completed sweep or /flip updates the age immediately rather
+    -- than waiting for the next 1-second ticker tick.
+    AuctionFlipper.RepaintScanAge()
     -- Ask the server for the row a press would buy. Execute() reads the LIVE browse
     -- results, and nothing else populates them with this candidate: AHDB's sweep leaves
     -- its own getAll dump there, which goes stale the moment anything else queries.

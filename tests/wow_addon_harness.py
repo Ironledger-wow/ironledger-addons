@@ -411,6 +411,10 @@ end
 -- ── mocked WoW API the addon reads ─────────────────────────────────────────
 function time() return MOCK.now end
 function GetTime() return MOCK.now end
+-- AHDB stamps `entry.ts = GetServerTime()` (`MoLibAH.lua:728`); tied to the same
+-- settable MOCK.now clock as time()/GetTime() above, so ADR 0291's D15 age math
+-- (`GetServerTime() - ts`) is drivable by `Addon.set_time` with no new Python setter.
+function GetServerTime() return MOCK.now end
 function GetRealmName() return MOCK.realm end
 
 function IsInInstance()
@@ -1157,9 +1161,19 @@ end
 -- never runs, exactly as before. Each Addon boots a fresh Lua state, so the queue is
 -- per-instance.
 _PENDING_TIMERS = {}
+-- C_Timer.NewTicker is a REPEATING timer (unlike After's one-shot) -- ADR 0291's D15
+-- ticker lifecycle needs it real, not the pre-0291 discarding stub, so a spec can drive a
+-- repaint and prove a cancel. Mirrors the After/_PENDING_TIMERS/FLUSH_TIMERS idiom: the
+-- entry itself is appended to _PENDING_TICKERS and :Cancel() closes over THAT SAME entry
+-- table (never a copy) so flipping its `cancelled` flag is visible to FLUSH_TICKERS.
+_PENDING_TICKERS = {}
 C_Timer = {
     After = function(sec, fn) _PENDING_TIMERS[#_PENDING_TIMERS + 1] = fn end,
-    NewTicker = function(sec, fn) return { Cancel = function() end } end,
+    NewTicker = function(sec, fn)
+        local entry = { fn = fn, interval = sec, cancelled = false }
+        _PENDING_TICKERS[#_PENDING_TICKERS + 1] = entry
+        return { Cancel = function() entry.cancelled = true end }
+    end,
 }
 -- Run and clear the queued C_Timer.After callbacks (the debounce fire). A callback that
 -- itself arms another timer lands in the FRESH queue and is NOT re-run this pass (no
@@ -1168,6 +1182,24 @@ function FLUSH_TIMERS()
     local pending = _PENDING_TIMERS
     _PENDING_TIMERS = {}
     for i = 1, #pending do pending[i]() end
+end
+-- Deliver every non-cancelled ticker's callback ONCE -- the stand-in for the client
+-- firing a repeating tick. Unlike FLUSH_TIMERS this does NOT clear the list: a ticker
+-- repeats, so the same entries remain pending for the next flush.
+function FLUSH_TICKERS()
+    for i = 1, #_PENDING_TICKERS do
+        local t = _PENDING_TICKERS[i]
+        if not t.cancelled then t.fn() end
+    end
+end
+-- Number of tickers still running (not cancelled) -- lets a spec prove a lifecycle
+-- (ShowWindow/HideWindow) starts/stops exactly one, never stacks a second.
+function ACTIVE_TICKER_COUNT()
+    local n = 0
+    for i = 1, #_PENDING_TICKERS do
+        if not _PENDING_TICKERS[i].cancelled then n = n + 1 end
+    end
+    return n
 end
 
 -- dispatch an event through the addon's OnEvent, but only if registered (like the client)
@@ -2311,8 +2343,9 @@ class Addon:
         PERSIST — exactly the state a real reload leaves (SV on disk, client world unchanged).
         The re-run ``CreateFrame(...)`` yields a FRESH mock frame, so ``is_registered()`` /
         ``fire()`` reflect the fresh registration slate the re-executed file repopulates.
-        Queued ``C_Timer.After`` closures from before the reload are DISCARDED (a real reload
-        drops pre-reload timers). ``self.g`` is refreshed.
+        Queued ``C_Timer.After`` closures AND ``C_Timer.NewTicker`` entries from before the
+        reload are DISCARDED (a real reload drops pre-reload timers, one-shot or repeating
+        alike — ADR 0291 D15). ``self.g`` is refreshed.
 
         This does NOT fire PLAYER_LOGIN — call ``login()`` afterwards to drive the login
         cascade (and, once ADR 0136's feature exists, its orphan-recovery step). The in-memory
@@ -2323,7 +2356,8 @@ class Addon:
         self.g.MOCK_RESET_FRAMES()   # the pre-reload frame must stop receiving events
         self.lua.execute(self._addon_path.read_text())
         self.g = self.lua.globals()
-        self.g._PENDING_TIMERS = self.lua.table()   # drop pre-reload timer closures
+        self.g._PENDING_TIMERS = self.lua.table()    # drop pre-reload timer closures
+        self.g._PENDING_TICKERS = self.lua.table()   # drop pre-reload ticker entries too
 
     def _py_to_lua(self, obj):
         """Recursively convert a pure-Python structure into a Lua table — the inverse of the
@@ -2586,6 +2620,12 @@ class Addon:
         0211), not one per trigger."""
         return len(self.g._PENDING_TIMERS)
 
+    def active_ticker_count(self) -> int:
+        """Number of ``C_Timer.NewTicker`` handles still running (not ``:Cancel()``ed) —
+        lets a spec prove a lifecycle (``ShowWindow``/``HideWindow``) starts and stops
+        exactly one repeating ticker, never stacks a second on a re-show (ADR 0291 D15)."""
+        return int(self.g.ACTIVE_TICKER_COUNT())
+
     def questlog(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
         """The character's ``["questlog"]`` latest-wins active-quest-log snapshot (ADR 0211)
         as a Python dict ``{captured, ts, quests}``, or None if no walk has ever written the
@@ -2764,6 +2804,14 @@ class Addon:
         trigger (``equipment_changed`` / ``unit_stats`` / ``combat_rating_update`` /
         ``login``) then call this to write the settled stat sheet."""
         self.g.FLUSH_TIMERS()
+
+    def flush_tickers(self) -> None:
+        """Deliver every non-cancelled ``C_Timer.NewTicker`` handle's callback ONCE — the
+        harness stand-in for the client firing a repeating tick (ADR 0291 D15). Unlike
+        ``flush_timers`` this does NOT clear the underlying queue: a ticker repeats, so
+        calling this again delivers the SAME entries again (call ``set_time`` between
+        flushes to model the clock actually advancing a tick)."""
+        self.g.FLUSH_TICKERS()
 
     def stats(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
         """The character's ``["stats"]`` latest-wins stat-sheet snapshot (ADR 0126) as a

@@ -228,6 +228,30 @@ function MOCK_FLIPPER_SET_LIST(list) FLIPPER_LIST = list end
 
 function MOCK_FLIPPER_SET_CAN_QUERY(b) FLIPPER_CAN_QUERY = b and true or false end
 
+-- ADR 0291 D15: AHDB re-sweeps every `AuctionDB.tickerInterval` seconds -- LITERAL
+-- passthrough, no `or` default, so a spec can stage 0, a negative number, or a
+-- malformed string. The mock's AuctionDB has no `tickerInterval` field until this is
+-- called at all, which already models "absent" faithfully.
+function MOCK_FLIPPER_SET_TICKER_INTERVAL(v) AuctionDB.tickerInterval = v end
+
+-- ADR 0291 D15: read the age FontString `RepaintScanAge` writes into. `window.scanAgeText`
+-- resolves through `_frame_mt.__index` (wow_addon_harness.py's generic mock) to the
+-- self-returning `_noop` stand-in when the addon hasn't assigned the field yet, and `_noop`
+-- is BOTH indexable and CALLABLE (its own metatable sets __call), so `fs:GetText()` on it
+-- does not error -- it just returns `_noop` again, never a string. A real FontString's
+-- table (built by CreateFrame/CreateFontString) is only indexable (`_frame_mt` sets no
+-- __call), so checking the resolved value's own metatable for `__call` is what tells a
+-- genuine unassigned FontString apart from that stand-in.
+function MOCK_FLIPPER_SCAN_AGE_TEXT()
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    local fs = w.scanAgeText
+    if type(fs) ~= "table" then return nil end
+    local mt = getmetatable(fs)
+    if mt and mt.__call then return nil end   -- the _noop stand-in, not a real FontString
+    return fs:GetText()
+end
+
 -- ── mocked WoW API the addon reads ─────────────────────────────────────────
 function GetNumAuctionItems(which)
     if which == "list" then return #FLIPPER_LIST end
@@ -420,6 +444,14 @@ def set_can_query(a: Addon, can: bool) -> None:
     a.g.MOCK_FLIPPER_SET_CAN_QUERY(can)
 
 
+def set_ticker_interval(a: Addon, v) -> None:
+    """Set `AuctionDB.tickerInterval` (ADR 0291 D15 -- the cadence `RepaintScanAge` reads
+    LIVE at every repaint). LITERAL passthrough, no `or` default, so a spec can stage `0`,
+    `-5`, or a genuinely malformed `"120"` string. Never calling this at all already models
+    "absent" faithfully -- the mock's `AuctionDB` has no `tickerInterval` field today."""
+    a.g.MOCK_FLIPPER_SET_TICKER_INTERVAL(v)
+
+
 def unset_auction_db(a: Addon) -> None:
     a.g.MOCK_FLIPPER_UNSET_AUCTIONDB()
 
@@ -478,6 +510,33 @@ def messages(a: Addon) -> list:
 
 def ready(a: Addon):
     return flipper_state(a).get("ready")
+
+
+def staged_scan_state(a: Addon):
+    """`AuctionFlipper.stagedScanState` (ADR 0291 D15) -- `"ok"` / `"no_scan"` /
+    `"other_realm"`, or `None` if `Stage()` has never run."""
+    return flipper_state(a).get("stagedScanState")
+
+
+def staged_scan_ts(a: Addon):
+    """`AuctionFlipper.stagedScanTs` (ADR 0291 D15) -- the number `Stage()` captured, or
+    `None`. `_to_py` (the harness's Lua-table-to-dict conversion `flipper_state` uses) DROPS
+    nil values, so an unset `stagedScanTs` reads back as an ABSENT key -- indistinguishable,
+    on the Python side, from the field never having been written at all -- and `.get`
+    already answers `None` for a missing key either way, which is exactly what D15 requires
+    (`nil` whenever the state is not `"ok"`)."""
+    return flipper_state(a).get("stagedScanTs")
+
+
+def scan_age_text(a: Addon) -> str | None:
+    """The composed `colorCode .. text .. "|r"` `RepaintScanAge` writes into the window's
+    `scanAgeText` FontString (ADR 0291 D15), or `None` when the window isn't built yet OR
+    the field hasn't been assigned. The Lua-side helper (`MOCK_FLIPPER_SCAN_AGE_TEXT`)
+    discriminates a real FontString from the harness's self-returning `_noop` frame-field
+    stand-in by metatable (`_noop` alone is callable) -- see its definition above for why a
+    plain `GetText()` read cannot make that call on its own."""
+    text = a.g.MOCK_FLIPPER_SCAN_AGE_TEXT()
+    return text if isinstance(text, str) else None
 
 
 def last_action(a: Addon):
