@@ -82,6 +82,108 @@ local function addMessage(msg)
     if print then print(msg) end
 end
 
+-- ── The window ───────────────────────────────────────────────────────────────
+--
+-- Native Blizzard chrome (BasicFrameTemplateWithInset + UIPanelButtonTemplate) so it
+-- reads as part of the auction house rather than something bolted on. Chat is not a
+-- usable surface for this: a shortlist you must read BEFORE spending gold cannot live
+-- somewhere Trade spam buries it within seconds.
+--
+-- The top row is the one a press buys, so it is the only emphasized thing on the panel:
+-- gold, prefixed, and larger. Every other row is quiet by comparison. That single
+-- emphasis IS the interface -- it answers "what am I about to buy" at a glance.
+
+local WINDOW_ROWS = 10
+local window, rowName, rowInfo, emptyText = nil, {}, {}, nil
+
+local function buildWindow()
+    if window then return window end
+
+    window = CreateFrame("Frame", "AuctionFlipperWindow", UIParent,
+                         "BasicFrameTemplateWithInset")
+    window:SetSize(340, 300)
+    window:SetPoint("CENTER", UIParent, "CENTER", 300, 0)
+    window:SetFrameStrata("HIGH")
+    window:SetMovable(true)
+    window:EnableMouse(true)
+    window:RegisterForDrag("LeftButton")
+    window:SetScript("OnDragStart", window.StartMoving)
+    window:SetScript("OnDragStop", window.StopMovingOrSizing)
+    window:SetClampedToScreen(true)
+    window:Hide()
+
+    if window.TitleText then window.TitleText:SetText("Vendor Flips") end
+
+    emptyText = window:CreateFontString(nil, "ARTWORK", "GameFontDisableLarge")
+    emptyText:SetPoint("CENTER", window, "CENTER", 0, 10)
+    emptyText:SetText("Nothing to flip yet.")
+
+    for i = 1, WINDOW_ROWS do
+        local face = (i == 1) and "GameFontNormal" or "GameFontHighlightSmall"
+        local name = window:CreateFontString(nil, "ARTWORK", face)
+        name:SetPoint("TOPLEFT", window, "TOPLEFT", 16, -34 - (i - 1) * 22)
+        name:SetJustifyH("LEFT")
+        name:SetWidth(190)
+        rowName[i] = name
+
+        local info = window:CreateFontString(nil, "ARTWORK",
+                                             (i == 1) and "GameFontNormal" or "GameFontHighlightSmall")
+        info:SetPoint("TOPRIGHT", window, "TOPRIGHT", -16, -34 - (i - 1) * 22)
+        info:SetJustifyH("RIGHT")
+        rowInfo[i] = info
+    end
+
+    local buy = CreateFrame("Button", "AuctionFlipperBuyButton", window,
+                            "UIPanelButtonTemplate")
+    buy:SetSize(160, 24)
+    buy:SetPoint("BOTTOM", window, "BOTTOM", 0, 14)
+    buy:SetText("Buy top listing")
+    buy:SetScript("OnClick", function() AuctionFlipper.Execute() end)
+    window.buyButton = buy
+
+    return window
+end
+
+-- Repaint from AuctionFlipper.candidates. Called at the end of every Stage(), so the
+-- panel always shows what a press would actually buy right now.
+local function refreshWindow()
+    if not window then return end
+    local rows = AuctionFlipper.candidates or {}
+
+    for i = 1, WINDOW_ROWS do
+        local c = rows[i]
+        if c then
+            rowName[i]:SetText((i == 1 and "> " or "   ") .. (c.name or "")
+                                .. (c.quantity > 1 and (" x" .. c.quantity) or ""))
+            rowInfo[i]:SetText(moneyString(c.buyoutTotal) .. "   |cff40ff40+"
+                                .. moneyString(c.listingMargin) .. "|r")
+            if i == 1 then rowName[i]:SetTextColor(1, 0.82, 0) end
+        else
+            rowName[i]:SetText("")
+            rowInfo[i]:SetText("")
+        end
+    end
+
+    if #rows == 0 then
+        emptyText:SetText("Nothing to flip yet.")
+        emptyText:Show()
+        if window.buyButton then window.buyButton:Disable() end
+    else
+        emptyText:Hide()
+        if window.buyButton then window.buyButton:Enable() end
+    end
+end
+
+function AuctionFlipper.ShowWindow()
+    buildWindow()
+    refreshWindow()
+    window:Show()
+end
+
+function AuctionFlipper.HideWindow()
+    if window then window:Hide() end
+end
+
 -- itemDB (`AuctionDBSaved["itemDB_" .. WOW_PROJECT_ID]`) is keyed by AHDB's v4key
 -- (never a numeric item id) and its value is EITHER the resolved CSV+link AHDB's
 -- `AddToItemDB` writes once `GetItemInfo` has cached the item --
@@ -235,6 +337,7 @@ function AuctionFlipper.Stage(quiet)
     addMessage(string.format(
         "AuctionFlipper: staged %d candidate(s), %d rejected.",
         #staged, #AuctionFlipper.rejected))
+    refreshWindow()
 end
 
 -- Does the CURRENT live "list" browse still hold the top staged candidate at the
@@ -336,10 +439,10 @@ local function installAHendOfScanWrap()
     ahEndOfScanWrapped = true
 end
 
--- One frame serves BOTH the event dispatch (AUCTION_HOUSE_SHOW to stage,
--- AUCTION_ITEM_LIST_UPDATE to settle `ready`) and the D4 hardware-event button
--- (OnClick -> Execute) -- deliberately never a second CreateFrame, so the button
--- never displaces the event frame.
+-- The event frame doubles as the D4 hardware-event target, so a key bound to
+-- AuctionFlipperExecuteButton and a click on the window's Buy button both land on the
+-- same OnClick -> Execute path. Either is a real hardware event, which is all
+-- PlaceAuctionBid requires.
 --
 -- This addon NEVER grabs a key for itself. It takes no override binding, so no key
 -- changes meaning just because the auction house is open. The action is published in
@@ -353,11 +456,15 @@ end
 local button = CreateFrame("Button", "AuctionFlipperExecuteButton", UIParent)
 _G["AuctionFlipperExecuteButton"] = button
 button:RegisterEvent("AUCTION_HOUSE_SHOW")
+button:RegisterEvent("AUCTION_HOUSE_CLOSED")
 button:RegisterEvent("AUCTION_ITEM_LIST_UPDATE")
 button:SetScript("OnEvent", function(self, event, ...)
     if event == "AUCTION_HOUSE_SHOW" then
         installAHendOfScanWrap()
         AuctionFlipper.Stage(true)
+        AuctionFlipper.ShowWindow()
+    elseif event == "AUCTION_HOUSE_CLOSED" then
+        AuctionFlipper.HideWindow()
     elseif event == "AUCTION_ITEM_LIST_UPDATE" then
         onAuctionItemListUpdate()
     end
@@ -369,4 +476,5 @@ button:SetScript("OnClick", function() AuctionFlipper.Execute() end)
 SLASH_AUCTIONFLIPPER1 = "/flip"
 SlashCmdList["AUCTIONFLIPPER"] = function()
     AuctionFlipper.Stage()
+    AuctionFlipper.ShowWindow()
 end

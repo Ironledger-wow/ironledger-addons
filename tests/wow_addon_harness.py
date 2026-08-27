@@ -1075,18 +1075,71 @@ function MOCK_CLEAR_STATIC_POPUPS()
     MOCK.staticPopups = {}
 end
 
--- frame: capture RegisterEvent / SetScript so FIRE can mimic the client's dispatch
+-- frame: capture RegisterEvent / SetScript so FIRE can mimic the client's dispatch.
+--
+-- An addon with a real UI creates MANY frames (a window, its rows, its buttons), so this
+-- keeps every frame rather than the single `_MOCK_FRAME` it used to overwrite per call,
+-- and FIRE dispatches to each frame that registered the event, exactly like the client.
+-- `_MOCK_FRAME` still points at the FIRST frame created, so every pre-existing spec that
+-- reaches for it directly is unaffected.
+--
+-- Unknown methods resolve to a no-op through the metatable: a spec cares about event
+-- dispatch, shown/hidden state and text, not about pixel geometry, and enumerating every
+-- Blizzard widget method here would be a maintenance tax with no test value.
 _MOCK_FRAME = nil
-function CreateFrame(kind)
-    _MOCK_FRAME = {
+_MOCK_FRAMES = {}
+-- The no-op stand-in must be BOTH callable and indexable: an addon does
+-- `frame.TitleText:SetText(...)`, so a bare function here would be indexed and blow up.
+-- Returning one self-referential object means any depth of unknown widget chain works.
+local _noop
+_noop = setmetatable({}, {
+    __call  = function() return _noop end,
+    __index = function() return _noop end,
+})
+local _frame_mt = { __index = function(_t, _k) return _noop end }
+function CreateFrame(kind, name, parent, template)
+    local f = {
         _events = {},
         _onevent = nil,
+        _onclick = nil,
+        _shown = true,
+        _text = nil,
+        _kind = kind,
+        _name = name,
+        _template = template,
         RegisterEvent   = function(self, e) self._events[e] = true end,
         UnregisterEvent = function(self, e) self._events[e] = nil end,
-        SetScript       = function(self, which, fn) if which == "OnEvent" then self._onevent = fn end end,
+        SetScript       = function(self, which, fn)
+            if which == "OnEvent" then self._onevent = fn
+            elseif which == "OnClick" then self._onclick = fn end
+        end,
+        GetScript       = function(self, which)
+            if which == "OnEvent" then return self._onevent
+            elseif which == "OnClick" then return self._onclick end
+        end,
         IsEventRegistered = function(self, e) return self._events[e] == true end,
+        Show   = function(self) self._shown = true end,
+        Hide   = function(self) self._shown = false end,
+        IsShown = function(self) return self._shown end,
+        SetText = function(self, t) self._text = t end,
+        GetText = function(self) return self._text end,
+        GetName = function(self) return self._name end,
+        Click   = function(self) if self._onclick then self._onclick(self) end end,
+        CreateFontString = function(self) return CreateFrame("FontString") end,
+        CreateTexture    = function(self) return CreateFrame("Texture") end,
     }
-    return _MOCK_FRAME
+    setmetatable(f, _frame_mt)
+    _MOCK_FRAMES[#_MOCK_FRAMES + 1] = f
+    if _MOCK_FRAME == nil then _MOCK_FRAME = f end
+    if name then _G[name] = f end
+    return f
+end
+-- Look up a created frame by its global name (a spec reading the addon's window/button).
+function MOCK_FRAME_BY_NAME(name)
+    for i = 1, #_MOCK_FRAMES do
+        if _MOCK_FRAMES[i]._name == name then return _MOCK_FRAMES[i] end
+    end
+    return nil
 end
 -- C_Timer.After is delivered asynchronously by the live client; the harness can't run a
 -- real event loop (ADR 0110). Instead of discarding the callback (the pre-0126 no-op), we
@@ -1111,12 +1164,16 @@ end
 
 -- dispatch an event through the addon's OnEvent, but only if registered (like the client)
 function FIRE(event, ...)
-    local f = _MOCK_FRAME
-    if f and f._onevent and f._events[event] then f._onevent(f, event, ...) end
+    for i = 1, #_MOCK_FRAMES do
+        local f = _MOCK_FRAMES[i]
+        if f._onevent and f._events[event] then f._onevent(f, event, ...) end
+    end
 end
 function IS_REGISTERED(event)
-    local f = _MOCK_FRAME
-    return f ~= nil and f._events[event] == true
+    for i = 1, #_MOCK_FRAMES do
+        if _MOCK_FRAMES[i]._events[event] == true then return true end
+    end
+    return false
 end
 
 -- ── PvP record: honor kills, rank standing, battlegrounds (ADR 0124) ─────────
