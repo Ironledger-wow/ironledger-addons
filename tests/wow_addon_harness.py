@@ -1224,6 +1224,42 @@ function IS_REGISTERED(event)
     return false
 end
 
+-- ── Guild/arena charter petitions (ADR 0312) ─────────────────────────────────
+-- MOCK.petition nil by default so every pre-0312 spec is byte-for-byte unaffected.
+-- VERIFIED in-game 2026-08-28: the legacy globals GetPetitionInfo/SignPetition exist and
+-- the modern C_PetitionInfo namespace does NOT (`/run print(GetPetitionInfo, SignPetition,
+-- C_PetitionInfo)` -> function, function, nil). C_PetitionInfo is therefore deliberately
+-- left UNDEFINED here: defining it would let an implementation pass against an API this
+-- client does not have, exactly the ADR 0300 defect this ADR was written to not repeat.
+MOCK.petition = nil
+MOCK.petitionArity = 7      -- how many of the 7 values GetPetitionInfo actually returns
+-- GetPetitionInfo() legacy multi-return (verified in-game 2026-08-28):
+--   petitionType, title, bodyText, maxSigs, originator, isOriginator, minSigs
+-- MOCK.petitionArity models a SHORT return (an older API build) by truncating the tail
+-- positions to nil -- test A18 stages arity 2 to prove a short return nils the rest
+-- rather than defaulting them to 0/"".
+function GetPetitionInfo()
+    if MOCK.petition == nil then return nil end
+    local p = MOCK.petition
+    local full = { p[1], p[2], p[3], p[4], p[5], p[6], p[7] }
+    for i = MOCK.petitionArity + 1, 7 do full[i] = nil end
+    return full[1], full[2], full[3], full[4], full[5], full[6], full[7]
+end
+-- Base no-op so hooksecurefunc("SignPetition", …) has a real function to wrap AT
+-- FILE-LOAD TIME (mirrors BuyTrainerService/DeleteCursorItem's install guard) --
+-- SignPetition must exist BEFORE the addon chunk loads, so it is defined here in the
+-- prelude, not lazily.
+function SignPetition() end
+function MOCK_SET_PETITION(petitionType, title, bodyText, maxSigs, originator, isOriginator, minSigs)
+    MOCK.petition = { petitionType, title, bodyText, maxSigs, originator, isOriginator, minSigs }
+end
+function MOCK_CLEAR_PETITION() MOCK.petition = nil end
+function MOCK_SET_PETITION_ARITY(n) MOCK.petitionArity = n end
+-- Models a client build lacking the petition-read API entirely: nils GetPetitionInfo,
+-- the accessor the PETITION_SHOW handler depends on (mirrors MOCK_SET_QUESTLOG_API_ABSENT
+-- / set_pvp_api_absent -- nil the global outright, not "return nil").
+function MOCK_PETITION_API_ABSENT() GetPetitionInfo = nil end
+
 -- ── PvP record: honor kills, rank standing, battlegrounds (ADR 0124) ─────────
 -- Purely ADDITIVE. Every field defaults to empty/absent so pre-0124 specs (which never
 -- touch PvP) are byte-for-byte unaffected: no PvP event is registered by the pre-0124
@@ -2324,6 +2360,61 @@ class Addon:
         unwritten). Each entry's ``members`` sub-array reads back the same way ({1:…, 2:…}).
         Mirrors ``deaths()`` / ``consumables()`` / ``crafts()``."""
         raw = self.char(realm, name).get("groupSessions")
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
+
+    # guild/arena charter petition capture (ADR 0312) ------------------------
+    def set_petition(self, *, petition_type: str, title: str, body_text: str = "...",
+                      max_sigs: int, originator: str, is_originator: bool,
+                      min_sigs: int) -> None:
+        """Stage the next ``PETITION_SHOW``'s ``GetPetitionInfo()`` return -- the legacy
+        7-value multi-return verified in-game 2026-08-28 (ADR 0312):
+        ``petitionType, title, bodyText, maxSigs, originator, isOriginator, minSigs``.
+        Keyword-only so a spec cannot silently swap ``max_sigs``/``min_sigs`` -- the
+        highest-risk detail on this surface (a swapped read of return positions 4 and 7)."""
+        self.g.MOCK_SET_PETITION(petition_type, title, body_text, max_sigs, originator,
+                                  is_originator, min_sigs)
+
+    def clear_petition(self) -> None:
+        """Clear the staged petition so the next ``PETITION_SHOW`` reads a nil
+        ``GetPetitionInfo()`` (the "unreadable info" edge, A17)."""
+        self.g.MOCK_CLEAR_PETITION()
+
+    def set_petition_arity(self, n: int) -> None:
+        """Model a SHORT ``GetPetitionInfo()`` multi-return: only the first ``n`` of the 7
+        positions carry a value: the rest read back nil (A18)."""
+        self.g.MOCK_SET_PETITION_ARITY(n)
+
+    def petition_api_absent(self) -> None:
+        """Model a client build lacking the petition-read API entirely: nils
+        ``GetPetitionInfo`` (A19)."""
+        self.g.MOCK_PETITION_API_ABSENT()
+
+    def petition_show(self) -> None:
+        """Fire ``PETITION_SHOW`` -- the charter-solicitation frame opening (ADR 0312).
+        Only dispatches if the addon has the event registered, so the STATIC
+        (always-on) registration is itself under test (A0)."""
+        self.fire("PETITION_SHOW")
+
+    def sign_petition(self) -> None:
+        """Call ``SignPetition()`` DIRECTLY -- NOT an event. There is no "you signed"
+        event on the live client (ADR 0312 gotcha 1); the operator clicking Sign runs
+        the global ``SignPetition()`` itself, and the addon's ``hooksecurefunc``
+        post-hook is the mechanism under test."""
+        self.g.SignPetition()
+
+    def petition_closed(self) -> None:
+        """Fire ``PETITION_CLOSED`` -- the charter-solicitation frame closing, signed or
+        not (ADR 0312)."""
+        self.fire("PETITION_CLOSED")
+
+    def charters(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's ``["charters"]`` append-only ring as a Python list in key
+        order (ADR 0312). parse_file yields the bare array as {1:…, 2:…}; flatten to a
+        list. Empty if no charter has been committed yet. Mirrors
+        ``deaths()``/``crafts()``/``group_sessions()``."""
+        raw = self.char(realm, name).get("charters")
         if not isinstance(raw, dict):
             return []
         return [raw[k] for k in sorted(raw)]

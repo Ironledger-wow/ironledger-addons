@@ -57,11 +57,12 @@
 --   ["actionbars"]   — action-bar slot contents (latest-wins)                  (ADR 0260; DEBOUNCED — shares ONE one-shot timer with ["uiframes"] (amendment A1), same `ts`; PLAYER_LOGIN/ACTIONBAR_SLOT_CHANGED/UPDATE_MACROS/UPDATE_BINDINGS; { ts=, bars = { [barName] = {first=, n=} }, slots = { [slot] = {t=, id=, name=, rank=, icon=, link=, body=, key=} } } — bars lists every WALKED bar frame, slots carries OCCUPIED slots only; bar->{first,n} DERIVED from real button frames (D3), never a hardcoded slot-range)
 --   ["uiframes"]     — resolved action-bar/button geometry (latest-wins)       (ADR 0260; DEBOUNCED on the SAME shared timer as ["actionbars"] (amendment A1); PLAYER_LOGIN/PLAYER_LOGOUT/UI_SCALE_CHANGED/DISPLAY_SIZE_CHANGED (amendment A3, supersedes the original Edit-Mode-exit trigger); { ts=, screen={w=,h=,scale=}, bars = { [barName] = {shown=, scale=, rect={l,b,w,h}} }, buttons = { [slot] = {l,b,w,h} } } — every walked button gets a rect, occupied or not (D6/amendment A2))
 --   ["editmode"]     — Edit Mode layout metadata (latest-wins)                 (ADR 0260; independent clock — PLAYER_LOGIN + EDIT_MODE_LAYOUTS_UPDATED ONLY, never polled (D8); every C_EditMode read pcall-guarded behind an existence check; { ts=, activeLayout=, layouts = { [i] = {name=, type=, systems=} } }; OMITTED ENTIRELY — never partial — when C_EditMode is absent or a read errors)
+--   ["charters"]     — guild/arena charter petition encounters (append-only)        (ADR 0312; PETITION_SHOW opens an in-memory pending record from GetPetitionInfo(), a SignPetition hooksecurefunc stamps signedTs (first stamp wins), PETITION_CLOSED/PLAYER_LOGOUT commits; identity-keyed re-show refreshes in place; {shownTs, signedTs, petitionType, title, originator, isOriginator, minSigs, maxSigs}, ring capped CHARTER_BUFFER_CAP, append-only; NO persisted scratch slot -- a hard disconnect loses the pending record, unlike ["openRun"])
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
 -- ["spellLearns"], ["trainerSpend"], ["xp_gains"], ["deaths"], ["consumables"], ["destroyed"],
 -- ["crafts"], ["groupSessions"], ["skill_events"], ["mailReceived"], ["mailMoney"], ["respecs"],
--- ["auctionEndings"],
+-- ["auctionEndings"], ["charters"],
 -- ["zone_visits"], ["pvpKills"], and ["bgResults"] are the append-only sections: an ARRAY of samples/events, not a
 -- latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
 -- where a time series is the point (net-worth-over-time; a coarse cross-check on
@@ -116,7 +117,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 55
+local SCHEMA_VERSION = 56
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -191,6 +192,9 @@ local BG_RESULT_CAP = 200          -- ring-buffer completed-BG rows per characte
 
 -- own-auction endings ledger (ADR 0288)
 local AUCTION_ENDING_CAP = 1000    -- ring-buffer ended-auction rows per character (FIFO; ingest before eviction)
+
+-- guild/arena charter petition capture (ADR 0312)
+local CHARTER_BUFFER_CAP = 200     -- ring-buffer charter-encounter rows per character (FIFO; matches dungeon/death cap)
 
 -- resolved stat-sheet snapshot (ADR 0126): settle window shared by all four triggers
 -- (PLAYER_LOGIN/PLAYER_EQUIPMENT_CHANGED/UNIT_STATS/COMBAT_RATING_UPDATE) so a burst of
@@ -3164,6 +3168,117 @@ local function onCraftSpellcastSucceeded(unit, castGUID, spellID)
     while #log > CRAFT_BUFFER_CAP do table.remove(log, 1) end
 end
 
+-- ── guild/arena charter petition capture (ADR 0312) ──────────────────────────
+-- Append-only ledger: one entry per PETITION_SHOW..close cycle, signed or not. The
+-- operator buys signatures on the market (leaving a guild, signing, taking payment),
+-- and the payment shows up as an ordinary journal_trade row with nothing to explain it
+-- (the trade-proximity marker that reads this facet lives in app/query_layer.py).
+--
+-- State machine (ADR 0312 D1):
+--   pendingCharter  -- the open record between PETITION_SHOW and its commit; nil
+--                       otherwise. IN-MEMORY ONLY -- no persisted scratch slot, unlike
+--                       ["openRun"] (ADR 0136): a hard disconnect loses it (gotcha 4,
+--                       accepted).
+--   PETITION_SHOW   -- reads GetPetitionInfo() (legacy 7-value multi-return:
+--                       petitionType, title, bodyText, maxSigs, originator,
+--                       isOriginator, minSigs). Unreadable (petitionType nil) is a
+--                       no-op. A re-show with the SAME (petitionType, title,
+--                       originator) as the open pending record refreshes it in place,
+--                       keeping the ORIGINAL shownTs (0108/0128's own re-show
+--                       resolution: key on the transition, not the raw event) --
+--                       committing on every show would inflate the very
+--                       market-frequency count this facet exists to collect. A
+--                       DIFFERENTLY-identified show commits whatever is pending, then
+--                       opens fresh.
+--   SignPetition hook -- hooksecurefunc stamps pendingCharter.signedTs = time() ONLY
+--                       when something is pending and not already signed (first stamp
+--                       wins, D3: a double-click is a repeat of one act). A sign with
+--                       nothing pending is a silent no-op that must not fabricate a
+--                       record or leak a stamp onto the NEXT charter.
+--   PETITION_CLOSED / PLAYER_LOGOUT -- commit (idempotent -- a no-op when nothing is
+--                       pending, mirroring closeDeathWith/commitRun/closeGroupSession).
+--
+-- bodyText is never captured; there is no close timestamp (nothing downstream reads
+-- one, and under the re-show rule a superseded charter never had its own close event).
+-- isOriginator is assigned RAW from GetPetitionInfo (never the `x or nil` idiom used
+-- elsewhere in this file) so a real `false` is written as `false`, not collapsed to an
+-- absent key -- it is a load-bearing read-side discriminator (gotcha 2).
+--
+-- C_PetitionInfo (the modern namespace) is deliberately never referenced: it is nil on
+-- this client (verified in-game 2026-08-28, ADR 0312). ATTRIBUTION / DISPLAY only --
+-- NEVER an engine input (ADRs 0026/0034 backtest purity).
+local pendingCharter = nil   -- { shownTs, signedTs, petitionType, title, originator, isOriginator, minSigs, maxSigs } or nil
+
+-- Same (petitionType, title, originator) triple as the currently-pending record.
+local function samePetitionIdentity(pending, petitionType, title, originator)
+    return pending.petitionType == petitionType and pending.title == title
+        and pending.originator == originator
+end
+
+-- Commit the pending charter: null the accumulator BEFORE appending, and append a
+-- FRESH table (never the accumulator itself), so a post-commit SignPetition cannot
+-- reach and mutate the already-committed row. A no-op when nothing is pending
+-- (idempotent close).
+local function commitCharter()
+    if not pendingCharter then return end
+    local p = pendingCharter
+    pendingCharter = nil
+    local c = entry()
+    local log = c["charters"]
+    if type(log) ~= "table" then log = {}; c["charters"] = log end
+    log[#log + 1] = {
+        ["shownTs"] = p.shownTs, ["signedTs"] = p.signedTs,
+        ["petitionType"] = p.petitionType, ["title"] = p.title,
+        ["originator"] = p.originator, ["isOriginator"] = p.isOriginator,
+        ["minSigs"] = p.minSigs, ["maxSigs"] = p.maxSigs,
+    }
+    while #log > CHARTER_BUFFER_CAP do table.remove(log, 1) end
+end
+
+local function onPetitionShow()
+    if not GetPetitionInfo then return end
+    local petitionType, title, bodyText, maxSigs, originator, isOriginator, minSigs =
+        GetPetitionInfo()
+    if not petitionType then return end   -- unreadable: nothing staged (A17)
+
+    if pendingCharter and samePetitionIdentity(pendingCharter, petitionType, title, originator) then
+        -- Identity-keyed re-show: refresh in place, keep the ORIGINAL shownTs.
+        pendingCharter.petitionType = petitionType
+        pendingCharter.title = title
+        pendingCharter.originator = originator
+        pendingCharter.isOriginator = isOriginator
+        pendingCharter.minSigs = minSigs
+        pendingCharter.maxSigs = maxSigs
+        return
+    end
+
+    commitCharter()   -- a differently-identified (or no) pending record commits first
+    pendingCharter = {
+        ["shownTs"] = time(),
+        ["petitionType"] = petitionType,
+        ["title"] = title,
+        ["originator"] = originator,
+        ["isOriginator"] = isOriginator,
+        ["minSigs"] = minSigs,
+        ["maxSigs"] = maxSigs,
+    }
+end
+
+local function onPetitionClosed()
+    commitCharter()
+end
+
+-- Hook SignPetition to stamp the signing instant. Guarded exactly like the
+-- BuyTrainerService hook (only installs if both the global function and
+-- hooksecurefunc exist).
+if SignPetition and hooksecurefunc then
+    hooksecurefunc("SignPetition", function()
+        if not pendingCharter then return end     -- no-op: never fabricates a record
+        if pendingCharter.signedTs then return end -- first stamp wins (D3)
+        pendingCharter.signedTs = time()
+    end)
+end
+
 -- ── event wiring ─────────────────────────────────────────────────────────────
 -- One frame, dispatch by event so each section recomputes only when its data
 -- changed. PLAYER_LOGIN seeds every currently-readable section.
@@ -3250,7 +3365,7 @@ local handlers = {
     -- still set (a burst the 5s timer hasn't drained yet); when nothing is pending, the last
     -- debounce/heartbeat sample already landed, so logout appends no money row at all.
     PLAYER_LOGOUT = function()
-        closeDeathWith(nil); commitRun(); closeGroupSession()
+        closeDeathWith(nil); commitRun(); closeGroupSession(); commitCharter()
         if moneyPending then moneyPending = false; appendMoney(true, pendingMoney) end
         appendSession()
         -- ADR 0268 D3: SYNCHRONOUS at logout — armActionBarsSnapshot()'s C_Timer.After(1s)
@@ -3440,6 +3555,11 @@ local handlers = {
     UI_SCALE_CHANGED = armActionBarsSnapshot,
     DISPLAY_SIZE_CHANGED = armActionBarsSnapshot,
     EDIT_MODE_LAYOUTS_UPDATED = captureEditMode,
+    -- Guild/arena charter petitions (ADR 0312): STATIC, registered at load, never in
+    -- DYNAMIC_EVENTS -- the charter market runs in the open world just as often as
+    -- inside a party, so the frame must stay live before/during/after a dungeon run.
+    PETITION_SHOW = onPetitionShow,
+    PETITION_CLOSED = onPetitionClosed,
 }
 
 -- `frame` is forward-declared in the dungeon section (the run state machine registers the
