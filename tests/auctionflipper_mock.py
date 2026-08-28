@@ -180,6 +180,11 @@ FLIPPER_LADDER_ERROR = {} -- link -> error string (AHDB erroring on a corrupt/
                            -- {error=...} table instead of its normal 8-field one)
 FLIPPER_LIST = {}         -- 1-based live browse "list" results:
                            -- { item=, link=, name=, count=, buyout= }
+-- ADR 0304 D7: the real client's GetNumAuctionItems("list") returns TWO values,
+-- numBatchAuctions and totalAuctions -- the completeness signal D2's absence-proof
+-- gate reads. Initializes to 0 (a COMPLETE empty page, never an ambiguous unknown),
+-- matching a fresh boot before any list has ever been staged.
+FLIPPER_LIST_TOTAL = 0
 FLIPPER_CAN_QUERY = true
 FLIPPER_QUERY_CALLS = {}  -- recorded QueryAuctionItems calls
 FLIPPER_BID_CALLS = {}    -- recorded PlaceAuctionBid calls
@@ -224,7 +229,9 @@ function MOCK_FLIPPER_CALL_AHEND_OF_SCAN_CB()
 end
 function MOCK_FLIPPER_AHEND_OF_SCAN_CB_CALLS() return FLIPPER_AHEND_CALLS end
 
-function MOCK_FLIPPER_SET_LIST(list) FLIPPER_LIST = list end
+-- `total` is a LITERAL passthrough (no `or` default) so a spec can stage a genuine
+-- Lua nil (ADR 0304 B6) distinctly from any real integer, including 0.
+function MOCK_FLIPPER_SET_LIST(list, total) FLIPPER_LIST = list; FLIPPER_LIST_TOTAL = total end
 
 function MOCK_FLIPPER_SET_CAN_QUERY(b) FLIPPER_CAN_QUERY = b and true or false end
 
@@ -252,10 +259,27 @@ function MOCK_FLIPPER_SCAN_AGE_TEXT()
     return fs:GetText()
 end
 
+-- ADR 0305 D3: read the Buy button's REAL Enable/Disable state (harness addition:
+-- Enable/Disable/IsEnabled on CreateFrame's mock frame, defaulting `_enabled = true`)
+-- rather than any state the addon's Lua table happens to carry -- this is what proves a
+-- genuine `:Disable()`/`:Enable()` call reached the button, not merely that
+-- `AuctionFlipper.buyableIndex` computed correctly. `true` when the window/button was
+-- never built yet, matching a real button's default-enabled state.
+function MOCK_FLIPPER_BUY_BUTTON_ENABLED()
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return true end
+    local btn = w.buyButton
+    if type(btn) ~= "table" or type(btn.IsEnabled) ~= "function" then return true end
+    return btn:IsEnabled() and true or false
+end
+
 -- ── mocked WoW API the addon reads ─────────────────────────────────────────
+-- ADR 0304 D7: the real client's arity is (numBatchAuctions, totalAuctions) -- a
+-- harness fidelity gap the mock is corrected to (D2's completeness gate cannot be
+-- tested through a mock that cannot express a partial result set).
 function GetNumAuctionItems(which)
-    if which == "list" then return #FLIPPER_LIST end
-    return 0
+    if which == "list" then return #FLIPPER_LIST, FLIPPER_LIST_TOTAL end
+    return 0, 0
 end
 function GetAuctionItemInfo(which, i)
     if which ~= "list" then return end
@@ -425,6 +449,19 @@ def set_ladder(a: Addon, item_link: str, *, found: bool = True, ts: int = 1000,
     a.g.MOCK_FLIPPER_SET_LADDER(item_link, True, ts, raw_data)
 
 
+def set_ladder_multi(a: Addon, item_link: str, auctions: list[tuple[int, int]], *,
+                      ts: int = 1000, seller: str = "") -> None:
+    """Stage a ladder of SEVERAL comma-packed auctions under one seller -- `set_ladder`
+    builds exactly one; identical-duplicate coverage (D3's shared `consumed` ledger)
+    needs several. `auctions` is a list of `(count, buyout)` pairs, each describing one
+    auction's item count and total buyout. Promoted out of
+    `test_auctionflipper_consumed.py`'s former private `_set_ladder_multi` (ADR 0304) so
+    a third private copy in a new spec isn't the duplication CLAUDE.md calls a bug."""
+    packed = [",".join(_ze(v) for v in (1, count, 0, buyout, 0)) for count, buyout in auctions]
+    raw = a.lua.table_from({seller: a.lua.table_from(packed)})
+    a.g.MOCK_FLIPPER_SET_LADDER(item_link, True, ts, raw)
+
+
 def set_ladder_error(a: Addon, item_link: str, error: str = "UNKNOWN_ITEM") -> None:
     """Stage `AuctionDB:AHGetAuctionInfoByLink(item_link)` returning a SINGLE
     `{error=...}` table -- AHDB erroring internally on a corrupt/unresolvable item (plan
@@ -433,11 +470,26 @@ def set_ladder_error(a: Addon, item_link: str, error: str = "UNKNOWN_ITEM") -> N
     a.g.MOCK_FLIPPER_SET_LADDER_ERROR(item_link, error)
 
 
-def set_live_list(a: Addon, rows: list[dict]) -> None:
+_UNSET = object()   # distinguishes "total not given" (-> len(rows)) from an explicit
+                    # `total=None` (-> genuine Lua nil, ADR 0304 B6) -- Python's own
+                    # `None` can't serve as the "not given" sentinel too, or the two
+                    # cases would collapse into one.
+
+
+def set_live_list(a: Addon, rows: list[dict], total: int | None = _UNSET) -> None:
     """Stage the LIVE browse "list" results `Verify()`/`Execute()` read. Each row:
     `{item, link, name, count, buyout}` (a total buyout, not per-unit) — same shape as
-    the CharacterTracker owner/bidder mocks."""
-    a.g.MOCK_FLIPPER_SET_LIST(a.lua.table_from([a.lua.table_from(r) for r in rows]))
+    the CharacterTracker owner/bidder mocks.
+
+    `total` models the real client's `GetNumAuctionItems("list")` second return,
+    `totalAuctions` (ADR 0304 D7). Omitted, it DEFAULTS to `len(rows)` -- a COMPLETE
+    answer -- so every pre-0304 call site (`batch == total` today) is unaffected. Pass
+    an explicit larger int to model a partial page (D2), or `total=None` to model the
+    real API reporting no total at all (a genuine Lua nil, B6) -- distinct from the
+    omitted-argument default."""
+    if total is _UNSET:
+        total = len(rows)
+    a.g.MOCK_FLIPPER_SET_LIST(a.lua.table_from([a.lua.table_from(r) for r in rows]), total)
 
 
 def set_can_query(a: Addon, can: bool) -> None:
@@ -510,6 +562,23 @@ def messages(a: Addon) -> list:
 
 def ready(a: Addon):
     return flipper_state(a).get("ready")
+
+
+def buyable_index(a: Addon) -> int | None:
+    """`AuctionFlipper.buyableIndex` (ADR 0305 D2/D3) -- the 1-based position in
+    `candidates` a press would buy, or `None` when no row matches the live results.
+    Same idiom as `ready(a)` above."""
+    val = flipper_state(a).get("buyableIndex")
+    return int(val) if isinstance(val, (int, float)) else None
+
+
+def buy_button_enabled(a: Addon) -> bool:
+    """Whether `AuctionFlipperWindow.buyButton` reads enabled (ADR 0305 D3) -- reads the
+    mock frame's OWN `Enable`/`Disable`/`IsEnabled` (harness addition), so this proves a
+    genuine `:Disable()`/`:Enable()` call reached the button, not merely that
+    `AuctionFlipper.buyableIndex` computed correctly. `True` when the window/button
+    doesn't exist yet, matching a real button's default-enabled state."""
+    return bool(a.g.MOCK_FLIPPER_BUY_BUTTON_ENABLED())
 
 
 def staged_scan_state(a: Addon):

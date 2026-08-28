@@ -6,22 +6,22 @@
 -- recorder -- this is a separate addon precisely so the recorder never gains a code
 -- path that can spend the operator's gold.
 --
--- Three-beat flow, each beat with a distinct job:
+-- Two-beat flow, each beat with a distinct job (ADR 0305 D1 removed the third beat,
+-- Verify(), entirely -- see the note above findBuyableIndex() below for why):
 --   Stage()   -- pure over AHDB's in-memory scan (AuctionDBSaved.ah / the itemDB /
 --                AuctionDB:AHGetAuctionInfoByLink). Issues NO query. Builds
 --                AuctionFlipper.candidates (qualifying, sorted by descending
 --                listingMargin) and AuctionFlipper.rejected (staging-time exclusions,
---                with a reason). Entry points: the /flip slash command and
---                AUCTION_HOUSE_SHOW.
---   Verify()  -- issues ONE exact-match QueryAuctionItems for the top candidate,
---                guarded by CanSendAuctionQuery(). Never buys.
+--                with a reason), then computes AuctionFlipper.buyableIndex/ready from
+--                the live "list" results already held (ADR 0305 D2/D3). Entry points:
+--                the /flip slash command and AUCTION_HOUSE_SHOW.
 --   Execute() -- the ONLY caller of PlaceAuctionBid, reachable from the button's
 --                OnClick (a real key/mouse press -- PlaceAuctionBid is hardware-event
---                gated and cannot be called any other way). Fully synchronous: derives
---                the live browse index by re-reading the CURRENT "list" results (data
---                the client already holds, no network wait) rather than trusting a
---                staged index or issuing a query from inside the press, then buys
---                exactly once and re-stages.
+--                gated and cannot be called any other way). Fully synchronous: walks
+--                candidates in board order and buys the first one with a live match
+--                (ADR 0305 D2), re-reading the CURRENT "list" results (data the client
+--                already holds, no network wait) rather than issuing a query from
+--                inside the press, then buys at most once. No restage, no timer.
 --
 -- The margin predicate this addon evaluates is duplicated, on purpose, from
 -- app/strategies/vendor_flip.py's assess(): Python evaluates history, this addon
@@ -82,6 +82,13 @@ end
 AuctionFlipper = {
     candidates = {},
     rejected = {},
+    -- ADR 0305 D3 -- the 1-based position in `candidates` a press would buy, or `nil`
+    -- when no row on the board matches what the live "list" browse currently shows.
+    -- `ready` below is LITERALLY `buyableIndex ~= nil`, and both are assigned ONLY by
+    -- recomputeBuyable() (defined near findBuyableIndex() below), so the two can never
+    -- disagree -- there is exactly one source of truth for "is there anything to buy
+    -- right now".
+    buyableIndex = nil,
     ready = false,
     lastAction = nil,
     messages = {},
@@ -153,9 +160,12 @@ end
 -- usable surface for this: a shortlist you must read BEFORE spending gold cannot live
 -- somewhere Trade spam buries it within seconds.
 --
--- The top row is the one a press buys, so it is the only emphasized thing on the panel:
--- gold, prefixed, and larger. Every other row is quiet by comparison. That single
--- emphasis IS the interface -- it answers "what am I about to buy" at a glance.
+-- The BUYABLE row (ADR 0305 D3 -- the first row, in board order, that matches the live
+-- browse; not necessarily row 1) is the one a press buys, so it is the only emphasized
+-- thing on the panel: gold and prefixed. Every other row is quiet by comparison. That
+-- single emphasis IS the interface -- it answers "what am I about to buy" at a glance,
+-- and the Buy button disables itself entirely rather than ever inviting a press that
+-- cannot succeed.
 
 local WINDOW_ROWS = 14
 local window, rowName, rowInfo, emptyText = nil, {}, {}, nil
@@ -219,20 +229,39 @@ local function buildWindow()
     return window
 end
 
--- Repaint from AuctionFlipper.candidates. Called at the end of every Stage(), so the
--- panel always shows what a press would actually buy right now.
+-- Repaint from AuctionFlipper.candidates. Called at the end of every Stage() and
+-- AUCTION_ITEM_LIST_UPDATE, so the panel always shows what a press would actually buy
+-- right now.
+--
+-- ADR 0305 D3 -- under D2's walk the buyable row need not be row 1, so the emphasis
+-- (the "> " prefix and the gold highlight) moves to `AuctionFlipper.buyableIndex`
+-- instead of always painting row 1. The Buy button is gated on the SAME field, not on
+-- `#rows == 0`: a non-empty board with every row unmatched must still disable the
+-- button (D3: "the window never invites a press that cannot succeed"), which the old
+-- "any candidates at all" test could not express.
 local function refreshWindow()
     if not window then return end
     local rows = AuctionFlipper.candidates or {}
+    local buyableIndex = AuctionFlipper.buyableIndex
 
     for i = 1, WINDOW_ROWS do
         local c = rows[i]
         if c then
-            rowName[i]:SetText((i == 1 and "> " or "   ") .. (c.name or "")
+            local isBuyable = (i == buyableIndex)
+            rowName[i]:SetText((isBuyable and "> " or "   ") .. (c.name or "")
                                 .. (c.quantity > 1 and (" x" .. c.quantity) or ""))
             rowInfo[i]:SetText(moneyString(c.buyoutTotal) .. "   |cff40ff40+"
                                 .. moneyString(c.listingMargin) .. "|r")
-            if i == 1 then rowName[i]:SetTextColor(1, 0.82, 0) end
+            -- Reset every non-buyable row back to white on every repaint, not just the
+            -- newly-buyable one: under D2 the buyable row moves around as the live
+            -- browse changes, and a FontString's colour set by a PAST repaint sticks
+            -- until something overwrites it, so without this an old highlighted row
+            -- would stay gold forever once buyableIndex moved off it.
+            if isBuyable then
+                rowName[i]:SetTextColor(1, 0.82, 0)
+            else
+                rowName[i]:SetTextColor(1, 1, 1)
+            end
         else
             rowName[i]:SetText("")
             rowInfo[i]:SetText("")
@@ -242,10 +271,16 @@ local function refreshWindow()
     if #rows == 0 then
         emptyText:SetText(NO_FLIP_MESSAGE)
         emptyText:Show()
-        if window.buyButton then window.buyButton:Disable() end
     else
         emptyText:Hide()
-        if window.buyButton then window.buyButton:Enable() end
+    end
+
+    if window.buyButton then
+        if buyableIndex ~= nil then
+            window.buyButton:Enable()
+        else
+            window.buyButton:Disable()
+        end
     end
 end
 
@@ -292,9 +327,14 @@ end
 --
 -- AHDB's cached scan cannot know about a purchase until its next sweep, so without
 -- this the addon re-offers the listing it just bought, forever: buy Silk Cloth, and
--- Stage() puts the same Silk Cloth straight back on top. Two things prove a listing
--- is gone and the addon witnesses both -- it bought it, or a press refused because
--- the live browse no longer matched (someone else took it).
+-- Stage() puts the same Silk Cloth straight back on top. ONE thing retires a listing
+-- and the addon witnesses it directly: a completed purchase (ADR 0305 D4, restoring
+-- 0291 D14 in full -- 0304's second writer, which retired a listing on an answered
+-- QueryAuctionItems proving it gone, is withdrawn along with Verify(), the only thing
+-- that ever produced that answer). A press that merely refuses because the CURRENT
+-- live browse doesn't hold the row proves nothing by itself and retires nothing --
+-- with no query sent, there is no evidence a listing is actually gone rather than
+-- simply not in the current browse yet.
 --
 -- COUNTED, never a flag: several identical listings can share
 -- (item id, quantity, buyout), and buying one must leave the others buyable.
@@ -351,8 +391,9 @@ local function evaluateItemListings(itemId, itemLink, vendorPrice, money, budget
                     AuctionDB:extractAuctionData(auctionStr)
                 local key = listingKey(itemId, itemCount, buyoutPrice)
                 if key and budget and (budget[key] or 0) > 0 then
-                    -- Bought, or proven gone, since AHDB last swept. Spend one unit of
-                    -- the retirement budget so identical duplicates still come through.
+                    -- Bought since AHDB last swept (the only thing that retires a
+                    -- listing, ADR 0305 D4). Spend one unit of the retirement budget so
+                    -- identical duplicates still come through.
                     budget[key] = budget[key] - 1
                 elseif itemCount and itemCount > 0 then
                     if not buyoutPrice or buyoutPrice <= 0 then
@@ -392,6 +433,61 @@ local function evaluateItemListings(itemId, itemLink, vendorPrice, money, budget
     return nil, reason
 end
 
+-- Does the CURRENT live "list" browse still hold `candidate` at its staged
+-- quantity/price? Shared by findBuyableIndex() below (staging time and every
+-- AUCTION_ITEM_LIST_UPDATE) and Execute()'s synchronous re-derivation -- reading data
+-- the client ALREADY HOLDS, never issuing a query (ADR 0305 D1: this addon must never
+-- be the thing that asks the server anything, full stop -- see the incident recorded
+-- at the top of this file's history in ADR 0305's Context).
+local function findLiveIndex(candidate)
+    local n = GetNumAuctionItems and GetNumAuctionItems("list") or 0
+    for i = 1, n do
+        local liveLink = GetAuctionItemLink("list", i)
+        if itemIdFromLink(liveLink) == candidate.itemId then
+            local _name, _texture, count, _quality, _canUse, _level, _levelColHeader,
+                  _minBid, _minIncrement, buyoutPrice = GetAuctionItemInfo("list", i)
+            if count == candidate.quantity and buyoutPrice == candidate.buyoutTotal then
+                return i
+            end
+        end
+    end
+    return nil
+end
+
+-- ADR 0305 D2 -- the ONE shared walk. `Stage()`, `onAuctionItemListUpdate()` and
+-- `Execute()` all resolve "what would a press buy right now" through this SAME
+-- function, so there is exactly one definition of "buyable" in the whole file.
+-- Board order is unchanged (descending margin, set by Stage()'s table.sort), so the
+-- first live match found while walking front-to-back is always the best-margin row
+-- that can actually be bought -- a single unmatchable row above it no longer blocks
+-- every row beneath it (the operator-reported defect 0304 tried, and failed, to fix
+-- by querying).
+--
+-- Deliberately selects on LIVE MATCH ONLY, ignoring affordability (Ruling 1 of the
+-- synthesized red plan): affordability is re-checked by Execute() against the ONE row
+-- this function names, on 0291 D7's existing rail, and a press refuses there rather
+-- than this function silently skipping to a cheaper row below. Falling through here
+-- would buy a row other than the one the window marks, which breaks D3's whole
+-- promise that the emphasis means "this is what a press buys".
+local function findBuyableIndex()
+    local rows = AuctionFlipper.candidates or {}
+    for i = 1, #rows do
+        if findLiveIndex(rows[i]) then return i end
+    end
+    return nil
+end
+
+-- ADR 0305 D2/D3 -- the ONE place `buyableIndex`/`ready` are ever assigned, so the
+-- struct comment's promise above ("the two can never disagree") is actually true
+-- rather than merely true by three call sites staying in sync by hand. Every
+-- recomputation point -- Stage()'s tail, every AUCTION_ITEM_LIST_UPDATE, and a
+-- purchase that just removed a row (so the buyable one may have moved) -- calls this
+-- instead of assigning the two fields inline.
+local function recomputeBuyable()
+    AuctionFlipper.buyableIndex = findBuyableIndex()
+    AuctionFlipper.ready = AuctionFlipper.buyableIndex ~= nil
+end
+
 -- Stage() -- pure over AHDB's in-memory scan, issues NO query (D3).
 --
 -- `quiet` (D10): when Stage() is driven by an AUTOMATIC trigger (AUCTION_HOUSE_SHOW
@@ -403,6 +499,7 @@ end
 function AuctionFlipper.Stage(quiet)
     AuctionFlipper.candidates = {}
     AuctionFlipper.rejected = {}
+    AuctionFlipper.buyableIndex = nil
     AuctionFlipper.ready = false
 
     if type(AuctionDB) ~= "table" then
@@ -496,95 +593,52 @@ function AuctionFlipper.Stage(quiet)
     addMessage(string.format(
         "AuctionFlipper: staged %d candidate(s), %d rejected.",
         #staged, #AuctionFlipper.rejected))
+
+    -- ADR 0305 D2/D3 -- compute what a press would buy RIGHT NOW from the live "list"
+    -- results already held (set by AHDB's own last browse, or by nothing at all): NO
+    -- query is issued to answer this.
+    recomputeBuyable()
+
     refreshWindow()
     -- ADR 0291 D15 -- a completed sweep or /flip updates the age immediately rather
     -- than waiting for the next 1-second ticker tick.
     AuctionFlipper.RepaintScanAge()
-    -- Ask the server for the row a press would buy. Execute() reads the LIVE browse
-    -- results, and nothing else populates them with this candidate: AHDB's sweep leaves
-    -- its own getAll dump there, which goes stale the moment anything else queries.
-    AuctionFlipper.Verify()
 end
 
--- After a press, the board does not need rebuilding from 6,800 itemDB entries: exactly
--- one row changed. Drop it, repaint, and re-verify the new top AFTER a short delay --
--- querying in the same frame as PlaceAuctionBid is what the server answers with
--- "Internal auction error", and rebuilding the whole board inside a click handler is
--- what froze the client for several frames on every press.
-local function dropTopCandidateAndReverify()
-    local rows = AuctionFlipper.candidates
-    if rows and rows[1] then table.remove(rows, 1) end
-    AuctionFlipper.ready = false
-    refreshWindow()
-    if C_Timer and C_Timer.After then
-        C_Timer.After(0.5, function() AuctionFlipper.Verify() end)
-    else
-        AuctionFlipper.Verify()
-    end
-end
-
--- Does the CURRENT live "list" browse still hold the top staged candidate at the
--- staged quantity/price? Shared by Verify()'s AUCTION_ITEM_LIST_UPDATE handling and
--- Execute()'s synchronous re-derivation.
-local function findLiveIndex(candidate)
-    local n = GetNumAuctionItems and GetNumAuctionItems("list") or 0
-    for i = 1, n do
-        local liveLink = GetAuctionItemLink("list", i)
-        if itemIdFromLink(liveLink) == candidate.itemId then
-            local _name, _texture, count, _quality, _canUse, _level, _levelColHeader,
-                  _minBid, _minIncrement, buyoutPrice = GetAuctionItemInfo("list", i)
-            if count == candidate.quantity and buyoutPrice == candidate.buyoutTotal then
-                return i
-            end
-        end
-    end
-    return nil
-end
-
--- Verify() -- issues ONE exact-match QueryAuctionItems for the top candidate,
--- guarded by CanSendAuctionQuery(). Never calls PlaceAuctionBid.
-function AuctionFlipper.Verify()
-    local c = AuctionFlipper.candidates and AuctionFlipper.candidates[1]
-    if not c then AuctionFlipper.ready = false; return end
-    if not (CanSendAuctionQuery and CanSendAuctionQuery()) then return end
-    QueryAuctionItems(c.name, nil, nil, 0, false, 0, false, true, nil)
-end
-
--- The AUCTION_ITEM_LIST_UPDATE handler: settle `ready` off the live results the
--- query above requested. Never buys.
+-- The AUCTION_ITEM_LIST_UPDATE handler (ADR 0305 D4/D6) -- an incidental live-browse
+-- refresh (the operator scrolling, AHDB's own sweep landing, anything at all) recomputes
+-- `buyableIndex`/`ready` off whatever the live "list" results now hold and repaints.
+-- That is ALL it does. With `Verify()` gone there is no query this addon ever sent and
+-- therefore no answer to read as evidence -- retiring a row here (0304's whole
+-- mechanism) is exactly the defect this ADR exists to remove, so this handler retires
+-- NOTHING, reads no `total`, and clears no pending record (there is none left to clear).
 local function onAuctionItemListUpdate()
-    local c = AuctionFlipper.candidates and AuctionFlipper.candidates[1]
-    AuctionFlipper.ready = c ~= nil and findLiveIndex(c) ~= nil
+    recomputeBuyable()
+    refreshWindow()
 end
 
 -- Execute() -- the ONLY caller of PlaceAuctionBid, reachable ONLY from the button's
--- OnClick (a real hardware event). Fully synchronous, no query (D3 refinement): the
--- index is derived from the CURRENT live "list" results the client already holds.
+-- OnClick (a real hardware event). Fully synchronous, issues NO query (ADR 0305 D1):
+-- walks `candidates` in board order via findBuyableIndex() and buys the first row with
+-- a live match, rather than trusting only `candidates[1]` (D2).
 function AuctionFlipper.Execute()
-    local c = AuctionFlipper.candidates and AuctionFlipper.candidates[1]
-    if not c then
-        AuctionFlipper.lastAction = { ok = false, reason = "nothing staged" }
-        addMessage("AuctionFlipper: nothing staged to buy.")
+    local idx = findBuyableIndex()
+    if not idx then
+        -- Ruling 2 of the synthesized red plan -- the refusal is about the BOARD, not
+        -- a row: no itemId/quantity/totalPrice is attached, because naming one would
+        -- imply evidence this addon no longer gathers. Deliberately does NOT restage
+        -- (unlike the unaffordable rail below): D4's rule is "changes no state at all",
+        -- and 0291 D7's restage exists because the GOLD changed for every row, which
+        -- does not apply to a refusal that names no row and no cause other than "the
+        -- board and the live browse don't currently agree".
+        AuctionFlipper.lastAction = { ok = false, reason = "no match" }
+        addMessage("AuctionFlipper: no staged row matches what the auction house "
+            .. "currently shows. A fresh scan or browse will change that.")
         return
     end
 
+    local c = AuctionFlipper.candidates[idx]
     local index = findLiveIndex(c)
-    if not index then
-        AuctionFlipper.lastAction = { ok = false, reason = "no longer matches the live listing",
-                                      itemId = c.itemId, quantity = c.quantity,
-                                      totalPrice = c.buyoutTotal }
-        addMessage("AuctionFlipper: " .. c.name .. " is not in the current search results, refusing. Try again in a moment.")
-        -- Deliberately NOT retired. "Not in the live browse" is ambiguous: it means
-        -- gone OR simply not queried yet, and treating the second as the first deleted
-        -- listings nobody had bought. Only a completed purchase retires a listing.
-        AuctionFlipper.ready = false
-        if C_Timer and C_Timer.After then
-            C_Timer.After(0.5, function() AuctionFlipper.Verify() end)
-        else
-            AuctionFlipper.Verify()
-        end
-        return
-    end
 
     local money = GetMoney and GetMoney() or 0
     if money < c.buyoutTotal then
@@ -593,8 +647,11 @@ function AuctionFlipper.Execute()
                                       totalPrice = c.buyoutTotal }
         addMessage("AuctionFlipper: not enough gold for " .. c.name .. " (needs "
                     .. moneyString(c.buyoutTotal) .. "), refusing.")
-        -- The ONE refusal that genuinely warrants a full restage (D7): the gold changed,
-        -- so every row's affordability changed with it, not just this one's.
+        -- The ONE refusal that genuinely warrants a full restage (0291 D7 UNCHANGED):
+        -- the gold changed, so every row's affordability changed with it, not just this
+        -- one's. Ruling 1 -- this refusal does NOT fall through to a cheaper matching
+        -- row below `c`: falling through would buy a row other than the one the window
+        -- marked, breaking D3's whole promise.
         AuctionFlipper.Stage()
         return
     end
@@ -606,9 +663,17 @@ function AuctionFlipper.Execute()
     AuctionFlipper.lastAction = { ok = true, itemId = c.itemId, quantity = c.quantity,
                                   totalPrice = c.buyoutTotal }
     retireListing(c)   -- bought: AHDB will not know until its next sweep
+
+    -- ADR 0305 D5 -- drop the bought row BY IDENTITY (its actual position in
+    -- `candidates`, `idx`), never by assuming position 1: under D2's walk the row a
+    -- press buys need not be the top of the board. No timer, no re-verify, no restage
+    -- (0291 D14's freeze, restored in full now that Verify() is gone).
+    table.remove(AuctionFlipper.candidates, idx)
     addMessage(string.format("AuctionFlipper: bought %dx %s for %s.",
         c.quantity, c.name, moneyString(c.buyoutTotal)))
-    dropTopCandidateAndReverify()
+
+    recomputeBuyable()
+    refreshWindow()
 end
 
 -- D10: AHDB publishes its own end-of-sweep extension point, `AuctionDB.AHendOfScanCB`

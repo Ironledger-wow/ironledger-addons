@@ -1111,6 +1111,7 @@ function CreateFrame(kind, name, parent, template)
         _kind = kind,
         _name = name,
         _template = template,
+        _enabled = true,
         RegisterEvent   = function(self, e) self._events[e] = true end,
         UnregisterEvent = function(self, e) self._events[e] = nil end,
         SetScript       = function(self, which, fn)
@@ -1125,6 +1126,13 @@ function CreateFrame(kind, name, parent, template)
         Show   = function(self) self._shown = true end,
         Hide   = function(self) self._shown = false end,
         IsShown = function(self) return self._shown end,
+        -- ADR 0305: a real Blizzard button defaults to enabled until something calls
+        -- :Disable() on it. Without these, an addon's `:Enable()`/`:Disable()` call
+        -- resolves through `_frame_mt`'s no-op stand-in and is swallowed unreadably --
+        -- the same gap `MOCK_FLIPPER_SCAN_AGE_TEXT` was added to close for coloured text.
+        Enable    = function(self) self._enabled = true end,
+        Disable   = function(self) self._enabled = false end,
+        IsEnabled = function(self) return self._enabled end,
         SetText = function(self, t) self._text = t end,
         GetText = function(self) return self._text end,
         GetName = function(self) return self._name end,
