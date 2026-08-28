@@ -1326,33 +1326,67 @@ function GetBattlefieldStatData(playerIndex, statIndex)
     return MOCK.bg and MOCK.bg.objectives or 0
 end
 
--- ── Character stat-sheet snapshot (ADR 0126) ─────────────────────────────────
--- Purely ADDITIVE. Every field defaults to 0 so pre-0126 specs (which never read a stat)
--- are byte-for-byte unaffected: no stat event is registered by the pre-0126 addon, so a
--- FIRE of one is a no-op, and these getters just sit unused. The green-phase stat-sheet
--- capture must read the REAL Era stat APIs defined here; because it is DEBOUNCED (ADR 0126),
+-- ── Character stat-sheet snapshot (ADR 0126, corrected by ADR 0300) ──────────
+-- ADR 0300 D6: `captureStats` called five APIs Classic Era 1.15.9 does not have
+-- (UnitSpellDamage, GetCombatRatingBonus via CR_CRIT_MELEE/CR_HIT_MELEE, UnitDodge,
+-- UnitParry, UnitBlock). Those globals are DELETED here, not stubbed — the harness's
+-- job is to be the client, and a mock that answers a call the real client refuses
+-- manufactures a green (that is the whole bug this ADR fixes). A lingering call to
+-- any of them now errors inside its own pcall, exactly like the real client.
+--
+-- Purely ADDITIVE otherwise. Every field defaults to a non-zero value (see
+-- `_STAT_DEFAULTS`/`_SCHOOL_STAT_DEFAULTS` below) so a bare `set_stats()` + trigger +
+-- `flush_timers()` writes a COMPLETE snapshot. The green-phase stat-sheet capture
+-- must read the REAL Era stat APIs defined here; because it is DEBOUNCED (ADR 0126),
 -- a spec arms the snapshot with a trigger (PLAYER_EQUIPMENT_CHANGED / UNIT_STATS /
 -- COMBAT_RATING_UPDATE / PLAYER_LOGIN) then delivers the one-shot timer via FLUSH_TIMERS().
 --
 -- Multi-return APIs (UnitStat/UnitAttackPower/UnitArmor/UnitDefense) MIRROR their value into
 -- every meaningful return slot, so the harness does not trap the base-vs-effective choice the
 -- ADR leaves open — the snapshot VALUE is pinned, the slot is the implementer's.
--- Resistance SCHOOL INDICES, by contrast, ARE the harness-pinned contract (WoW's standard
--- mapping) the green-phase must query through UnitResistance("player", school):
+-- Resistance SCHOOL INDICES ARE the harness-pinned contract (WoW's standard mapping) the
+-- green-phase must query through UnitResistance("player", school):
 --   2 = Fire, 3 = Nature, 4 = Frost, 5 = Shadow, 6 = Arcane   (0 = Armor, 1 = Holy)
+-- `MOCK.stats.schools` is a SEPARATE index — the SPELL SCHOOL mapping (1=Physical,
+-- 2=Holy, 3=Fire, 4=Nature, 5=Frost, 6=Shadow, 7=Arcane, ADR 0300 D2) — and must NEVER
+-- be wired to the UnitResistance mapping above: they number the same schools
+-- differently (Fire is resist-index 2 but spell-school-index 3), so conflating them
+-- is a real, catchable bug (tests/test_addon_stats.py's school-index test).
 MOCK.stats = {
     str = 0, agi = 0, sta = 0, int = 0, spi = 0,
-    ap = 0, rap = 0, sp = 0,
-    critPct = 0, hitPct = 0,
+    ap = 0, rap = 0,
+    meleeCritPct = 0, rangedCritPct = 0, meleeHitPct = 0, spellHitPct = 0,
     defense = 0, dodgePct = 0, parryPct = 0, blockPct = 0,
     armor = 0, hpMax = 0, manaMax = 0,
     resist = { [2] = 0, [3] = 0, [4] = 0, [5] = 0, [6] = 0 },
+    schools = {
+        [1] = { sp = 0, critPct = 0 }, [2] = { sp = 0, critPct = 0 },
+        [3] = { sp = 0, critPct = 0 }, [4] = { sp = 0, critPct = 0 },
+        [5] = { sp = 0, critPct = 0 }, [6] = { sp = 0, critPct = 0 },
+        [7] = { sp = 0, critPct = 0 },
+    },
 }
+-- Accessor names (or "Name(school)" for the two per-school ones, ADR 0300 R4) mapped
+-- to true make that accessor ERROR — the pcall-skip path (mirrors MOCK.pvpApiAbsent's
+-- UnitPVPRank error pattern, MOCK_SET_PVP_API_ABSENT precedent).
+MOCK.statApiAbsent = {}
 function MOCK_SET_STAT(key, value) MOCK.stats[key] = value end
 function MOCK_SET_RESIST(school, value) MOCK.stats.resist[school] = value end
+function MOCK_SET_SCHOOL_STAT(school, sp, critPct)
+    local s = MOCK.stats.schools[school]
+    if not s then s = { sp = 0, critPct = 0 }; MOCK.stats.schools[school] = s end
+    if sp ~= nil then s.sp = sp end
+    if critPct ~= nil then s.critPct = critPct end
+end
+function MOCK_SET_STAT_API_ABSENT(name) MOCK.statApiAbsent[name] = true end
+-- Mirrors MOCK_CLEAR_BG: models an accessor RECOVERING between two captures within the
+-- same test (the harness's only way to prove the debounced snapshot wholesale-OVERWRITES
+-- its degraded list rather than merging across captures).
+function MOCK_CLEAR_STAT_API_ABSENT(name) MOCK.statApiAbsent[name] = nil end
 
--- Real Era stat APIs the snapshot reads (ADR 0126 "Implementation impact"). Return positions
--- are the harness-pinned contract (see the interface spec); the green-phase reads through them.
+-- Real Era stat APIs the snapshot reads (ADR 0126/0300 "Implementation impact"). Return
+-- positions are the harness-pinned contract (see the interface spec); the green-phase
+-- reads through them.
 function UnitStat(unit, i)
     local s = MOCK.stats
     local v = ({ s.str, s.agi, s.sta, s.int, s.spi })[i] or 0
@@ -1360,18 +1394,57 @@ function UnitStat(unit, i)
 end
 function UnitAttackPower(unit)       return MOCK.stats.ap, 0, 0 end   -- base, posBuff, negBuff (sum == ap)
 function UnitRangedAttackPower(unit) return MOCK.stats.rap, 0, 0 end
-function UnitSpellDamage(unit, school) return MOCK.stats.sp end
-CR_CRIT_MELEE = 6
-CR_HIT_MELEE  = 8
-function GetCombatRatingBonus(cr)
-    if cr == CR_CRIT_MELEE then return MOCK.stats.critPct end
-    if cr == CR_HIT_MELEE  then return MOCK.stats.hitPct end
-    return 0
+
+-- The seven Era 1.15.9 zero-arg accessors ADR 0300 D1 reads through (each cited
+-- individually — every one is a base-client Classic Era API except GetSpellHitModifier,
+-- which the wiki reports alongside a Patch 4.0.1 introduction; ADR 0300 D8 note).
+function GetCritChance()          -- Era 1.15.9 base client: melee crit %
+    if MOCK.statApiAbsent["GetCritChance"] then error("GetCritChance unavailable on this client") end
+    return MOCK.stats.meleeCritPct
 end
+function GetRangedCritChance()    -- Era 1.15.9 base client: ranged crit %
+    if MOCK.statApiAbsent["GetRangedCritChance"] then error("GetRangedCritChance unavailable on this client") end
+    return MOCK.stats.rangedCritPct
+end
+function GetHitModifier()         -- Era 1.15.9 base client: melee hit %
+    if MOCK.statApiAbsent["GetHitModifier"] then error("GetHitModifier unavailable on this client") end
+    return MOCK.stats.meleeHitPct
+end
+function GetSpellHitModifier()    -- Era 1.15.9, Patch 4.0.1+ per the wiki: spell hit %
+    if MOCK.statApiAbsent["GetSpellHitModifier"] then error("GetSpellHitModifier unavailable on this client") end
+    return MOCK.stats.spellHitPct
+end
+function GetDodgeChance()         -- Era 1.15.9 base client: dodge %
+    if MOCK.statApiAbsent["GetDodgeChance"] then error("GetDodgeChance unavailable on this client") end
+    return MOCK.stats.dodgePct
+end
+function GetParryChance()         -- Era 1.15.9 base client: parry %
+    if MOCK.statApiAbsent["GetParryChance"] then error("GetParryChance unavailable on this client") end
+    return MOCK.stats.parryPct
+end
+function GetBlockChance()         -- Era 1.15.9 base client: block %
+    if MOCK.statApiAbsent["GetBlockChance"] then error("GetBlockChance unavailable on this client") end
+    return MOCK.stats.blockPct
+end
+
+-- The two Era 1.15.9 one-arg (per-school) accessors ADR 0300 D2 reads through, over
+-- ALL SEVEN spell schools (including Physical). Absence is keyed by the FORMATTED
+-- "Name(school)" string (ADR 0300 R4), so ONE school can degrade independently of its
+-- six siblings (MOCK_SET_STAT_API_ABSENT("GetSpellBonusDamage(3)")).
+function GetSpellBonusDamage(school)   -- Era 1.15.9 base client: spell power for `school`
+    local key = "GetSpellBonusDamage(" .. tostring(school) .. ")"
+    if MOCK.statApiAbsent[key] then error(key .. " unavailable on this client") end
+    local s = MOCK.stats.schools[school]
+    return s and s.sp or 0
+end
+function GetSpellCritChance(school)    -- Era 1.15.9 base client: spell crit % for `school`
+    local key = "GetSpellCritChance(" .. tostring(school) .. ")"
+    if MOCK.statApiAbsent[key] then error(key .. " unavailable on this client") end
+    local s = MOCK.stats.schools[school]
+    return s and s.critPct or 0
+end
+
 function UnitDefense(unit) return MOCK.stats.defense, 0 end          -- base, modifier (sum == defense)
-function UnitDodge(unit)   return MOCK.stats.dodgePct end
-function UnitParry(unit)   return MOCK.stats.parryPct end
-function UnitBlock(unit)   return MOCK.stats.blockPct end
 function UnitArmor(unit)
     local a = MOCK.stats.armor
     return a, a, a, 0, 0   -- base, effectiveArmor, armor (mirrored), posBuff, negBuff
@@ -2760,14 +2833,20 @@ class Addon:
             return []
         return [raw[k] for k in sorted(raw)]
 
-    # character stat-sheet snapshot (ADR 0126) -------------------------------
+    # character stat-sheet snapshot (ADR 0126, corrected by ADR 0300) --------
     # A full, non-zero default sheet so a bare set_stats() + trigger + flush_timers() writes a
     # COMPLETE snapshot; pass any field to override. Resistances map to the harness-pinned WoW
-    # school indices (fire=2, nature=3, frost=4, shadow=5, arcane=6).
+    # school indices (fire=2, nature=3, frost=4, shadow=5, arcane=6). ADR 0300 R1 renamed/
+    # removed the flat crit/hit keys: `sp`/`critPct`/`hitPct` are GONE (a stale kwarg now
+    # raises TypeError below, rather than silently masking a writer typo), replaced by
+    # `meleeCritPct`/`rangedCritPct`/`meleeHitPct`/`spellHitPct`. `dodgePct`/`parryPct`/
+    # `blockPct` keep their names (now read through the real Era accessors, not the deleted
+    # combat-rating/pre-8.0 globals).
     _STAT_DEFAULTS = {
         "str": 45, "agi": 30, "sta": 80, "int": 200, "spi": 150,
-        "ap": 220, "rap": 110, "sp": 137,
-        "critPct": 12.5, "hitPct": 6.0,
+        "ap": 220, "rap": 110,
+        "meleeCritPct": 12.5, "rangedCritPct": 9.0,
+        "meleeHitPct": 6.0, "spellHitPct": 3.0,
         "defense": 315, "dodgePct": 8.2, "parryPct": 0.0, "blockPct": 0.0,
         "armor": 3500, "hpMax": 3200, "manaMax": 4800,
         "fireRes": 60, "natureRes": 20, "frostRes": 25, "shadowRes": 15, "arcaneRes": 10,
@@ -2775,15 +2854,35 @@ class Addon:
     _RESIST_SCHOOL = {"fireRes": 2, "natureRes": 3, "frostRes": 4,
                       "shadowRes": 5, "arcaneRes": 6}
 
+    # Non-zero, MUTUALLY DISTINCT (sp, critPct) defaults for all SEVEN spell-school indices
+    # (ADR 0300 D2/R2) — distinct from each other AND from the UnitResistance mock's own
+    # values, so a bare set_stats() yields a COMPLETE, unambiguous per-school snapshot too
+    # (nothing here could be confused with a different school or with a resistance read).
+    _SCHOOL_STAT_DEFAULTS = {
+        1: (11, 1.1), 2: (22, 2.2), 3: (33, 3.3), 4: (44, 4.4),
+        5: (55, 5.5), 6: (66, 6.6), 7: (77, 7.7),
+    }
+
     def set_stats(self, **overrides) -> None:
-        """Stage the readable character stat sheet (ADR 0126) the debounced capture reads
-        through the Era stat APIs (``UnitStat`` / ``UnitAttackPower`` / ``UnitSpellDamage`` /
-        ``GetCombatRatingBonus`` / ``UnitDefense`` / ``UnitDodge`` / ``UnitArmor`` /
+        """Stage the readable character stat sheet (ADR 0126/0300) the debounced capture
+        reads through the Era stat APIs (``UnitStat`` / ``UnitAttackPower`` /
+        ``UnitRangedAttackPower`` / ``GetCritChance`` / ``GetRangedCritChance`` /
+        ``GetHitModifier`` / ``GetSpellHitModifier`` / ``GetDodgeChance`` /
+        ``GetParryChance`` / ``GetBlockChance`` / ``UnitDefense`` / ``UnitArmor`` /
         ``UnitResistance`` / ``UnitHealthMax`` / ``UnitPowerMax``). Defaults are a full
-        non-zero sheet; pass any field name (``str agi sta int spi ap rap sp critPct hitPct
-        defense dodgePct parryPct blockPct armor hpMax manaMax fireRes natureRes frostRes
-        shadowRes arcaneRes``) to override. Resistances land at the pinned WoW school indices.
-        Mirrors ``set_pvp_standing``."""
+        non-zero sheet — including all seven spell schools (``set_school_stat``'s defaults,
+        reseeded on every call so a bare ``set_stats()`` stays complete); pass any field name
+        (see ``_STAT_DEFAULTS``) to override. Resistances land at the pinned WoW school
+        indices. An unknown keyword (e.g. the retired ``sp``/``critPct``/``hitPct``) raises
+        ``TypeError`` rather than silently doing nothing — ADR 0300 D6's whole point is that a
+        stale mock must not manufacture a green. Mirrors ``set_pvp_standing``."""
+        invalid = set(overrides) - set(self._STAT_DEFAULTS)
+        if invalid:
+            raise TypeError(
+                "set_stats() got unexpected keyword argument(s): "
+                f"{sorted(invalid)} (ADR 0300 removed sp/critPct/hitPct — did you mean "
+                "meleeCritPct/rangedCritPct/meleeHitPct/spellHitPct, or "
+                "set_school_stat() for per-school spell power/crit?)")
         fields = dict(self._STAT_DEFAULTS)
         fields.update(overrides)
         for k, v in fields.items():
@@ -2791,6 +2890,36 @@ class Addon:
                 self.g.MOCK_SET_RESIST(self._RESIST_SCHOOL[k], v)
             else:
                 self.g.MOCK_SET_STAT(k, v)
+        for school, (sp, crit_pct) in self._SCHOOL_STAT_DEFAULTS.items():
+            self.g.MOCK_SET_SCHOOL_STAT(school, sp, crit_pct)
+
+    def set_school_stat(self, school: int, *, spell_power: float, crit_pct: float) -> None:
+        """Stage ONE magic school's spell power / spell crit % (ADR 0300 D2), read through
+        ``GetSpellBonusDamage(school)`` / ``GetSpellCritChance(school)``. ``school`` is the
+        SPELL SCHOOL index (1=Physical, 2=Holy, 3=Fire, 4=Nature, 5=Frost, 6=Shadow,
+        7=Arcane) — NOT the ``UnitResistance`` index ``set_stats``' ``fireRes``/etc.
+        overrides use; the two must never be conflated. Call AFTER ``set_stats()`` to
+        override just one school away from its distinct default."""
+        self.g.MOCK_SET_SCHOOL_STAT(school, spell_power, crit_pct)
+
+    def set_stat_api_absent(self, *names: str) -> None:
+        """Make one or more Era stat accessors ERROR (ADR 0300 D6/D8), modelling a client
+        build without that API — the addon's per-read pcall guard must then nil just that
+        field and append its name to the snapshot's ``degraded`` list, without skipping the
+        rest of the snapshot. Each ``name`` is the bare accessor name for a zero-arg
+        accessor (``"GetCritChance"``) or ``"Name(school)"`` for a per-school one
+        (``"GetSpellBonusDamage(3)"``) — the exact string ADR 0300 R4 requires the addon to
+        append to ``degraded``. Mirrors ``set_pvp_api_absent``."""
+        for name in names:
+            self.g.MOCK_SET_STAT_API_ABSENT(name)
+
+    def clear_stat_api_absent(self, *names: str) -> None:
+        """Un-mark one or more accessors staged absent by ``set_stat_api_absent`` —
+        models an accessor RECOVERING between two captures within the same test (the only
+        way to prove the debounced snapshot wholesale-OVERWRITES its ``degraded`` list
+        rather than merging across captures). Mirrors ``clear_bg``."""
+        for name in names:
+            self.g.MOCK_CLEAR_STAT_API_ABSENT(name)
 
     def equipment_changed(self) -> None:
         """Fire PLAYER_EQUIPMENT_CHANGED — a stat-sheet snapshot trigger (ADR 0126). Arms the
@@ -2822,13 +2951,29 @@ class Addon:
         self.g.FLUSH_TICKERS()
 
     def stats(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
-        """The character's ``["stats"]`` latest-wins stat-sheet snapshot (ADR 0126) as a
-        Python dict ``{ts, str, agi, sta, int, spi, ap, rap, sp, critPct, hitPct, defense,
-        dodgePct, parryPct, blockPct, armor, fireRes, frostRes, arcaneRes, shadowRes,
-        natureRes, hpMax, manaMax}``, or None if no snapshot has been written yet (the section
-        is unwritten). Mirrors ``pvp_standing()``."""
+        """The character's ``["stats"]`` latest-wins stat-sheet snapshot (ADR 0126/0300) as a
+        Python dict ``{ts, str, agi, sta, int, spi, ap, rap, meleeCritPct, rangedCritPct,
+        meleeHitPct, spellHitPct, defense, dodgePct, parryPct, blockPct, armor, fireRes,
+        frostRes, arcaneRes, shadowRes, natureRes, hpMax, manaMax, schools, degraded}``, or
+        None if no snapshot has been written yet (the section is unwritten). ``schools`` (ADR
+        0300 D2), if present, is coerced to a dict keyed by PYTHON INT (never trust lupa's own
+        key typing — a Lua array index can round-trip as a float) mapping to ``{sp, critPct}``.
+        ``degraded`` (ADR 0300 D8), if present, is flattened from the Lua-array-as-dict shape
+        into a Python list in key order, mirroring ``session()``/``levelups()`` — an EMPTY Lua
+        array (``{}``) flattens to ``[]``, not dropped. A section from before this ADR (no
+        ``schools``/``degraded`` key at all) is passed through as-is — neither key is
+        fabricated. Mirrors ``pvp_standing()``."""
         raw = self.char(realm, name).get("stats")
-        return raw if isinstance(raw, dict) else None
+        if not isinstance(raw, dict):
+            return None
+        out = dict(raw)
+        schools = out.get("schools")
+        if isinstance(schools, dict):
+            out["schools"] = {int(k): v for k, v in schools.items()}
+        degraded = out.get("degraded")
+        if isinstance(degraded, dict):
+            out["degraded"] = [degraded[k] for k in sorted(degraded)]
+        return out
 
     # action bars, resolved UI geometry, Edit Mode metadata (ADR 0260) -----
     def seed_bar(self, name: str, rect: tuple[float, float, float, float],

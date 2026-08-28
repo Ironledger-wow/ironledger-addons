@@ -51,7 +51,7 @@
 --   ["pvpKills"]     — honor-kill event ledger (append-only)              (ADR 0124; CHAT_MSG_COMBAT_HONOR_GAIN, parsed from the combat-log message; {ts, victim, victimRank, honor}, ring capped PVP_KILL_CAP, append-only)
 --   ["pvpStanding"]  — rank/honor standing snapshot (latest-wins)         (ADR 0124; PLAYER_LOGIN + HONOR_XP_UPDATE, fallback PLAYER_ENTERING_WORLD; {ts, rank, rankName, rankProgress, honorThisWeek, honorLastWeek, honorCurrency, kills, killsToday, killsYesterday}; all Era honor API reads pcall-guarded — a missing/erroring core rank read skips the write without clobbering a prior snapshot)
 --   ["bgResults"]    — battleground result ledger (append-only)          (ADR 0124; UPDATE_BATTLEFIELD_SCORE at confirmed BG end (GetBattlefieldWinner() ~= nil); {ts, map, win, objectives, honorEarned, kills, deaths, healingDone, damageDone}, ring capped BG_RESULT_CAP, append-only)
---   ["stats"]        — resolved stat-sheet snapshot (latest-wins)          (ADR 0126; DEBOUNCED — a single shared one-shot ~0.5s timer collapses PLAYER_LOGIN/PLAYER_EQUIPMENT_CHANGED/UNIT_STATS/COMBAT_RATING_UPDATE bursts into one settled write; {ts, str, agi, sta, int, spi, ap, rap, sp, critPct, hitPct, defense, dodgePct, parryPct, blockPct, armor, fireRes, frostRes, arcaneRes, shadowRes, natureRes, hpMax, manaMax}, wholesale overwrite, no ring)
+--   ["stats"]        — resolved stat-sheet snapshot (latest-wins)          (ADR 0126, corrected by ADR 0300; DEBOUNCED — a single shared one-shot ~0.5s timer collapses PLAYER_LOGIN/PLAYER_EQUIPMENT_CHANGED/UNIT_STATS/COMBAT_RATING_UPDATE bursts into one settled write; {ts, str, agi, sta, int, spi, ap, rap, meleeCritPct, rangedCritPct, meleeHitPct, spellHitPct, defense, dodgePct, parryPct, blockPct, armor, fireRes, frostRes, arcaneRes, shadowRes, natureRes, hpMax, manaMax, schools = { [1..7] = {sp=, critPct=} }, degraded = { accessor names that pcall-failed this capture }}, wholesale overwrite, no ring; reads through the real Classic Era 1.15.9 accessors — GetCritChance/GetRangedCritChance/GetHitModifier/GetSpellHitModifier/GetDodgeChance/GetParryChance/GetBlockChance/GetSpellBonusDamage(school)/GetSpellCritChance(school) — never the TBC+ combat-rating or pre-8.0 unit accessors)
 --   ["weapon_skills"] — weapon-proficiency training + ranks (latest-wins)   (ADR 0169; PLAYER_LOGIN + SKILL_LINES_CHANGED, same one-walk header expansion as ["skills"]; { [weaponType] = {rank=, max=} }, sibling facet — extends, not replaces, ["skills"])
 --   ["questlog"]     — active quest log snapshot (latest-wins)               (ADR 0211; DEBOUNCED — a single shared one-shot ~1s timer collapses PLAYER_LOGIN/PLAYER_ENTERING_WORLD/QUEST_ACCEPTED/QUEST_REMOVED/QUEST_LOG_UPDATE/UNIT_QUEST_LOG_CHANGED(player) bursts into one settled write; { captured=bool, ts=, quests = { [questID] = {title=, level=, frequency=, complete=bool, failed=bool, objectives = { {text=, type=, fulfilled=, required=, finished=bool}, … }}, … } }, wholesale overwrite via C_QuestLog.GetNumQuestLogEntries/GetInfo/GetQuestObjectives/IsComplete/IsFailed, header rows skipped; sibling of ["quests"] — the lifetime completed SET — not nested under it)
 --   ["actionbars"]   — action-bar slot contents (latest-wins)                  (ADR 0260; DEBOUNCED — shares ONE one-shot timer with ["uiframes"] (amendment A1), same `ts`; PLAYER_LOGIN/ACTIONBAR_SLOT_CHANGED/UPDATE_MACROS/UPDATE_BINDINGS; { ts=, bars = { [barName] = {first=, n=} }, slots = { [slot] = {t=, id=, name=, rank=, icon=, link=, body=, key=} } } — bars lists every WALKED bar frame, slots carries OCCUPIED slots only; bar->{first,n} DERIVED from real button frames (D3), never a hardcoded slot-range)
@@ -116,7 +116,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 54
+local SCHEMA_VERSION = 55
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -2761,10 +2761,29 @@ end
 -- Every read is individually pcall-guarded (mirrors the PvP standing capture) so one
 -- absent/erroring stat API on a given client build degrades that one field to nil
 -- rather than skipping the whole snapshot. Resistance school indices are WoW's
--- standard mapping: 2=Fire, 3=Nature, 4=Frost, 5=Shadow, 6=Arcane (0=Armor, 1=Holy).
+-- standard mapping: 2=Fire, 3=Nature, 4=Frost, 5=Shadow, 6=Arcane (0=Armor, 1=Holy) —
+-- a SEPARATE mapping from the spell-school index (1=Physical … 7=Arcane) the new
+-- per-school reads below use; the two must never be conflated (ADR 0300).
 -- Multi-return APIs (UnitStat/UnitAttackPower/UnitDefense/UnitArmor) — only the first
 -- (base/effective) return is the value this snapshot records.
+--
+-- ADR 0300 D1/D2/D8: crit/hit/dodge/parry/block/spell-power are read through the real
+-- Classic Era 1.15.9 accessors (GetCritChance/GetRangedCritChance/GetHitModifier/
+-- GetSpellHitModifier/GetDodgeChance/GetParryChance/GetBlockChance and, per school,
+-- GetSpellBonusDamage/GetSpellCritChance) rather than the TBC+ combat-rating API or the
+-- pre-8.0 Unit* accessors this client never had. Every failing accessor's NAME (or
+-- "Name(school)" for a per-school read) is appended to ["degraded"] so an absent API is
+-- visible on the first ingest rather than silently NULL forever.
 local function captureStats()
+    local degraded = {}
+    -- Read one accessor, recording its NAME into ["degraded"] on failure (D8) and
+    -- nilling only the field it feeds (D1/D2's per-read pcall guarantee, unchanged).
+    local function readStat(accessorName, fn, ...)
+        local ok, value = pcall(fn, ...)
+        if not ok then table.insert(degraded, accessorName) end
+        return ok and value or nil
+    end
+
     local okStr, str = pcall(UnitStat, "player", 1)
     local okAgi, agi = pcall(UnitStat, "player", 2)
     local okSta, sta = pcall(UnitStat, "player", 3)
@@ -2773,15 +2792,16 @@ local function captureStats()
 
     local okAp, ap = pcall(UnitAttackPower, "player")
     local okRap, rap = pcall(UnitRangedAttackPower, "player")
-    local okSp, sp = pcall(UnitSpellDamage, "player", nil)
 
-    local okCrit, critPct = pcall(GetCombatRatingBonus, CR_CRIT_MELEE)
-    local okHit, hitPct = pcall(GetCombatRatingBonus, CR_HIT_MELEE)
+    local meleeCritPct = readStat("GetCritChance", GetCritChance)
+    local rangedCritPct = readStat("GetRangedCritChance", GetRangedCritChance)
+    local meleeHitPct = readStat("GetHitModifier", GetHitModifier)
+    local spellHitPct = readStat("GetSpellHitModifier", GetSpellHitModifier)
 
     local okDef, defense = pcall(UnitDefense, "player")
-    local okDodge, dodgePct = pcall(UnitDodge, "player")
-    local okParry, parryPct = pcall(UnitParry, "player")
-    local okBlock, blockPct = pcall(UnitBlock, "player")
+    local dodgePct = readStat("GetDodgeChance", GetDodgeChance)
+    local parryPct = readStat("GetParryChance", GetParryChance)
+    local blockPct = readStat("GetBlockChance", GetBlockChance)
     local okArmor, armor = pcall(UnitArmor, "player")
 
     local okFire, fireRes = pcall(UnitResistance, "player", 2)
@@ -2793,30 +2813,45 @@ local function captureStats()
     local okHp, hpMax = pcall(UnitHealthMax, "player")
     local okMana, manaMax = pcall(UnitPowerMax, "player", 0)
 
+    -- Per-school spell power / spell crit (ADR 0300 D2), all seven spell schools
+    -- including Physical. Each accessor is read INDEPENDENTLY per school so one
+    -- school's failure never touches another school's, or the sibling accessor's,
+    -- value (R4).
+    local schools = {}
+    for school = 1, 7 do
+        schools[school] = {
+            ["sp"]      = readStat("GetSpellBonusDamage(" .. school .. ")", GetSpellBonusDamage, school),
+            ["critPct"] = readStat("GetSpellCritChance(" .. school .. ")", GetSpellCritChance, school),
+        }
+    end
+
     entry()["stats"] = {
-        ["ts"]         = time(),
-        ["str"]        = okStr and str or nil,
-        ["agi"]        = okAgi and agi or nil,
-        ["sta"]        = okSta and sta or nil,
-        ["int"]        = okInt and int or nil,
-        ["spi"]        = okSpi and spi or nil,
-        ["ap"]         = okAp and ap or nil,
-        ["rap"]        = okRap and rap or nil,
-        ["sp"]         = okSp and sp or nil,
-        ["critPct"]    = okCrit and critPct or nil,
-        ["hitPct"]     = okHit and hitPct or nil,
-        ["defense"]    = okDef and defense or nil,
-        ["dodgePct"]   = okDodge and dodgePct or nil,
-        ["parryPct"]   = okParry and parryPct or nil,
-        ["blockPct"]   = okBlock and blockPct or nil,
-        ["armor"]      = okArmor and armor or nil,
-        ["fireRes"]    = okFire and fireRes or nil,
-        ["frostRes"]   = okFrost and frostRes or nil,
-        ["arcaneRes"]  = okArcane and arcaneRes or nil,
-        ["shadowRes"]  = okShadow and shadowRes or nil,
-        ["natureRes"]  = okNature and natureRes or nil,
-        ["hpMax"]      = okHp and hpMax or nil,
-        ["manaMax"]    = okMana and manaMax or nil,
+        ["ts"]            = time(),
+        ["str"]           = okStr and str or nil,
+        ["agi"]           = okAgi and agi or nil,
+        ["sta"]           = okSta and sta or nil,
+        ["int"]           = okInt and int or nil,
+        ["spi"]           = okSpi and spi or nil,
+        ["ap"]            = okAp and ap or nil,
+        ["rap"]           = okRap and rap or nil,
+        ["meleeCritPct"]  = meleeCritPct,
+        ["rangedCritPct"] = rangedCritPct,
+        ["meleeHitPct"]   = meleeHitPct,
+        ["spellHitPct"]   = spellHitPct,
+        ["defense"]       = okDef and defense or nil,
+        ["dodgePct"]      = dodgePct,
+        ["parryPct"]      = parryPct,
+        ["blockPct"]      = blockPct,
+        ["armor"]         = okArmor and armor or nil,
+        ["fireRes"]       = okFire and fireRes or nil,
+        ["frostRes"]      = okFrost and frostRes or nil,
+        ["arcaneRes"]     = okArcane and arcaneRes or nil,
+        ["shadowRes"]     = okShadow and shadowRes or nil,
+        ["natureRes"]     = okNature and natureRes or nil,
+        ["hpMax"]         = okHp and hpMax or nil,
+        ["manaMax"]       = okMana and manaMax or nil,
+        ["schools"]       = schools,
+        ["degraded"]      = degraded,
     }
 end
 
