@@ -72,6 +72,15 @@ Remaining (unaffected by the correction) mocked surfaces:
     (`MoLibAH.lua:787`, itself overridden by AHDB at `AuctionDB.lua:411`), invoked by
     AHDB after a sweep's scan entry is written (`MoLibAH.lua:760`). A call-recording
     no-op so a D10 spec can prove the addon's wrap calls THROUGH to it.
+
+**ADR 0306 additions** (`tests/test_auctionflipper_selection.py`): `AuctionDB.waitingForAH`/
+`AHinDump` (AHDB's own scan-in-flight flags D3's guard reads, staged via
+`set_waiting_for_ah`/`set_ah_in_dump`) and `MOCK_FLIPPER_CLICK_ROW(i)` (drives the row
+widget's REAL registered OnClick via `MOCK_FRAME_BY_NAME("AuctionFlipperRow"..i):Click()`,
+never a direct call to `AuctionFlipper.OnRowClick` -- `click_row` below). Corrects 0305's own
+Context, which blamed the shared `CanSendAuctionQuery` throttle for the incident; the real
+mechanism (verified against installed AHDB source) is `waitingForAH`/`AHinDump`, a DISTINCT
+pair this addon never gated on before 0306.
 """
 from __future__ import annotations
 
@@ -122,6 +131,13 @@ local function mround(num, increment)
 end
 
 AuctionDB = {
+    -- ADR 0306 D3 -- the exact and only guard a click's search is refused on: AHDB
+    -- publishes these two while its OWN `getAll` sweep is in flight
+    -- (`waitingForAH` set at `MoLibAH.lua:327`, cleared in `AHrestoreNormal`;
+    -- `AHinDump` alongside it). Both default false (no scan in flight), so every spec
+    -- that never calls `set_waiting_for_ah`/`set_ah_in_dump` models the common case.
+    waitingForAH = false,
+    AHinDump = false,
     -- ── ground-truth shape 3: ONE TABLE, never a tuple. Aggregated LIVE from the
     -- staged `rawData` ladder (ground-truth shape 4) exactly as the real
     -- `MoLibAH.lua:111-169` does, never a caller-supplied aggregate -- so a stack's raw
@@ -271,6 +287,52 @@ function MOCK_FLIPPER_BUY_BUTTON_ENABLED()
     local btn = w.buyButton
     if type(btn) ~= "table" or type(btn.IsEnabled) ~= "function" then return true end
     return btn:IsEnabled() and true or false
+end
+
+-- ADR 0306 D3: stage AHDB's own scan-in-flight flags directly on the shared
+-- `AuctionDB` table -- these are AHDB's own published state, never something this
+-- addon owns or writes, so the setter mutates the SAME global the guard reads.
+function MOCK_FLIPPER_SET_WAITING_FOR_AH(b) AuctionDB.waitingForAH = b and true or false end
+function MOCK_FLIPPER_SET_AH_IN_DUMP(b) AuctionDB.AHinDump = b and true or false end
+
+-- ADR 0306 D1: drive the REAL registered OnClick on the row widget named
+-- "AuctionFlipperRow"..i, via the SAME Click() a real mouse click would invoke --
+-- never calling AuctionFlipper.OnRowClick directly, so a spec through this accessor
+-- proves the widget is genuinely wired, not bypassed. Returns false (a safe no-op)
+-- when that row frame doesn't exist at all -- either the row slot index is out of the
+-- window's own range, or (today, RED) the addon hasn't built clickable row widgets
+-- yet.
+function MOCK_FLIPPER_CLICK_ROW(i)
+    local f = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. i)
+    if not f then return false end
+    f:Click()
+    return true
+end
+
+-- ADR 0306 A6: proves a row is driven through a REAL clickable widget -- a
+-- `CreateFrame("Button", ...)` with a registered OnClick script -- never a FontString
+-- (which cannot take a click at all) and never a bypassed direct call to
+-- `AuctionFlipper.OnRowClick`. False when the row frame is missing, is any OTHER
+-- `CreateFrame` kind, or has no OnClick script registered.
+function MOCK_FLIPPER_ROW_IS_CLICKABLE(i)
+    local f = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. i)
+    if not f then return false end
+    if f._kind ~= "Button" then return false end
+    return f:GetScript("OnClick") ~= nil
+end
+
+-- ADR 0306 D7/Ruling 4: read the Buy button's REAL text, mirroring the existing
+-- `MOCK_FLIPPER_BUY_BUTTON_ENABLED` idiom's discriminator (a real button's `GetText`
+-- must be a genuine function, never the harness's self-returning `_noop` widget
+-- stand-in) -- but defaulting to `nil` (no window, no label) rather than a fallback
+-- string, matching `MOCK_FLIPPER_SCAN_AGE_TEXT`'s "absent means nil" idiom, since a
+-- spec pins the button's text to an EXACT string.
+function MOCK_FLIPPER_BUY_BUTTON_TEXT()
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    local btn = w.buyButton
+    if type(btn) ~= "table" or type(btn.GetText) ~= "function" then return nil end
+    return btn:GetText()
 end
 
 -- ── mocked WoW API the addon reads ─────────────────────────────────────────
@@ -579,6 +641,54 @@ def buy_button_enabled(a: Addon) -> bool:
     `AuctionFlipper.buyableIndex` computed correctly. `True` when the window/button
     doesn't exist yet, matching a real button's default-enabled state."""
     return bool(a.g.MOCK_FLIPPER_BUY_BUTTON_ENABLED())
+
+
+def click_row(a: Addon, visual_row: int) -> bool:
+    """Click row `visual_row` (1-based, the same position `refreshWindow()` paints it
+    at) through the REAL registered OnClick on `AuctionFlipperRow<visual_row>` (ADR
+    0306 D1) -- never a direct call to `AuctionFlipper.OnRowClick`. Returns `False`
+    (a safe no-op, never an exception) when that row frame doesn't exist at all."""
+    return bool(a.g.MOCK_FLIPPER_CLICK_ROW(visual_row))
+
+
+def row_is_clickable(a: Addon, visual_row: int) -> bool:
+    """Whether `AuctionFlipperRow<visual_row>` is a REAL clickable widget -- a
+    `CreateFrame("Button", ...)` with a registered OnClick script (ADR 0306's row
+    widgets, replacing today's unclickable `FontString`s) -- proving A6's "driven
+    through a widget, not a bypassed direct call" requirement independently of
+    whether a click has actually been made yet."""
+    return bool(a.g.MOCK_FLIPPER_ROW_IS_CLICKABLE(visual_row))
+
+
+def set_waiting_for_ah(a: Addon, b: bool) -> None:
+    """Stage AHDB's own `AuctionDB.waitingForAH` (ADR 0306 D3's guard) directly."""
+    a.g.MOCK_FLIPPER_SET_WAITING_FOR_AH(b)
+
+
+def set_ah_in_dump(a: Addon, b: bool) -> None:
+    """Stage AHDB's own `AuctionDB.AHinDump` (ADR 0306 D3's guard) directly."""
+    a.g.MOCK_FLIPPER_SET_AH_IN_DUMP(b)
+
+
+def selected_index(a: Addon) -> int | None:
+    """`AuctionFlipper.selectedIndex` (ADR 0306) -- nil, or the 1-based index into
+    `candidates` a row click armed. Same idiom as `buyable_index(a)` above."""
+    val = flipper_state(a).get("selectedIndex")
+    return int(val) if isinstance(val, (int, float)) else None
+
+
+def selection_state(a: Addon) -> str:
+    """The REAL `AuctionFlipper.SelectionState()` (ADR 0306 D6/Ruling 1) -- one of
+    `"none" | "ready" | "searching" | "refused"`. Called directly (it is a PURE
+    function, no widget wiring to prove), unlike `click_row` above."""
+    return a.g.AuctionFlipper.SelectionState()
+
+
+def buy_button_label(a: Addon) -> str | None:
+    """The Buy button's REAL rendered text (ADR 0306 D7/Ruling 4), or `None` when the
+    window/button doesn't exist yet."""
+    text = a.g.MOCK_FLIPPER_BUY_BUTTON_TEXT()
+    return text if isinstance(text, str) else None
 
 
 def staged_scan_state(a: Addon):
