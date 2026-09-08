@@ -117,7 +117,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 56
+local SCHEMA_VERSION = 57
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -675,7 +675,13 @@ local function entry()
     c["realm"] = realm
     c["name"] = name
     c["faction"] = UnitFactionGroup("player") or "Neutral"
-    c["level"] = UnitLevel("player")
+    -- Guard the logout/reload stale read (ADR 0315): UnitLevel returns the login-time
+    -- level during teardown (PLAYER_LOGOUT), one or more dings below the true current
+    -- level. Level is monotonic in Classic Era (you cannot de-level), so the profile
+    -- facet carries the previously stored level forward whenever the fresh read would
+    -- regress it -- the same reason appendSession's own "lvl" clamp exists, extended
+    -- here so EVERY facet capture (not just the session ring) inherits it.
+    c["level"] = math.max(UnitLevel("player") or 0, c["level"] or 0)
     -- Class token, e.g. "PALADIN" (locale-independent, for color/crest; ADR 0054).
     -- UnitClass returns (localizedName, englishToken, classID); keep the token.
     c["class"] = select(2, UnitClass("player"))
