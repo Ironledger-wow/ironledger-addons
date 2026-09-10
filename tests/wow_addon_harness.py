@@ -1710,6 +1710,36 @@ end
 function MOCK_SET_EDITMODE_ERROR(b) MOCK.editMode.apiError = b and true or false end
 function MOCK_SET_EDITMODE_ACTIVE(b) MOCK.editMode.active = b and true or false end
 function MOCK_EDITMODE_READ_CALL_COUNT() return MOCK.editMode.readCallCount end
+
+-- Sound + taskbar-flash spy stubs (ADR 0319 D10, harness addition 1). Addon-agnostic WoW
+-- API -- any addon could call these, not just ChatWatcher -- so they land in the shared
+-- _PRELUDE rather than a per-addon mock file. Purely additive: no addon before ChatWatcher
+-- calls PlaySoundFile/PlaySound/FlashClientIcon, so every pre-0319 spec is byte-for-byte
+-- unaffected.
+MOCK.playSoundFileCalls = {}
+MOCK.playSoundCalls = {}
+MOCK.flashClientIconCalls = 0
+function PlaySoundFile(file, channel)
+    MOCK.playSoundFileCalls[#MOCK.playSoundFileCalls + 1] = { path = file, channel = channel }
+end
+function PlaySound(id, channel)
+    MOCK.playSoundCalls[#MOCK.playSoundCalls + 1] = { id = id, channel = channel }
+end
+function FlashClientIcon()
+    MOCK.flashClientIconCalls = MOCK.flashClientIconCalls + 1
+end
+
+-- Frame-count-by-name (ADR 0319, harness addition 2): counts EVERY `_MOCK_FRAMES` entry
+-- matching `name`, never deduping and never reading `_G[name]` (which holds only the
+-- LATEST frame of that name) -- proves a widget is created ONCE and reused across repeated
+-- calls, rather than merely that the latest global happens to look right.
+function MOCK_FRAME_COUNT_BY_NAME(name)
+    local n = 0
+    for i = 1, #_MOCK_FRAMES do
+        if _MOCK_FRAMES[i]._name == name then n = n + 1 end
+    end
+    return n
+end
 """
 
 
@@ -1727,7 +1757,8 @@ class Addon:
     """A booted CharacterTracker instance over a mock WoW client. Set state with the
     `mock_*` helpers, `fire()` events, and read `db()`."""
 
-    def __init__(self, c_timer: bool = True, addon_path: Path | None = None):
+    def __init__(self, c_timer: bool = True, addon_path: Path | None = None,
+                 saved_vars: dict | None = None):
         """`addon_path` (ADR 0291): boot a DIFFERENT addon `.lua` file into the SAME
         generic mock WoW client (`_PRELUDE`) instead of CharacterTracker. Defaults to
         `None`, which resolves to `_ADDON` (CharacterTracker) — every pre-0291 caller
@@ -1736,7 +1767,15 @@ class Addon:
         `UnitFactionGroup`, …) is generic across addons, not CharacterTracker-specific,
         so a second addon boots into a FRESH `LuaRuntime` (each `Addon()` already gets
         its own) with the same mock surface plus whatever feature-specific mock a spec
-        injects afterward (see `tests/auctionflipper_mock.py`)."""
+        injects afterward (see `tests/auctionflipper_mock.py`).
+
+        `saved_vars` (ADR 0319, harness addition 3): a `{globalName: value}` dict staged
+        as Lua globals AFTER `_PRELUDE` and BEFORE the addon chunk executes — modelling
+        the real client's load order, where SavedVariables exist before the addon's own
+        `if not X then X = {} end` init guard runs. Defaults to `None` (nothing staged),
+        so every pre-0319 caller is byte-for-byte unaffected. Converted py->Lua via
+        `_py_to_lua` (a `None` field is dropped, i.e. stored as absent — models a
+        genuinely missing key, not an explicit nil)."""
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         self.lua.execute(_PRELUDE)
         if not c_timer:
@@ -1745,6 +1784,9 @@ class Addon:
             # so the addon's own `if C_Timer and C_Timer.After then … else <sync capture> end`
             # style guard sees a genuinely absent C_Timer, exactly like a client without it.
             self.lua.globals().C_Timer = None
+        if saved_vars:
+            for name, value in saved_vars.items():
+                self.lua.globals()[name] = self._py_to_lua(value)
         self._addon_path = addon_path or _ADDON
         self.lua.execute(self._addon_path.read_text())
         self.g = self.lua.globals()
@@ -1752,6 +1794,25 @@ class Addon:
     # state setters ---------------------------------------------------------
     def set_time(self, t: int) -> None:
         self.g.MOCK_SET_TIME(t)
+
+    # sound / taskbar-flash spy readers (ADR 0319, harness addition 1) ------
+    def play_sound_file_calls(self) -> list[dict]:
+        """Every `PlaySoundFile(path, channel)` call so far, as `{path, channel}` dicts
+        in call order."""
+        raw = _to_py(self.g.MOCK.playSoundFileCalls)
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
+
+    def flash_client_icon_count(self) -> int:
+        return int(self.g.MOCK.flashClientIconCalls)
+
+    # frame-creation-count reader (ADR 0319, harness addition 2) -----------
+    def frame_count_by_name(self, name: str) -> int:
+        """How many `CreateFrame(..., name, ...)` calls have happened so far for this
+        exact `name` — proves a widget is created ONCE and reused, not re-created per
+        call."""
+        return int(self.g.MOCK_FRAME_COUNT_BY_NAME(name))
 
     def enter_instance(self, instance_id: int, name: str = "Wailing Caverns",
                        itype: str = "party", difficulty: str = "Normal") -> None:

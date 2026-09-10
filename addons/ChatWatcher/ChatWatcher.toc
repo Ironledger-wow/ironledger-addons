@@ -1,0 +1,5 @@
+## Interface: 11508
+## Title: ChatWatcher
+## Notes: Alerts on chat advertisements you are watching for.
+## SavedVariablesPerCharacter: ChatWatcherCharDB
+ChatWatcher.lua
