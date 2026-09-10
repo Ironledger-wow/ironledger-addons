@@ -54,6 +54,28 @@ local NO_FLIP_MESSAGE = "Nothing to flip."
 
 local MESSAGE_CAP = 50
 
+-- ADR 0306 D6 -- the window's own state-line copy. FOUR distinct strings across FIVE
+-- conditions on purpose: selected+ready and no-selection+buyable share the same text
+-- ("Ready to buy the marked row."), since both mean exactly the same thing to the
+-- operator -- a press right now buys the marked row. Kept as named constants (not
+-- inlined at each call site) so the collapse is visible in one place rather than
+-- something a reader has to notice by comparing two string literals far apart.
+local STATE_LINE_READY = "Ready to buy the marked row."
+local STATE_LINE_SEARCHING = "Searching for the marked row."
+local STATE_LINE_NO_MATCH = "Nothing here matches the browse. Click a row to search for it."
+local STATE_LINE_REFUSED = "Cannot search while a scan is running. Click again when it finishes."
+
+-- The state line's own colour vocabulary -- deliberately NOT the scan-age indicator's
+-- SCAN_AGE_COLOR_* strings above (those are inline "|cff..." escapes for a single
+-- concatenated FontString), because the state line's colour is read back by
+-- SetTextColor/GetTextColor as three separate numbers, never baked into the string
+-- itself. Gold matches the existing buyable-row highlight below; grey and red are
+-- unique to this line (no row marker is ever red -- a refusal never re-colours a row,
+-- ADR 0306 Ruling 1).
+local STATE_LINE_COLOR_GOLD = { 1, 0.82, 0 }
+local STATE_LINE_COLOR_GREY = { 0.5, 0.5, 0.5 }
+local STATE_LINE_COLOR_RED = { 1, 0.1, 0.1 }
+
 -- ADR 0291 D15 -- the game's own colour vocabulary the scan-age indicator borrows,
 -- rather than inventing a private one: fresh is the same green this window already
 -- uses for a positive margin, aging is the gold already on the top row, stale is red,
@@ -212,7 +234,10 @@ local function buildWindow()
 
     window = CreateFrame("Frame", "AuctionFlipperWindow", UIParent,
                          "BasicFrameTemplateWithInset")
-    window:SetSize(360, 390)
+    -- ADR 0306 D6 -- grown by 24px (390 -> 414) to make room for the new state line
+    -- above the Buy button WITHOUT taking a row slot away from WINDOW_ROWS (14 stays
+    -- 14; see test_window_rows_boundary_stays_fourteen).
+    window:SetSize(360, 414)
     window:SetPoint("CENTER", UIParent, "CENTER", 300, 0)
     window:SetFrameStrata("HIGH")
     window:SetMovable(true)
@@ -235,6 +260,21 @@ local function buildWindow()
     emptyText = window:CreateFontString(nil, "ARTWORK", "GameFontDisableLarge")
     emptyText:SetPoint("CENTER", window, "CENTER", 0, 10)
     emptyText:SetText(NO_FLIP_MESSAGE)
+    -- ADR 0306 D6 amendment -- an ADDITIONAL field reference onto this SAME
+    -- FontString, exactly like window.scanAgeText/window.stateText: the private
+    -- `emptyText` upvalue stays the addon's own handle, this is only what makes the
+    -- empty-board message reachable from outside the file at all (it was pinned by no
+    -- test anywhere before this ADR).
+    window.emptyText = emptyText
+
+    -- ADR 0306 D6 -- the state-line FontString, anchored ABOVE the Buy button (which
+    -- sits at BOTTOM,0,14 with a 24px height, so its top edge is at y=38): 44 leaves a
+    -- clear gap between the two rather than crowding the button's own label. Centred
+    -- to match the button it sits above, small face since it is a status line, not the
+    -- window's primary content.
+    window.stateText = window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+    window.stateText:SetPoint("BOTTOM", window, "BOTTOM", 0, 44)
+    window.stateText:SetJustifyH("CENTER")
 
     for i = 1, WINDOW_ROWS do
         -- ADR 0306 D1 -- a real clickable widget, never a FontString (which cannot
@@ -265,6 +305,11 @@ local function buildWindow()
         name:SetJustifyH("LEFT")
         name:SetWidth(190)
         rowName[i] = name
+        -- ADR 0306 D6 -- an ADDITIONAL field reference onto this SAME FontString, same
+        -- pattern as window.emptyText/window.stateText above: the private `rowName[i]`
+        -- array stays the addon's own handle for the repaint loop below, this is only
+        -- what makes a row's rendered text/colour reachable from outside the file.
+        row.nameText = name
 
         local info = row:CreateFontString(nil, "ARTWORK",
                                              (i == 1) and "GameFontNormal" or "GameFontHighlightSmall")
@@ -289,6 +334,48 @@ local function buildWindow()
     return window
 end
 
+-- computeStateLine() (ADR 0306 D6) -- derives the state-line text/colour from
+-- SelectionState() (the ALREADY-tested single definition of which of the four
+-- selection states the window is in) rather than re-deriving that judgment inline:
+-- duplicating "is the selection refused/ready/searching" here would be exactly the
+-- kind of second copy this project treats as a bug. Returns `text, colorTable` where
+-- `colorTable` is `nil` ONLY for the empty-board case (SetTextColor is not called at
+-- all then; see the ORCHESTRATOR RULING in the red plan for why an empty board
+-- renders no text and needs no colour judgment).
+--
+-- Priority, matching SelectionState()'s own priority plus the two board-level
+-- conditions it does not cover: `refused` wins over EVERYTHING, including an empty
+-- board, because SelectionState() checks its report flag first and unconditionally
+-- (Ruling 1 -- a refusal is orthogonal to selectedIndex and to the board). Only once
+-- `refused` is ruled out does an empty board win over the no-selection variants below
+-- it: `emptyText` already reports "Nothing to flip.", and instructing a click on a
+-- board with no rows is nonsense.
+local function computeStateLine()
+    local rows = AuctionFlipper.candidates or {}
+    local state = AuctionFlipper.SelectionState()
+
+    if state == "refused" then
+        return STATE_LINE_REFUSED, STATE_LINE_COLOR_RED
+    end
+    if #rows == 0 then
+        return "", nil
+    end
+    if state == "ready" then
+        return STATE_LINE_READY, STATE_LINE_COLOR_GOLD
+    end
+    if state == "searching" then
+        return STATE_LINE_SEARCHING, STATE_LINE_COLOR_GREY
+    end
+    -- state == "none": no selection at all. Collapses to the SAME text/colour as
+    -- "ready" when the walk already has a buyable row (both mean "a press right now
+    -- buys the marked row") -- the deliberate four-distinct-strings-across-five-
+    -- conditions collapse the ADR's own red plan calls out by name.
+    if AuctionFlipper.buyableIndex ~= nil then
+        return STATE_LINE_READY, STATE_LINE_COLOR_GOLD
+    end
+    return STATE_LINE_NO_MATCH, STATE_LINE_COLOR_GREY
+end
+
 -- Repaint from AuctionFlipper.candidates. Called at the end of every Stage() and
 -- AUCTION_ITEM_LIST_UPDATE, so the panel always shows what a press would actually buy
 -- right now.
@@ -303,6 +390,10 @@ local function refreshWindow()
     if not window then return end
     local rows = AuctionFlipper.candidates or {}
     local buyableIndex = AuctionFlipper.buyableIndex
+    -- ADR 0306 D4/D6 -- read ONCE and shared by the row-marker loop below and the Buy
+    -- button gate further down, so the two can never read a different selection mid-
+    -- repaint.
+    local selIdx = AuctionFlipper.selectedIndex
 
     for i = 1, WINDOW_ROWS do
         local c = rows[i]
@@ -312,18 +403,47 @@ local function refreshWindow()
         -- the very next refreshWindow() call.
         if rowButton[i] then rowButton[i].boardIndex = c and i or nil end
         if c then
-            local isBuyable = (i == buyableIndex)
-            rowName[i]:SetText((isBuyable and "> " or "   ") .. (c.name or "")
+            -- MARK_POSITION (ADR 0306 Ruling 3) -- POSITION and COLOUR are computed
+            -- INDEPENDENTLY. With a selection, ONLY the selected row is marked: the
+            -- walk's own buyableIndex marker is SUPPRESSED entirely, not merely
+            -- re-coloured -- that is the ADR's own wording, "hides its marker
+            -- outright". With no selection, the walk's buyableIndex marks exactly as
+            -- it always has.
+            local marked
+            if selIdx ~= nil then
+                marked = (i == selIdx)
+            else
+                marked = (i == buyableIndex)
+            end
+
+            rowName[i]:SetText((marked and "> " or "   ") .. (c.name or "")
                                 .. (c.quantity > 1 and (" x" .. c.quantity) or ""))
             rowInfo[i]:SetText(moneyString(c.buyoutTotal) .. "   |cff40ff40+"
                                 .. moneyString(c.listingMargin) .. "|r")
-            -- Reset every non-buyable row back to white on every repaint, not just the
-            -- newly-buyable one: under D2 the buyable row moves around as the live
-            -- browse changes, and a FontString's colour set by a PAST repaint sticks
-            -- until something overwrites it, so without this an old highlighted row
-            -- would stay gold forever once buyableIndex moved off it.
-            if isBuyable then
-                rowName[i]:SetTextColor(1, 0.82, 0)
+
+            -- MARK_COLOUR -- only consulted when `marked` is true. The walk's own
+            -- buyableIndex is gold by definition (findBuyableIndex() only ever
+            -- returns a row findLiveIndex() already confirmed live), but a CLICKED
+            -- selection is not: it may still be searching, so it is gold only once
+            -- that same live check passes, and grey otherwise (never red -- a
+            -- refusal re-colours no row, Ruling 1). Guarded the same way the Buy
+            -- button's own gate is (`c` here is already `rows[i]` with `i == selIdx`,
+            -- never an unguarded `findLiveIndex(rows[sel])`), so a `selIdx` pointing
+            -- past a shrunk board can never reach this line at all (the loop's own
+            -- `if c then` already excludes it).
+            --
+            -- Reset every non-marked row to explicit white on every repaint, not just
+            -- the newly-unmarked one: under D2 the buyable row moves around as the
+            -- live browse changes, and a selection can suppress a row that was gold a
+            -- moment ago -- a FontString's colour set by a PAST repaint sticks until
+            -- something overwrites it, so without this an old highlight would stay
+            -- forever once buyableIndex moved off it or a selection suppressed it.
+            if marked then
+                if selIdx == nil or findLiveIndex(c) then
+                    rowName[i]:SetTextColor(1, 0.82, 0)
+                else
+                    rowName[i]:SetTextColor(0.5, 0.5, 0.5)
+                end
             else
                 rowName[i]:SetTextColor(1, 1, 1)
             end
@@ -340,6 +460,17 @@ local function refreshWindow()
         emptyText:Hide()
     end
 
+    -- ADR 0306 D6 -- the state line, derived from SelectionState() (see
+    -- computeStateLine() above for why this is not re-derived inline).
+    if window.stateText then
+        local stateLineText, stateLineColor = computeStateLine()
+        window.stateText:SetText(stateLineText)
+        if stateLineColor then
+            window.stateText:SetTextColor(stateLineColor[1], stateLineColor[2],
+                                           stateLineColor[3])
+        end
+    end
+
     if window.buyButton then
         -- ADR 0306 D4 -- with a selection, the button is gated on THAT row's live
         -- index, never on buyableIndex/the walk: a selection pins Execute() to one
@@ -347,7 +478,6 @@ local function refreshWindow()
         -- (Ruling 3 -- never a substitute row, so never a substitute enable signal
         -- either). With no selection, 0305 D3's rule stands unchanged: gated on
         -- buyableIndex, the walk's own best live match.
-        local selIdx = AuctionFlipper.selectedIndex
         local enabled
         if selIdx ~= nil then
             local selected = rows[selIdx]

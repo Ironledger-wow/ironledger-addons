@@ -81,6 +81,21 @@ never a direct call to `AuctionFlipper.OnRowClick` -- `click_row` below). Correc
 Context, which blamed the shared `CanSendAuctionQuery` throttle for the incident; the real
 mechanism (verified against installed AHDB source) is `waitingForAH`/`AHinDump`, a DISTINCT
 pair this addon never gated on before 0306.
+
+**ADR 0306 D6 additions** (`tests/test_auctionflipper_window_render.py`): the missing window
+render -- the state line (`window.stateText`) and the row marker's colour
+(`row.nameText`, an ADDITIONAL field reference onto the SAME FontString `rowName[i]`
+already holds, per the ratified interface). Four Lua helpers, each following the
+`MOCK_FLIPPER_SCAN_AGE_TEXT` idiom exactly (look the frame up, discriminate the harness's
+self-returning `_noop` widget stand-in via `getmetatable(fs).__call`):
+`MOCK_FLIPPER_STATE_LINE_TEXT`/`MOCK_FLIPPER_STATE_LINE_COLOR` (`state_line_text`/
+`state_line_color` below) and `MOCK_FLIPPER_ROW_NAME_TEXT`/`MOCK_FLIPPER_ROW_NAME_COLOR`
+(`row_name_text`/`row_name_color` below). The colour pair returns a Lua ARRAY TABLE
+(`{r, g, b}`), never a bare multi-return -- lupa truncates multi-returns across the
+Python/Lua boundary, so returning one avoids that trap by construction -- and `nil` when
+`SetTextColor` was never called at all, distinguished from an explicit white `(1, 1, 1)`
+via the harness's new `SetTextColor`/`GetTextColor` addition to `CreateFrame`'s mock frame
+(`tests/wow_addon_harness.py`).
 """
 from __future__ import annotations
 
@@ -333,6 +348,108 @@ function MOCK_FLIPPER_BUY_BUTTON_TEXT()
     local btn = w.buyButton
     if type(btn) ~= "table" or type(btn.GetText) ~= "function" then return nil end
     return btn:GetText()
+end
+
+-- ADR 0306 D6: read the state-line FontString `window.stateText` -- SAME lookup +
+-- discriminator as `MOCK_FLIPPER_SCAN_AGE_TEXT` above (a real FontString's mock table
+-- is only indexable; the harness's self-returning `_noop` stand-in is ALSO callable, so
+-- checking the resolved value's own metatable for `__call` is what tells them apart).
+-- `nil` when the window doesn't exist, the field was never assigned (today, RED), or it
+-- resolved to the `_noop` stand-in.
+function MOCK_FLIPPER_STATE_LINE_TEXT()
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    local fs = w.stateText
+    if type(fs) ~= "table" then return nil end
+    local mt = getmetatable(fs)
+    if mt and mt.__call then return nil end   -- the _noop stand-in, not a real FontString
+    return fs:GetText()
+end
+
+-- ADR 0306 D6: the state line's colour. SAME lookup/discriminator as
+-- `MOCK_FLIPPER_STATE_LINE_TEXT` above, then reads the harness's `SetTextColor`
+-- addition's own `_color` field directly (a PLAIN table field, never routed through
+-- `_frame_mt`'s metatable, so an absent `_color` is a genuine "SetTextColor was never
+-- called" rather than a stand-in false positive) -- `nil` in that case, distinguished
+-- from an explicit white `(1, 1, 1)`. Returns an ARRAY TABLE `{r, g, b}`, never a bare
+-- multi-return: lupa truncates multi-returns crossing the Python/Lua boundary, so a
+-- bare `return r, g, b` here would silently drop `g`/`b` on the Python side.
+function MOCK_FLIPPER_STATE_LINE_COLOR()
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    local fs = w.stateText
+    if type(fs) ~= "table" then return nil end
+    local mt = getmetatable(fs)
+    if mt and mt.__call then return nil end
+    if type(fs._color) ~= "table" then return nil end
+    return { fs._color[1], fs._color[2], fs._color[3] }
+end
+
+-- ADR 0306 D6: read a row's name FontString TEXT via `row.nameText` -- the new field
+-- reference onto the SAME object `rowName[i]` already holds (the ratified interface's
+-- ONLY new addon-side reachability besides `window.stateText`). Looked up by row
+-- widget name (`AuctionFlipperRow<i>`, ADR 0306 D1's clickable Button), never by a
+-- direct index into the addon's own private `rowName` array, which no spec can reach.
+-- Same discriminator idiom as the state-line pair above.
+function MOCK_FLIPPER_ROW_NAME_TEXT(i)
+    local f = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. i)
+    if not f then return nil end
+    local fs = f.nameText
+    if type(fs) ~= "table" then return nil end
+    local mt = getmetatable(fs)
+    if mt and mt.__call then return nil end
+    return fs:GetText()
+end
+
+-- ADR 0306 D6: a row's name FontString COLOUR -- same lookup as
+-- `MOCK_FLIPPER_ROW_NAME_TEXT` above, same `_color`-field / array-table idiom as
+-- `MOCK_FLIPPER_STATE_LINE_COLOR`. `nil` for an EMPTY slot (refreshWindow only ever
+-- calls `SetText("")` on one, never `SetTextColor` at all) -- this is what lets a spec
+-- prove the accessor genuinely distinguishes "never coloured" from an explicit white.
+function MOCK_FLIPPER_ROW_NAME_COLOR(i)
+    local f = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. i)
+    if not f then return nil end
+    local fs = f.nameText
+    if type(fs) ~= "table" then return nil end
+    local mt = getmetatable(fs)
+    if mt and mt.__call then return nil end
+    if type(fs._color) ~= "table" then return nil end
+    return { fs._color[1], fs._color[2], fs._color[3] }
+end
+
+-- ADR 0306 D6 AMENDMENT: `window.emptyText` -- ratified AFTER the original D6 red pass
+-- found no test anywhere pinned the empty-state message at all ("resting a decision on
+-- a widget no test can observe" is exactly the failure mode this project treats as a
+-- bug). Same lookup + discriminator as `MOCK_FLIPPER_SCAN_AGE_TEXT`. `window.emptyText`
+-- is an ADDITIONAL reference onto the SAME FontString the addon's private `emptyText`
+-- upvalue already holds -- that upvalue itself is untouched.
+function MOCK_FLIPPER_EMPTY_TEXT()
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    local fs = w.emptyText
+    if type(fs) ~= "table" then return nil end
+    local mt = getmetatable(fs)
+    if mt and mt.__call then return nil end   -- the _noop stand-in, not a real FontString
+    return fs:GetText()
+end
+
+-- ADR 0306 D6 AMENDMENT: whether `window.emptyText` is genuinely SHOWN. Same
+-- lookup/discriminator as `MOCK_FLIPPER_EMPTY_TEXT` above, reading `IsShown()` instead
+-- of `GetText()` -- `IsShown` is already a generic capability on EVERY mock frame
+-- (present since the harness's very first `CreateFrame`, long before this ADR), so
+-- this needs no new harness primitive, only the discriminator-safe plumbing onto the
+-- newly-ratified field. Proves the empty-state message is genuinely HIDDEN once a
+-- board stages, not merely that some other line also renders. `nil` (never `false`)
+-- when the window/field is absent, so a spec can tell "unknown" apart from a genuine
+-- hidden.
+function MOCK_FLIPPER_EMPTY_SHOWN()
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    local fs = w.emptyText
+    if type(fs) ~= "table" then return nil end
+    local mt = getmetatable(fs)
+    if mt and mt.__call then return nil end
+    return fs:IsShown()
 end
 
 -- ── mocked WoW API the addon reads ─────────────────────────────────────────
@@ -689,6 +806,62 @@ def buy_button_label(a: Addon) -> str | None:
     window/button doesn't exist yet."""
     text = a.g.MOCK_FLIPPER_BUY_BUTTON_TEXT()
     return text if isinstance(text, str) else None
+
+
+def _color3(raw) -> tuple[float, float, float] | None:
+    """Flatten a colour helper's Lua array table (`{r, g, b}`, never a bare multi-return
+    -- lupa truncates those crossing the boundary) into a 3-tuple. `None` for anything
+    that isn't a dict (a genuine Lua nil -- `SetTextColor` was never called). Same
+    document-order flattening idiom as `_rows` above."""
+    if not isinstance(raw, dict):
+        return None
+    return tuple(raw[k] for k in sorted(raw))
+
+
+def state_line_text(a: Addon) -> str | None:
+    """`window.stateText`'s REAL rendered text (ADR 0306 D6), or `None` when the window
+    doesn't exist yet, the field was never assigned (today, RED), or it resolved to the
+    harness's `_noop` widget stand-in."""
+    text = a.g.MOCK_FLIPPER_STATE_LINE_TEXT()
+    return text if isinstance(text, str) else None
+
+
+def state_line_color(a: Addon) -> tuple[float, float, float] | None:
+    """`window.stateText`'s REAL colour (ADR 0306 D6), or `None` when `SetTextColor` was
+    never called on it -- distinct from an explicit white `(1, 1, 1)` (harness addition:
+    `SetTextColor`/`GetTextColor` on `CreateFrame`'s mock frame, `tests/wow_addon_harness.py`)."""
+    return _color3(_to_py(a.g.MOCK_FLIPPER_STATE_LINE_COLOR()))
+
+
+def row_name_text(a: Addon, visual_row: int) -> str | None:
+    """Row `visual_row`'s name FontString's REAL rendered text via `row.nameText` (ADR
+    0306 D6's new field reference onto the SAME object the addon's private `rowName[i]`
+    already holds), or `None` when the row/field doesn't exist."""
+    text = a.g.MOCK_FLIPPER_ROW_NAME_TEXT(visual_row)
+    return text if isinstance(text, str) else None
+
+
+def row_name_color(a: Addon, visual_row: int) -> tuple[float, float, float] | None:
+    """Row `visual_row`'s name FontString's REAL colour, or `None` when `SetTextColor`
+    was never called on it -- an EMPTY slot's name text is never coloured at all (only
+    `SetText("")`), which is what lets a spec prove the accessor genuinely distinguishes
+    "never coloured" from an explicit white."""
+    return _color3(_to_py(a.g.MOCK_FLIPPER_ROW_NAME_COLOR(visual_row)))
+
+
+def empty_text(a: Addon) -> str | None:
+    """`window.emptyText`'s REAL rendered text (ADR 0306 D6 amendment), or `None` when
+    the window doesn't exist yet, the field was never assigned (today, RED), or it
+    resolved to the harness's `_noop` widget stand-in."""
+    text = a.g.MOCK_FLIPPER_EMPTY_TEXT()
+    return text if isinstance(text, str) else None
+
+
+def empty_text_shown(a: Addon) -> bool | None:
+    """Whether `window.emptyText` is genuinely SHOWN (ADR 0306 D6 amendment) -- `None`
+    when the window/field doesn't exist yet (today, RED)."""
+    val = a.g.MOCK_FLIPPER_EMPTY_SHOWN()
+    return val if isinstance(val, bool) else None
 
 
 def staged_scan_state(a: Addon):

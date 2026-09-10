@@ -1108,6 +1108,12 @@ function CreateFrame(kind, name, parent, template)
         _onclick = nil,
         _shown = true,
         _text = nil,
+        -- Starts as an explicit `false`, never a bare absent key: a Lua table
+        -- constructor treats `key = nil` as writing NOTHING at all, so an absent
+        -- `_color` would fall through `_frame_mt`'s `__index` to the `_noop` stand-in
+        -- on every read -- exactly the trap `GetTextColor` below exists to avoid.
+        -- `false` is a real, distinctly-typed stored value `GetTextColor` can check for.
+        _color = false,
         _kind = kind,
         _name = name,
         _template = template,
@@ -1135,6 +1141,23 @@ function CreateFrame(kind, name, parent, template)
         IsEnabled = function(self) return self._enabled end,
         SetText = function(self, t) self._text = t end,
         GetText = function(self) return self._text end,
+        -- ADR 0306 D6: a real FontString's `SetTextColor(r, g, b, a)`/`GetTextColor()`
+        -- pair, added for the SAME reason `Enable`/`Disable` were above -- without it an
+        -- addon's `:SetTextColor(...)` call resolves through `_frame_mt`'s no-op
+        -- stand-in and is swallowed unreadably, so a spec asserting the state-line/row-
+        -- marker colour (D6's whole point -- position and colour are independent) has
+        -- nothing to read. Arity is FOUR, matching the REAL client's `GetTextColor`
+        -- (r, g, b, a), on the ADR 0304 D7 precedent that the mock is corrected to the
+        -- client's arity rather than to what the addon happens to pass -- the addon
+        -- passes only three, so `a` simply comes back nil. `_color` starts nil (never
+        -- set) so a spec can tell "SetTextColor never called" apart from an explicit
+        -- white `(1, 1, 1)` -- the same "never coloured" vs. "coloured white" distinction
+        -- the empty-slot guard test depends on.
+        SetTextColor = function(self, r, g, b, a) self._color = { r, g, b, a } end,
+        GetTextColor = function(self)
+            if type(self._color) ~= "table" then return nil, nil, nil, nil end
+            return self._color[1], self._color[2], self._color[3], self._color[4]
+        end,
         GetName = function(self) return self._name end,
         Click   = function(self) if self._onclick then self._onclick(self) end end,
         CreateFontString = function(self) return CreateFrame("FontString") end,
