@@ -1159,7 +1159,23 @@ function CreateFrame(kind, name, parent, template)
             return self._color[1], self._color[2], self._color[3], self._color[4]
         end,
         GetName = function(self) return self._name end,
-        Click   = function(self) if self._onclick then self._onclick(self) end end,
+        -- ADR 0318 -- button-aware, matching the REAL client's `OnClick(self, button,
+        -- down)` signature: a right-click gesture (D2) cannot be driven at all through a
+        -- `Click()` that never passes which button was pressed. Defaults to
+        -- "LeftButton" so every pre-0318 caller (`f:Click()`, `MOCK_FLIPPER_CLICK_ROW`)
+        -- is byte-for-byte unaffected -- the addon's own OnClick handlers that (today)
+        -- take only `self` simply ignore the extra argument, exactly as Lua does for any
+        -- uncollected trailing parameter.
+        Click   = function(self, button) if self._onclick then self._onclick(self, button or "LeftButton") end end,
+        -- ADR 0318 -- records the RAW varargs a widget registered for
+        -- (`row:RegisterForClicks("AnyUp")`, or a future "LeftButtonUp", "RightButtonUp"
+        -- pair), as a Lua array table, so a spec can prove a row genuinely registered for
+        -- both mouse buttons rather than merely trusting `OnClick` happens to be
+        -- button-aware. `_noop` (the pre-existing no-op stand-in this same metatable
+        -- falls back to for every OTHER unmocked widget method) already swallowed this
+        -- call silently before -- unrelated to any other addon, so every pre-0318 spec is
+        -- unaffected.
+        RegisterForClicks = function(self, ...) self._registeredClicks = { ... } end,
         CreateFontString = function(self) return CreateFrame("FontString") end,
         CreateTexture    = function(self) return CreateFrame("Texture") end,
     }

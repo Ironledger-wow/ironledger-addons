@@ -217,8 +217,43 @@ FLIPPER_LIST = {}         -- 1-based live browse "list" results:
 -- matching a fresh boot before any list has ever been staged.
 FLIPPER_LIST_TOTAL = 0
 FLIPPER_CAN_QUERY = true
+-- ADR 0318 D7: the REAL client's `CanSendAuctionQuery()` returns TWO values,
+-- `normalQueryOk, dumpOk` -- searches and dumps throttle SEPARATELY. A mock that only
+-- ever returned one value could not tell a correct D7 implementation (destructures the
+-- FIRST return only, via `local normalQueryOk = CanSendAuctionQuery()`) from a wrong one
+-- that reads the second -- this is a harness fidelity gap of the exact class the ADR
+-- 0304 D7 precedent corrected. Defaults true (no gate closed), matching
+-- FLIPPER_CAN_QUERY's own pre-0318 default, so every spec that never calls
+-- MOCK_FLIPPER_SET_DUMP_OK is unaffected.
+FLIPPER_DUMP_OK = true
 FLIPPER_QUERY_CALLS = {}  -- recorded QueryAuctionItems calls
 FLIPPER_BID_CALLS = {}    -- recorded PlaceAuctionBid calls
+-- ADR 0318 D3: `SortAuctionSetSort(type, column)` calls, recorded in order, so a spec
+-- can prove a sort call rides IMMEDIATELY before every query (including a page
+-- advance) -- neither this nor FLIPPER_APPLY_SORT_CALLS below existed on the mock at
+-- all before 0318, since 0306 never sorted anything.
+FLIPPER_SORT_CALLS = {}
+-- D3 explicitly forbids ever calling SortAuctionApplySort ("riding the same query at no
+-- extra round trip... with no SortAuctionApplySort") -- a call-recording COUNTER, never
+-- a silent no-op, so a wrong implementation that calls it is actually caught rather than
+-- swallowed.
+FLIPPER_APPLY_SORT_CALLS = 0
+-- ADR 0318 D4: the client GLOBAL page size the addon must read (never a literal 50 nor
+-- `ceil(total/50)`). Defaults 50, the real client's own value (MoLibAH.lua:556), so a
+-- spec that never calls MOCK_FLIPPER_SET_PAGE_SIZE/MOCK_FLIPPER_UNSET_PAGE_SIZE models
+-- the common case.
+NUM_AUCTION_ITEMS_PER_PAGE = 50
+-- ADR 0318 D1/D4: an OPTIONAL full virtual multi-page result set. When staged (non-nil),
+-- QueryAuctionItems's own `page` argument slices FLIPPER_PAGE_SIZE rows from it on every
+-- call and republishes FLIPPER_LIST/FLIPPER_LIST_TOTAL from that slice -- so a
+-- click-driven query for page N genuinely serves rows
+-- [N*pageSize, N*pageSize+pageSize) through GetNumAuctionItems("list"), exactly as the
+-- real client pages a live result set. `nil` (the default) leaves QueryAuctionItems a
+-- pure recording no-op, exactly as every pre-0318 spec already relies on (staging the
+-- browse directly via MOCK_FLIPPER_SET_LIST instead).
+FLIPPER_PAGED_ROWS = nil
+FLIPPER_PAGE_SIZE = nil
+FLIPPER_PAGED_TOTAL = nil
 
 -- ── test setters (called from Python) ──────────────────────────────────────
 function MOCK_FLIPPER_ADD_SCAN(realm, faction, ts)
@@ -265,6 +300,32 @@ function MOCK_FLIPPER_AHEND_OF_SCAN_CB_CALLS() return FLIPPER_AHEND_CALLS end
 function MOCK_FLIPPER_SET_LIST(list, total) FLIPPER_LIST = list; FLIPPER_LIST_TOTAL = total end
 
 function MOCK_FLIPPER_SET_CAN_QUERY(b) FLIPPER_CAN_QUERY = b and true or false end
+-- ADR 0318 D7: the SECOND CanSendAuctionQuery() return, `dumpOk` -- staged
+-- INDEPENDENTLY of the first, so a spec can prove the addon destructures ONLY
+-- `normalQueryOk` (setting this false alone must never refuse a search).
+function MOCK_FLIPPER_SET_DUMP_OK(b) FLIPPER_DUMP_OK = b and true or false end
+
+-- ADR 0318 D4: LITERAL passthrough (no coercion), so a spec can stage a non-50 int, a
+-- genuinely malformed value (a string, 0, a negative number), or -- via
+-- MOCK_FLIPPER_UNSET_PAGE_SIZE below -- nothing at all, modelling a client
+-- build/timing window where the global has not resolved.
+function MOCK_FLIPPER_SET_PAGE_SIZE(n) NUM_AUCTION_ITEMS_PER_PAGE = n end
+function MOCK_FLIPPER_UNSET_PAGE_SIZE() NUM_AUCTION_ITEMS_PER_PAGE = nil end
+
+-- ADR 0318 D1/D4: stage the FULL virtual multi-page result set QueryAuctionItems's own
+-- `page` argument slices from (see FLIPPER_PAGED_ROWS above). `total` models AHDB's own
+-- `totalAuctions` for the WHOLE search, independent of the staged row count, matching
+-- D9's "the total belongs to the current search" semantics.
+function MOCK_FLIPPER_SET_PAGED_LIST(rows, pageSize, total)
+    FLIPPER_PAGED_ROWS = rows
+    FLIPPER_PAGE_SIZE = pageSize
+    FLIPPER_PAGED_TOTAL = total
+end
+function MOCK_FLIPPER_CLEAR_PAGED_LIST()
+    FLIPPER_PAGED_ROWS = nil
+    FLIPPER_PAGE_SIZE = nil
+    FLIPPER_PAGED_TOTAL = nil
+end
 
 -- ADR 0291 D15: AHDB re-sweeps every `AuctionDB.tickerInterval` seconds -- LITERAL
 -- passthrough, no `or` default, so a spec can stage 0, a negative number, or a
@@ -324,6 +385,17 @@ function MOCK_FLIPPER_CLICK_ROW(i)
     return true
 end
 
+-- ADR 0318 D2: the mirror-image right-click drive -- SAME lookup/return-false-on-missing
+-- idiom as MOCK_FLIPPER_CLICK_ROW above, but via the REAL "RightButton" gesture the
+-- harness's now button-aware Click() accepts (tests/wow_addon_harness.py), never a
+-- direct call to AuctionFlipper.OnRowClick.
+function MOCK_FLIPPER_RIGHT_CLICK_ROW(i)
+    local f = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. i)
+    if not f then return false end
+    f:Click("RightButton")
+    return true
+end
+
 -- ADR 0306 A6: proves a row is driven through a REAL clickable widget -- a
 -- `CreateFrame("Button", ...)` with a registered OnClick script -- never a FontString
 -- (which cannot take a click at all) and never a bypassed direct call to
@@ -334,6 +406,27 @@ function MOCK_FLIPPER_ROW_IS_CLICKABLE(i)
     if not f then return false end
     if f._kind ~= "Button" then return false end
     return f:GetScript("OnClick") ~= nil
+end
+
+-- ADR 0318 D2: whether row `i` genuinely registered to receive BOTH mouse buttons --
+-- either the single "AnyUp"/"AnyDown" spec (the real client's own vocabulary for "every
+-- button-up/down gesture at once") or the explicit "LeftButton*"+"RightButton*" pair.
+-- False when the row is missing, was never registered at all (harness's
+-- RegisterForClicks addition, tests/wow_addon_harness.py), or registered for only one
+-- button -- the genuine D2 regression this test exists to catch: a right-click landing
+-- on a widget that never asked to hear it.
+function MOCK_FLIPPER_ROW_REGISTERED_FOR_BOTH_BUTTONS(i)
+    local f = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. i)
+    if not f then return false end
+    local regs = f._registeredClicks
+    if type(regs) ~= "table" then return false end
+    local left, right, any = false, false, false
+    for _, v in ipairs(regs) do
+        if v == "AnyUp" or v == "AnyDown" then any = true end
+        if v == "LeftButtonUp" or v == "LeftButtonDown" then left = true end
+        if v == "RightButtonUp" or v == "RightButtonDown" then right = true end
+    end
+    return any or (left and right)
 end
 
 -- ADR 0306 D7/Ruling 4: read the Buy button's REAL text, mirroring the existing
@@ -476,11 +569,46 @@ function GetAuctionItemLink(which, i)
     local a = FLIPPER_LIST[i]; return a and a.link or nil
 end
 
-function CanSendAuctionQuery() return FLIPPER_CAN_QUERY end
+-- ADR 0318 D7: TWO values, `normalQueryOk, dumpOk` -- see FLIPPER_DUMP_OK above for why
+-- the mock's own arity had to be corrected before a D7 implementation could be told
+-- apart from a wrong one.
+function CanSendAuctionQuery() return FLIPPER_CAN_QUERY, FLIPPER_DUMP_OK end
+
+-- ADR 0318 D3: `SortAuctionSetSort(type, column)` -- recorded in call order alongside
+-- QueryAuctionItems so a spec can prove ordering (D3: immediately before every query,
+-- including a page advance, never SortAuctionApplySort).
+function SortAuctionSetSort(sortType, column)
+    FLIPPER_SORT_CALLS[#FLIPPER_SORT_CALLS + 1] = { type = sortType, column = column }
+end
+function SortAuctionApplySort(sortType)
+    FLIPPER_APPLY_SORT_CALLS = FLIPPER_APPLY_SORT_CALLS + 1
+end
+
 function QueryAuctionItems(name, minLevel, maxLevel, page, isUsable, qualityIndex,
                            getAll, exactMatch, filterData)
+    -- ADR 0318 D1/D3: `page` and the sort-call count AT THIS INSTANT are recorded onto
+    -- the SAME entry (rather than a parallel table) so a spec can correlate "this query
+    -- asked for page N" with "this many sort calls had already happened" without a
+    -- second lookup. `query_calls()` on the Python side still projects only the
+    -- pre-0318 {name, exactMatch} shape for byte-for-byte backward compatibility with
+    -- every dict-equality assertion ADR 0318 does not name for amendment -- see
+    -- `query_pages`/`query_sort_counts` below for the new fields.
     FLIPPER_QUERY_CALLS[#FLIPPER_QUERY_CALLS + 1] =
-        { name = name, exactMatch = exactMatch }
+        { name = name, exactMatch = exactMatch, page = page,
+          sortCallsAtQuery = #FLIPPER_SORT_CALLS }
+    -- ADR 0318 D1/D4: when a multi-page result set is staged, genuinely SERVE the
+    -- queried page -- see FLIPPER_PAGED_ROWS above.
+    if FLIPPER_PAGED_ROWS ~= nil and type(page) == "number" then
+        local size = FLIPPER_PAGE_SIZE or 50
+        local startIdx = page * size + 1
+        local endIdx = startIdx + size - 1
+        local slice = {}
+        for i = startIdx, math.min(endIdx, #FLIPPER_PAGED_ROWS) do
+            slice[#slice + 1] = FLIPPER_PAGED_ROWS[i]
+        end
+        FLIPPER_LIST = slice
+        FLIPPER_LIST_TOTAL = FLIPPER_PAGED_TOTAL
+    end
 end
 
 function PlaceAuctionBid(btype, index, amount)
@@ -904,5 +1032,114 @@ def bid_calls(a: Addon) -> list:
 
 
 def query_calls(a: Addon) -> list:
-    """Every recorded `QueryAuctionItems(...)` call, in call order."""
-    return _rows(_to_py(a.g.FLIPPER_QUERY_CALLS))
+    """Every recorded `QueryAuctionItems(...)` call, in call order. Projected to the
+    pre-0318 `{name, exactMatch}` shape ONLY, for byte-for-byte backward compatibility
+    with every existing dict-equality assertion ADR 0318 does not name for amendment
+    (`tests/test_auctionflipper_selection.py`'s
+    `test_click_row_absent_from_browse_issues_exactly_one_exact_match_query`). The
+    ADR 0318 `page`/sort-ordering fields the mock now ALSO records live on the same
+    underlying Lua entries — read them via `query_pages`/`query_sort_counts` below."""
+    calls = _rows(_to_py(a.g.FLIPPER_QUERY_CALLS))
+    return [{"name": c.get("name"), "exactMatch": c.get("exactMatch")} for c in calls]
+
+
+def query_pages(a: Addon) -> list:
+    """The `page` argument of every recorded `QueryAuctionItems(...)` call, in call
+    order (ADR 0318 D1/D4) — the accessor the page-advance tests use to prove which page
+    each successive click asked for. Kept SEPARATE from `query_calls()` (see its
+    docstring for why)."""
+    calls = _rows(_to_py(a.g.FLIPPER_QUERY_CALLS))
+    return [c.get("page") for c in calls]
+
+
+def query_sort_counts(a: Addon) -> list:
+    """How many `SortAuctionSetSort` calls had already happened at the moment each
+    recorded `QueryAuctionItems` call fired, in call order (ADR 0318 D3) — the ordering
+    proof: when a sort rides every query (never just the first), the Nth query's own
+    value equals N."""
+    calls = _rows(_to_py(a.g.FLIPPER_QUERY_CALLS))
+    return [int(c["sortCallsAtQuery"]) if "sortCallsAtQuery" in c else 0 for c in calls]
+
+
+def sort_calls(a: Addon) -> list:
+    """Every recorded `SortAuctionSetSort(type, column)` call, in call order (ADR 0318
+    D3)."""
+    return _rows(_to_py(a.g.FLIPPER_SORT_CALLS))
+
+
+def apply_sort_call_count(a: Addon) -> int:
+    """How many times `SortAuctionApplySort` was called — must stay 0 forever (ADR 0318
+    D3: 'riding the same query at no extra round trip... with no SortAuctionApplySort')."""
+    return int(a.g.FLIPPER_APPLY_SORT_CALLS)
+
+
+def set_dump_ok(a: Addon, ok: bool) -> None:
+    """Stage `CanSendAuctionQuery()`'s SECOND return, `dumpOk` (ADR 0318 D7) —
+    independently of the first (`set_can_query`), so a spec can prove the addon
+    destructures ONLY the first."""
+    a.g.MOCK_FLIPPER_SET_DUMP_OK(ok)
+
+
+def set_page_size(a: Addon, n) -> None:
+    """Stage the client global `NUM_AUCTION_ITEMS_PER_PAGE` (ADR 0318 D4) — LITERAL
+    passthrough, so a spec can stage a non-50 int or a genuinely malformed value; see
+    `unset_page_size` for the "absent entirely" case."""
+    a.g.MOCK_FLIPPER_SET_PAGE_SIZE(n)
+
+
+def unset_page_size(a: Addon) -> None:
+    """Model a client build/timing window where `NUM_AUCTION_ITEMS_PER_PAGE` has not
+    resolved (ADR 0318 D4's "never claims exhaustion" defensive rail)."""
+    a.g.MOCK_FLIPPER_UNSET_PAGE_SIZE()
+
+
+def stage_paged_list(a: Addon, rows: list, page_size: int, total: int | None = None) -> None:
+    """Stage a FULL virtual multi-page live-browse result set (ADR 0318 D1/D4):
+    `QueryAuctionItems`'s own `page` argument slices `page_size` rows from it on every
+    call, so a click-driven query for page N genuinely serves rows
+    `[N*page_size, N*page_size+page_size)` through `GetNumAuctionItems("list")` — exactly
+    as the real client pages a live result set. `total` defaults to `len(rows)`."""
+    if total is None:
+        total = len(rows)
+    a.g.MOCK_FLIPPER_SET_PAGED_LIST(
+        a.lua.table_from([a.lua.table_from(r) for r in rows]), page_size, total)
+
+
+def clear_paged_list(a: Addon) -> None:
+    """Discard a staged multi-page result set (ADR 0318 D1/D4) — reverts
+    `QueryAuctionItems` to a pure recording no-op."""
+    a.g.MOCK_FLIPPER_CLEAR_PAGED_LIST()
+
+
+def right_click_row(a: Addon, visual_row: int) -> bool:
+    """Right-click row `visual_row` (ADR 0318 D2) through the REAL registered OnClick,
+    via the button-aware `Click()` the harness now supports — never a direct call to
+    `AuctionFlipper.OnRowClick`. Returns `False` (a safe no-op) when that row frame
+    doesn't exist at all — same idiom as `click_row` above."""
+    return bool(a.g.MOCK_FLIPPER_RIGHT_CLICK_ROW(visual_row))
+
+
+def row_registered_for_both_buttons(a: Addon, visual_row: int) -> bool:
+    """Whether row `visual_row` genuinely registered to receive BOTH mouse buttons (ADR
+    0318 D2) — via `"AnyUp"`/`"AnyDown"` or the explicit Left+Right pair."""
+    return bool(a.g.MOCK_FLIPPER_ROW_REGISTERED_FOR_BOTH_BUTTONS(visual_row))
+
+
+def search_page(a: Addon) -> int | None:
+    """`AuctionFlipper.searchPage` (ADR 0318 D1/D8/D9) — the 0-based page last
+    REQUESTED for the current selection, or `None` whenever nothing is selected."""
+    val = flipper_state(a).get("searchPage")
+    return int(val) if isinstance(val, (int, float)) else None
+
+
+def search_total(a: Addon) -> int | None:
+    """`AuctionFlipper.searchTotal` (ADR 0318 D9) — `totalAuctions` as reported by an
+    answer that landed FOR THIS SELECTION, or `None` until then."""
+    val = flipper_state(a).get("searchTotal")
+    return int(val) if isinstance(val, (int, float)) else None
+
+
+def search_exhausted(a: Addon) -> bool:
+    """`AuctionFlipper.searchExhausted` (ADR 0318 D5) — the stateful terminal flag: every
+    page walked, no match."""
+    return bool(flipper_state(a).get("searchExhausted"))

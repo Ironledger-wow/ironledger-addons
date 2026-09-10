@@ -64,6 +64,11 @@ local STATE_LINE_READY = "Ready to buy the marked row."
 local STATE_LINE_SEARCHING = "Searching for the marked row."
 local STATE_LINE_NO_MATCH = "Nothing here matches the browse. Click a row to search for it."
 local STATE_LINE_REFUSED = "Cannot search while a scan is running. Click again when it finishes."
+-- ADR 0318 D5 (amending 0306 Ruling 5) -- exhaustion is now sayable rather than
+-- masquerading as a search still in flight forever. A full sentence, not a variant of
+-- STATE_LINE_SEARCHING: "not in the auction house" is a different claim than "still
+-- searching".
+local STATE_LINE_EXHAUSTED = "That listing is not in the auction house. Click to search again."
 
 -- The state line's own colour vocabulary -- deliberately NOT the scan-age indicator's
 -- SCAN_AGE_COLOR_* strings above (those are inline "|cff..." escapes for a single
@@ -137,6 +142,26 @@ AuctionFlipper = {
     -- clearSelection() below, which is the ONLY place both this and selectedIndex are
     -- reset together.
     searchRefused = false,
+    -- ADR 0318 D1/D8/D9 -- the 0-based page LAST REQUESTED for the current selection.
+    -- `nil` whenever nothing is selected. Reset by clearSelection() (extended below)
+    -- alongside selectedIndex/searchRefused -- a page cursor outliving the selection
+    -- it pages for would be the same stale pointer 0306 Ruling 2 already refuses to
+    -- let selectedIndex become.
+    searchPage = nil,
+    -- ADR 0318 D9 -- `totalAuctions` as reported by an answer that has landed FOR
+    -- THIS SELECTION. `nil` until then: between the click that issues a query and
+    -- that query's own answer, the live `total` still belongs to whatever the browse
+    -- held before, so painting a count from it would name a page count that belongs
+    -- to a different item -- a number the window cannot stand behind is not worth
+    -- showing.
+    searchTotal = nil,
+    -- ADR 0318 D5 (amending 0306 Ruling 5) -- a STATEFUL terminal flag: every page of
+    -- the current selection has been walked with no match. "I have walked every
+    -- page" is history the live browse cannot re-derive on its own, so unlike
+    -- ready/searching this is never recomputed from scratch -- only set by the
+    -- last-page check when an answer lands (onAuctionItemListUpdate below), and
+    -- cleared by every selection reset (clearSelection()).
+    searchExhausted = false,
     lastAction = nil,
     messages = {},
 }
@@ -291,8 +316,13 @@ local function buildWindow()
         local row = CreateFrame("Button", "AuctionFlipperRow" .. i, window)
         row:SetPoint("TOPLEFT", window, "TOPLEFT", 16, -34 - (i - 1) * 22)
         row:SetSize(328, 20)
+        -- "AnyUp" already covers BOTH mouse buttons (ADR 0318 D2 -- right-click
+        -- clears a selection, so every row must hear it too, not just the left
+        -- click 0306 registered for).
         row:RegisterForClicks("AnyUp")
-        row:SetScript("OnClick", function(self) AuctionFlipper.OnRowClick(self.boardIndex) end)
+        -- `button` passed straight through (ADR 0318 D2): OnRowClick() itself
+        -- branches on it, never this callback.
+        row:SetScript("OnClick", function(self, button) AuctionFlipper.OnRowClick(self.boardIndex, button) end)
         rowButton[i] = row
 
         -- The row's own text is parented to the CLICKABLE frame now (rather than the
@@ -334,14 +364,14 @@ local function buildWindow()
     return window
 end
 
--- computeStateLine() (ADR 0306 D6) -- derives the state-line text/colour from
--- SelectionState() (the ALREADY-tested single definition of which of the four
--- selection states the window is in) rather than re-deriving that judgment inline:
--- duplicating "is the selection refused/ready/searching" here would be exactly the
--- kind of second copy this project treats as a bug. Returns `text, colorTable` where
--- `colorTable` is `nil` ONLY for the empty-board case (SetTextColor is not called at
--- all then; see the ORCHESTRATOR RULING in the red plan for why an empty board
--- renders no text and needs no colour judgment).
+-- computeStateLine() (ADR 0306 D6, extended by ADR 0318 D9) -- derives the state-line
+-- text/colour from SelectionState() (the ALREADY-tested single definition of which of
+-- the five selection states the window is in) rather than re-deriving that judgment
+-- inline: duplicating "is the selection refused/ready/searching/exhausted" here would
+-- be exactly the kind of second copy this project treats as a bug. Returns `text,
+-- colorTable` where `colorTable` is `nil` ONLY for the empty-board case (SetTextColor
+-- is not called at all then; see the ORCHESTRATOR RULING in the red plan for why an
+-- empty board renders no text and needs no colour judgment).
 --
 -- Priority, matching SelectionState()'s own priority plus the two board-level
 -- conditions it does not cover: `refused` wins over EVERYTHING, including an empty
@@ -363,8 +393,30 @@ local function computeStateLine()
     if state == "ready" then
         return STATE_LINE_READY, STATE_LINE_COLOR_GOLD
     end
+    -- ADR 0318 D5 -- exhausted is grey, not red: it is not an error (a refusal is the
+    -- only red state), it is a knowable, ordinary answer -- "this listing genuinely
+    -- is not here" -- that Ruling 5 could not say before paging made it knowable.
+    if state == "exhausted" then
+        return STATE_LINE_EXHAUSTED, STATE_LINE_COLOR_GREY
+    end
     if state == "searching" then
-        return STATE_LINE_SEARCHING, STATE_LINE_COLOR_GREY
+        -- ADR 0318 D9 -- the page NUMBER is always known (it is what the addon just
+        -- asked for, 1-based here for the operator) and is always shown; the TOTAL is
+        -- appended only once an answer for THIS selection has actually landed
+        -- (searchTotal is nil until then, and reset by clearSelection() alongside the
+        -- page cursor) -- see the struct comment on searchTotal above for why showing
+        -- an unearned count would be worse than showing none. Page count is display
+        -- arithmetic ONLY (never last-page detection, which is D4's batch check in
+        -- onAuctionItemListUpdate below).
+        local pageNumber = (AuctionFlipper.searchPage or 0) + 1
+        local total = AuctionFlipper.searchTotal
+        local pageSize = NUM_AUCTION_ITEMS_PER_PAGE
+        if type(total) == "number" and type(pageSize) == "number" and pageSize > 0 then
+            local totalPages = math.ceil(total / pageSize)
+            return STATE_LINE_SEARCHING .. " Page " .. pageNumber .. " of " .. totalPages .. ".",
+                   STATE_LINE_COLOR_GREY
+        end
+        return STATE_LINE_SEARCHING .. " Page " .. pageNumber .. ".", STATE_LINE_COLOR_GREY
     end
     -- state == "none": no selection at all. Collapses to the SAME text/colour as
     -- "ready" when the walk already has a buyable row (both mean "a press right now
@@ -703,67 +755,81 @@ local function recomputeBuyable()
     AuctionFlipper.ready = AuctionFlipper.buyableIndex ~= nil
 end
 
--- ADR 0306 Ruling 1 -- the ONE place selectedIndex/searchRefused are ever reset
--- TOGETHER, so "is a selection active" and "was the last click refused" can never
--- drift out of sync with each other. Called by: a click that proceeds (selects or
--- toggles off), EVERY Stage() (Ruling 2 -- a selection outliving the board it indexes
--- into is a stale pointer), a completed purchase, and AUCTION_HOUSE_CLOSED.
+-- ADR 0306 Ruling 1, extended by ADR 0318 D8 -- the ONE place selectedIndex/
+-- searchRefused/searchPage/searchTotal/searchExhausted are ever reset TOGETHER, so
+-- "is a selection active", "was the last click refused", and "where does its search
+-- stand" can never drift out of sync with each other. D8: the page cursor (and its
+-- total/exhausted flag) resets WHENEVER the selection does, and ONLY then -- a page
+-- cursor outliving the selection it pages for is the same stale pointer Ruling 2
+-- already refuses to let selectedIndex become. Called by: a click that proceeds
+-- (selects, or -- via sendSearchQuery below -- advances/re-searches), EVERY Stage()
+-- (Ruling 2 -- a selection outliving the board it indexes into is a stale pointer), a
+-- completed purchase, and AUCTION_HOUSE_CLOSED.
 local function clearSelection()
     AuctionFlipper.selectedIndex = nil
     AuctionFlipper.searchRefused = false
+    AuctionFlipper.searchPage = nil
+    AuctionFlipper.searchTotal = nil
+    AuctionFlipper.searchExhausted = false
 end
 
--- OnRowClick() -- the row widget's OnClick target (ADR 0306 D1/D2/D3), reading
--- `self.boardIndex` off the clicked frame (never a numeric literal captured at build
--- time -- boardIndex is reassigned every refreshWindow(), see there for why). Order
--- of operations matches the ADR's own D2/D3 sequencing EXACTLY; see each numbered
--- step below for why the order itself is load-bearing, not incidental.
-function AuctionFlipper.OnRowClick(i)
-    -- 1. nil (an empty slot, or an out-of-range visual row that was never even
-    -- assigned a boardIndex) / an empty board all collapse to the SAME lookup: a safe
-    -- no-op with no side effects at all.
-    local c = AuctionFlipper.candidates and AuctionFlipper.candidates[i]
-    if not c then return end
-
-    -- 2. Re-clicking the ALREADY-selected row toggles it off. No query either
-    -- direction: whether the row was armed or still searching, un-marking it costs
-    -- nothing to search for.
-    if i == AuctionFlipper.selectedIndex then
-        clearSelection()
-        refreshWindow()
-        return
+-- armSelection() (ADR 0318 D1/D8/D9) -- the ONE place selectedIndex/searchRefused/
+-- searchPage/searchTotal/searchExhausted are ever set TOGETHER to a FRESH selection,
+-- the counterpart to clearSelection() above (which resets them together to nothing).
+-- Shared by the two ways a row becomes selected at page 0: for free, when it is
+-- already sitting in the live "list" browse (OnRowClick's cheap branch below, no
+-- query involved), and after a successful query (sendSearchQuery's own tail,
+-- below) -- both land on the SAME invariant, so it is asserted in one place rather
+-- than kept in sync by hand at two call sites. A page ADVANCE (page > 0) is the
+-- SAME search continuing, so it deliberately leaves searchTotal/searchExhausted
+-- alone (D9 -- see the state-line test that pins the total staying on screen
+-- through a page-advance click).
+local function armSelection(i, page)
+    AuctionFlipper.selectedIndex = i
+    AuctionFlipper.searchRefused = false
+    AuctionFlipper.searchPage = page
+    if page == 0 then
+        AuctionFlipper.searchTotal = nil
+        AuctionFlipper.searchExhausted = false
     end
+end
 
-    -- 3. THE CHEAP BRANCH (ADR 0306 D2), checked BEFORE the scan guard below on
-    -- purpose: if the row is already sitting in the live "list" browse it can be
-    -- armed for free, so a scan in flight must never be able to block something that
-    -- needs no query at all.
-    if findLiveIndex(c) then
-        AuctionFlipper.selectedIndex = i
-        AuctionFlipper.searchRefused = false
-        refreshWindow()
-        return
-    end
-
-    -- 4. THE GUARD (ADR 0306 D3, correcting 0305's Context). The danger this guards
-    -- against is NOT throttle contention: AHDB's own `CanSendAuctionQuery()` returns
-    -- `normalQueryOk, dumpOk` as two SEPARATE gates (installed AHDB's
-    -- `MoLibAH.lua:186`), and an exact-match search never touches the dump cooldown
-    -- at all -- gating on it here would be exactly the wrong lesson from 0304's
-    -- incident. The REAL danger is a query racing AHDB's `getAll`: AHDB adopts the
-    -- FIRST `AUCTION_ITEM_LIST_UPDATE` to arrive after starting a sweep as ground
-    -- truth (`self.expectedCount = count`, `MoLibAH.lua:573`), so a search answer
-    -- landing inside that window gets scanned as if it were the realm's entire
-    -- listing set -- this is precisely how 0304's 0.5s retry loop turned a rare race
-    -- into the incident that produced a corrupted 1-item AHDB scan.
-    -- `waitingForAH`/`AHinDump` are AHDB's OWN published in-flight flags (set at
-    -- `MoLibAH.lua:327`, cleared in `AHrestoreNormal`), so THESE, and never
-    -- `CanSendAuctionQuery`, are the only correct guard. The refusal changes NO other
-    -- state (Ruling 1 -- it does not touch selectedIndex, the board, or the ledger)
-    -- and schedules NO timer, ever: a refused click is final until the operator
-    -- clicks again. The self-rescheduling retry that turned this exact race into a
-    -- certainty must never return in any form.
-    if type(AuctionDB) == "table" and (AuctionDB.waitingForAH or AuctionDB.AHinDump) then
+-- sendSearchQuery() (ADR 0318 D1/D3/D7/D8) -- the ONE place this addon ever issues
+-- `QueryAuctionItems`, shared by every OnRowClick() branch below that needs a fresh
+-- answer (a brand-new selection, a page advance, or D6's re-search from exhausted).
+-- Every query traces to exactly one hardware event (the click that called this), no
+-- timer, nothing reschedules -- a stricter rule than 0306 D3, deliberately so.
+--
+-- THE GUARD (ADR 0306 D3, correcting 0305's Context, now joined by ADR 0318 D7).
+-- Two INDEPENDENT gate families, both of which must pass:
+--   * `waitingForAH`/`AHinDump` -- AHDB's OWN published in-flight flags (set at
+--     `MoLibAH.lua:327`, cleared in `AHrestoreNormal`). The danger this guards
+--     against is NOT throttle contention: it is a query racing AHDB's `getAll`. AHDB
+--     adopts the FIRST `AUCTION_ITEM_LIST_UPDATE` to arrive after starting a sweep as
+--     ground truth (`self.expectedCount = count`, `MoLibAH.lua:573`), so a search
+--     answer landing inside that window gets scanned as if it were the realm's
+--     entire listing set -- this is precisely how 0304's 0.5s retry loop turned a
+--     rare race into the incident that produced a corrupted 1-item AHDB scan.
+--   * `CanSendAuctionQuery()`'s FIRST return, `normalQueryOk` (ADR 0318 D7,
+--     correcting 0306's own over-generalization: 0306 was right that gating on this
+--     function would be "exactly the wrong lesson from 0304's incident" for the
+--     SECOND return, `dumpOk` -- an exact-match search never touches the dump
+--     cooldown -- but wrong to extend that to the first. `normalQueryOk` is the
+--     client's own throttle on ordinary searches, and a `QueryAuctionItems` call
+--     issued while it is false does nothing at all: a second, silent route to a
+--     permanently stuck "searching". Destructured explicitly (never relied on via
+--     Lua truthiness) so the SECOND return can never be read by accident -- `dumpOk`
+--     is deliberately unused below.
+-- Either family refusing reports EXACTLY ONCE and changes NO other state (Ruling 1 /
+-- D7/D8 -- it does not touch selectedIndex, searchPage, searchExhausted, the board,
+-- or the ledger): an operator refused mid-walk resumes the SAME walk once the scan
+-- clears, rather than starting over. Schedules NO timer, ever -- a refused click is
+-- final until the operator clicks again. The self-rescheduling retry that turned
+-- this exact race into a certainty must never return in any form.
+local function sendSearchQuery(c, i, page)
+    local normalQueryOk = CanSendAuctionQuery()   -- dumpOk (2nd return) unused: D7
+    local scanning = type(AuctionDB) == "table" and (AuctionDB.waitingForAH or AuctionDB.AHinDump)
+    if not normalQueryOk or scanning then
         AuctionFlipper.searchRefused = true
         addMessage("AuctionFlipper: cannot search while AHDB is scanning. Click again "
             .. "once the scan finishes.")
@@ -771,31 +837,118 @@ function AuctionFlipper.OnRowClick(i)
         return
     end
 
-    -- 5. Otherwise: exactly ONE exact-match query, tied to this one deliberate click
-    -- and nothing else. Nothing here waits on the answer or reschedules itself -- the
-    -- next AUCTION_ITEM_LIST_UPDATE (whenever the client delivers it) is what
-    -- promotes this selection from "searching" to "ready" (Ruling 5), simply by
-    -- recomputing findLiveIndex() fresh each time SelectionState() is asked.
-    QueryAuctionItems(c.name, nil, nil, 0, false, 0, false, true, nil)
-    AuctionFlipper.selectedIndex = i
-    AuctionFlipper.searchRefused = false
+    -- ADR 0318 D3 -- rides the SAME query at no extra round trip, immediately before
+    -- it, exactly as Auctionator does (`SortAuctionSetSort`, never
+    -- `SortAuctionApplySort`). A flip candidate sits near the bottom of its item's
+    -- price distribution by construction, so this is what keeps page 0 usually
+    -- holding it -- an optimization never relied on for correctness, since D1 reaches
+    -- the row whether or not the sort helped.
+    SortAuctionSetSort("list", "unitprice")
+    QueryAuctionItems(c.name, nil, nil, page, false, 0, false, true, nil)
+
+    -- ADR 0318 D9 -- a page-0 query is a FRESH search (a brand-new selection, or D6's
+    -- deliberate re-search from exhausted): armSelection() drops any total/exhausted
+    -- flag left over from a DIFFERENT prior search rather than letting it bleed into
+    -- this one. A page ADVANCE keeps whatever the search already knows.
+    armSelection(i, page)
     refreshWindow()
 end
 
--- SelectionState() (ADR 0306 D6) -- PURE: reads no globals but AuctionDB/the live
--- browse via findLiveIndex, and asserts no state of its own. Exactly one of the four
--- states is always true, in priority order: a refused click's report flag wins first
--- (Ruling 1 -- it is orthogonal to selectedIndex, so it must be checked independently
--- of whether one happens to be set), then "nothing selected", then whether the
--- selected row is CURRENTLY live (recomputed fresh, never cached -- Ruling 5's "no
--- terminal not-found state" falls out of this for free: an unmatched answer simply
--- leaves this at "searching" forever, with no separate state to get stuck in).
+-- OnRowClick() -- the row widget's OnClick target (ADR 0306 D1/D2/D3, D1/D2 amended
+-- by ADR 0318). `button` is read straight off the real click (nil/"LeftButton" for
+-- the ordinary case) since `Click()` defaults it, matching the WoW client's own
+-- OnClick(self, button, ...) signature.
+function AuctionFlipper.OnRowClick(i, button)
+    button = button or "LeftButton"
+
+    -- ADR 0318 D2 -- right-click clears WHATEVER selection exists, regardless of
+    -- which row was right-clicked. Deliberately NOT narrowed to "right-click the
+    -- SELECTED row": that would make the gesture's meaning depend on hitting the row
+    -- already marked, leaving an operator who right-clicks the wrong row wondering
+    -- why nothing happened. clearSelection() is already idempotent, so this is a safe
+    -- no-op with nothing selected, and it is checked before the empty-slot lookup
+    -- below on purpose -- a right-click needs no candidate row to act on at all.
+    if button == "RightButton" then
+        clearSelection()
+        refreshWindow()
+        return
+    end
+
+    -- 1. nil (an empty slot, or an out-of-range visual row that was never even
+    -- assigned a boardIndex) / an empty board all collapse to the SAME lookup: a safe
+    -- no-op with no side effects at all.
+    local c = AuctionFlipper.candidates and AuctionFlipper.candidates[i]
+    if not c then return end
+
+    -- 2. Re-clicking the ALREADY-selected row (ADR 0318 D1, superseding 0306's
+    -- toggle-off -- right-click now owns that gesture, see D2 above). What a left
+    -- re-click does depends on where the search for THIS row currently stands:
+    if i == AuctionFlipper.selectedIndex then
+        if findLiveIndex(c) then
+            -- Already `ready`: a press buys it right now, so there is nothing left
+            -- to search for, and searching anyway would break 0306 D2's rule that a
+            -- click searches only when it must. A no-op, no query.
+            return
+        end
+        if AuctionFlipper.searchExhausted then
+            -- ADR 0318 D6 -- the result set is LIVE and can change while the
+            -- operator works, so a deliberate re-click always asks again from the
+            -- top rather than staying stuck on a verdict that may already be stale.
+            sendSearchQuery(c, i, 0)
+        else
+            -- Still searching, not yet exhausted: advance exactly one page, tied to
+            -- this one click and no other (ADR 0318 D1) -- the addon itself never
+            -- advances a page on its own.
+            sendSearchQuery(c, i, (AuctionFlipper.searchPage or 0) + 1)
+        end
+        return
+    end
+
+    -- 3. THE CHEAP BRANCH (ADR 0306 D2), checked BEFORE the scan guard below on
+    -- purpose: if the row is already sitting in the live "list" browse it can be
+    -- armed for free, so a scan in flight must never be able to block something that
+    -- needs no query at all. Selecting a DIFFERENT row is one of D8's two page-cursor
+    -- reset triggers, so armSelection() (page 0, no total/exhausted carried over)
+    -- runs even though no query follows.
+    if findLiveIndex(c) then
+        armSelection(i, 0)
+        refreshWindow()
+        return
+    end
+
+    -- 4/5. A genuinely new selection: the gated, sorted, page-0 search below (ADR
+    -- 0318 D3/D7). Deliberately NOT preceded by clearSelection() here -- Ruling 1/D7
+    -- require a REFUSAL to change no other state, and this row may still be refused
+    -- by the guard inside sendSearchQuery(); pre-clearing would wipe out a perfectly
+    -- valid EXISTING selection (a different, already-live row) on a click that never
+    -- actually searched anything. sendSearchQuery() already sets selectedIndex/
+    -- searchPage/searchTotal/searchExhausted atomically, and ONLY on success (D8's
+    -- "page cursor starts fresh" falls out of its own page-0 branch), so a refusal
+    -- here leaves whatever was selected before completely untouched.
+    sendSearchQuery(c, i, 0)
+end
+
+-- SelectionState() (ADR 0306 D6, extended by ADR 0318 D5) -- PURE: reads no globals
+-- but AuctionDB/the live browse via findLiveIndex, and asserts no state of its own.
+-- Exactly one of the five states is always true, in priority order: a refused
+-- click's report flag wins first (Ruling 1 -- it is orthogonal to selectedIndex, so
+-- it must be checked independently of whether one happens to be set), then "nothing
+-- selected", then whether the selected row is CURRENTLY live (recomputed fresh,
+-- never cached). A LIVE MATCH IS CHECKED BEFORE `exhausted` -- D5 defines exhaustion
+-- as "known absent", so evidence of presence overrules a stale walk: the result set
+-- is live, and reporting a row the operator can see and buy as "not in the auction
+-- house" would be the same lie in the opposite direction. Only once neither applies
+-- does the stateful `searchExhausted` flag (set by onAuctionItemListUpdate below) get
+-- to answer; otherwise this falls through to "searching" (0306 Ruling 5's original
+-- "no terminal not-found state" now genuinely terminates via `exhausted`, rather than
+-- looping forever, once paging makes absence knowable).
 function AuctionFlipper.SelectionState()
     if AuctionFlipper.searchRefused then return "refused" end
     local idx = AuctionFlipper.selectedIndex
     if idx == nil then return "none" end
     local c = AuctionFlipper.candidates and AuctionFlipper.candidates[idx]
     if c and findLiveIndex(c) then return "ready" end
+    if AuctionFlipper.searchExhausted then return "exhausted" end
     return "searching"
 end
 
@@ -923,15 +1076,47 @@ function AuctionFlipper.Stage(quiet)
     AuctionFlipper.RepaintScanAge()
 end
 
--- The AUCTION_ITEM_LIST_UPDATE handler (ADR 0305 D4/D6) -- an incidental live-browse
--- refresh (the operator scrolling, AHDB's own sweep landing, anything at all) recomputes
--- `buyableIndex`/`ready` off whatever the live "list" results now hold and repaints.
--- That is ALL it does. With `Verify()` gone there is no query this addon ever sent and
--- therefore no answer to read as evidence -- retiring a row here (0304's whole
--- mechanism) is exactly the defect this ADR exists to remove, so this handler retires
--- NOTHING, reads no `total`, and clears no pending record (there is none left to clear).
+-- The AUCTION_ITEM_LIST_UPDATE handler (ADR 0305 D4/D6, extended by ADR 0318 D4/D5/D9)
+-- -- an incidental live-browse refresh (the operator scrolling, AHDB's own sweep
+-- landing, a search answer landing, anything at all) recomputes `buyableIndex`/`ready`
+-- off whatever the live "list" results now hold and repaints. With `Verify()` gone
+-- there is still no query THIS addon ever waits on an answer for in order to retire a
+-- row -- retiring a row here (0304's whole mechanism) remains exactly the defect ADR
+-- 0305 removed, so this handler NEVER retires a listing and NEVER issues a query of
+-- its own (0304's ghost must never return, even bounded).
+--
+-- What IS new (0318): while a selection is mid-search (not live, not yet exhausted),
+-- this update is also read for `total` (D9 -- display only, reset by clearSelection()
+-- alongside the page cursor) and for whether the batch this browse now holds completes
+-- the LAST page (D4/D5). Skipped entirely once already exhausted -- there is nothing
+-- further to learn from an incidental refresh once the flag is set, and re-deriving it
+-- every time would be the auto-requery ghost in slow motion even without a query.
 local function onAuctionItemListUpdate()
     recomputeBuyable()
+
+    local idx = AuctionFlipper.selectedIndex
+    if idx ~= nil and not AuctionFlipper.searchExhausted then
+        local c = AuctionFlipper.candidates and AuctionFlipper.candidates[idx]
+        if c and not findLiveIndex(c) then
+            local batch, total = 0, nil
+            if GetNumAuctionItems then batch, total = GetNumAuctionItems("list") end
+            if type(total) == "number" then
+                AuctionFlipper.searchTotal = total
+            end
+            -- ADR 0318 D4 -- page size and the last page come from the CLIENT, never
+            -- a constant: `batch < NUM_AUCTION_ITEMS_PER_PAGE`, never
+            -- `ceil(total/50)` math and never a literal 50. If the global is absent
+            -- or not a positive number the addon CANNOT know where a page ends, so it
+            -- must never claim exhaustion -- degrading to "I do not know" is correct;
+            -- degrading to a false "not in the auction house" would report a listing
+            -- as gone on the strength of a global we failed to read.
+            local pageSize = NUM_AUCTION_ITEMS_PER_PAGE
+            if type(pageSize) == "number" and pageSize > 0 and batch < pageSize then
+                AuctionFlipper.searchExhausted = true
+            end
+        end
+    end
+
     refreshWindow()
 end
 
