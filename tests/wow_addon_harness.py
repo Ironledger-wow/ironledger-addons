@@ -1416,9 +1416,24 @@ end
 -- a spec arms the snapshot with a trigger (PLAYER_EQUIPMENT_CHANGED / UNIT_STATS /
 -- COMBAT_RATING_UPDATE / PLAYER_LOGIN) then delivers the one-shot timer via FLUSH_TIMERS().
 --
--- Multi-return APIs (UnitStat/UnitAttackPower/UnitArmor/UnitDefense) MIRROR their value into
--- every meaningful return slot, so the harness does not trap the base-vs-effective choice the
--- ADR leaves open — the snapshot VALUE is pinned, the slot is the implementer's.
+-- Multi-return APIs (UnitStat/UnitAttackPower/UnitArmor/UnitDefense) answer DISTINCT values
+-- per slot, so reading the wrong one FAILS a spec (GitHub #28). They used to mirror one value
+-- into every slot, which made the base-vs-effective choice unwriteable as a test and is how
+-- `armor` shipped understated for two months across ADRs 0126 and 0300 (#24).
+--
+-- `MOCK.stats.<field>` is the number THE GAME SHOWS — the paperdoll value — and each stub
+-- derives the other slots from it, so a spec asserting what it staged is asserting the
+-- displayed value. The shapes below are the real Era 1.15.9 client's, measured in-game on a
+-- buffed level 28 Paladin rather than taken from the API docs (ADR 0300's own lesson):
+--
+--   ARMOR 958 1233 1233 275 0   -> base, effective, armor, posBuff, negBuff; base+pos-neg == effective
+--   AP    235 63 0              -> base, posBuff, negBuff; NO effective slot, the sum is the value
+--   DEF   141 0                 -> base, modifier; the sum is the value
+--   STA   100 100 48 0          -> slot 1 == slot 2 even with a live 48-point buff
+--
+-- UnitStat is the deliberate exception: slot 1 already carries the buffed total on this
+-- client, so the mock mirrors it ON PURPOSE and keeps a non-zero posBuff beside it. Do not
+-- "fix" that for symmetry with UnitArmor — the measurement above is why.
 -- Resistance SCHOOL INDICES ARE the harness-pinned contract (WoW's standard mapping) the
 -- green-phase must query through UnitResistance("player", school):
 --   2 = Fire, 3 = Nature, 4 = Frost, 5 = Shadow, 6 = Arcane   (0 = Armor, 1 = Holy)
@@ -1433,6 +1448,9 @@ MOCK.stats = {
     meleeCritPct = 0, rangedCritPct = 0, meleeHitPct = 0, spellHitPct = 0,
     defense = 0, dodgePct = 0, parryPct = 0, blockPct = 0,
     armor = 0, hpMax = 0, manaMax = 0,
+    -- The buff/modifier halves of the multi-return stat APIs (#28). Non-zero by default so
+    -- the slots genuinely DIFFER and a wrong-slot read fails; see the shapes comment above.
+    armorPosBuff = 0, apPosBuff = 0, defenseModifier = 0, statPosBuff = 0,
     resist = { [2] = 0, [3] = 0, [4] = 0, [5] = 0, [6] = 0 },
     schools = {
         [1] = { sp = 0, critPct = 0 }, [2] = { sp = 0, critPct = 0 },
@@ -1465,10 +1483,19 @@ function MOCK_CLEAR_STAT_API_ABSENT(name) MOCK.statApiAbsent[name] = nil end
 function UnitStat(unit, i)
     local s = MOCK.stats
     local v = ({ s.str, s.agi, s.sta, s.int, s.spi })[i] or 0
-    return v, v, 0, 0   -- stat, effectiveStat (mirrored), posBuff, negBuff
+    -- Slots 1 and 2 BOTH carry the buffed total on the real client (measured: STA 100 100 48 0),
+    -- so reading either is correct here; the non-zero posBuff is live beside them precisely so a
+    -- capture that "corrects" this by adding it double-counts and fails.
+    return v, v, MOCK.stats.statPosBuff, 0
 end
-function UnitAttackPower(unit)       return MOCK.stats.ap, 0, 0 end   -- base, posBuff, negBuff (sum == ap)
-function UnitRangedAttackPower(unit) return MOCK.stats.rap, 0, 0 end
+-- UnitAttackPower has NO effective slot: the displayed value IS base + posBuff - negBuff, so
+-- the base is derived back off the staged (displayed) number.
+function UnitAttackPower(unit)
+    return MOCK.stats.ap - MOCK.stats.apPosBuff, MOCK.stats.apPosBuff, 0
+end
+function UnitRangedAttackPower(unit)
+    return MOCK.stats.rap - MOCK.stats.apPosBuff, MOCK.stats.apPosBuff, 0
+end
 
 -- The seven Era 1.15.9 zero-arg accessors ADR 0300 D1 reads through (each cited
 -- individually — every one is a base-client Classic Era API except GetSpellHitModifier,
@@ -1519,10 +1546,14 @@ function GetSpellCritChance(school)    -- Era 1.15.9 base client: spell crit % f
     return s and s.critPct or 0
 end
 
-function UnitDefense(unit) return MOCK.stats.defense, 0 end          -- base, modifier (sum == defense)
+-- base, modifier — the displayed defense is their SUM, so the base is derived back off it.
+function UnitDefense(unit)
+    return MOCK.stats.defense - MOCK.stats.defenseModifier, MOCK.stats.defenseModifier
+end
 function UnitArmor(unit)
-    local a = MOCK.stats.armor
-    return a, a, a, 0, 0   -- base, effectiveArmor, armor (mirrored), posBuff, negBuff
+    local a = MOCK.stats.armor            -- what the paperdoll shows (effective)
+    local pos = MOCK.stats.armorPosBuff
+    return a - pos, a, a, pos, 0          -- base, effectiveArmor, armor, posBuff, negBuff
 end
 function UnitResistance(unit, school) return MOCK.stats.resist[school] or 0 end
 function UnitHealthMax(unit)          return MOCK.stats.hpMax end
@@ -2980,6 +3011,11 @@ class Addon:
         "defense": 315, "dodgePct": 8.2, "parryPct": 0.0, "blockPct": 0.0,
         "armor": 3500, "hpMax": 3200, "manaMax": 4800,
         "fireRes": 60, "natureRes": 20, "frostRes": 25, "shadowRes": 15, "arcaneRes": 10,
+        # The buff/modifier halves (#28). Non-zero and mutually distinct, so every
+        # multi-return accessor's slots differ and a wrong-slot read cannot pass. The
+        # staged `armor`/`ap`/`rap`/`defense` above are what the GAME SHOWS; these are how
+        # much of it came from an aura, and the stubs derive each base by subtraction.
+        "armorPosBuff": 275, "apPosBuff": 63, "defenseModifier": 17, "statPosBuff": 48,
     }
     _RESIST_SCHOOL = {"fireRes": 2, "natureRes": 3, "frostRes": 4,
                       "shadowRes": 5, "arcaneRes": 6}

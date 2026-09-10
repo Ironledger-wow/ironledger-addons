@@ -117,7 +117,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 57
+local SCHEMA_VERSION = 58
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -2774,8 +2774,18 @@ end
 -- standard mapping: 2=Fire, 3=Nature, 4=Frost, 5=Shadow, 6=Arcane (0=Armor, 1=Holy) —
 -- a SEPARATE mapping from the spell-school index (1=Physical … 7=Arcane) the new
 -- per-school reads below use; the two must never be conflated (ADR 0300).
--- Multi-return APIs (UnitStat/UnitAttackPower/UnitDefense/UnitArmor) — only the first
--- (base/effective) return is the value this snapshot records.
+-- Multi-return APIs each need their OWN slot rule — "the first return" is not one, and the
+-- "base/effective" shorthand that used to stand here conflated two different numbers and cost
+-- `armor` -275 and `attack_power` -63 against what the client draws (GitHub #24). ADR 0126
+-- chose the game's own authoritative value, so each read below resolves to the number the
+-- paperdoll shows. Measured in-game on a buffed level 28 Paladin, not taken from the docs
+-- (ADR 0300's lesson):
+--   UnitArmor          -> base, EFFECTIVE, armor, posBuff, negBuff   (958 1233 1233 275 0)
+--   UnitAttackPower    -> base, posBuff, negBuff; no effective slot  (235 63 0)
+--   UnitDefense        -> base, modifier                             (141 0)
+--   UnitStat           -> slot 1 ALREADY carries the buffed total    (100 100 48 0)
+-- UnitStat is therefore left reading slot 1 deliberately: adding its posBuff would double
+-- count (100 + 48 = 148 for a stat the game shows as 100).
 --
 -- ADR 0300 D1/D2/D8: crit/hit/dodge/parry/block/spell-power are read through the real
 -- Classic Era 1.15.9 accessors (GetCritChance/GetRangedCritChance/GetHitModifier/
@@ -2800,19 +2810,26 @@ local function captureStats()
     local okInt, int = pcall(UnitStat, "player", 4)
     local okSpi, spi = pcall(UnitStat, "player", 5)
 
-    local okAp, ap = pcall(UnitAttackPower, "player")
-    local okRap, rap = pcall(UnitRangedAttackPower, "player")
+    -- No effective slot: the displayed value IS base + posBuff - negBuff.
+    local okAp, apBase, apPos, apNeg = pcall(UnitAttackPower, "player")
+    local ap = okAp and ((apBase or 0) + (apPos or 0) - (apNeg or 0)) or nil
+    local okRap, rapBase, rapPos, rapNeg = pcall(UnitRangedAttackPower, "player")
+    local rap = okRap and ((rapBase or 0) + (rapPos or 0) - (rapNeg or 0)) or nil
 
     local meleeCritPct = readStat("GetCritChance", GetCritChance)
     local rangedCritPct = readStat("GetRangedCritChance", GetRangedCritChance)
     local meleeHitPct = readStat("GetHitModifier", GetHitModifier)
     local spellHitPct = readStat("GetSpellHitModifier", GetSpellHitModifier)
 
-    local okDef, defense = pcall(UnitDefense, "player")
+    -- base + modifier; the modifier is what +defense gear contributes.
+    local okDef, defBase, defMod = pcall(UnitDefense, "player")
+    local defense = okDef and ((defBase or 0) + (defMod or 0)) or nil
     local dodgePct = readStat("GetDodgeChance", GetDodgeChance)
     local parryPct = readStat("GetParryChance", GetParryChance)
     local blockPct = readStat("GetBlockChance", GetBlockChance)
-    local okArmor, armor = pcall(UnitArmor, "player")
+    -- Slot 2 (effectiveArmor) is what the paperdoll draws; slot 1 excludes every aura, and
+    -- vanilla implements item enchants AS auras, so an armor kit lives entirely in the gap.
+    local okArmor, _armorBase, armor = pcall(UnitArmor, "player")
 
     local okFire, fireRes = pcall(UnitResistance, "player", 2)
     local okNature, natureRes = pcall(UnitResistance, "player", 3)
