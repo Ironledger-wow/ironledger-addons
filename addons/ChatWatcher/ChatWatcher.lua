@@ -104,23 +104,35 @@ function ChatWatcher.labelIntent(normalizedBody)
     return "unknown"
 end
 
--- checkCooldown (D9) -- rate-limits a repeat alert from the same (sender, rule)
--- pair inside a fixed 10-minute window. `now` is an explicit parameter (no
--- internal clock reads beyond what the caller passes), so a suppressed check
--- never touches the recorded time -- the window stays anchored to the last
--- SUCCESSFUL alert, never extended by a merely-suppressed attempt. Boundary:
--- elapsed >= COOLDOWN_SECONDS re-arms (half-open). Held in memory for the
--- process lifetime only -- a fresh chunk execution (a /reload) carries no
--- memory of a prior process's alerts, since `lastAlertTs` below is a file-local
--- re-initialized every time this file loads.
-local COOLDOWN_SECONDS = 600
+-- checkCooldown (D9, D14) -- rate-limits a repeat alert from the same (sender, rule)
+-- pair inside an OPERATOR-TUNABLE window (D14 supersedes D9's fixed 600s constant):
+-- `ChatWatcherCharDB.cooldownMinutes`, read LIVE on every call (never cached at
+-- file-load time) so a `/cw cooldown <n>` takes effect on the very next check with no
+-- `/reload`, exactly like D12's rule toggles. Defaults to 0 (off) when unset or not a
+-- number -- a window of 0 means "always alert": with `window == 0`, `(now - last) >= 0`
+-- is true for any non-decreasing clock, so every check re-arms and updates the ledger,
+-- with no special-case branch and no division. `now` is an explicit parameter (no
+-- internal clock reads beyond what the caller passes), so a suppressed check never
+-- touches the recorded time -- the window stays anchored to the last SUCCESSFUL alert,
+-- never extended by a merely-suppressed attempt. Boundary: elapsed >= window re-arms
+-- (half-open). Held in memory for the process lifetime only -- a fresh chunk execution
+-- (a /reload) carries no memory of a prior process's alerts, since `lastAlertTs` below
+-- is a file-local re-initialized every time this file loads.
+local function cooldownWindowSeconds()
+    local db = ChatWatcherCharDB
+    local minutes = type(db) == "table" and db.cooldownMinutes or 0
+    if type(minutes) ~= "number" then
+        minutes = 0
+    end
+    return minutes * 60
+end
 
 local lastAlertTs = {}
 
 function ChatWatcher.checkCooldown(sender, rule, now)
     lastAlertTs[sender] = lastAlertTs[sender] or {}
     local last = lastAlertTs[sender][rule]
-    if last == nil or (now - last) >= COOLDOWN_SECONDS then
+    if last == nil or (now - last) >= cooldownWindowSeconds() then
         lastAlertTs[sender][rule] = now
         return true
     end
@@ -195,10 +207,39 @@ local function persistActiveSet()
     ChatWatcherCharDB.activeRules = ChatWatcher.activeRules()
 end
 
+-- D15 -- the addon says when the client itself cannot deliver the sound. Reads
+-- (never writes -- no SetCVar call anywhere in this file) `Sound_EnableSoundWhenGameIsInBG`;
+-- when it is off ("0"), names the setting plainly on PLAYER_LOGIN, in `/cw`, and in
+-- `/cw test` -- being tabbed out is precisely the case this addon exists to serve, and a
+-- silent alert is indistinguishable from a missed match. When it is on, stays quiet.
+local BACKGROUND_SOUND_CVAR = "Sound_EnableSoundWhenGameIsInBG"
+
+local function warnIfBackgroundSoundOff()
+    if GetCVar and GetCVar(BACKGROUND_SOUND_CVAR) == "0" then
+        print("ChatWatcher: " .. BACKGROUND_SOUND_CVAR .. " is off, so WoW plays no sound "
+            .. "at all while the game is in the background. Turn it on in the Sound options "
+            .. "so an alert is audible while you're tabbed out.")
+    end
+end
+
+-- D14(c) -- the current cooldown window, in minutes, for `/cw`'s report and the
+-- `/cw cooldown <n>` setter below. Mirrors `cooldownWindowSeconds` above (read live,
+-- never cached), kept as a separate minutes-unit reader since the command and its own
+-- report both speak minutes, never seconds.
+local function currentCooldownMinutes()
+    local db = ChatWatcherCharDB
+    local minutes = type(db) == "table" and db.cooldownMinutes or 0
+    if type(minutes) ~= "number" then
+        minutes = 0
+    end
+    return minutes
+end
+
 -- D12 -- `/cw` slash command. Enablement is toggled in-game, never by hand-
 -- editing SavedVariables: `/cw` lists every shipped rule and whether it's on
--- for this character; `/cw <rule> on|off` flips one and persists it;
--- `/cw <unknown>` prints the valid names and changes nothing. Rule
+-- for this character (plus the D14 cooldown window and the D15 sound warning);
+-- `/cw <rule> on|off` flips one and persists it; `/cw cooldown <minutes>` sets the
+-- D14 repeat window; `/cw <unknown>` prints the valid names and changes nothing. Rule
 -- *definitions* stay repo-authored (D7 unchanged) -- this only edits which
 -- rules are active.
 local function sortedRuleNames()
@@ -226,6 +267,9 @@ SlashCmdList["CHATWATCHER"] = function(msg)
         for _, name in ipairs(names) do
             print("  " .. name .. ": " .. (activeSet[name] and "on" or "off"))
         end
+        local minutes = currentCooldownMinutes()
+        print("  cooldown window: " .. minutes .. " minute(s)" .. (minutes == 0 and " (off)" or ""))
+        warnIfBackgroundSoundOff()
         return
     end
     if msg:lower() == "test" then
@@ -235,14 +279,24 @@ SlashCmdList["CHATWATCHER"] = function(msg)
         -- (sender, rule) cooldown slot that could suppress a genuine later
         -- alert from the same sender).
         fireAlert("ChatWatcher", "test", "unknown", "test", nil,
-            "Test alert fired. You should now hear a ping and see a panel near the top of the screen. If this line is the only thing that happened, the sound or the panel is broken, not the matching.",
+            "Test alert fired. You should now hear a ping and see a card near the top of the screen. If this line is the only thing that happened, the sound or the card is broken, not the matching.",
             GetTime())
+        warnIfBackgroundSoundOff()
+        return
+    end
+    local cooldownArg = msg:lower():match("^cooldown%s+(%d+)$")
+    if cooldownArg then
+        local minutes = tonumber(cooldownArg)
+        ChatWatcherCharDB.cooldownMinutes = minutes
+        print("ChatWatcher: cooldown window set to " .. minutes .. " minute(s)"
+            .. (minutes == 0 and " (off)" or "") .. ".")
         return
     end
     local rule, toggle = msg:match("^(%S+)%s+(%S+)$")
     toggle = toggle and toggle:lower() or nil
     if not rule or not ChatWatcher.RULES[rule] or (toggle ~= "on" and toggle ~= "off") then
-        print("ChatWatcher: usage /cw <rule> on|off. Valid rules: " .. table.concat(names, ", "))
+        print("ChatWatcher: usage /cw <rule> on|off, or /cw cooldown <minutes>. Valid rules: "
+            .. table.concat(names, ", "))
         return
     end
     if toggle == "on" then
@@ -254,10 +308,11 @@ SlashCmdList["CHATWATCHER"] = function(msg)
     print("ChatWatcher: " .. rule .. " is now " .. toggle)
 end
 
--- D10 alerting -- PlaySoundFile on the Master channel (audible with the client
--- unfocused), FlashClientIcon() (pulls an alt-tabbed operator back), and one
--- persistent CreateFrame panel, created lazily on the first alert and REUSED
--- (text updated in place) on every alert after -- never re-created per alert.
+-- D10/D14 alerting -- PlaySoundFile on the Master channel (audible with the client
+-- unfocused), FlashClientIcon() (pulls an alt-tabbed operator back), and a STACK of
+-- persistent, dismissible cards (D14 supersedes D10's single reused panel). A card
+-- persists until clicked, so an operator who is away from the screen still finds it
+-- there when they return.
 ChatWatcher.alerts = {}
 
 -- Bundled with the addon rather than referenced from the client's own sound
@@ -299,107 +354,149 @@ local function sourceColor(lineType, channelName)
     return SOURCE_COLOR_DEFAULT
 end
 
-local alertPanel = nil
+-- D14 -- a BOUNDED POOL of at most 5 card frames, `ChatWatcherAlertCard1` ..
+-- `ChatWatcherAlertCard5` (unique names, so `/framestack` stays legible in game). A
+-- WoW frame can never be destroyed, only hidden and reused, so a naive
+-- one-CreateFrame-per-alert design would leak a frame every time a spammer posts --
+-- unbounded over a session. `CreateFrame` therefore runs AT MOST 5 times for cards,
+-- ever, no matter how many alerts fire: `cardOrder` tracks which pool slots are
+-- currently in play, oldest first; once all 5 exist, the newest alert recycles the
+-- OLDEST slot (repoints its content, moves it to the newest stack position) instead
+-- of creating a 6th frame.
+local MAX_CARDS = 5
+local cardPool = {}
+local cardOrder = {}
 
-local function ensureAlertPanel()
-    if alertPanel then
-        return alertPanel
+local function ensureCardFrame(poolIndex)
+    if cardPool[poolIndex] then
+        return cardPool[poolIndex]
     end
-    local panel = CreateFrame("Frame", "ChatWatcherAlertPanel", UIParent)
-    -- Cleared the default error/raid-warning band and the target frame.
-    panel:SetSize(420, 92)
-    panel:SetPoint("TOP", UIParent, "TOP", 0, -140)
+    local card = CreateFrame("Frame", "ChatWatcherAlertCard" .. poolIndex, UIParent)
+    card:SetSize(420, 100)
+    card:EnableMouse(true)
 
     -- Near-black background at 88% -- a plain texture, deliberately never
     -- SetBackdrop/BackdropTemplate (that dependency is avoided entirely).
-    panel.bg = panel:CreateTexture(nil, "BACKGROUND")
-    panel.bg:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, 0)
-    panel.bg:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", 0, 0)
-    panel.bg:SetColorTexture(0.02, 0.027, 0.039, 0.88)
+    card.bg = card:CreateTexture(nil, "BACKGROUND")
+    card.bg:SetPoint("TOPLEFT", card, "TOPLEFT", 0, 0)
+    card.bg:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", 0, 0)
+    card.bg:SetColorTexture(0.02, 0.027, 0.039, 0.88)
 
     -- The 3px full-height source spine on the left edge, recoloured per alert
-    -- in showAlertPanel below.
-    panel.spine = panel:CreateTexture(nil, "ARTWORK")
-    panel.spine:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, 0)
-    panel.spine:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", 0, 0)
-    panel.spine:SetWidth(3)
-    panel.spine:SetColorTexture(SOURCE_COLOR_DEFAULT[1], SOURCE_COLOR_DEFAULT[2], SOURCE_COLOR_DEFAULT[3], 1)
+    -- in showAlertCard below.
+    card.spine = card:CreateTexture(nil, "ARTWORK")
+    card.spine:SetPoint("TOPLEFT", card, "TOPLEFT", 0, 0)
+    card.spine:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 0, 0)
+    card.spine:SetWidth(3)
+    card.spine:SetColorTexture(SOURCE_COLOR_DEFAULT[1], SOURCE_COLOR_DEFAULT[2], SOURCE_COLOR_DEFAULT[3], 1)
 
-    -- senderText -- the HERO of the panel; the only actionable datum (you
-    -- whisper this person). Coloured per-alert by source in showAlertPanel.
-    -- Anchored to `panel`, like every other field: the whole panel moves as
-    -- one, so repositioning it can never leave these two strings behind.
-    panel.senderText = panel:CreateFontString(nil, "OVERLAY")
-    panel.senderText:SetFontObject(GameFontNormalLarge)
-    panel.senderText:SetPoint("TOPLEFT", panel, "TOPLEFT", 12, -10)
+    -- senderText -- the HERO of the card; the only actionable datum (you
+    -- whisper this person). Coloured per-alert by source in showAlertCard.
+    -- Anchored to `card`, like every other field: the whole card moves as
+    -- one, so repositioning it can never leave these strings behind.
+    card.senderText = card:CreateFontString(nil, "OVERLAY")
+    card.senderText:SetFontObject(GameFontNormalLarge)
+    card.senderText:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -10)
 
     -- intentText -- right-aligned on the same row as senderText.
-    panel.intentText = panel:CreateFontString(nil, "OVERLAY")
-    panel.intentText:SetFontObject(GameFontNormalSmall)
-    panel.intentText:SetJustifyH("RIGHT")
-    panel.intentText:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -12, -12)
+    card.intentText = card:CreateFontString(nil, "OVERLAY")
+    card.intentText:SetFontObject(GameFontNormalSmall)
+    card.intentText:SetJustifyH("RIGHT")
+    card.intentText:SetPoint("TOPRIGHT", card, "TOPRIGHT", -12, -12)
 
     -- rule + where -- a small second row, dim.
-    panel.ruleText = panel:CreateFontString(nil, "OVERLAY")
-    panel.ruleText:SetFontObject(GameFontNormalSmall)
-    panel.ruleText:SetPoint("TOPLEFT", panel.senderText, "BOTTOMLEFT", 0, -6)
-    panel.ruleText:SetTextColor(DIM_TEXT_COLOR[1], DIM_TEXT_COLOR[2], DIM_TEXT_COLOR[3])
+    card.ruleText = card:CreateFontString(nil, "OVERLAY")
+    card.ruleText:SetFontObject(GameFontNormalSmall)
+    card.ruleText:SetPoint("TOPLEFT", card.senderText, "BOTTOMLEFT", 0, -6)
+    card.ruleText:SetTextColor(DIM_TEXT_COLOR[1], DIM_TEXT_COLOR[2], DIM_TEXT_COLOR[3])
 
-    panel.whereText = panel:CreateFontString(nil, "OVERLAY")
-    panel.whereText:SetFontObject(GameFontNormalSmall)
-    panel.whereText:SetPoint("LEFT", panel.ruleText, "RIGHT", 8, 0)
-    panel.whereText:SetTextColor(DIM_TEXT_COLOR[1], DIM_TEXT_COLOR[2], DIM_TEXT_COLOR[3])
+    card.whereText = card:CreateFontString(nil, "OVERLAY")
+    card.whereText:SetFontObject(GameFontNormalSmall)
+    card.whereText:SetPoint("LEFT", card.ruleText, "RIGHT", 8, 0)
+    card.whereText:SetTextColor(DIM_TEXT_COLOR[1], DIM_TEXT_COLOR[2], DIM_TEXT_COLOR[3])
 
-    -- messageText -- below, wrapped, filling the rest of the panel. Explicit
+    -- messageText -- below, wrapped, filling the rest of the card. Explicit
     -- width so a long ad body wraps instead of overflowing.
-    panel.messageText = panel:CreateFontString(nil, "OVERLAY")
-    panel.messageText:SetFontObject(GameFontHighlightSmall)
-    panel.messageText:SetPoint("TOPLEFT", panel.ruleText, "BOTTOMLEFT", 0, -8)
-    panel.messageText:SetWidth(396)
-    panel.messageText:SetWordWrap(true)
-    panel.messageText:SetJustifyH("LEFT")
-    panel.messageText:SetTextColor(MESSAGE_TEXT_COLOR[1], MESSAGE_TEXT_COLOR[2], MESSAGE_TEXT_COLOR[3])
+    card.messageText = card:CreateFontString(nil, "OVERLAY")
+    card.messageText:SetFontObject(GameFontHighlightSmall)
+    card.messageText:SetPoint("TOPLEFT", card.ruleText, "BOTTOMLEFT", 0, -8)
+    card.messageText:SetWidth(396)
+    card.messageText:SetWordWrap(true)
+    card.messageText:SetJustifyH("LEFT")
+    card.messageText:SetTextColor(MESSAGE_TEXT_COLOR[1], MESSAGE_TEXT_COLOR[2], MESSAGE_TEXT_COLOR[3])
 
-    alertPanel = panel
-    return alertPanel
+    -- whenText (D14(b)) -- the arrival time, a small dim footer row. Anchored to
+    -- the card (never the screen), fonted, like every other field.
+    card.whenText = card:CreateFontString(nil, "OVERLAY")
+    card.whenText:SetFontObject(GameFontDisableSmall)
+    card.whenText:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 12, 8)
+    card.whenText:SetTextColor(DIM_TEXT_COLOR[1], DIM_TEXT_COLOR[2], DIM_TEXT_COLOR[3])
+
+    -- D14(a) -- clicking a card dismisses THAT card and leaves its siblings
+    -- alone. No auto-dismiss timer: a card persists until this fires.
+    card:SetScript("OnClick", function(self)
+        self:Hide()
+    end)
+
+    cardPool[poolIndex] = card
+    return card
 end
 
--- Auto-dismiss (12s), guarded: a client build without C_Timer simply never
--- auto-dismisses. `dismissGeneration` stands in for a cancel handle -- the
--- harness's C_Timer.After returns none, so a fresh alert "cancels" a pending
--- dismiss by bumping the generation; the stale callback checks it and no-ops
--- rather than hiding a panel a newer alert just repopulated.
-local dismissGeneration = 0
+-- Re-anchor every currently-tracked card so the newest sits at the top of the
+-- stack and older cards are pushed down -- `cardOrder` is oldest-first, so the
+-- LAST entry is the newest.
+local CARD_TOP_OFFSET = -140
+local CARD_STACK_GAP = 108
 
-local function scheduleAutoDismiss(panel)
-    dismissGeneration = dismissGeneration + 1
-    local myGeneration = dismissGeneration
-    if C_Timer and C_Timer.After then
-        C_Timer.After(12, function()
-            if dismissGeneration == myGeneration then
-                panel:Hide()
-            end
-        end)
+local function repositionCards()
+    local n = #cardOrder
+    for i = 1, n do
+        local card = cardPool[cardOrder[i]]
+        local rank = n - i  -- 0 for the newest, growing for each older card
+        card:ClearAllPoints()
+        card:SetPoint("TOP", UIParent, "TOP", 0, CARD_TOP_OFFSET - rank * CARD_STACK_GAP)
     end
 end
 
-local function showAlertPanel(sender, rule, intent, message, where, lineType, channelName)
-    local panel = ensureAlertPanel()
+-- The card frame for the NEXT alert: a fresh pool slot while the pool has room,
+-- else the OLDEST slot recycled and moved to the newest stack position.
+local function nextCardFrame()
+    if #cardOrder < MAX_CARDS then
+        local poolIndex = #cardOrder + 1
+        cardOrder[#cardOrder + 1] = poolIndex
+        return ensureCardFrame(poolIndex)
+    end
+    local poolIndex = table.remove(cardOrder, 1)
+    cardOrder[#cardOrder + 1] = poolIndex
+    return cardPool[poolIndex]
+end
+
+-- `date` is the real client's global (WoW's Lua sandbox exposes it as an alias for
+-- `os.date`, unlike the `os` table itself); falls back to `os.date` on a build (or
+-- test harness) that only defines the standard-library form.
+local function formatArrivalTime(epochSeconds)
+    local fn = date or os.date
+    return fn("%H:%M:%S", epochSeconds)
+end
+
+local function showAlertCard(sender, rule, intent, message, where, lineType, channelName, arrivedAt)
+    local card = nextCardFrame()
     local color = sourceColor(lineType, channelName)
-    panel.senderText:SetText(sender)
-    panel.senderText:SetTextColor(color[1], color[2], color[3])
-    panel.spine:SetColorTexture(color[1], color[2], color[3], 1)
-    panel.ruleText:SetText(rule)
-    panel.whereText:SetText(where)
+    card.senderText:SetText(sender)
+    card.senderText:SetTextColor(color[1], color[2], color[3])
+    card.spine:SetColorTexture(color[1], color[2], color[3], 1)
+    card.ruleText:SetText(rule)
+    card.whereText:SetText(where)
     if intent == "sell" then
-        panel.intentText:SetTextColor(INTENT_COLOR_SELL[1], INTENT_COLOR_SELL[2], INTENT_COLOR_SELL[3])
+        card.intentText:SetTextColor(INTENT_COLOR_SELL[1], INTENT_COLOR_SELL[2], INTENT_COLOR_SELL[3])
     else
-        panel.intentText:SetTextColor(INTENT_COLOR_OTHER[1], INTENT_COLOR_OTHER[2], INTENT_COLOR_OTHER[3])
+        card.intentText:SetTextColor(INTENT_COLOR_OTHER[1], INTENT_COLOR_OTHER[2], INTENT_COLOR_OTHER[3])
     end
-    panel.intentText:SetText(intent)
-    panel.messageText:SetText(message)
-    panel:Show()
-    scheduleAutoDismiss(panel)
+    card.intentText:SetText(intent)
+    card.messageText:SetText(message)
+    card.whenText:SetText(formatArrivalTime(arrivedAt))
+    card:Show()
+    repositionCards()
 end
 
 -- D13 -- the one surface proven to render: a single chat line naming the
@@ -422,7 +519,13 @@ fireAlert = function(sender, ruleName, intent, lineType, channelName, message, n
         message = message,
         ts = now,
     }
-    showAlertPanel(sender, ruleName, intent, message, channelName or lineType, lineType, channelName)
+    -- The arrival time (D14(b)) is captured from the wall clock (`time()`, the real
+    -- client's UNIX-epoch accessor) AT RECEIPT, independent of `now` (`GetTime()`,
+    -- an uptime counter used for the D9/D14 cooldown math above) -- the mock ties
+    -- both to the same settable clock, but only `time()` is meaningful as a wall time
+    -- on the live client.
+    showAlertCard(sender, ruleName, intent, message, channelName or lineType, lineType,
+        channelName, time())
     PlaySoundFile(ALERT_SOUND_PATH, "Master")
     FlashClientIcon()
     printAlertLine(sender, ruleName, intent, message)
@@ -451,6 +554,9 @@ end
 local watcherFrame = CreateFrame("Frame", "ChatWatcherEventFrame", UIParent)
 watcherFrame:RegisterEvent("CHAT_MSG_CHANNEL")
 watcherFrame:RegisterEvent("CHAT_MSG_YELL")
+-- D15 -- PLAYER_LOGIN is the one-time hook this addon uses to warn (if needed) that
+-- background sound is off; unrelated to D5/D6's chat-event scope above.
+watcherFrame:RegisterEvent("PLAYER_LOGIN")
 watcherFrame:SetScript("OnEvent", function(_, event, ...)
     if event == "CHAT_MSG_CHANNEL" then
         local message, sender = ...
@@ -459,5 +565,7 @@ watcherFrame:SetScript("OnEvent", function(_, event, ...)
     elseif event == "CHAT_MSG_YELL" then
         local message, sender = ...
         processMessage(message, sender, "yell", nil, GetTime())
+    elseif event == "PLAYER_LOGIN" then
+        warnIfBackgroundSoundOff()
     end
 end)

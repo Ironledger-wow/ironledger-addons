@@ -148,11 +148,23 @@ MOCK = {
     -- is still present at hook time. A mail with an empty `items` table models a money-only
     -- mail (GetInboxItem returns nil → the addon appends NO row; gotcha 1).
     inbox = {},
+    -- Client CVar backing store (ADR 0319 D15, harness addition 5). `cvars` holds the
+    -- string values `GetCVar` reads (a real CVar's value is always a string, e.g. "0"/
+    -- "1" — never a Lua boolean); `setCvarCalls` records every `SetCVar` call so a spec
+    -- can assert an addon NEVER rewrites the operator's client settings. Empty by
+    -- default (an unset CVar reads back nil, exactly as the live client's `GetCVar` does
+    -- for a name it has never heard of), so every pre-0319 spec — none of which reads or
+    -- sets a CVar — is byte-for-byte unaffected.
+    cvars = {},
+    setCvarCalls = {},
 }
 
 -- ── test setters (called from Python) ──────────────────────────────────────
 function MOCK_SET_TIME(t) MOCK.now = t end
 function MOCK_SET_REALM(r) MOCK.realm = r end
+-- Stage a CVar value BEFORE an addon loads (ADR 0319 D15, harness addition 5) -- models
+-- the real client, where CVars are already resolved before any addon's file executes.
+function MOCK_SET_CVAR(name, value) MOCK.cvars[name] = value end
 function MOCK_ENTER(id, name, itype, diff)
     MOCK.instance = { id = id, name = name, type = itype or "party", difficulty = diff or "Normal" }
 end
@@ -416,6 +428,17 @@ function GetTime() return MOCK.now end
 -- (`GetServerTime() - ts`) is drivable by `Addon.set_time` with no new Python setter.
 function GetServerTime() return MOCK.now end
 function GetRealmName() return MOCK.realm end
+
+-- Client CVar read/write (ADR 0319 D15, harness addition 5). `GetCVar` was NOT
+-- previously stubbed at all -- an addon calling it before this addition would hit an
+-- undefined-global Lua error, not a clean nil read. `SetCVar` records every call (never
+-- silently swallowed) so a spec can assert the exact ADR 0319 D15 property: an addon may
+-- READ the operator's audio settings but must NEVER WRITE them.
+function GetCVar(name) return MOCK.cvars[name] end
+function SetCVar(name, value)
+    MOCK.setCvarCalls[#MOCK.setCvarCalls + 1] = { name = name, value = value }
+    MOCK.cvars[name] = value
+end
 
 function IsInInstance()
     if MOCK.instance then return true, MOCK.instance.type end
@@ -1830,7 +1853,7 @@ class Addon:
     `mock_*` helpers, `fire()` events, and read `db()`."""
 
     def __init__(self, c_timer: bool = True, addon_path: Path | None = None,
-                 saved_vars: dict | None = None):
+                 saved_vars: dict | None = None, cvars: dict | None = None):
         """`addon_path` (ADR 0291): boot a DIFFERENT addon `.lua` file into the SAME
         generic mock WoW client (`_PRELUDE`) instead of CharacterTracker. Defaults to
         `None`, which resolves to `_ADDON` (CharacterTracker) — every pre-0291 caller
@@ -1847,7 +1870,13 @@ class Addon:
         `if not X then X = {} end` init guard runs. Defaults to `None` (nothing staged),
         so every pre-0319 caller is byte-for-byte unaffected. Converted py->Lua via
         `_py_to_lua` (a `None` field is dropped, i.e. stored as absent — models a
-        genuinely missing key, not an explicit nil)."""
+        genuinely missing key, not an explicit nil).
+
+        `cvars` (ADR 0319 D15, harness addition 5): a `{cvarName: stringValue}` dict
+        staged via `MOCK_SET_CVAR` AFTER `_PRELUDE` and BEFORE the addon chunk executes
+        — modelling the real client, where every CVar is already resolved before any
+        addon's file runs. Defaults to `None` (nothing staged, so `GetCVar` reads nil for
+        anything not set), so every pre-0319 caller is byte-for-byte unaffected."""
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         self.lua.execute(_PRELUDE)
         if not c_timer:
@@ -1859,6 +1888,9 @@ class Addon:
         if saved_vars:
             for name, value in saved_vars.items():
                 self.lua.globals()[name] = self._py_to_lua(value)
+        if cvars:
+            for name, value in cvars.items():
+                self.lua.globals().MOCK_SET_CVAR(name, value)
         self._addon_path = addon_path or _ADDON
         self.lua.execute(self._addon_path.read_text())
         self.g = self.lua.globals()
@@ -1878,6 +1910,16 @@ class Addon:
 
     def flash_client_icon_count(self) -> int:
         return int(self.g.MOCK.flashClientIconCalls)
+
+    # CVar read/write spy reader (ADR 0319 D15, harness addition 5) --------
+    def set_cvar_calls(self) -> list[dict]:
+        """Every `SetCVar(name, value)` call so far, as `{name, value}` dicts in call
+        order — must stay empty for an addon that may read but never write the
+        operator's client settings (ADR 0319 D15)."""
+        raw = _to_py(self.g.MOCK.setCvarCalls)
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
 
     # frame-creation-count reader (ADR 0319, harness addition 2) -----------
     def frame_count_by_name(self, name: str) -> int:
