@@ -210,6 +210,13 @@ local function sortedRuleNames()
     return names
 end
 
+-- Forward-declared: D13's `/cw test` fires a synthetic alert through the same
+-- `fireAlert` the real event path uses (defined further down, in the D10
+-- alerting section). Assigned there (`fireAlert = function(...)`, no `local`)
+-- rather than declared there, so this upvalue resolves correctly instead of
+-- the slash handler capturing an unrelated global of the same name.
+local fireAlert
+
 SLASH_CHATWATCHER1 = "/cw"
 SlashCmdList["CHATWATCHER"] = function(msg)
     msg = (msg or ""):match("^%s*(.-)%s*$")
@@ -219,6 +226,17 @@ SlashCmdList["CHATWATCHER"] = function(msg)
         for _, name in ipairs(names) do
             print("  " .. name .. ": " .. (activeSet[name] and "on" or "off"))
         end
+        return
+    end
+    if msg:lower() == "test" then
+        -- D13 -- a self-test of the ALERT PATH, not of matching: fires in full
+        -- (sound, flash, panel, chat line) with no rule active required, and
+        -- never through checkCooldown (so it neither consumes nor sets a real
+        -- (sender, rule) cooldown slot that could suppress a genuine later
+        -- alert from the same sender).
+        fireAlert("ChatWatcher", "test", "unknown", "test", nil,
+            "Test alert fired. You should now hear a ping and see a panel near the top of the screen. If this line is the only thing that happened, the sound or the panel is broken, not the matching.",
+            GetTime())
         return
     end
     local rule, toggle = msg:match("^(%S+)%s+(%S+)$")
@@ -250,32 +268,151 @@ ChatWatcher.alerts = {}
 -- path true by construction.
 local ALERT_SOUND_PATH = "Interface\\AddOns\\ChatWatcher\\alert.ogg"
 
+-- D13 -- the panel reads as "the chat line you missed, pulled out and held
+-- still", so its left-edge spine is coloured by the SOURCE CHANNEL (structural,
+-- not decorative: it encodes where the line came from). Trade and General are
+-- named explicitly; anything else (including a yell, which carries no channel
+-- bracket at all) falls back to the same slate as General.
+local SOURCE_COLOR_TRADE = { 0.949, 0.627, 0.627 }
+local SOURCE_COLOR_YELL = { 1, 0.333, 0.251 }
+local SOURCE_COLOR_DEFAULT = { 0.784, 0.847, 0.941 }
+local SOURCE_COLORS_BY_CHANNEL = {
+    Trade = SOURCE_COLOR_TRADE,
+    General = SOURCE_COLOR_DEFAULT,
+}
+
+-- intentText colour: gold for a SELL (an offer you can take), muted slate for
+-- a BUY or an UNKNOWN (a competitor, deliberately quiet).
+local INTENT_COLOR_SELL = { 1, 0.820, 0 }
+local INTENT_COLOR_OTHER = { 0.498, 0.549, 0.600 }
+
+local DIM_TEXT_COLOR = { 0.431, 0.463, 0.506 }
+local MESSAGE_TEXT_COLOR = { 0.910, 0.894, 0.863 }
+
+local function sourceColor(lineType, channelName)
+    if lineType == "yell" then
+        return SOURCE_COLOR_YELL
+    end
+    if channelName and SOURCE_COLORS_BY_CHANNEL[channelName] then
+        return SOURCE_COLORS_BY_CHANNEL[channelName]
+    end
+    return SOURCE_COLOR_DEFAULT
+end
+
 local alertPanel = nil
 
 local function ensureAlertPanel()
     if alertPanel then
         return alertPanel
     end
-    alertPanel = CreateFrame("Frame", "ChatWatcherAlertPanel", UIParent)
-    alertPanel.senderText = alertPanel:CreateFontString(nil, "OVERLAY")
-    alertPanel.ruleText = alertPanel:CreateFontString(nil, "OVERLAY")
-    alertPanel.intentText = alertPanel:CreateFontString(nil, "OVERLAY")
-    alertPanel.messageText = alertPanel:CreateFontString(nil, "OVERLAY")
-    alertPanel.whereText = alertPanel:CreateFontString(nil, "OVERLAY")
+    local panel = CreateFrame("Frame", "ChatWatcherAlertPanel", UIParent)
+    -- Cleared the default error/raid-warning band and the target frame.
+    panel:SetSize(420, 92)
+    panel:SetPoint("TOP", UIParent, "TOP", 0, -140)
+
+    -- Near-black background at 88% -- a plain texture, deliberately never
+    -- SetBackdrop/BackdropTemplate (that dependency is avoided entirely).
+    panel.bg = panel:CreateTexture(nil, "BACKGROUND")
+    panel.bg:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, 0)
+    panel.bg:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", 0, 0)
+    panel.bg:SetColorTexture(0.02, 0.027, 0.039, 0.88)
+
+    -- The 3px full-height source spine on the left edge, recoloured per alert
+    -- in showAlertPanel below.
+    panel.spine = panel:CreateTexture(nil, "ARTWORK")
+    panel.spine:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, 0)
+    panel.spine:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", 0, 0)
+    panel.spine:SetWidth(3)
+    panel.spine:SetColorTexture(SOURCE_COLOR_DEFAULT[1], SOURCE_COLOR_DEFAULT[2], SOURCE_COLOR_DEFAULT[3], 1)
+
+    -- senderText -- the HERO of the panel; the only actionable datum (you
+    -- whisper this person). Coloured per-alert by source in showAlertPanel.
+    -- Anchored to `panel`, like every other field: the whole panel moves as
+    -- one, so repositioning it can never leave these two strings behind.
+    panel.senderText = panel:CreateFontString(nil, "OVERLAY")
+    panel.senderText:SetFontObject(GameFontNormalLarge)
+    panel.senderText:SetPoint("TOPLEFT", panel, "TOPLEFT", 12, -10)
+
+    -- intentText -- right-aligned on the same row as senderText.
+    panel.intentText = panel:CreateFontString(nil, "OVERLAY")
+    panel.intentText:SetFontObject(GameFontNormalSmall)
+    panel.intentText:SetJustifyH("RIGHT")
+    panel.intentText:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -12, -12)
+
+    -- rule + where -- a small second row, dim.
+    panel.ruleText = panel:CreateFontString(nil, "OVERLAY")
+    panel.ruleText:SetFontObject(GameFontNormalSmall)
+    panel.ruleText:SetPoint("TOPLEFT", panel.senderText, "BOTTOMLEFT", 0, -6)
+    panel.ruleText:SetTextColor(DIM_TEXT_COLOR[1], DIM_TEXT_COLOR[2], DIM_TEXT_COLOR[3])
+
+    panel.whereText = panel:CreateFontString(nil, "OVERLAY")
+    panel.whereText:SetFontObject(GameFontNormalSmall)
+    panel.whereText:SetPoint("LEFT", panel.ruleText, "RIGHT", 8, 0)
+    panel.whereText:SetTextColor(DIM_TEXT_COLOR[1], DIM_TEXT_COLOR[2], DIM_TEXT_COLOR[3])
+
+    -- messageText -- below, wrapped, filling the rest of the panel. Explicit
+    -- width so a long ad body wraps instead of overflowing.
+    panel.messageText = panel:CreateFontString(nil, "OVERLAY")
+    panel.messageText:SetFontObject(GameFontHighlightSmall)
+    panel.messageText:SetPoint("TOPLEFT", panel.ruleText, "BOTTOMLEFT", 0, -8)
+    panel.messageText:SetWidth(396)
+    panel.messageText:SetWordWrap(true)
+    panel.messageText:SetJustifyH("LEFT")
+    panel.messageText:SetTextColor(MESSAGE_TEXT_COLOR[1], MESSAGE_TEXT_COLOR[2], MESSAGE_TEXT_COLOR[3])
+
+    alertPanel = panel
     return alertPanel
 end
 
-local function showAlertPanel(sender, rule, intent, message, where)
-    local panel = ensureAlertPanel()
-    panel.senderText:SetText(sender)
-    panel.ruleText:SetText(rule)
-    panel.intentText:SetText(intent)
-    panel.messageText:SetText(message)
-    panel.whereText:SetText(where)
-    panel:Show()
+-- Auto-dismiss (12s), guarded: a client build without C_Timer simply never
+-- auto-dismisses. `dismissGeneration` stands in for a cancel handle -- the
+-- harness's C_Timer.After returns none, so a fresh alert "cancels" a pending
+-- dismiss by bumping the generation; the stale callback checks it and no-ops
+-- rather than hiding a panel a newer alert just repopulated.
+local dismissGeneration = 0
+
+local function scheduleAutoDismiss(panel)
+    dismissGeneration = dismissGeneration + 1
+    local myGeneration = dismissGeneration
+    if C_Timer and C_Timer.After then
+        C_Timer.After(12, function()
+            if dismissGeneration == myGeneration then
+                panel:Hide()
+            end
+        end)
+    end
 end
 
-local function fireAlert(sender, ruleName, intent, lineType, channelName, message, now)
+local function showAlertPanel(sender, rule, intent, message, where, lineType, channelName)
+    local panel = ensureAlertPanel()
+    local color = sourceColor(lineType, channelName)
+    panel.senderText:SetText(sender)
+    panel.senderText:SetTextColor(color[1], color[2], color[3])
+    panel.spine:SetColorTexture(color[1], color[2], color[3], 1)
+    panel.ruleText:SetText(rule)
+    panel.whereText:SetText(where)
+    if intent == "sell" then
+        panel.intentText:SetTextColor(INTENT_COLOR_SELL[1], INTENT_COLOR_SELL[2], INTENT_COLOR_SELL[3])
+    else
+        panel.intentText:SetTextColor(INTENT_COLOR_OTHER[1], INTENT_COLOR_OTHER[2], INTENT_COLOR_OTHER[3])
+    end
+    panel.intentText:SetText(intent)
+    panel.messageText:SetText(message)
+    panel:Show()
+    scheduleAutoDismiss(panel)
+end
+
+-- D13 -- the one surface proven to render: a single chat line naming the
+-- sender (led with, since whispering them is the only available action), the
+-- matched rule, and the guessed intent. Only ever called from fireAlert, which
+-- (via processMessage's checkCooldown gate) never runs for a suppressed
+-- repeat -- so a suppressed alert prints nothing, by construction rather than
+-- by a separate check here.
+local function printAlertLine(sender, ruleName, intent, message)
+    print(sender .. " (" .. ruleName .. ", " .. intent .. "): " .. message)
+end
+
+fireAlert = function(sender, ruleName, intent, lineType, channelName, message, now)
     ChatWatcher.alerts[#ChatWatcher.alerts + 1] = {
         sender = sender,
         rule = ruleName,
@@ -285,9 +422,10 @@ local function fireAlert(sender, ruleName, intent, lineType, channelName, messag
         message = message,
         ts = now,
     }
-    showAlertPanel(sender, ruleName, intent, message, channelName or lineType)
+    showAlertPanel(sender, ruleName, intent, message, channelName or lineType, lineType, channelName)
     PlaySoundFile(ALERT_SOUND_PATH, "Master")
     FlashClientIcon()
+    printAlertLine(sender, ruleName, intent, message)
 end
 
 -- Event wiring (D5, D6) -- registers CHAT_MSG_CHANNEL and CHAT_MSG_YELL only,

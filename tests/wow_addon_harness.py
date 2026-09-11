@@ -1158,6 +1158,55 @@ function CreateFrame(kind, name, parent, template)
             if type(self._color) ~= "table" then return nil, nil, nil, nil end
             return self._color[1], self._color[2], self._color[3], self._color[4]
         end,
+        -- ADR 0319 D13 (harness addition 4): geometry/appearance calls, recorded on the
+        -- SAME "store on the frame table, expose a reader" precedent SetTextColor/
+        -- GetTextColor set above. Before this addition, SetPoint/SetSize/SetWidth/
+        -- SetHeight/SetFont/SetFontObject/SetJustifyH/SetWordWrap all resolved through
+        -- `_frame_mt`'s `__index` no-op stand-in and were silently swallowed -- exactly
+        -- how ChatWatcher's alert panel shipped with no size, no anchor and no font
+        -- (ADR 0319 D13's own named root cause) while 66 specs stayed green, because a
+        -- laid-out panel and a bare one were indistinguishable to the harness.
+        -- `_points` starts as an empty ARRAY (never nil) so `#f._points` is always a
+        -- valid count; `_width`/`_height` start at the real, falsy-for-"unset" number
+        -- `0` (matching the `_color = false` discriminator idiom above) so a spec can
+        -- tell "never sized" apart from an explicit zero-size call, the same way
+        -- GetTextColor tells "never coloured" apart from explicit white.
+        _points = {},
+        _width = 0,
+        _height = 0,
+        _font = false,
+        _fontObject = false,
+        _justifyH = false,
+        _wordWrap = false,
+        SetPoint = function(self, point, relativeTo, relativePoint, x, y)
+            self._points[#self._points + 1] =
+                { point = point, relativeTo = relativeTo, relativePoint = relativePoint, x = x, y = y }
+        end,
+        GetNumPoints = function(self) return #self._points end,
+        GetPoint = function(self, index)
+            local p = self._points[index or 1]
+            if not p then return nil end
+            return p.point, p.relativeTo, p.relativePoint, p.x, p.y
+        end,
+        SetSize   = function(self, w, h) self._width = w; self._height = h end,
+        SetWidth  = function(self, w) self._width = w end,
+        SetHeight = function(self, h) self._height = h end,
+        GetSize   = function(self) return self._width, self._height end,
+        GetWidth  = function(self) return self._width end,
+        GetHeight = function(self) return self._height end,
+        SetFont = function(self, path, size, flags)
+            self._font = { path = path, size = size, flags = flags }
+        end,
+        GetFont = function(self)
+            if type(self._font) ~= "table" then return nil, nil, nil end
+            return self._font.path, self._font.size, self._font.flags
+        end,
+        SetFontObject = function(self, obj) self._fontObject = obj end,
+        GetFontObject = function(self) return self._fontObject end,
+        SetJustifyH = function(self, j) self._justifyH = j end,
+        GetJustifyH = function(self) return self._justifyH end,
+        SetWordWrap = function(self, wrap) self._wordWrap = wrap and true or false end,
+        GetWordWrap = function(self) return self._wordWrap end,
         GetName = function(self) return self._name end,
         -- ADR 0318 -- button-aware, matching the REAL client's `OnClick(self, button,
         -- down)` signature: a right-click gesture (D2) cannot be driven at all through a
@@ -1743,14 +1792,37 @@ end
 """
 
 
-def _to_py(obj):
+def _to_py(obj, _seen=None):
     """Recursively convert a Lua value to a pure-Python structure. Lua tables become
     dicts keyed by their Lua keys (a sequence reads back as {1:…, 2:…}, exactly as
     `app.character_savedvars.parse_file` yields), so the result drops straight into the
-    real ingest parsers."""
-    if lupa.lua_type(obj) == "table":
-        return {k: _to_py(v) for k, v in obj.items()}
-    return obj
+    real ingest parsers.
+
+    CYCLE-SAFE. A naive walk here blows the stack on any table that references itself,
+    and that is not hypothetical: a UI frame holding a child FontString, anchored back
+    to its parent, is an ordinary two-node cycle. When this function could not traverse
+    one, the cost landed on PRODUCTION code — ADR 0319's alert panel anchored two font
+    strings to `UIParent` with hardcoded screen offsets purely to keep the graph acyclic,
+    which silently detaches them if the panel ever moves. A test harness must never
+    dictate the shape of the thing it tests, so the cycle is handled here instead.
+
+    Identity is `str(obj)` (lupa renders a table's address) because lupa hands back a
+    FRESH wrapper object on every access: `is`, `id()` and `==` are all unusable, and
+    `{table: ...}` would key on the wrapper rather than the table. The partially-built
+    dict is registered BEFORE recursing, so a back-reference resolves to it and the
+    Python result mirrors the Lua cycle rather than exploding."""
+    if lupa.lua_type(obj) != "table":
+        return obj
+    if _seen is None:
+        _seen = {}
+    key = str(obj)
+    if key in _seen:
+        return _seen[key]
+    out: dict = {}
+    _seen[key] = out
+    for k, v in obj.items():
+        out[k] = _to_py(v, _seen)
+    return out
 
 
 class Addon:
@@ -1813,6 +1885,55 @@ class Addon:
         exact `name` — proves a widget is created ONCE and reused, not re-created per
         call."""
         return int(self.g.MOCK_FRAME_COUNT_BY_NAME(name))
+
+    # geometry/appearance readers (ADR 0319 D13, harness addition 4) --------
+    def _resolve_frame(self, frame):
+        """Accept EITHER a global frame name (resolved via `MOCK_FRAME_BY_NAME`, the
+        existing named-frame lookup) OR an already-resolved Lua frame table (e.g. an
+        unnamed FontString read off a parent frame's field, `panel['senderText']` — a
+        `CreateFontString(nil, ...)` call never gets a `_G` entry at all) — every
+        reader below takes either, so a spec can reach an unnamed FontString child
+        exactly as easily as a named frame."""
+        if isinstance(frame, str):
+            return self.g.MOCK_FRAME_BY_NAME(frame)
+        return frame
+
+    def frame_has_anchor(self, frame) -> bool:
+        """True once at least one `SetPoint` call was recorded on `frame` — a frame
+        with zero anchors is never positioned on screen, however it's sized."""
+        f = self._resolve_frame(frame)
+        if lupa.lua_type(f) != "table":
+            return False
+        pts = f["_points"]
+        return lupa.lua_type(pts) == "table" and len(_to_py(pts) or {}) > 0
+
+    def frame_size(self, frame) -> tuple | None:
+        """`(width, height)` as last recorded via `SetSize`/`SetWidth`/`SetHeight` —
+        `None` if `frame` doesn't resolve to a real mock frame at all (distinct from a
+        resolved frame whose size is still the unset `(0, 0)` default)."""
+        f = self._resolve_frame(frame)
+        if lupa.lua_type(f) != "table":
+            return None
+        return (f["_width"], f["_height"])
+
+    def frame_has_font(self, frame) -> bool:
+        """True once `SetFont` or `SetFontObject` was recorded on `frame` — an
+        unfonted FontString renders nothing, whatever text it holds."""
+        f = self._resolve_frame(frame)
+        if lupa.lua_type(f) != "table":
+            return False
+        return f["_font"] is not False or f["_fontObject"] is not False
+
+    def frame_word_wraps(self, frame) -> bool:
+        """True if `frame` will wrap long text: an explicit `SetWordWrap(true)`, OR an
+        explicit non-zero width (wrapping is meaningless without a bound to wrap
+        against)."""
+        f = self._resolve_frame(frame)
+        if lupa.lua_type(f) != "table":
+            return False
+        if f["_wordWrap"] is True:
+            return True
+        return bool(f["_width"])
 
     def enter_instance(self, instance_id: int, name: str = "Wailing Caverns",
                        itype: str = "party", difficulty: str = "Normal") -> None:
