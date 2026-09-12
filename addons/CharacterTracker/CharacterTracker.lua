@@ -946,8 +946,24 @@ end
 -- is pcall-guarded so any reputation-API drift skips the capture rather than erroring,
 -- and an empty result (API not ready) never clobbers a known snapshot — every character
 -- has at least its race/city factions, so zero factions means "not readable", not "none".
+--
+-- Re-entry guard (GitHub #29): snapshotReputation() calls ExpandAllFactionHeaders(),
+-- and the real client fires UPDATE_FACTION SYNCHRONOUSLY from inside that call — the
+-- handler table below routes UPDATE_FACTION straight back into captureReputation. With
+-- no guard that is captureReputation -> snapshotReputation -> ExpandAllFactionHeaders ->
+-- UPDATE_FACTION -> captureReputation -> ... until the real C stack overflows; the pcall
+-- here only observes the error AFTER the stack is already gone, so it cannot substitute
+-- for one. The flag is set BEFORE snapshotReputation can reach ExpandAllFactionHeaders,
+-- so a nested re-entry (from either the UPDATE_FACTION handler or the PLAYER_LOGIN seed
+-- call) returns immediately instead of recursing, and it is cleared unconditionally
+-- right after the pcall — on the success path and the caught-error path alike — so one
+-- bad walk can never wedge reputation capture off for the rest of the session.
+local reputationCaptureInProgress = false
 local function captureReputation()
+    if reputationCaptureInProgress then return end
+    reputationCaptureInProgress = true
     local ok, factions = pcall(snapshotReputation)
+    reputationCaptureInProgress = false
     if not ok or type(factions) ~= "table" or #factions == 0 then return end
     entry()["reputation"] = { ["ts"] = time(), ["factions"] = factions }
 end

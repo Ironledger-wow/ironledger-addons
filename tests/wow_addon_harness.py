@@ -1823,6 +1823,94 @@ function MOCK_FRAME_COUNT_BY_NAME(name)
     end
     return n
 end
+
+-- ── Reputation mock (ADR 0100 addon-level coverage) ──────────────────────────
+-- The addon's `snapshotReputation` reads the LEGACY `GetFactionInfo(index)` (checked
+-- first in `reputationRow`) and expands headers via whichever of
+-- `C_Reputation.ExpandAllFactionHeaders` / the global `ExpandAllFactionHeaders` this
+-- client exposes. `MOCK.factions` is a staged array of rows in ENUMERATION order
+-- (headers + real factions); each row is `{name=, factionID=, standing=, min=, max=,
+-- cur=, isHeader=}`. `GetFactionInfo`'s 14-value Classic Era return is mirrored
+-- EXACTLY in the field order `reputationRow` destructures:
+--   name, description, standingID, barMin, barMax, barValue, atWarWith,
+--   canToggleAtWar, isHeader, isCollapsed, hasRep, isWatched, isChild, factionID
+--
+-- CRITICAL (the live bug this mock exists to expose): on the real client,
+-- `ExpandAllFactionHeaders()` fires `UPDATE_FACTION` SYNCHRONOUSLY, re-entering the
+-- addon's own event handler before the original call returns. `MOCK.expandRefire`
+-- defaults to `true` so a spec that stages nothing special still reproduces this —
+-- an addon with no recursion guard recurses UPDATE_FACTION -> captureReputation ->
+-- ExpandAllFactionHeaders -> UPDATE_FACTION -> ... `MOCK.expandDepthLimit` bounds that
+-- re-entrancy: past it, the mock `error()`s instead of recursing forever, so a broken
+-- (unguarded) addon fails a plain call-count assertion rather than blowing the real C
+-- stack / hanging pytest. Every recursive level's OWN `pcall(snapshotReputation)`
+-- catches that error at whatever depth it fires, so the error never reaches Lua's
+-- top level or Python — it shows up ONLY as an inflated `MOCK_EXPAND_CALLS()`.
+--
+-- `MOCK.repApi` selects which header-expansion surface is exposed — "c_reputation"
+-- (default, forward-compat path) exposes ONLY `C_Reputation.ExpandAllFactionHeaders`;
+-- "legacy" exposes ONLY the global `ExpandAllFactionHeaders` — so a spec can drive
+-- either arm of the addon's `if C_Reputation... elseif ExpandAllFactionHeaders...`
+-- fallback deliberately, one at a time.
+MOCK.factions = {}
+MOCK.expandCalls = 0
+MOCK.expandRefire = true
+MOCK.expandDepthLimit = 25
+MOCK.repApi = "c_reputation"
+-- Counts completed snapshot CYCLES, not header-expansion calls: `GetNumFactions()` is
+-- read immediately after `ExpandAllFactionHeaders()` RETURNS, so a re-entrant level whose
+-- own expansion call raised (past `expandDepthLimit`) never reaches this line -- distinct
+-- from `expandCalls`, which counts every attempt including the one that aborts. A correctly
+-- guarded addon reads this exactly once per real `UPDATE_FACTION`; today's unguarded one
+-- reads it once per surviving level of the cascade.
+MOCK.numFactionsCalls = 0
+
+function MOCK_SET_FACTIONS(list) MOCK.factions = list end
+function MOCK_EXPAND_CALLS() return MOCK.expandCalls end
+function MOCK_NUM_FACTIONS_CALLS() return MOCK.numFactionsCalls end
+function MOCK_SET_EXPAND_REFIRE(b) MOCK.expandRefire = b and true or false end
+
+local function _doExpandAllFactionHeaders()
+    MOCK.expandCalls = MOCK.expandCalls + 1
+    if MOCK.expandCalls > MOCK.expandDepthLimit then
+        error("MOCK_EXPAND_DEPTH_EXCEEDED: ExpandAllFactionHeaders re-fired " ..
+              "UPDATE_FACTION " .. MOCK.expandCalls .. " times with no recursion " ..
+              "guard -- this is the live bug under test, not a harness fault")
+    end
+    if MOCK.expandRefire then
+        FIRE("UPDATE_FACTION")
+    end
+end
+
+function GetNumFactions()
+    MOCK.numFactionsCalls = MOCK.numFactionsCalls + 1
+    return #MOCK.factions
+end
+function GetFactionInfo(i)
+    local f = MOCK.factions[i]
+    if not f then return nil end
+    return f.name, f.description or "", f.standing, f.min or 0, f.max or 0,
+           f.cur or 0, false, false, f.isHeader or false, false, true, true,
+           false, f.factionID
+end
+
+local function _applyRepApi()
+    C_Reputation = C_Reputation or {}
+    if MOCK.repApi == "legacy" then
+        C_Reputation.ExpandAllFactionHeaders = nil
+        C_Reputation.GetNumFactions = nil
+        ExpandAllFactionHeaders = _doExpandAllFactionHeaders
+    else
+        C_Reputation.ExpandAllFactionHeaders = _doExpandAllFactionHeaders
+        C_Reputation.GetNumFactions = GetNumFactions
+        ExpandAllFactionHeaders = nil
+    end
+end
+function MOCK_SET_REPUTATION_API(which)
+    MOCK.repApi = which
+    _applyRepApi()
+end
+_applyRepApi()
 """
 
 
@@ -3374,6 +3462,61 @@ class Addon:
         degraded = out.get("degraded")
         if isinstance(degraded, dict):
             out["degraded"] = [degraded[k] for k in sorted(degraded)]
+        return out
+
+    # reputation (ADR 0100 addon-level coverage) -----------------------------
+    def set_reputation_factions(self, factions: list[dict]) -> None:
+        """Stage the faction list ``GetFactionInfo``/``GetNumFactions`` enumerate, in
+        ENUMERATION order. Each entry: ``{name, factionID, standing, min=0, max=0, cur=0,
+        isHeader=False}`` — a pure organizational header omits ``factionID``/``standing``
+        (or passes them as ``None``, which ``_py_to_lua`` drops as an absent field), matching
+        the real client. Replaces any previously staged list wholesale."""
+        self.g.MOCK_SET_FACTIONS(self._py_to_lua(factions))
+
+    def set_reputation_api(self, which: str) -> None:
+        """Select which header-expansion surface is exposed: ``"c_reputation"`` (default —
+        only ``C_Reputation.ExpandAllFactionHeaders``/``GetNumFactions`` exist) or
+        ``"legacy"`` (only the global ``ExpandAllFactionHeaders`` exists) — drives one arm at
+        a time of the addon's ``if C_Reputation... elseif ExpandAllFactionHeaders...``
+        fallback."""
+        self.g.MOCK_SET_REPUTATION_API(which)
+
+    def set_reputation_expand_refire(self, b: bool) -> None:
+        """Whether the mock ``ExpandAllFactionHeaders`` re-fires ``UPDATE_FACTION``
+        synchronously, modelling the real client (default ``True`` — set ``False`` only to
+        isolate a spec from the live re-entrancy bug this mock exists to expose)."""
+        self.g.MOCK_SET_EXPAND_REFIRE(b)
+
+    def reputation_expand_calls(self) -> int:
+        """How many times the mock ``ExpandAllFactionHeaders`` has been called so far
+        (across BOTH the ``c_reputation`` and ``legacy`` surfaces — only one is ever wired at
+        a time)."""
+        return int(self.g.MOCK_EXPAND_CALLS())
+
+    def reputation_snapshot_reads(self) -> int:
+        """How many times the mock ``GetNumFactions`` has been read so far — a completed
+        snapshot CYCLE, distinct from ``reputation_expand_calls()``: a re-entrant level whose
+        OWN ``ExpandAllFactionHeaders`` call raised (past the mock's depth limit) never
+        reaches this read, so this counts only cycles that ran all the way to a write. A
+        correctly guarded addon reads this exactly once per real ``UPDATE_FACTION``."""
+        return int(self.g.MOCK_NUM_FACTIONS_CALLS())
+
+    def reputation(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+        """The character's ``["reputation"]`` latest-wins snapshot (ADR 0100) as a Python
+        dict ``{ts, factions}``, with ``factions`` flattened from the Lua-array-as-dict shape
+        into a Python list of ``{id, name, group, standing, min, max, cur, seq}`` dicts in
+        enumeration order (mirrors ``session()``/``levelups()``). ``None`` if no snapshot has
+        been written yet (the section is unwritten). An empty array flattens to ``[]``, not
+        dropped."""
+        raw = self.char(realm, name).get("reputation")
+        if not isinstance(raw, dict):
+            return None
+        out = dict(raw)
+        factions = out.get("factions")
+        if isinstance(factions, dict):
+            out["factions"] = [factions[k] for k in sorted(factions)]
+        elif factions is None:
+            out["factions"] = []
         return out
 
     # action bars, resolved UI geometry, Edit Mode metadata (ADR 0260) -----
