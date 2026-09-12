@@ -271,7 +271,12 @@ end
 -- the slash handler capturing an unrelated global of the same name.
 local fireAlert
 
-SLASH_CHATWATCHER1 = "/cw"
+-- NEVER a one-or-two-letter token: `/cw` is one of the CLIENT's own whisper
+-- aliases, and registering it here shadowed Blizzard's handler, breaking every
+-- whisper path in the game (clicking a name in chat, and the portrait right-click
+-- menu, both build their text from SLASH_WHISPER1, whose value is "/cw").
+SLASH_CHATWATCHER1 = "/chatwatcher"
+SLASH_CHATWATCHER2 = "/cwatch"
 SlashCmdList["CHATWATCHER"] = function(msg)
     msg = (msg or ""):match("^%s*(.-)%s*$")
     local names = sortedRuleNames()
@@ -308,7 +313,7 @@ SlashCmdList["CHATWATCHER"] = function(msg)
     local rule, toggle = msg:match("^(%S+)%s+(%S+)$")
     toggle = toggle and toggle:lower() or nil
     if not rule or not ChatWatcher.RULES[rule] or (toggle ~= "on" and toggle ~= "off") then
-        print("ChatWatcher: usage /cw <rule> on / off, or /cw cooldown <minutes>. Valid rules: "
+        print("ChatWatcher: usage /chatwatcher <rule> on / off, or /chatwatcher cooldown <minutes>. Valid rules: "
             .. table.concat(names, ", "))
         return
     end
