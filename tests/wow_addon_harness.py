@@ -1144,6 +1144,17 @@ function CreateFrame(kind, name, parent, template)
         RegisterEvent   = function(self, e) self._events[e] = true end,
         UnregisterEvent = function(self, e) self._events[e] = nil end,
         SetScript       = function(self, which, fn)
+            -- WoW rejects a script the widget does not define: setting "OnClick" on a
+            -- plain Frame raises "Attempted to set nonexistent script 'OnClick'".
+            -- Only Buttons have it. The mock used to accept any name silently, which is
+            -- how ADR 0319's alert card shipped as a Frame with an OnClick handler and
+            -- errored on the operator's first live alert while 93 specs stayed green.
+            -- Modelling the rejection is what makes that class of defect RED here
+            -- instead of in the game.
+            if which == "OnClick" and self._kind ~= "Button" and self._kind ~= "CheckButton" then
+                error("Attempted to set nonexistent script 'OnClick' on a " ..
+                      tostring(self._kind) .. " (only Button widgets have OnClick)", 2)
+            end
             if which == "OnEvent" then self._onevent = fn
             elseif which == "OnClick" then self._onclick = fn end
         end,

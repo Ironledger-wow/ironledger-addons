@@ -384,9 +384,16 @@ local function ensureCardFrame(poolIndex)
     if cardPool[poolIndex] then
         return cardPool[poolIndex]
     end
-    local card = CreateFrame("Frame", "ChatWatcherAlertCard" .. poolIndex, UIParent)
+    -- A BUTTON, not a Frame. Only Button widgets define OnClick; calling
+    -- SetScript("OnClick", ...) on a plain Frame raises "Attempted to set
+    -- nonexistent script 'OnClick'" and aborts card construction mid-build.
+    -- This shipped as a Frame and errored on the operator's first live alert.
+    -- AuctionFlipper's clickable rows are the house precedent: Button plus
+    -- RegisterForClicks.
+    local card = CreateFrame("Button", "ChatWatcherAlertCard" .. poolIndex, UIParent)
     card:SetSize(420, 100)
     card:EnableMouse(true)
+    card:RegisterForClicks("AnyUp")
 
     -- Near-black background at 88% -- a plain texture, deliberately never
     -- SetBackdrop/BackdropTemplate (that dependency is avoided entirely).
