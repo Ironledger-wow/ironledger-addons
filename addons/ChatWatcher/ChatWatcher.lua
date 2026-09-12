@@ -78,6 +78,19 @@ function ChatWatcher.matchRules(normalizedBody, rules)
     return matched
 end
 
+-- escapePipes (D16) -- doubles every `|` so untrusted text can never inject a
+-- WoW escape sequence (`|c` colour, `|r` reset, `|H...|h` hyperlink, `|T`
+-- texture) when rendered into the chat frame or a card FontString. Applied at
+-- every render boundary, to every untrusted string (message body, sender,
+-- channel/where), and never to anything matchRules/labelIntent/normalizeBody
+-- see or to the raw body stored in ChatWatcher.alerts -- escaping is
+-- DISPLAY-ONLY. The parenthesized call is mandatory: a bare gsub tail-call
+-- returns two values (string, count), and this must return exactly one, like
+-- every other public function here.
+local function escapePipes(s)
+    return (tostring(s):gsub("|", "||"))
+end
+
 -- labelIntent (D3) -- "buy" | "sell" | "unknown". Never suppresses a
 -- matchRules() result; the two are computed independently. BUY markers are
 -- checked FIRST and win outright when both fire ("anyone selling stock boost?"
@@ -295,7 +308,7 @@ SlashCmdList["CHATWATCHER"] = function(msg)
     local rule, toggle = msg:match("^(%S+)%s+(%S+)$")
     toggle = toggle and toggle:lower() or nil
     if not rule or not ChatWatcher.RULES[rule] or (toggle ~= "on" and toggle ~= "off") then
-        print("ChatWatcher: usage /cw <rule> on|off, or /cw cooldown <minutes>. Valid rules: "
+        print("ChatWatcher: usage /cw <rule> on / off, or /cw cooldown <minutes>. Valid rules: "
             .. table.concat(names, ", "))
         return
     end
@@ -482,18 +495,18 @@ end
 local function showAlertCard(sender, rule, intent, message, where, lineType, channelName, arrivedAt)
     local card = nextCardFrame()
     local color = sourceColor(lineType, channelName)
-    card.senderText:SetText(sender)
+    card.senderText:SetText(escapePipes(sender))
     card.senderText:SetTextColor(color[1], color[2], color[3])
     card.spine:SetColorTexture(color[1], color[2], color[3], 1)
     card.ruleText:SetText(rule)
-    card.whereText:SetText(where)
+    card.whereText:SetText(escapePipes(where))
     if intent == "sell" then
         card.intentText:SetTextColor(INTENT_COLOR_SELL[1], INTENT_COLOR_SELL[2], INTENT_COLOR_SELL[3])
     else
         card.intentText:SetTextColor(INTENT_COLOR_OTHER[1], INTENT_COLOR_OTHER[2], INTENT_COLOR_OTHER[3])
     end
     card.intentText:SetText(intent)
-    card.messageText:SetText(message)
+    card.messageText:SetText(escapePipes(message))
     card.whenText:SetText(formatArrivalTime(arrivedAt))
     card:Show()
     repositionCards()
@@ -506,7 +519,7 @@ end
 -- repeat -- so a suppressed alert prints nothing, by construction rather than
 -- by a separate check here.
 local function printAlertLine(sender, ruleName, intent, message)
-    print(sender .. " (" .. ruleName .. ", " .. intent .. "): " .. message)
+    print(escapePipes(sender) .. " (" .. ruleName .. ", " .. intent .. "): " .. escapePipes(message))
 end
 
 fireAlert = function(sender, ruleName, intent, lineType, channelName, message, now)
