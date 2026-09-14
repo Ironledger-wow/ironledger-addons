@@ -103,18 +103,20 @@ from pathlib import Path
 
 import lupa
 
-from tests.wow_addon_harness import Addon, _to_py
+from tests.wow_addon_harness import Addon, _to_py, load_client_profile
 
 FLIPPER_ADDON = (Path(__file__).resolve().parent.parent / "addons"
                   / "AuctionFlipper" / "AuctionFlipper.lua")
 
-# Arbitrary but FIXED for the life of the mock — only needs to match between the
-# `AuctionDBSaved["itemDB_" .. WOW_PROJECT_ID]` key the mock builds and the key the
-# (future) addon computes off the same global, exactly as the real client's
-# WOW_PROJECT_ID constant does for AHDB itself.
-WOW_PROJECT_ID = 2
+# Templated from the named client profile's `project_id` (ADR 0321 D6) — only needs to
+# match between the `AuctionDBSaved["itemDB_" .. WOW_PROJECT_ID]` key the mock builds
+# and the key the addon computes off the same global, exactly as the real client's
+# WOW_PROJECT_ID constant does for AHDB itself. `WOW_PROJECT_ID` (the module constant,
+# still 2 today via the default "classic_era" profile) is kept for backward
+# compatibility — `tests/test_auctionflipper_mock_fidelity.py` imports it directly.
+WOW_PROJECT_ID = load_client_profile("classic_era")["project_id"]
 
-_FLIPPER_MOCK = r"""
+_FLIPPER_MOCK_TEMPLATE = r"""
 WOW_PROJECT_ID = __WOW_PROJECT_ID__
 
 -- The real client always exposes InsecureActionButtonTemplate's key-binding override
@@ -632,20 +634,33 @@ function MOCK_RUN_SLASH(cmd)
     end
     return false
 end
-""".replace("__WOW_PROJECT_ID__", str(WOW_PROJECT_ID))
+"""
+
+
+def _flipper_mock_lua(project_id: int) -> str:
+    """The AHDB/AuctionFlipper mock Lua, templated for `project_id` (ADR 0321 D6)."""
+    return _FLIPPER_MOCK_TEMPLATE.replace("__WOW_PROJECT_ID__", str(project_id))
+
+
+# Byte-identical to the pre-0321 module-level constant (still project id 2, via the
+# default "classic_era" profile) — `boot_ahdb_mock()` below keeps using this directly.
+_FLIPPER_MOCK = _flipper_mock_lua(WOW_PROJECT_ID)
 
 
 def boot_flipper(realm: str = "Whitemane", money: int = 10_000_000,
-                  c_timer: bool = True) -> Addon:
+                  client: str = "classic_era") -> Addon:
     """Boot the real AuctionFlipper addon (FileNotFoundError today: the addon doesn't
     exist yet) with the AHDB + live-list + PlaceAuctionBid mock injected. `money`
     defaults generously high (a spec testing D7 affordability overrides it explicitly)
     so a spec unrelated to affordability never accidentally trips the "unaffordable"
-    rail. `UnitFactionGroup` is inherited from the shared `_PRELUDE` and always reads
-    "Alliance" (the PLAYER's own faction, not AHDB's per-scan `faction` field — F1/D7
-    deliberately never gates on it)."""
-    a = Addon(c_timer=c_timer, addon_path=FLIPPER_ADDON)
-    a.lua.execute(_FLIPPER_MOCK)
+    rail. `client` (ADR 0321 D6, replacing the retired `c_timer=` flag) threads to
+    `Addon(client=...)` AND templates the injected mock's own `WOW_PROJECT_ID` from the
+    SAME named profile, so `AuctionDBSaved["itemDB_" .. WOW_PROJECT_ID]` always matches
+    whatever the addon itself reads. `UnitFactionGroup` is inherited from the shared
+    `_PRELUDE` and reads the profile's faction (the PLAYER's own faction, not AHDB's
+    per-scan `faction` field — F1/D7 deliberately never gates on it)."""
+    a = Addon(client=client, addon_path=FLIPPER_ADDON)
+    a.lua.execute(_flipper_mock_lua(load_client_profile(client)["project_id"]))
     a.g.MOCK_SET_REALM(realm)
     a.g.MOCK_SET_MONEY(money)
     return a

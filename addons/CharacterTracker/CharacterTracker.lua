@@ -117,7 +117,7 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 58
+local SCHEMA_VERSION = 59
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -655,6 +655,37 @@ local function snapshotReputation()
     return factions
 end
 
+-- ── client identity stamp (ADR 0321 D3) ──────────────────────────────────────
+-- Every capture stamps the client build it ran on, so a captured row's provenance
+-- is never guessed after the fact. Existence-guarded throughout (ADR 0321 D1: never
+-- branch on WOW_PROJECT_ID, only detect whether the accessor exists at all) — a
+-- client build that lacks WOW_PROJECT_ID/GetBuildInfo entirely, or whose
+-- GetBuildInfo returns fewer than 4 values, degrades field-by-field rather than
+-- erroring or omitting the whole stamp.
+local function clientStamp()
+    local version, build, toc
+    if GetBuildInfo then
+        version, build, _, toc = GetBuildInfo()
+    end
+    return {
+        ["project"] = WOW_PROJECT_ID,
+        ["version"] = version,
+        ["build"] = build,
+        ["toc"] = toc,
+    }
+end
+
+-- The realm id embedded in the player's own GUID (ADR 0182's `Player-<realmId>-
+-- <serial>` shape, parsed here for the first time). `0` is a valid id and must not
+-- be treated as absent; only a missing/unmatched GUID yields nil, and never errors.
+local function realmIdFromGUID()
+    local guid = UnitGUID("player")
+    if not guid then return nil end
+    local id = guid:match("^Player%-(%d+)%-")
+    if not id then return nil end
+    return tonumber(id)
+end
+
 -- ── SavedVariables write ─────────────────────────────────────────────────────
 -- Keyed by "Realm.Name" so one account-wide file holds every alt; the latest
 -- snapshot for a character overwrites its own entry (ingest is idempotent and
@@ -690,6 +721,11 @@ local function entry()
     -- realm transfer). Read dynamically each capture, not cached, so it always reflects the
     -- current unit.
     c["guid"] = UnitGUID("player")
+    -- Client stamp + realm id (ADR 0321 D3): replaced WHOLESALE on every refresh,
+    -- never merged, so a stale field from a previous client build can't survive a
+    -- later one that no longer publishes it.
+    c["client"] = clientStamp()
+    c["realmId"] = realmIdFromGUID()
     c["ts"] = time()
     CharacterTrackerDB["chars"][key] = c
     return c

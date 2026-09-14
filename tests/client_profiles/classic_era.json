@@ -1,0 +1,25 @@
+{
+  "measured": "harness-derived",
+  "project_id": 2,
+  "build": {"version": "1.15.9", "build": "69722", "date": "", "toc": 11509},
+  "max_level": 60,
+  "faction": "Alliance",
+  "api": [
+    "C_Timer",
+    "C_EditMode",
+    "C_Container",
+    "C_Reputation.GetFactionDataByIndex",
+    "C_Reputation.ExpandAllFactionHeaders",
+    "C_QuestLog.GetAllCompletedQuestIDs",
+    "C_Spell.GetSpellInfo",
+    "C_TradeSkillUI",
+    "GetAuctionItemInfo",
+    "GetNumAuctionItems",
+    "QueryAuctionItems",
+    "PlaceAuctionBid",
+    "GetTradeSkillInfo",
+    "GetCraftInfo",
+    "WOW_PROJECT_ID",
+    "GetBuildInfo"
+  ]
+}

@@ -27,6 +27,7 @@ under test.
 """
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -42,6 +43,34 @@ _ADDON = Path(__file__).resolve().parent.parent / "addons" / "CharacterTracker" 
 # (Mirrors how the docs registry derives layer members / gap tables / counts rather than
 # hand-typing them.) Parsed from source, not imported, since the addon is Lua.
 SCHEMA_VERSION = int(re.search(r"SCHEMA_VERSION\s*=\s*(\d+)", _ADDON.read_text()).group(1))
+
+# ── client profiles (ADR 0321 D6/D7) ────────────────────────────────────────────
+_CLIENT_PROFILES_DIR = Path(__file__).resolve().parent / "client_profiles"
+
+_PROFILE_REQUIRED_SCALARS = ("measured", "project_id", "build", "max_level", "faction")
+
+
+def load_client_profile(name: str) -> dict:
+    """Load a named client profile (`tests/client_profiles/<name>.json`) — the data a
+    `Addon(client=...)` boot models a WoW client build from (ADR 0321 D6/D7): project
+    id, the `GetBuildInfo()` tuple, max level, default faction, and the set of API
+    namespaces/functions that client build defines (`api`).
+
+    `FileNotFoundError` for an unknown name (no silent "start as a copy of Era"
+    placeholder — D7 is explicit that a placeholder profile is a test that passes for
+    the wrong reason). `ValueError` when a required scalar key
+    (measured/project_id/build/max_level/faction) is missing. A missing `"api"` key
+    means `[]` (a client build asserting no togglable namespace/function at all),
+    never an error — every OTHER key is required, only `api` defaults."""
+    path = _CLIENT_PROFILES_DIR / f"{name}.json"
+    if not path.exists():
+        raise FileNotFoundError(f"no client profile named {name!r} at {path}")
+    profile = json.loads(path.read_text())
+    for key in _PROFILE_REQUIRED_SCALARS:
+        if key not in profile:
+            raise ValueError(f"client profile {name!r} is missing required key {key!r}")
+    profile.setdefault("api", [])
+    return profile
 
 # Mock WoW client. Defined in Lua so the addon's `:method()` / multi-return call sites work
 # with no Python↔Lua marshalling. `MOCK` is the control surface; `MOCK_*` are test setters.
@@ -60,6 +89,13 @@ SlashCmdList = {}
 MOCK = {
     now = 1000,
     realm = "Whitemane",
+    -- Client-profile-driven state (ADR 0321 D6/D7): faction, max level, and the
+    -- GetBuildInfo() tuple are now MODEL data (a named client profile), not hardcoded
+    -- constants -- MOCK_SET_FACTION/MOCK_SET_MAX_LEVEL/MOCK_SET_BUILD_INFO below are
+    -- called by `Addon.__init__` from the loaded profile, before the addon chunk runs.
+    faction = "Alliance",   -- UnitFactionGroup("player") -- was a hardcoded constant
+    maxLevel = 60,          -- GetMaxPlayerLevel() -- was a hardcoded constant
+    buildInfo = nil,        -- {version, build, date, toc} or nil -- GetBuildInfo()
     instance = nil,      -- nil = open world; else {id, name, type, difficulty}
     inRaid = false,
     groupNum = 0,
@@ -162,6 +198,19 @@ MOCK = {
 -- ── test setters (called from Python) ──────────────────────────────────────
 function MOCK_SET_TIME(t) MOCK.now = t end
 function MOCK_SET_REALM(r) MOCK.realm = r end
+-- Client-profile setters (ADR 0321 D6). Literal passthrough (no validation/coercion) --
+-- MOCK_SET_FACTION("Scourge") stores "Scourge" verbatim, exactly as a real (if unusual)
+-- UnitFactionGroup return would.
+function MOCK_SET_FACTION(f) MOCK.faction = f end
+function MOCK_SET_MAX_LEVEL(n) MOCK.maxLevel = n end
+-- GetBuildInfo()'s 4-tuple. LITERAL passthrough per field (no `or` default), so a spec
+-- can stage a genuinely short return (e.g. `date`/`toc` left nil) to model an older/
+-- partial client build -- trailing Lua nils are indistinguishable from a short return
+-- when captured positionally, so this alone can model GetBuildInfo returning only 2
+-- values.
+function MOCK_SET_BUILD_INFO(version, build, date, toc)
+    MOCK.buildInfo = { version = version, build = build, date = date, toc = toc }
+end
 -- Stage a CVar value BEFORE an addon loads (ADR 0319 D15, harness addition 5) -- models
 -- the real client, where CVars are already resolved before any addon's file executes.
 function MOCK_SET_CVAR(name, value) MOCK.cvars[name] = value end
@@ -456,7 +505,7 @@ function UnitGUID(u) local x = MOCK.units[u]; return x and x.guid or nil end
 function UnitName(u) local x = MOCK.units[u]; return x and x.name or nil end
 function UnitClass(u) local x = MOCK.units[u]; return nil, (x and x.class or nil) end  -- (localized, TOKEN)
 function UnitLevel(u) local x = MOCK.units[u]; return x and x.level or nil end
-function UnitFactionGroup(u) return "Alliance" end
+function UnitFactionGroup(u) return MOCK.faction end
 
 function CombatLogGetCurrentEventInfo()
     local c = MOCK.clog
@@ -530,7 +579,18 @@ function UnitXPMax(u)
     local p = MOCK.units[u or "player"]
     return (p and p.xpmax) or 0
 end
-function GetMaxPlayerLevel() return 60 end
+function GetMaxPlayerLevel() return MOCK.maxLevel end
+-- Client identity (ADR 0321 D3/D6): WOW_PROJECT_ID is a plain global (undefined here --
+-- `Addon.__init__` sets it from the loaded client profile, then nils it right back out
+-- if the profile's `api` list omits "WOW_PROJECT_ID", modelling a client build that
+-- exposes no project constant at all). GetBuildInfo() returns the profile's 4-tuple
+-- staged via MOCK_SET_BUILD_INFO above; togglable the same way via "GetBuildInfo" in
+-- the profile's `api` list.
+function GetBuildInfo()
+    if not MOCK.buildInfo then return nil end
+    local b = MOCK.buildInfo
+    return b.version, b.build, b.date, b.toc
+end
 function RequestTimePlayed() end
 
 -- Native chat-logging toggle (ADR 0193). The addon's PLAYER_LOGIN handler enables WoW's
@@ -1911,6 +1971,39 @@ function MOCK_SET_REPUTATION_API(which)
     _applyRepApi()
 end
 _applyRepApi()
+
+-- ── Client-profile API existence (ADR 0321 D6) ───────────────────────────────
+-- The single mechanism `Addon(client=...)` uses to model "this client build lacks X",
+-- replacing four ad-hoc switches that predate it (`Addon(c_timer=False)`, the
+-- `MOCK.reputationApi`/`repApi` toggle above, a `C_EditMode` nil toggle, and a
+-- deliberately-undefined `C_PetitionInfo`) with one declarative registry a named
+-- profile's `api` list drives. `MOCK_APPLY_API_PROFILE(apiSet)` nils every registered
+-- name NOT present in `apiSet` (a set table `{name=true, ...}`); a dotted name
+-- ("C_Reputation.ExpandAllFactionHeaders") nils that FIELD on the namespace table
+-- (a no-op if the namespace itself is absent), everything else nils the bare global.
+local _TOGGLABLE_API = {
+    "C_Timer", "C_EditMode", "C_PetitionInfo", "C_Container",
+    "C_Reputation.GetFactionDataByIndex", "C_Reputation.ExpandAllFactionHeaders",
+    "C_QuestLog.GetAllCompletedQuestIDs", "C_Spell.GetSpellInfo", "C_TradeSkillUI",
+    "GetAuctionItemInfo", "GetNumAuctionItems", "QueryAuctionItems", "PlaceAuctionBid",
+    "GetTradeSkillInfo", "GetCraftInfo", "WOW_PROJECT_ID", "GetBuildInfo",
+}
+local function _nilTogglableApi(name)
+    local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
+    if ns then
+        local t = _G[ns]
+        if t then t[field] = nil end
+    else
+        _G[name] = nil
+    end
+end
+function MOCK_APPLY_API_PROFILE(apiSet)
+    for _, name in ipairs(_TOGGLABLE_API) do
+        if not apiSet[name] then
+            _nilTogglableApi(name)
+        end
+    end
+end
 """
 
 
@@ -1951,9 +2044,23 @@ class Addon:
     """A booted CharacterTracker instance over a mock WoW client. Set state with the
     `mock_*` helpers, `fire()` events, and read `db()`."""
 
-    def __init__(self, c_timer: bool = True, addon_path: Path | None = None,
+    def __init__(self, client: str = "classic_era", addon_path: Path | None = None,
                  saved_vars: dict | None = None, cvars: dict | None = None):
-        """`addon_path` (ADR 0291): boot a DIFFERENT addon `.lua` file into the SAME
+        """`client` (ADR 0321 D6, replacing the retired `c_timer=` flag): the NAMED
+        client profile (`tests/client_profiles/<client>.json`, loaded via
+        `load_client_profile`) this boot models. Applied AFTER `_PRELUDE` and BEFORE
+        the addon chunk executes: `WOW_PROJECT_ID`, the `GetBuildInfo()` tuple,
+        `GetMaxPlayerLevel()`, and `UnitFactionGroup` all read the profile's values, and
+        every togglable namespace/function ABSENT from the profile's `api` list is
+        nilled (`C_Timer`, `C_EditMode`, `C_Container`, … — see `MOCK_APPLY_API_PROFILE`
+        in `_PRELUDE`). Defaults to `"classic_era"`, so `Addon()` boots byte-identical to
+        every pre-0321 caller (the harness's own long-standing constants — Alliance,
+        level 60, every togglable namespace present — are exactly that profile's
+        content). `c_timer=False` no longer exists; model that client build with
+        `client="classic_era_no_timer"` instead (`TypeError` on the retired kwarg is
+        the point — a removed switch must not silently no-op).
+
+        `addon_path` (ADR 0291): boot a DIFFERENT addon `.lua` file into the SAME
         generic mock WoW client (`_PRELUDE`) instead of CharacterTracker. Defaults to
         `None`, which resolves to `_ADDON` (CharacterTracker) — every pre-0291 caller
         passes no `addon_path` and is byte-for-byte unaffected. The mock client itself
@@ -1978,12 +2085,19 @@ class Addon:
         anything not set), so every pre-0319 caller is byte-for-byte unaffected."""
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         self.lua.execute(_PRELUDE)
-        if not c_timer:
-            # Model a client build lacking C_Timer entirely (ADR 0211 sync-fallback case).
-            # Nil the global AFTER the prelude (which defines it) and BEFORE the addon loads,
-            # so the addon's own `if C_Timer and C_Timer.After then … else <sync capture> end`
-            # style guard sees a genuinely absent C_Timer, exactly like a client without it.
-            self.lua.globals().C_Timer = None
+        profile = load_client_profile(client)
+        g = self.lua.globals()
+        build = profile["build"]
+        g.MOCK_SET_BUILD_INFO(build.get("version"), build.get("build"),
+                              build.get("date"), build.get("toc"))
+        g.MOCK_SET_MAX_LEVEL(profile["max_level"])
+        g.MOCK_SET_FACTION(profile["faction"])
+        # WOW_PROJECT_ID is a bare global (not behind a MOCK_* setter — mirrors how the
+        # real client publishes it), set BEFORE the api-existence pass below so a profile
+        # that omits "WOW_PROJECT_ID" from `api` correctly nils it right back out.
+        g.WOW_PROJECT_ID = profile["project_id"]
+        api_set = self.lua.table_from({name: True for name in profile["api"]})
+        g.MOCK_APPLY_API_PROFILE(api_set)
         if saved_vars:
             for name, value in saved_vars.items():
                 self.lua.globals()[name] = self._py_to_lua(value)
@@ -1997,6 +2111,18 @@ class Addon:
     # state setters ---------------------------------------------------------
     def set_time(self, t: int) -> None:
         self.g.MOCK_SET_TIME(t)
+
+    # client-profile setters (ADR 0321 D6) -----------------------------------
+    def set_faction(self, faction: str) -> None:
+        """`UnitFactionGroup("player")` from here on — literal passthrough (no
+        validation), so an unusual value (e.g. "Scourge") is stored verbatim."""
+        self.g.MOCK_SET_FACTION(faction)
+
+    def set_build_info(self, version, build, date, toc) -> None:
+        """`GetBuildInfo()`'s 4-tuple from here on. Literal passthrough per field (pass
+        `None` for a field to model a short/partial return — see `MOCK_SET_BUILD_INFO`
+        in `_PRELUDE`)."""
+        self.g.MOCK_SET_BUILD_INFO(version, build, date, toc)
 
     # sound / taskbar-flash spy readers (ADR 0319, harness addition 1) ------
     def play_sound_file_calls(self) -> list[dict]:
@@ -3694,12 +3820,13 @@ class Addon:
 
 def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
                player_class: str = "DRUID", player_level: int = 21,
-               realm: str = "Whitemane", c_timer: bool = True) -> Addon:
+               realm: str = "Whitemane", client: str = "classic_era") -> Addon:
     """Boot the addon with a player unit already present (the minimum every capture path
     needs: `entry()` reads realm/name/class to key the SavedVariables row). Pass
-    ``c_timer=False`` to model a client build lacking ``C_Timer`` entirely (ADR 0211
-    sync-fallback case) — see ``Addon.__init__``."""
-    a = Addon(c_timer=c_timer)
+    ``client="classic_era_no_timer"`` to model a client build lacking ``C_Timer``
+    entirely (ADR 0211 sync-fallback case) — see ``Addon.__init__`` (ADR 0321 D6;
+    replaces the retired ``c_timer=False`` flag)."""
+    a = Addon(client=client)
     a.g.MOCK_SET_REALM(realm)   # wire the advertised realm kwarg to GetRealmName()
     a.add_unit("player", player_guid, player_name, player_class, player_level)
     return a
