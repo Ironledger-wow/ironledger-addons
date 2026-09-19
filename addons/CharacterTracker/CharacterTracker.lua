@@ -217,105 +217,114 @@ local QUESTLOG_DEBOUNCE_SEC = 1
 -- skills + bags and leaves the last-known bank/recipes snapshots intact.
 
 -- ── skills (ADR 0031) ───────────────────────────────────────────────────────
--- Trade skills only here (armor/language skills stay out of scope; weapon
--- skills are a sibling facet just below, ADR 0169). WoW groups the skill list
--- under localized headers; on this single enUS account these are the two that
--- hold professions. Header-based selection means we never enumerate individual
--- profession names — a newly trained profession is captured for free.
-local PROFESSION_HEADERS = {
-    ["Professions"] = true,       -- primary: Mining, Tailoring, Enchanting, ...
-    ["Secondary Skills"] = true,  -- Cooking, First Aid, Fishing
-}
+-- `snapshotSkills` is the ONE public entry point (still called by name elsewhere
+-- in the file); PROFESSION_HEADERS/WEAPON_HEADERS, which only its legacy arm
+-- reads, are scoped inside this `do` block rather than added as more top-level
+-- main-chunk locals — Lua 5.1 caps a function (the main chunk included) at 200
+-- ACTIVE locals, and this file sits right at that ceiling (ADR 0331). A
+-- `do...end` block, unlike a function wrapper, costs no upvalues and its locals
+-- stop counting at `end`.
+local snapshotSkills
+do
+    -- Trade skills only here (armor/language skills stay out of scope; weapon
+    -- skills are a sibling facet just below, ADR 0169). WoW groups the skill list
+    -- under localized headers; on this single enUS account these are the two that
+    -- hold professions. Header-based selection means we never enumerate individual
+    -- profession names — a newly trained profession is captured for free.
+    local PROFESSION_HEADERS = {
+        ["Professions"] = true,       -- primary: Mining, Tailoring, Enchanting, ...
+        ["Secondary Skills"] = true,  -- Cooking, First Aid, Fishing
+    }
 
--- Weapon-proficiency skills (ADR 0169), collected into the sibling ["weapon_skills"]
--- facet by the SAME header-walk below. Header-based selection (not a hand-maintained
--- weapon-name list) means a newly TRAINED weapon type is captured for free, the same
--- rationale as PROFESSION_HEADERS above. Armor proficiencies / languages / class
--- skills stay out of scope (ADR 0169 Decision) — everything under any OTHER header is
--- simply not walked into either facet.
-local WEAPON_HEADERS = {
-    ["Weapon Skills"] = true,
-}
+    -- Weapon-proficiency skills (ADR 0169), collected into the sibling ["weapon_skills"]
+    -- facet by the SAME header-walk below. Header-based selection (not a hand-maintained
+    -- weapon-name list) means a newly TRAINED weapon type is captured for free, the same
+    -- rationale as PROFESSION_HEADERS above. Armor proficiencies / languages / class
+    -- skills stay out of scope (ADR 0169 Decision) — everything under any OTHER header is
+    -- simply not walked into either facet.
+    local WEAPON_HEADERS = {
+        ["Weapon Skills"] = true,
+    }
 
--- Walk the skill lines and return TWO tables: professions
--- ({ [profession] = { rank=, max= } }) and weapon trainings
--- ({ [weaponType] = { rank=, max= } }, ADR 0169), for the current character. Two
--- arms, nested here (rather than top-level locals of their own — the file is at the
--- main chunk's 200-local ceiling) so this stays the ONE public entry point:
---
---   * MODERN (ADR 0331 D3): C_SkillInfo, preferred wherever it exists.
---     GetSkillLineInfo(index) returns ONE STRUCT (unlike the legacy multi-return
---     walk below), classified by `skillLineCategoryID` rather than by header name
---     or position — 11 (Professions) and 9 (Secondary Skills) feed ["skills"], 6
---     (Weapon Skills) feeds ["weapon_skills"], anything else is ignored. Each
---     profession/weapon is listed TWICE (a parent line plus a child whose
---     `parentSkillLineID` names the parent); the child is skipped so the parent's
---     value always wins, regardless of walk order or a differing child rank.
---   * LEGACY: the original header-name walk, unchanged.
---
--- Both arms expand collapsed headers bottom-up first so every skill is visible;
--- iterating from the end avoids the index shift ExpandSkillHeader causes.
---
--- ADR 0331 D2: every accessor the chosen arm needs is checked BEFORE any of them are
--- called. When NEITHER arm's accessors are present (a client build with no skill API
--- at all, or one that has lost it mid-session) this returns nil so the caller writes
--- nothing and the previous snapshot — if any — is left untouched, rather than the {}
--- an existing-but-empty API would legitimately produce.
-local function snapshotSkills()
-    -- Row shape is identical for skills and weapon skills, modern and legacy arm alike:
-    -- {rank, max}, with an unset rank/max coerced to zero. Shared here so the coercion is
-    -- stated once instead of re-derived at each of the four call sites below.
-    local function skillRow(rank, max)
-        return { ["rank"] = rank or 0, ["max"] = max or 0 }
-    end
+    -- Walk the skill lines and return TWO tables: professions
+    -- ({ [profession] = { rank=, max= } }) and weapon trainings
+    -- ({ [weaponType] = { rank=, max= } }, ADR 0169), for the current character. Two
+    -- arms, nested here:
+    --
+    --   * MODERN (ADR 0331 D3): C_SkillInfo, preferred wherever it exists.
+    --     GetSkillLineInfo(index) returns ONE STRUCT (unlike the legacy multi-return
+    --     walk below), classified by `skillLineCategoryID` rather than by header name
+    --     or position — 11 (Professions) and 9 (Secondary Skills) feed ["skills"], 6
+    --     (Weapon Skills) feeds ["weapon_skills"], anything else is ignored. Each
+    --     profession/weapon is listed TWICE (a parent line plus a child whose
+    --     `parentSkillLineID` names the parent); the child is skipped so the parent's
+    --     value always wins, regardless of walk order or a differing child rank.
+    --   * LEGACY: the original header-name walk, unchanged.
+    --
+    -- Both arms expand collapsed headers bottom-up first so every skill is visible;
+    -- iterating from the end avoids the index shift ExpandSkillHeader causes.
+    --
+    -- ADR 0331 D2: every accessor the chosen arm needs is checked BEFORE any of them are
+    -- called. When NEITHER arm's accessors are present (a client build with no skill API
+    -- at all, or one that has lost it mid-session) this returns nil so the caller writes
+    -- nothing and the previous snapshot — if any — is left untouched, rather than the {}
+    -- an existing-but-empty API would legitimately produce.
+    function snapshotSkills()
+        -- Row shape is identical for skills and weapon skills, modern and legacy arm alike:
+        -- {rank, max}, with an unset rank/max coerced to zero. Shared here so the coercion is
+        -- stated once instead of re-derived at each of the four call sites below.
+        local function skillRow(rank, max)
+            return { ["rank"] = rank or 0, ["max"] = max or 0 }
+        end
 
-    if C_SkillInfo and C_SkillInfo.GetNumSkillLines and C_SkillInfo.GetSkillLineInfo then
-        for i = C_SkillInfo.GetNumSkillLines(), 1, -1 do
-            local info = C_SkillInfo.GetSkillLineInfo(i)
-            if info and info.isHeader and info.isCollapsed and C_SkillInfo.ExpandSkillHeader then
-                C_SkillInfo.ExpandSkillHeader(i)
+        if C_SkillInfo and C_SkillInfo.GetNumSkillLines and C_SkillInfo.GetSkillLineInfo then
+            for i = C_SkillInfo.GetNumSkillLines(), 1, -1 do
+                local info = C_SkillInfo.GetSkillLineInfo(i)
+                if info and info.isHeader and info.isCollapsed and C_SkillInfo.ExpandSkillHeader then
+                    C_SkillInfo.ExpandSkillHeader(i)
+                end
+            end
+
+            local skills = {}
+            local weaponSkills = {}
+            for i = 1, C_SkillInfo.GetNumSkillLines() do
+                local info = C_SkillInfo.GetSkillLineInfo(i)
+                if info and not info.isHeader and (info.parentSkillLineID or 0) == 0 then
+                    local row = skillRow(info.rank, info.maxRank)
+                    if info.skillLineCategoryID == 11 or info.skillLineCategoryID == 9 then
+                        skills[info.name] = row
+                    elseif info.skillLineCategoryID == 6 then
+                        weaponSkills[info.name] = row
+                    end
+                end
+            end
+            return skills, weaponSkills
+        end
+
+        if not (GetNumSkillLines and GetSkillLineInfo) then return nil, nil end
+
+        for i = GetNumSkillLines(), 1, -1 do
+            local _, isHeader, isExpanded = GetSkillLineInfo(i)
+            if isHeader and not isExpanded and ExpandSkillHeader then
+                ExpandSkillHeader(i)
             end
         end
 
         local skills = {}
         local weaponSkills = {}
-        for i = 1, C_SkillInfo.GetNumSkillLines() do
-            local info = C_SkillInfo.GetSkillLineInfo(i)
-            if info and not info.isHeader and (info.parentSkillLineID or 0) == 0 then
-                local row = skillRow(info.rank, info.maxRank)
-                if info.skillLineCategoryID == 11 or info.skillLineCategoryID == 9 then
-                    skills[info.name] = row
-                elseif info.skillLineCategoryID == 6 then
-                    weaponSkills[info.name] = row
-                end
+        local currentHeader = nil
+        for i = 1, GetNumSkillLines() do
+            local name, isHeader, _, rank, _, _, maxRank = GetSkillLineInfo(i)
+            if isHeader then
+                currentHeader = name
+            elseif name and PROFESSION_HEADERS[currentHeader] then
+                skills[name] = skillRow(rank, maxRank)
+            elseif name and WEAPON_HEADERS[currentHeader] then
+                weaponSkills[name] = skillRow(rank, maxRank)
             end
         end
         return skills, weaponSkills
     end
-
-    if not (GetNumSkillLines and GetSkillLineInfo) then return nil, nil end
-
-    for i = GetNumSkillLines(), 1, -1 do
-        local _, isHeader, isExpanded = GetSkillLineInfo(i)
-        if isHeader and not isExpanded and ExpandSkillHeader then
-            ExpandSkillHeader(i)
-        end
-    end
-
-    local skills = {}
-    local weaponSkills = {}
-    local currentHeader = nil
-    for i = 1, GetNumSkillLines() do
-        local name, isHeader, _, rank, _, _, maxRank = GetSkillLineInfo(i)
-        if isHeader then
-            currentHeader = name
-        elseif name and PROFESSION_HEADERS[currentHeader] then
-            skills[name] = skillRow(rank, maxRank)
-        elseif name and WEAPON_HEADERS[currentHeader] then
-            weaponSkills[name] = skillRow(rank, maxRank)
-        end
-    end
-    return skills, weaponSkills
 end
 
 -- ── inventory: bags + bank (ADRs 0036/0099) ─────────────────────────────────
@@ -396,16 +405,6 @@ local function itemIdFromLink(link)
     return id and tonumber(id) or nil
 end
 
--- spell/recipe id from a recipe hyperlink. Classic recipe links vary by tag
--- (|Henchant:7411|h, |Hspell:7411|h, |Htrade:…), so pull the id after ANY
--- |H<tag>: rather than hard-coding one tag. (Only ever called on recipe links,
--- never item links, so matching the first |H id is safe.)
-local function spellIdFromLink(link)
-    if not link then return nil end
-    local id = link:match("|H%a+:(%d+)")
-    return id and tonumber(id) or nil
-end
-
 -- A profession-name read is untrustworthy in three ways: the API can answer nil
 -- (no window open), the literal string "UNKNOWN" (a frame still loading/
 -- transitioning between selections, ADR 0038/0268), or (ADR 0331 D3, measured on
@@ -416,98 +415,118 @@ local function unknownProfession(name)
     return name == nil or name == "UNKNOWN" or name == ""
 end
 
--- Unified C_TradeSkillUI path (Classic Era 11508). recipeID == spell id.
---
--- Open-profession NAME (ADR 0331 D3): GetTradeSkillLine() when it exists (unchanged
--- -- and it wins even where GetBaseProfessionInfo also exists); otherwise, where
--- Forever has no GetTradeSkillLine at all, GetBaseProfessionInfo().professionName.
--- Both accessors are checked before either is called (D2) -- with neither present,
--- or GetBaseProfessionInfo itself absent, profName stays nil and this returns nil
--- exactly as an unknown profession does today, no error.
-local function snapshotTradeSkillUI()
-    if not (C_TradeSkillUI and C_TradeSkillUI.GetAllRecipeIDs) then return nil end
-    local profName
-    if C_TradeSkillUI.GetTradeSkillLine then
-        local _, name = C_TradeSkillUI.GetTradeSkillLine()
-        profName = name
-    elseif C_TradeSkillUI.GetBaseProfessionInfo then
-        local info = C_TradeSkillUI.GetBaseProfessionInfo()
-        profName = info and info.professionName
+-- `snapshotOpenProfession` is the ONE public entry point below (still called by
+-- name elsewhere in the file); everything it alone depends on
+-- (spellIdFromLink/snapshotTradeSkillUI/snapshotLegacyTradeSkill/snapshotLegacyCraft)
+-- is scoped inside this `do` block rather than added as more top-level main-chunk
+-- locals — Lua 5.1 caps a function (the main chunk included) at 200 ACTIVE locals,
+-- and this file sits right at that ceiling (ADR 0331). A `do...end` block, unlike a
+-- function wrapper, costs no upvalues and its locals stop counting at `end`.
+local snapshotOpenProfession
+do
+    -- spell/recipe id from a recipe hyperlink. Classic recipe links vary by tag
+    -- (|Henchant:7411|h, |Hspell:7411|h, |Htrade:…), so pull the id after ANY
+    -- |H<tag>: rather than hard-coding one tag. (Only ever called on recipe links,
+    -- never item links, so matching the first |H id is safe.)
+    local function spellIdFromLink(link)
+        if not link then return nil end
+        local id = link:match("|H%a+:(%d+)")
+        return id and tonumber(id) or nil
     end
-    if unknownProfession(profName) then return nil end
-    local known = {}
-    for _, recipeID in ipairs(C_TradeSkillUI.GetAllRecipeIDs() or {}) do
-        local info = C_TradeSkillUI.GetRecipeInfo(recipeID)
-        if info and info.learned then
-            local productId = 0
-            if C_TradeSkillUI.GetRecipeItemLink then
-                productId = itemIdFromLink(C_TradeSkillUI.GetRecipeItemLink(recipeID)) or 0
+
+    -- Unified C_TradeSkillUI path (Classic Era 11508). recipeID == spell id.
+    --
+    -- Open-profession NAME (ADR 0331 D3): GetTradeSkillLine() when it exists (unchanged
+    -- -- and it wins even where GetBaseProfessionInfo also exists); otherwise, where
+    -- Forever has no GetTradeSkillLine at all, GetBaseProfessionInfo().professionName.
+    -- Both accessors are checked before either is called (D2) -- with neither present,
+    -- or GetBaseProfessionInfo itself absent, profName stays nil and this returns nil
+    -- exactly as an unknown profession does today, no error.
+    local function snapshotTradeSkillUI()
+        if not (C_TradeSkillUI and C_TradeSkillUI.GetAllRecipeIDs) then return nil end
+        local profName
+        if C_TradeSkillUI.GetTradeSkillLine then
+            local _, name = C_TradeSkillUI.GetTradeSkillLine()
+            profName = name
+        elseif C_TradeSkillUI.GetBaseProfessionInfo then
+            local info = C_TradeSkillUI.GetBaseProfessionInfo()
+            profName = info and info.professionName
+        end
+        if unknownProfession(profName) then return nil end
+        local known = {}
+        for _, recipeID in ipairs(C_TradeSkillUI.GetAllRecipeIDs() or {}) do
+            local info = C_TradeSkillUI.GetRecipeInfo(recipeID)
+            if info and info.learned then
+                local productId = 0
+                if C_TradeSkillUI.GetRecipeItemLink then
+                    productId = itemIdFromLink(C_TradeSkillUI.GetRecipeItemLink(recipeID)) or 0
+                end
+                known[#known + 1] = {
+                    ["spell"] = recipeID,
+                    ["item"]  = productId,
+                    ["name"]  = info.name or "",
+                }
             end
-            known[#known + 1] = {
-                ["spell"] = recipeID,
-                ["item"]  = productId,
-                ["name"]  = info.name or "",
-            }
         end
+        return profName, known
     end
-    return profName, known
-end
 
--- Legacy TradeSkill frame (GetNumTradeSkills / GetTradeSkillInfo / *Link).
-local function snapshotLegacyTradeSkill()
-    if not (GetNumTradeSkills and GetTradeSkillInfo) then return nil end
-    local profName = GetTradeSkillLine and GetTradeSkillLine() or nil
-    -- GetTradeSkillLine() transiently returns the literal "UNKNOWN" while the frame
-    -- is still loading; treat that as not-ready (a *_UPDATE event re-fires with the
-    -- real name) so recipes are never filed under a bogus "UNKNOWN" profession.
-    if unknownProfession(profName) then return nil end
-    local n = GetNumTradeSkills()
-    if not n or n == 0 then return nil end
-    local known = {}
-    for i = 1, n do
-        local name, skillType = GetTradeSkillInfo(i)
-        if name and skillType ~= "header" then
-            known[#known + 1] = {
-                ["spell"] = spellIdFromLink(GetTradeSkillRecipeLink and GetTradeSkillRecipeLink(i)) or 0,
-                ["item"]  = itemIdFromLink(GetTradeSkillItemLink and GetTradeSkillItemLink(i)) or 0,
-                ["name"]  = name,
-            }
+    -- Legacy TradeSkill frame (GetNumTradeSkills / GetTradeSkillInfo / *Link).
+    local function snapshotLegacyTradeSkill()
+        if not (GetNumTradeSkills and GetTradeSkillInfo) then return nil end
+        local profName = GetTradeSkillLine and GetTradeSkillLine() or nil
+        -- GetTradeSkillLine() transiently returns the literal "UNKNOWN" while the frame
+        -- is still loading; treat that as not-ready (a *_UPDATE event re-fires with the
+        -- real name) so recipes are never filed under a bogus "UNKNOWN" profession.
+        if unknownProfession(profName) then return nil end
+        local n = GetNumTradeSkills()
+        if not n or n == 0 then return nil end
+        local known = {}
+        for i = 1, n do
+            local name, skillType = GetTradeSkillInfo(i)
+            if name and skillType ~= "header" then
+                known[#known + 1] = {
+                    ["spell"] = spellIdFromLink(GetTradeSkillRecipeLink and GetTradeSkillRecipeLink(i)) or 0,
+                    ["item"]  = itemIdFromLink(GetTradeSkillItemLink and GetTradeSkillItemLink(i)) or 0,
+                    ["name"]  = name,
+                }
+            end
         end
+        return profName, known
     end
-    return profName, known
-end
 
--- Legacy Craft frame (Enchanting et al.: GetNumCrafts / GetCraftInfo / GetCraftItemLink).
-local function snapshotLegacyCraft()
-    if not (GetNumCrafts and GetCraftInfo) then return nil end
-    local profName = GetCraftDisplaySkillLine and GetCraftDisplaySkillLine() or nil
-    if unknownProfession(profName) then return nil end
-    local n = GetNumCrafts()
-    if not n or n == 0 then return nil end
-    local known = {}
-    for i = 1, n do
-        local name, _, craftType = GetCraftInfo(i)
-        if name and craftType ~= "header" then
-            known[#known + 1] = {
-                ["spell"] = spellIdFromLink(GetCraftItemLink and GetCraftItemLink(i)) or 0,
-                ["item"]  = itemIdFromLink(GetCraftItemLink and GetCraftItemLink(i)) or 0,
-                ["name"]  = name,
-            }
+    -- Legacy Craft frame (Enchanting et al.: GetNumCrafts / GetCraftInfo / GetCraftItemLink).
+    local function snapshotLegacyCraft()
+        if not (GetNumCrafts and GetCraftInfo) then return nil end
+        local profName = GetCraftDisplaySkillLine and GetCraftDisplaySkillLine() or nil
+        if unknownProfession(profName) then return nil end
+        local n = GetNumCrafts()
+        if not n or n == 0 then return nil end
+        local known = {}
+        for i = 1, n do
+            local name, _, craftType = GetCraftInfo(i)
+            if name and craftType ~= "header" then
+                known[#known + 1] = {
+                    ["spell"] = spellIdFromLink(GetCraftItemLink and GetCraftItemLink(i)) or 0,
+                    ["item"]  = itemIdFromLink(GetCraftItemLink and GetCraftItemLink(i)) or 0,
+                    ["name"]  = name,
+                }
+            end
         end
+        return profName, known
     end
-    return profName, known
-end
 
--- Capture whichever profession window is open via whichever API drives it.
--- NOTE: must NOT use `a() or b()` here — Lua truncates the left operand of `or`
--- to a single value, which would discard each snapshot's second return (the
--- `known` list). Branch explicitly so both return values survive.
-local function snapshotOpenProfession()
-    local prof, known = snapshotTradeSkillUI()
-    if prof then return prof, known end
-    prof, known = snapshotLegacyTradeSkill()
-    if prof then return prof, known end
-    return snapshotLegacyCraft()
+    -- Capture whichever profession window is open via whichever API drives it.
+    -- NOTE: must NOT use `a() or b()` here — Lua truncates the left operand of `or`
+    -- to a single value, which would discard each snapshot's second return (the
+    -- `known` list). Branch explicitly so both return values survive.
+    function snapshotOpenProfession()
+        local prof, known = snapshotTradeSkillUI()
+        if prof then return prof, known end
+        prof, known = snapshotLegacyTradeSkill()
+        if prof then return prof, known end
+        return snapshotLegacyCraft()
+    end
 end
 
 -- ── own auctions (ADR 0048) ──────────────────────────────────────────────────
@@ -3432,14 +3451,6 @@ if SignPetition and hooksecurefunc then
 end
 
 -- ── event wiring (ADR 0331 D1/D4) ────────────────────────────────────────────
--- Wrapped in one IIFE: the main chunk is already at Lua's 200-local ceiling (this
--- file's own long length), and a nested function gets its own independent local-
--- variable budget -- `guarded`, `handlers` and the registration loop's locals all
--- live here rather than adding more top-level main-chunk locals. Everything defined
--- earlier in the file (every captureX/snapshotX/onX handler) is reached as an
--- upvalue exactly as before; `frame` (forward-declared in the dungeon section) is
--- assigned here exactly as before too.
-(function()
 
 -- ── error isolation guard (ADR 0331 D1) ─────────────────────────────────────
 -- ONE helper, used everywhere a capture runs: calls `fn(...)` under `xpcall` with
@@ -3801,8 +3812,6 @@ frame:SetScript("OnEvent", function(_, event, ...)
     local h = handlers[event]
     if h then guarded(h, ...) end
 end)
-
-end)()
 
 -- Money liveness heartbeat (ADR 0046): append the current balance on a ~15-min tick
 -- even when unchanged, so a quiet session still leaves anchors (the net-worth series
