@@ -83,6 +83,198 @@
   "ZONE_CHANGED_SUBZONE": "unknown"
  },
  "product": "wow_classic_beta",
+ "profession_window_open": {
+  "_about": "Same druid, same evening, taken by the probe's slash command with the Alchemy profession window open.",
+  "captured_at": 1789789277,
+  "values": {
+   "TradeSkill_BaseProfessionInfo": {
+    "1": {
+     "expansionName": "Unknown",
+     "isPrimaryProfession": true,
+     "maxSkillLevel": 75,
+     "profession": 3,
+     "professionID": 171,
+     "professionName": "Alchemy",
+     "skillLevel": 9,
+     "skillModifier": 0,
+     "sourceCounter": 11
+    },
+    "count": 1
+   },
+   "TradeSkill_ChildProfessionInfo": {
+    "1": {
+     "expansionName": "",
+     "isPrimaryProfession": false,
+     "maxSkillLevel": 0,
+     "professionID": 0,
+     "professionName": "",
+     "skillLevel": 0,
+     "skillModifier": 0,
+     "sourceCounter": 0
+    },
+    "count": 1
+   },
+   "TradeSkill_IsReady": {
+    "1": true,
+    "count": 1
+   },
+   "TradeSkill_recipe_count": 197,
+   "TradeSkill_recipes": [
+    {
+     "id": 1263078,
+     "info": {
+      "1": {
+       "alwaysUsesLowestQuality": true,
+       "canCreateMultiple": true,
+       "canSkillUp": true,
+       "categoryID": 2454,
+       "craftable": true,
+       "disabled": false,
+       "favorite": false,
+       "firstCraft": false,
+       "hasSingleItemOutput": false,
+       "hyperlink": "|cnIQ1:|Hitem:279990::::::::7:1484:::1:3524::::::|h[Alchemy Laboratory]|h|r",
+       "icon": 4777830,
+       "isDummyRecipe": false,
+       "isEnchantingRecipe": false,
+       "isGatheringRecipe": false,
+       "isRecraft": false,
+       "isSalvageRecipe": false,
+       "itemLevel": 60,
+       "learned": false,
+       "maxTrivialLevel": 300,
+       "name": "Alchemy Laboratory",
+       "numSkillUps": 1,
+       "recipeID": 1263078,
+       "relativeDifficulty": 0,
+       "skillLineAbilityID": 57031,
+       "supportsCraftingStats": false,
+       "supportsQualities": false
+      },
+      "count": 1
+     },
+     "link": {
+      "1": "|cnIQ1:|Hitem:279990::::::::7:1484:::1:3524::::::|h[Alchemy Laboratory]|h|r",
+      "count": 1
+     }
+    },
+    {
+     "id": 1263005,
+     "info": {
+      "1": {
+       "alwaysUsesLowestQuality": true,
+       "canCreateMultiple": true,
+       "canSkillUp": true,
+       "categoryID": 2454,
+       "craftable": true,
+       "disabled": false,
+       "favorite": false,
+       "firstCraft": false,
+       "hasSingleItemOutput": false,
+       "hyperlink": "|cnIQ1:|Hitem:279970::::::::7:1484:::1:3524::::::|h[Fermenter]|h|r",
+       "icon": 3566827,
+       "isDummyRecipe": false,
+       "isEnchantingRecipe": false,
+       "isGatheringRecipe": false,
+       "isRecraft": false,
+       "isSalvageRecipe": false,
+       "itemLevel": 28,
+       "learned": false,
+       "maxTrivialLevel": 145,
+       "name": "Fermenter",
+       "numSkillUps": 1,
+       "recipeID": 1263005,
+       "relativeDifficulty": 0,
+       "skillLineAbilityID": 57006,
+       "supportsCraftingStats": false,
+       "supportsQualities": false
+      },
+      "count": 1
+     },
+     "link": {
+      "1": "|cnIQ1:|Hitem:279970::::::::7:1484:::1:3524::::::|h[Fermenter]|h|r",
+      "count": 1
+     }
+    },
+    {
+     "id": 1230564,
+     "info": {
+      "1": {
+       "alwaysUsesLowestQuality": true,
+       "canCreateMultiple": true,
+       "canSkillUp": true,
+       "categoryID": 2454,
+       "craftable": true,
+       "disabled": false,
+       "favorite": false,
+       "firstCraft": false,
+       "hasSingleItemOutput": false,
+       "hyperlink": "|cnIQ1:|Hitem:279956::::::::7:1484:::1:3524::::::|h[Mana Well]|h|r",
+       "icon": 135738,
+       "isDummyRecipe": false,
+       "isEnchantingRecipe": false,
+       "isGatheringRecipe": false,
+       "isRecraft": false,
+       "isSalvageRecipe": false,
+       "itemLevel": 4,
+       "learned": false,
+       "maxTrivialLevel": 25,
+       "name": "Mana Well",
+       "numSkillUps": 1,
+       "recipeID": 1230564,
+       "relativeDifficulty": 0,
+       "skillLineAbilityID": 52646,
+       "supportsCraftingStats": false,
+       "supportsQualities": false
+      },
+      "count": 1
+     },
+     "link": {
+      "1": "|cnIQ1:|Hitem:279956::::::::7:1484:::1:3524::::::|h[Mana Well]|h|r",
+      "count": 1
+     }
+    },
+    {
+     "id": 22430,
+     "info": {
+      "1": {
+       "alwaysUsesLowestQuality": true,
+       "canCreateMultiple": true,
+       "canSkillUp": true,
+       "categoryID": 2448,
+       "craftable": true,
+       "disabled": false,
+       "favorite": false,
+       "firstCraft": false,
+       "hasSingleItemOutput": false,
+       "hyperlink": "|cnIQ3:|Hitem:17967::::::::7:1484:::1:3524::::::|h[Refined Scale of Onyxia]|h|r",
+       "icon": 134309,
+       "isDummyRecipe": false,
+       "isEnchantingRecipe": false,
+       "isGatheringRecipe": false,
+       "isRecraft": false,
+       "isSalvageRecipe": false,
+       "itemLevel": 60,
+       "learned": false,
+       "maxTrivialLevel": 330,
+       "name": "Refined Scale of Onyxia",
+       "numSkillUps": 1,
+       "recipeID": 22430,
+       "relativeDifficulty": 0,
+       "skillLineAbilityID": 12216,
+       "supportsCraftingStats": false,
+       "supportsQualities": false
+      },
+      "count": 1
+     },
+     "link": {
+      "1": "|cnIQ3:|Hitem:17967::::::::7:1484:::1:3524::::::|h[Refined Scale of Onyxia]|h|r",
+      "count": 1
+     }
+    }
+   ]
+  }
+ },
  "values": {
   "GetProfessionInfo": {
    "slot1": {
