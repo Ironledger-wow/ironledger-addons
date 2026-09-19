@@ -30,6 +30,8 @@
     "ExpandSkillHeader",
     "GetTradeSkillLine",
     "CombatLogGetCurrentEventInfo",
-    "C_TradeSkillUI.GetTradeSkillLine"
+    "C_TradeSkillUI.GetTradeSkillLine",
+    "GetItemSpell",
+    "GetItemInfo"
   ]
 }

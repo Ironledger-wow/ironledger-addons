@@ -2140,6 +2140,10 @@ local _TOGGLABLE_API = {
     "GetNumSkillLines", "GetSkillLineInfo", "ExpandSkillHeader", "GetTradeSkillLine",
     "CombatLogGetCurrentEventInfo", "C_TradeSkillUI.GetTradeSkillLine",
     "C_TradeSkillUI.GetBaseProfessionInfo", "C_SkillInfo",
+    -- ADR 0331 D2: measured absent on Forever alongside the rest of this family
+    -- (forever_beta_1.60.1.69913.json's `exists` map) — the consumable-use cache's
+    -- own reverse-lookup accessors.
+    "GetItemSpell", "GetItemInfo",
 }
 local function _nilTogglableApi(name)
     local ns, field = name:match("^([%a_]+)%.([%a_]+)$")

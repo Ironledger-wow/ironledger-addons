@@ -2412,7 +2412,19 @@ local consumableCache = {}   -- spellId (number) -> { itemId, itemName }
 -- Rebuild the spellId→itemId cache by scanning bags 0–4. Called on PLAYER_LOGIN
 -- and BAG_UPDATE_DELAYED. Uses GetItemSpell(itemId) → (spellName, spellId) for
 -- the reverse lookup and GetItemInfo(itemId) → itemName for the display name.
+--
+-- ADR 0331 D2: every accessor this needs is checked here, before any of them is
+-- called. GetItemSpell/GetItemInfo are measured absent on the Forever client, and
+-- with them gone this cache can only ever feed the consumable-use ledger (ADR
+-- 0122), which itself has no data source on a client with no combat log (ADR 0331
+-- D4) — so an absent accessor is a quiet no-op, not an error: leave
+-- consumableCache empty and let the caller's login/bag-update sweep move on.
 local function buildConsumableCache()
+    if not (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemInfo
+        and GetItemSpell and GetItemInfo) then
+        consumableCache = {}
+        return
+    end
     consumableCache = {}
     for _, bag in ipairs(BAG_CONTAINERS) do
         local size = C_Container.GetContainerNumSlots(bag)
