@@ -1,0 +1,31 @@
+{
+  "measured": "forever_beta_1.60.1.69913",
+  "project_id": 1,
+  "build": {"version": "1.60.1", "build": "69913", "date": "Sep 17 2026", "toc": 16001},
+  "max_level": 60,
+  "faction": "Alliance",
+  "api": [
+    "C_Timer",
+    "C_EditMode",
+    "C_Container",
+    "C_Reputation.GetFactionDataByIndex",
+    "C_Reputation.ExpandAllFactionHeaders",
+    "C_QuestLog.GetAllCompletedQuestIDs",
+    "C_Spell.GetSpellInfo",
+    "C_TradeSkillUI",
+    "C_TradeSkillUI.GetBaseProfessionInfo",
+    "C_SkillInfo",
+    "WOW_PROJECT_ID",
+    "GetBuildInfo"
+  ],
+  "restricted_events": ["COMBAT_LOG_EVENT_UNFILTERED"],
+  "unknown_events": [
+    "AUCTION_BIDDER_LIST_UPDATE",
+    "AUCTION_OWNED_LIST_UPDATE",
+    "CRAFT_SHOW",
+    "CRAFT_UPDATE",
+    "LEARNED_SPELL_IN_TAB",
+    "PLAYERBANKBAGSLOTS_CHANGED",
+    "ZONE_CHANGED_SUBZONE"
+  ]
+}

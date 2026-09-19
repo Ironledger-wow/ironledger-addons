@@ -23,6 +23,12 @@
     "QueryAuctionItems",
     "PlaceAuctionBid",
     "GetTradeSkillInfo",
-    "GetCraftInfo"
+    "GetCraftInfo",
+    "GetNumSkillLines",
+    "GetSkillLineInfo",
+    "ExpandSkillHeader",
+    "GetTradeSkillLine",
+    "CombatLogGetCurrentEventInfo",
+    "C_TradeSkillUI.GetTradeSkillLine"
   ]
 }

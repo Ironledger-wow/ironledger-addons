@@ -70,6 +70,11 @@ def load_client_profile(name: str) -> dict:
         if key not in profile:
             raise ValueError(f"client profile {name!r} is missing required key {key!r}")
     profile.setdefault("api", [])
+    # ADR 0331 D5: the events this client build declares "restricted" (accepted but
+    # blocked, the forbidden-action popup) or "unknown" (RegisterEvent itself raises).
+    # Both default to `[]` so every pre-0331 profile is byte-for-byte unaffected.
+    profile.setdefault("restricted_events", [])
+    profile.setdefault("unknown_events", [])
     return profile
 
 # Mock WoW client. Defined in Lua so the addon's `:method()` / multi-return call sites work
@@ -841,6 +846,61 @@ function ExpandSkillHeader(i)
     local ln = _visibleSkillLines()[i]
     if ln and ln.isHeader then ln.isExpanded = true end
 end
+
+-- ── modern skill-line model: C_SkillInfo (ADR 0331 D3) ───────────────────────
+-- A SEPARATE flat model from the legacy MOCK.skillLines above (its own staging API —
+-- `set_modern_skill_line`/`clear_modern_skills` — so a spec can stage BOTH arms at once
+-- to prove precedence, the "modern preferred over legacy" test). Each row is the
+-- MEASURED C_SkillInfo.GetSkillLineInfo(index) struct shape verbatim: skillID, name,
+-- isHeader, isCollapsed, rank, maxRank, parentSkillLineID, skillLineCategoryID. Visible
+-- rows are computed the SAME way as the legacy model above (a collapsed header hides its
+-- children until C_SkillInfo.ExpandSkillHeader(index) — a VISIBLE LIST INDEX, per the
+-- ADR's own citation of the client's SkillsFrame.lua `luaIndex` convention), so the
+-- addon's modern arm must expand-then-read exactly like the legacy walk.
+MOCK.modernSkillLines = {}
+function MOCK_CLEAR_MODERN_SKILLS() MOCK.modernSkillLines = {} end
+function MOCK_ADD_MODERN_SKILL_LINE(skillID, name, rank, maxRank, categoryID,
+                                     isHeader, isCollapsed, parentSkillLineID)
+    MOCK.modernSkillLines[#MOCK.modernSkillLines + 1] = {
+        skillID = skillID, name = name, rank = rank, maxRank = maxRank,
+        skillLineCategoryID = categoryID, isHeader = isHeader and true or false,
+        isCollapsed = isCollapsed and true or false,
+        parentSkillLineID = parentSkillLineID or 0,
+    }
+end
+local function _visibleModernSkillLines()
+    local vis, shown = {}, true
+    for i = 1, #MOCK.modernSkillLines do
+        local ln = MOCK.modernSkillLines[i]
+        if ln.isHeader then
+            shown = not ln.isCollapsed
+            vis[#vis + 1] = ln
+        elseif shown then
+            vis[#vis + 1] = ln
+        end
+    end
+    return vis
+end
+C_SkillInfo = {
+    GetNumSkillLines = function() return #_visibleModernSkillLines() end,
+    -- Returns ONE STRUCT TABLE (unlike the legacy multi-return above) — ADR 0331 D3's
+    -- own explicit contract for C_SkillInfo.GetSkillLineInfo.
+    GetSkillLineInfo = function(i)
+        local ln = _visibleModernSkillLines()[i]
+        if not ln then return nil end
+        return {
+            skillID = ln.skillID, name = ln.name, isHeader = ln.isHeader,
+            isCollapsed = ln.isCollapsed, rank = ln.rank, maxRank = ln.maxRank,
+            parentSkillLineID = ln.parentSkillLineID,
+            skillLineCategoryID = ln.skillLineCategoryID,
+        }
+    end,
+    ExpandSkillHeader = function(i)
+        local ln = _visibleModernSkillLines()[i]
+        if ln and ln.isHeader then ln.isCollapsed = false end
+    end,
+}
+
 -- Taxi-node reads the flight-points capture queries on TAXIMAP_OPENED (ADR 0127). These
 -- are valid only while the map is open in the live client; MOCK.taxiNodes defaults to empty
 -- so NumTaxiNodes() returns 0 outside an open (the harmless no-op merge, gotcha). TaxiNodeName
@@ -1087,6 +1147,18 @@ function MOCK_OPEN_TRADESKILLUI(profession, recipes)
     MOCK.tradeSkillUI = { profession = profession, recipes = recipes or {} }
 end
 function MOCK_CLOSE_TRADESKILLUI() MOCK.tradeSkillUI = nil end
+-- Open-profession fallback source (ADR 0331 D3): the struct
+-- `C_TradeSkillUI.GetBaseProfessionInfo()` answers, MEASURED to read a professionName of
+-- "" / professionID 0 with NO profession window open (the exact struct the fixed
+-- capture must treat as it treats an unknown profession today, and write nothing).
+-- `Addon.set_base_profession_info` passes a dict verbatim (so a spec can omit
+-- `professionName` entirely, modelling a struct missing that key) or `None` to make the
+-- accessor answer nil outright.
+MOCK.baseProfessionInfo = {
+    professionName = "", professionID = 0, skillLevel = 0, maxSkillLevel = 0,
+    isPrimaryProfession = false, expansionName = "", skillModifier = 0, sourceCounter = 0,
+}
+function MOCK_SET_BASE_PROFESSION_INFO(struct) MOCK.baseProfessionInfo = struct end
 C_TradeSkillUI = {
     GetTradeSkillLine = function()
         local t = MOCK.tradeSkillUI
@@ -1107,6 +1179,7 @@ C_TradeSkillUI = {
         end
         return nil
     end,
+    GetBaseProfessionInfo = function() return MOCK.baseProfessionInfo end,
 }
 
 -- Cursor object (ADR 0125/0268 D2 destroy capture). `GetCursorInfo()` returns
@@ -1162,6 +1235,67 @@ function MOCK_CLEAR_STATIC_POPUPS()
     MOCK.staticPopups = {}
 end
 
+-- ── error-isolation guard spies (ADR 0331 D1) ────────────────────────────────
+-- `geterrorhandler()` is the REAL client's own global: the guard helper the addon adds
+-- hands a caught error to it, matching the "reports the error exactly as it does today"
+-- promise. The mock's default handler RECORDS the message (instead of formatting it to
+-- a real chat frame) so a spec can assert on it directly; `print` is likewise overridden
+-- to RECORD (not just emit to stdout) for the "geterrorhandler absent -> printed"
+-- fallback path. `Addon.set_error_handler(mode)` selects between FOUR shapes: "present"
+-- (the default — geterrorhandler exists and answers the recording handler), "absent"
+-- (geterrorhandler itself is nil — no accessor to call at all), "returns_nil"
+-- (geterrorhandler exists but answers no handler), and "raises" (geterrorhandler exists
+-- and answers a handler that ITSELF errors — the doubly-broken case D1's guard must
+-- still survive).
+MOCK.errorHandlerCalls = {}
+MOCK.printCalls = {}
+local function _mockRecordingErrorHandler(msg)
+    MOCK.errorHandlerCalls[#MOCK.errorHandlerCalls + 1] = msg
+end
+function MOCK_DEFAULT_GETERRORHANDLER() return _mockRecordingErrorHandler end
+geterrorhandler = MOCK_DEFAULT_GETERRORHANDLER
+function MOCK_GETERRORHANDLER_RETURNS_NIL() return nil end
+function MOCK_RAISING_GETERRORHANDLER()
+    return function(msg) error("handler itself broke on: " .. tostring(msg), 0) end
+end
+function print(...)
+    local n = select("#", ...)
+    local parts = {}
+    for i = 1, n do parts[i] = tostring(select(i, ...)) end
+    MOCK.printCalls[#MOCK.printCalls + 1] = table.concat(parts, " ")
+end
+-- Generic fault injector (`Addon.break_accessor`): replace ANY global or namespaced
+-- function with one that raises `msg` when called, so a spec can inject a failure into
+-- whichever capture accessor it needs without hand-writing a one-off `a.lua.execute(...)`
+-- override each time.
+function MOCK_MAKE_RAISER(msg)
+    return function(...) error(msg, 0) end
+end
+
+-- ── client-declared event restrictions (ADR 0331 D5) ─────────────────────────
+-- The set of events a NAMED client profile declares "unknown" (RegisterEvent itself
+-- raises, mirroring a client build whose event table lacks the name entirely — fails
+-- quietly under the addon's own existing `pcall(frame.RegisterEvent, ...)`, per the
+-- ADR's explicit scope note, not the defect this ADR fixes) or "restricted" (the client
+-- accepts the call but blocks the action — the real "blocked from an action only
+-- available to the Blizzard UI" popup; MOCK.forbiddenRegistrations records each attempt
+-- for a spec to assert never happened, WITHOUT actually registering it — the
+-- registration silently doesn't happen, it doesn't error). Both default to the empty set
+-- (`load_client_profile` backfills `[]` for every pre-0331 profile), so no existing
+-- spec's RegisterEvent calls are affected. Staged by `Addon.__init__` from the loaded
+-- profile, AFTER the API-existence pass.
+MOCK.unknownEvents = {}
+MOCK.restrictedEvents = {}
+MOCK.forbiddenRegistrations = {}
+function MOCK_SET_UNKNOWN_EVENTS(list)
+    MOCK.unknownEvents = {}
+    for i = 1, #list do MOCK.unknownEvents[list[i]] = true end
+end
+function MOCK_SET_RESTRICTED_EVENTS(list)
+    MOCK.restrictedEvents = {}
+    for i = 1, #list do MOCK.restrictedEvents[list[i]] = true end
+end
+
 -- frame: capture RegisterEvent / SetScript so FIRE can mimic the client's dispatch.
 --
 -- An addon with a real UI creates MANY frames (a window, its rows, its buttons), so this
@@ -1201,7 +1335,20 @@ function CreateFrame(kind, name, parent, template)
         _name = name,
         _template = template,
         _enabled = true,
-        RegisterEvent   = function(self, e) self._events[e] = true end,
+        -- ADR 0331 D5: an UNKNOWN event raises (mirrors a client build whose event
+        -- table doesn't have the name at all); a RESTRICTED event is recorded to
+        -- MOCK.forbiddenRegistrations and never actually registered (mirrors the real
+        -- client's forbidden-action popup — the call itself does not error).
+        RegisterEvent   = function(self, e)
+            if MOCK.unknownEvents[e] then
+                error('Unknown event "' .. tostring(e) .. '"', 2)
+            end
+            if MOCK.restrictedEvents[e] then
+                MOCK.forbiddenRegistrations[#MOCK.forbiddenRegistrations + 1] = e
+                return
+            end
+            self._events[e] = true
+        end,
         UnregisterEvent = function(self, e) self._events[e] = nil end,
         SetScript       = function(self, which, fn)
             -- WoW rejects a script the widget does not define: setting "OnClick" on a
@@ -1987,6 +2134,12 @@ local _TOGGLABLE_API = {
     "C_QuestLog.GetAllCompletedQuestIDs", "C_Spell.GetSpellInfo", "C_TradeSkillUI",
     "GetAuctionItemInfo", "GetNumAuctionItems", "QueryAuctionItems", "PlaceAuctionBid",
     "GetTradeSkillInfo", "GetCraftInfo", "WOW_PROJECT_ID", "GetBuildInfo",
+    -- ADR 0331 D3/D4/D5: the accessors measured absent on the Forever beta client.
+    -- "C_SkillInfo" is NAMESPACE-LEVEL (absent means the bare global is nil, mirroring
+    -- "C_TradeSkillUI" above) — its own methods are never toggled individually.
+    "GetNumSkillLines", "GetSkillLineInfo", "ExpandSkillHeader", "GetTradeSkillLine",
+    "CombatLogGetCurrentEventInfo", "C_TradeSkillUI.GetTradeSkillLine",
+    "C_TradeSkillUI.GetBaseProfessionInfo", "C_SkillInfo",
 }
 local function _nilTogglableApi(name)
     local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
@@ -2098,6 +2251,10 @@ class Addon:
         g.WOW_PROJECT_ID = profile["project_id"]
         api_set = self.lua.table_from({name: True for name in profile["api"]})
         g.MOCK_APPLY_API_PROFILE(api_set)
+        # ADR 0331 D5: stage the profile's restricted/unknown event sets AFTER the
+        # API-existence pass (mirrors every other profile-driven MOCK_SET_* call above).
+        g.MOCK_SET_RESTRICTED_EVENTS(self.lua.table_from(profile["restricted_events"]))
+        g.MOCK_SET_UNKNOWN_EVENTS(self.lua.table_from(profile["unknown_events"]))
         if saved_vars:
             for name, value in saved_vars.items():
                 self.lua.globals()[name] = self._py_to_lua(value)
@@ -3124,6 +3281,105 @@ class Addon:
 
     def is_registered(self, event: str) -> bool:
         return bool(self.g.IS_REGISTERED(event))
+
+    def is_event_registered(self, event: str) -> bool:
+        """Alias of ``is_registered`` (ADR 0331 harness addition 4) — some ADR 0331
+        specs read more naturally against this name; both check the SAME
+        ``IS_REGISTERED`` mechanism."""
+        return self.is_registered(event)
+
+    def forbidden_registrations(self) -> list[str]:
+        """Every event name the mock recorded as a REJECTED-but-not-erroring
+        ``RegisterEvent`` call so far (ADR 0331 D5): the client's own "blocked from an
+        action only available to the Blizzard UI" popup, modelled as "recorded, never
+        actually registered" rather than a raised error. Empty for a client build with
+        no `restricted_events` at all (every pre-0331 profile)."""
+        raw = _to_py(self.g.MOCK.forbiddenRegistrations)
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
+
+    # error-isolation guard (ADR 0331 D1) ------------------------------------
+    def error_handler_calls(self) -> list[str]:
+        """Every message string handed to `geterrorhandler()`'s returned handler so
+        far, in call order — the guard helper's success path (ADR 0331 D1)."""
+        raw = _to_py(self.g.MOCK.errorHandlerCalls)
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
+
+    def print_calls(self) -> list[str]:
+        """Every message string passed to `print(...)` so far, joined per call
+        (space-separated, like the real `print`) — the guard helper's fallback path
+        when `geterrorhandler` is absent (ADR 0331 D1)."""
+        raw = _to_py(self.g.MOCK.printCalls)
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
+
+    def set_error_handler(self, mode: str) -> None:
+        """Select which of the FOUR `geterrorhandler` shapes the mock exposes from here
+        on (ADR 0331 D1): ``"present"`` (the default — answers the recording handler),
+        ``"absent"`` (the global itself is nil), ``"returns_nil"`` (the accessor exists
+        but answers no handler), or ``"raises"`` (the accessor exists and answers a
+        handler that ITSELF errors)."""
+        if mode == "present":
+            self.g.geterrorhandler = self.g.MOCK_DEFAULT_GETERRORHANDLER
+        elif mode == "absent":
+            self.g.geterrorhandler = None
+        elif mode == "returns_nil":
+            self.g.geterrorhandler = self.g.MOCK_GETERRORHANDLER_RETURNS_NIL
+        elif mode == "raises":
+            self.g.geterrorhandler = self.g.MOCK_RAISING_GETERRORHANDLER
+        else:
+            raise ValueError(
+                f"unknown error handler mode {mode!r} (expected present/absent/"
+                f"returns_nil/raises)")
+
+    def break_accessor(self, dotted_name: str, message: str) -> None:
+        """Replace the named global (``"GetNumSkillLines"``) or namespaced function
+        (``"C_TradeSkillUI.GetTradeSkillLine"``) with one that raises `message` when
+        called — a generic fault injector for any capture accessor (ADR 0331 D1/D2
+        tests), sparing a spec a one-off ``a.lua.execute(...)`` override. A no-op if the
+        namespace itself doesn't resolve (mirrors `_nilTogglableApi`'s own guard)."""
+        raiser = self.g.MOCK_MAKE_RAISER(message)
+        if "." in dotted_name:
+            ns, field = dotted_name.split(".", 1)
+            table = self.g[ns]
+            if table is not None:
+                table[field] = raiser
+        else:
+            self.g[dotted_name] = raiser
+
+    # modern skill-line model: C_SkillInfo (ADR 0331 D3) ---------------------
+    def set_modern_skill_line(self, skill_id: int, name: str, *, rank: int | None = 0,
+                              max_rank: int | None = 0, category_id: int = 0,
+                              is_header: bool = False, is_collapsed: bool = False,
+                              parent_skill_line_id: int = 0) -> None:
+        """Stage one ``C_SkillInfo.GetSkillLineInfo`` row (ADR 0331 D3), the MEASURED
+        struct shape verbatim. Pass ``rank=None``/``max_rank=None`` to model the live
+        API's nil-rank/nil-max return (the addon's ``rank or 0`` coercion). A header row
+        (``is_header=True``) HIDES its non-header children while ``is_collapsed=True``,
+        exactly like the legacy ``set_skill``/``collapse_header`` pair, until the
+        addon's walk calls ``C_SkillInfo.ExpandSkillHeader``."""
+        self.g.MOCK_ADD_MODERN_SKILL_LINE(skill_id, name, rank, max_rank, category_id,
+                                          is_header, is_collapsed, parent_skill_line_id)
+
+    def clear_modern_skills(self) -> None:
+        self.g.MOCK_CLEAR_MODERN_SKILLS()
+
+    # open-profession fallback source (ADR 0331 D3) --------------------------
+    def set_base_profession_info(self, struct: dict | None) -> None:
+        """Stage ``C_TradeSkillUI.GetBaseProfessionInfo()``'s return (ADR 0331 D3): a
+        dict, converted VERBATIM (so a caller can omit ``"professionName"`` entirely to
+        model a struct missing that key), or ``None`` to make the accessor answer nil
+        outright. Defaults (before this is ever called) to the MEASURED empty struct
+        (``professionName=""``, ``professionID=0``) — the real client's own
+        no-window-open answer."""
+        if struct is None:
+            self.g.MOCK_SET_BASE_PROFESSION_INFO(None)
+        else:
+            self.g.MOCK_SET_BASE_PROFESSION_INFO(self._py_to_lua(struct))
 
     # reading ----------------------------------------------------------------
     def db(self) -> dict:

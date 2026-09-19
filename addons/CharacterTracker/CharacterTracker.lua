@@ -237,15 +237,67 @@ local WEAPON_HEADERS = {
     ["Weapon Skills"] = true,
 }
 
--- Walk the skill lines ONCE and return TWO tables: professions
+-- Walk the skill lines and return TWO tables: professions
 -- ({ [profession] = { rank=, max= } }) and weapon trainings
--- ({ [weaponType] = { rank=, max= } }, ADR 0169), for the current character. Headers
--- are expanded bottom-up first so every skill is visible; iterating from the end
--- avoids the index shift ExpandSkillHeader causes.
+-- ({ [weaponType] = { rank=, max= } }, ADR 0169), for the current character. Two
+-- arms, nested here (rather than top-level locals of their own — the file is at the
+-- main chunk's 200-local ceiling) so this stays the ONE public entry point:
+--
+--   * MODERN (ADR 0331 D3): C_SkillInfo, preferred wherever it exists.
+--     GetSkillLineInfo(index) returns ONE STRUCT (unlike the legacy multi-return
+--     walk below), classified by `skillLineCategoryID` rather than by header name
+--     or position — 11 (Professions) and 9 (Secondary Skills) feed ["skills"], 6
+--     (Weapon Skills) feeds ["weapon_skills"], anything else is ignored. Each
+--     profession/weapon is listed TWICE (a parent line plus a child whose
+--     `parentSkillLineID` names the parent); the child is skipped so the parent's
+--     value always wins, regardless of walk order or a differing child rank.
+--   * LEGACY: the original header-name walk, unchanged.
+--
+-- Both arms expand collapsed headers bottom-up first so every skill is visible;
+-- iterating from the end avoids the index shift ExpandSkillHeader causes.
+--
+-- ADR 0331 D2: every accessor the chosen arm needs is checked BEFORE any of them are
+-- called. When NEITHER arm's accessors are present (a client build with no skill API
+-- at all, or one that has lost it mid-session) this returns nil so the caller writes
+-- nothing and the previous snapshot — if any — is left untouched, rather than the {}
+-- an existing-but-empty API would legitimately produce.
 local function snapshotSkills()
+    -- Row shape is identical for skills and weapon skills, modern and legacy arm alike:
+    -- {rank, max}, with an unset rank/max coerced to zero. Shared here so the coercion is
+    -- stated once instead of re-derived at each of the four call sites below.
+    local function skillRow(rank, max)
+        return { ["rank"] = rank or 0, ["max"] = max or 0 }
+    end
+
+    if C_SkillInfo and C_SkillInfo.GetNumSkillLines and C_SkillInfo.GetSkillLineInfo then
+        for i = C_SkillInfo.GetNumSkillLines(), 1, -1 do
+            local info = C_SkillInfo.GetSkillLineInfo(i)
+            if info and info.isHeader and info.isCollapsed and C_SkillInfo.ExpandSkillHeader then
+                C_SkillInfo.ExpandSkillHeader(i)
+            end
+        end
+
+        local skills = {}
+        local weaponSkills = {}
+        for i = 1, C_SkillInfo.GetNumSkillLines() do
+            local info = C_SkillInfo.GetSkillLineInfo(i)
+            if info and not info.isHeader and (info.parentSkillLineID or 0) == 0 then
+                local row = skillRow(info.rank, info.maxRank)
+                if info.skillLineCategoryID == 11 or info.skillLineCategoryID == 9 then
+                    skills[info.name] = row
+                elseif info.skillLineCategoryID == 6 then
+                    weaponSkills[info.name] = row
+                end
+            end
+        end
+        return skills, weaponSkills
+    end
+
+    if not (GetNumSkillLines and GetSkillLineInfo) then return nil, nil end
+
     for i = GetNumSkillLines(), 1, -1 do
         local _, isHeader, isExpanded = GetSkillLineInfo(i)
-        if isHeader and not isExpanded then
+        if isHeader and not isExpanded and ExpandSkillHeader then
             ExpandSkillHeader(i)
         end
     end
@@ -258,9 +310,9 @@ local function snapshotSkills()
         if isHeader then
             currentHeader = name
         elseif name and PROFESSION_HEADERS[currentHeader] then
-            skills[name] = { ["rank"] = rank or 0, ["max"] = maxRank or 0 }
+            skills[name] = skillRow(rank, maxRank)
         elseif name and WEAPON_HEADERS[currentHeader] then
-            weaponSkills[name] = { ["rank"] = rank or 0, ["max"] = maxRank or 0 }
+            weaponSkills[name] = skillRow(rank, maxRank)
         end
     end
     return skills, weaponSkills
@@ -354,19 +406,34 @@ local function spellIdFromLink(link)
     return id and tonumber(id) or nil
 end
 
--- A profession-name read is untrustworthy in two ways: the API can answer nil
--- (no window open) or the literal string "UNKNOWN" (a frame still loading/
--- transitioning between selections, ADR 0038/0268). Every profession read in
--- this file rejects both the same way; shared here so the predicate is stated
--- once instead of re-derived at each call site.
+-- A profession-name read is untrustworthy in three ways: the API can answer nil
+-- (no window open), the literal string "UNKNOWN" (a frame still loading/
+-- transitioning between selections, ADR 0038/0268), or (ADR 0331 D3, measured on
+-- C_TradeSkillUI.GetBaseProfessionInfo() with no window open) an empty string.
+-- Every profession read in this file rejects all three the same way; shared here so
+-- the predicate is stated once instead of re-derived at each call site.
 local function unknownProfession(name)
-    return name == nil or name == "UNKNOWN"
+    return name == nil or name == "UNKNOWN" or name == ""
 end
 
 -- Unified C_TradeSkillUI path (Classic Era 11508). recipeID == spell id.
+--
+-- Open-profession NAME (ADR 0331 D3): GetTradeSkillLine() when it exists (unchanged
+-- -- and it wins even where GetBaseProfessionInfo also exists); otherwise, where
+-- Forever has no GetTradeSkillLine at all, GetBaseProfessionInfo().professionName.
+-- Both accessors are checked before either is called (D2) -- with neither present,
+-- or GetBaseProfessionInfo itself absent, profName stays nil and this returns nil
+-- exactly as an unknown profession does today, no error.
 local function snapshotTradeSkillUI()
     if not (C_TradeSkillUI and C_TradeSkillUI.GetAllRecipeIDs) then return nil end
-    local _, profName = C_TradeSkillUI.GetTradeSkillLine()
+    local profName
+    if C_TradeSkillUI.GetTradeSkillLine then
+        local _, name = C_TradeSkillUI.GetTradeSkillLine()
+        profName = name
+    elseif C_TradeSkillUI.GetBaseProfessionInfo then
+        local info = C_TradeSkillUI.GetBaseProfessionInfo()
+        profName = info and info.professionName
+    end
     if unknownProfession(profName) then return nil end
     local known = {}
     for _, recipeID in ipairs(C_TradeSkillUI.GetAllRecipeIDs() or {}) do
@@ -733,6 +800,9 @@ end
 
 local function captureSkills()
     local skills, weaponSkills = snapshotSkills()
+    -- ADR 0331 D2: neither skill API is present (or has become unavailable
+    -- mid-session) — write nothing, leaving the prior snapshot (if any) intact.
+    if skills == nil then return end
     local c = entry()
     c["skills"] = skills
     c["weapon_skills"] = weaponSkills   -- ADR 0169: same event, same latest-wins overwrite
@@ -775,7 +845,9 @@ end
 -- against this table and updates it after each diff.
 local lastSkillRanks = {}
 local function seedSkillRanks()
-    lastSkillRanks = snapshotSkills()
+    -- ADR 0331 D2: no skill API at all yet -- seed an empty baseline rather than nil,
+    -- so diffSkillRanks below never indexes a nil table.
+    lastSkillRanks = snapshotSkills() or {}
 end
 
 -- SKILL_LINES_CHANGED safety net: diff the current skill snapshot against the
@@ -785,6 +857,9 @@ end
 -- emitted — same forward-only rule as the login seed.
 local function diffSkillRanks()
     local current = snapshotSkills()
+    -- ADR 0331 D2: neither skill API is present -- nothing to diff, and the prior
+    -- baseline is left in place for whenever the API comes back.
+    if current == nil then return end
     for name, info in pairs(current) do
         local prior = lastSkillRanks[name]
         if prior and info.rank and prior.rank and info.rank > prior.rank then
@@ -2058,6 +2133,8 @@ end
 -- Never an engine input (ADR 0026/0034) — pure capture/attribution; carries no item
 -- quantities (loot stays the single character_loot row, merely instanceId-stamped).
 --
+-- (ADR 0331 D4: registered only where CombatLogGetCurrentEventInfo exists; on a client
+-- without it, everything this section feeds captures nothing.)
 -- COMBAT_LOG_EVENT_UNFILTERED is now a STATIC, always-on, world-wide subscription
 -- (ADR 0114 "Reconciliation with ADR 0108") so the self-damage ring is fed in the open world;
 -- 0108's dungeon kill-tracking still self-gates on an open run, so always-on delivery is a
@@ -3354,7 +3431,38 @@ if SignPetition and hooksecurefunc then
     end)
 end
 
--- ── event wiring ─────────────────────────────────────────────────────────────
+-- ── event wiring (ADR 0331 D1/D4) ────────────────────────────────────────────
+-- Wrapped in one IIFE: the main chunk is already at Lua's 200-local ceiling (this
+-- file's own long length), and a nested function gets its own independent local-
+-- variable budget -- `guarded`, `handlers` and the registration loop's locals all
+-- live here rather than adding more top-level main-chunk locals. Everything defined
+-- earlier in the file (every captureX/snapshotX/onX handler) is reached as an
+-- upvalue exactly as before; `frame` (forward-declared in the dungeon section) is
+-- assigned here exactly as before too.
+(function()
+
+-- ── error isolation guard (ADR 0331 D1) ─────────────────────────────────────
+-- ONE helper, used everywhere a capture runs: calls `fn(...)` under `xpcall` with
+-- `geterrorhandler()` as the message handler, so a caught error reaches the client
+-- exactly as an uncaught one does today (file, line, stack) WITHOUT unwinding the
+-- caller. Where `geterrorhandler` doesn't exist -- or exists but answers no handler
+-- -- the message is printed to chat instead, so it is never silently dropped. A
+-- message handler that itself raises can't escape either: `xpcall` absorbs an error
+-- raised inside its own message handler (Lua's own "error in error handling"), so the
+-- doubly-broken case still returns normally. The event dispatcher below runs every
+-- handler through this, and a handler with more than one capture step runs EACH step
+-- through it too, so the unit of failure is always one capture, never the whole
+-- handler (issue #42) -- no call site writes its own pcall/xpcall for this.
+local function guarded(fn, ...)
+    local handler = geterrorhandler and geterrorhandler()
+    if handler then
+        return xpcall(fn, handler, ...)
+    end
+    local ok, err = pcall(fn, ...)
+    if not ok then print(err) end
+    return ok
+end
+
 -- One frame, dispatch by event so each section recomputes only when its data
 -- changed. PLAYER_LOGIN seeds every currently-readable section.
 local handlers = {
@@ -3392,16 +3500,21 @@ local handlers = {
             end
         end
 
-        recoverOpenRun()    -- ADR 0136: recover (or drop) a leftover open-run slot first
+        -- ADR 0331 D1: the login sweep is the addon's own motivating production bug
+        -- (issue #42) -- every step below runs through the guard so one throwing
+        -- capture (a missing accessor on an unmeasured client) costs only itself,
+        -- never the rest of the sweep. Each step is independent of every other's
+        -- locals/return values, so this changes nothing on the success path.
+        guarded(recoverOpenRun)    -- ADR 0136: recover (or drop) a leftover open-run slot first
 
-        captureSkills()
-        seedSkillRanks()    -- ADR 0116: forward-only baseline for the SKILL_LINES_CHANGED safety net
-        captureBags()
-        captureBank()       -- no-op unless the bank frame is somehow already open
-        captureRecipes()    -- no-op unless a profession window is open
-        captureGear()       -- always readable (ADR 0049)
-        scheduleGearRecapture()  -- re-capture once item records cache (links → full)
-        appendMoney(true)   -- login anchor (ADR 0046)
+        guarded(captureSkills)
+        guarded(seedSkillRanks)    -- ADR 0116: forward-only baseline for the SKILL_LINES_CHANGED safety net
+        guarded(captureBags)
+        guarded(captureBank)       -- no-op unless the bank frame is somehow already open
+        guarded(captureRecipes)    -- no-op unless a profession window is open
+        guarded(captureGear)       -- always readable (ADR 0049)
+        guarded(scheduleGearRecapture)  -- re-capture once item records cache (links → full)
+        guarded(appendMoney, true)   -- login anchor (ADR 0046)
         -- Session telemetry (ADR 0080): the client auto-fires TIME_PLAYED_MSG once at a
         -- FRESH login, anchoring /played for free (and printing the usual "time played"
         -- line). A /reload does NOT, so request it ourselves — but only if still
@@ -3411,10 +3524,10 @@ local handlers = {
         elseif RequestTimePlayed then
             RequestTimePlayed()
         end
-        captureQuestsCompleted()  -- ADR 0096: lifetime completed-quest set (synchronous; see above)
-        captureReputation()       -- ADR 0100: faction standings (always readable)
-        captureTalents()          -- ADR 0108: talent allocation (always readable; empty-guarded)
-        buildConsumableCache()    -- ADR 0122: seed spellId→itemId cache from current bag contents
+        guarded(captureQuestsCompleted)  -- ADR 0096: lifetime completed-quest set (synchronous; see above)
+        guarded(captureReputation)       -- ADR 0100: faction standings (always readable)
+        guarded(captureTalents)          -- ADR 0108: talent allocation (always readable; empty-guarded)
+        guarded(buildConsumableCache)    -- ADR 0122: seed spellId→itemId cache from current bag contents
         -- Guild membership + roster (ADR 0123): the guild block / roster are not
         -- guaranteed populated synchronously at login (the server must send the
         -- guild block), so trigger the async download here and snapshot in the
@@ -3424,11 +3537,11 @@ local handlers = {
         -- every login. Writes nothing to CharacterTrackerDB — its only output is the client's
         -- own Logs/WoWChatLog.txt, kept live for the out-of-client whisper notifier.
         if LoggingChat then LoggingChat(true) end
-        captureStanding()         -- ADR 0124: PvP rank/honor standing snapshot
-        armStatsSnapshot()        -- ADR 0126: resolved stat-sheet snapshot (debounced)
-        armQuestLogSnapshot()     -- ADR 0211: active quest-log snapshot (debounced)
-        armActionBarsSnapshot()   -- ADR 0260: action-bar contents + resolved geometry (debounced)
-        captureEditMode()         -- ADR 0260/D8: Edit Mode metadata (synchronous, own clock)
+        guarded(captureStanding)         -- ADR 0124: PvP rank/honor standing snapshot
+        guarded(armStatsSnapshot)        -- ADR 0126: resolved stat-sheet snapshot (debounced)
+        guarded(armQuestLogSnapshot)     -- ADR 0211: active quest-log snapshot (debounced)
+        guarded(armActionBarsSnapshot)   -- ADR 0260: action-bar contents + resolved geometry (debounced)
+        guarded(captureEditMode)         -- ADR 0260/D8: Edit Mode metadata (synchronous, own clock)
     end,
     -- Logout/zone-out anchor: SavedVariables flush on logout, so this lands (ADR 0046/0080).
     -- closeDeathWith(nil) flushes any open death with rezTs=nil (ADR 0114); commitRun closes
@@ -3439,36 +3552,45 @@ local handlers = {
     -- read left in the logout path. Flush the PLAYER_MONEY cache only when moneyPending is
     -- still set (a burst the 5s timer hasn't drained yet); when nothing is pending, the last
     -- debounce/heartbeat sample already landed, so logout appends no money row at all.
+    -- ADR 0331 D1: same isolation as the login sweep -- each teardown step runs through
+    -- the guard, so one throwing facet doesn't cost the rest of the flush.
     PLAYER_LOGOUT = function()
-        closeDeathWith(nil); commitRun(); closeGroupSession(); commitCharter()
-        if moneyPending then moneyPending = false; appendMoney(true, pendingMoney) end
-        appendSession()
+        guarded(closeDeathWith, nil)
+        guarded(commitRun)
+        guarded(closeGroupSession)
+        guarded(commitCharter)
+        if moneyPending then moneyPending = false; guarded(appendMoney, true, pendingMoney) end
+        guarded(appendSession)
         -- ADR 0268 D3: SYNCHRONOUS at logout — armActionBarsSnapshot()'s C_Timer.After(1s)
         -- never fires before the client writes SavedVariables and exits, so the logout
         -- geometry trigger silently never ran. Every other trigger keeps the debounced arm.
-        captureActionBarsAndUiFrames()
+        guarded(captureActionBarsAndUiFrames)
         -- ADR 0281 D2, same ADR 0268 D3 precedent: flush any still-pending unnamed-kill-XP
         -- append rather than lose it to a C_Timer.After that will never fire.
-        flushPendingXpAppends()
+        guarded(flushPendingXpAppends)
     end,
     TIME_PLAYED_MSG = onTimePlayed,                       -- /played anchor (ADR 0080)
     PLAYER_MONEY = captureMoneyDebounced,
-    -- ADR 0126: equipment changes also arm the debounced stat-sheet snapshot.
-    PLAYER_EQUIPMENT_CHANGED = function() captureGear(); armStatsSnapshot() end,  -- ADR 0049/0126
+    -- ADR 0126: equipment changes also arm the debounced stat-sheet snapshot. ADR 0331
+    -- D1: two independent capture steps, each guarded.
+    PLAYER_EQUIPMENT_CHANGED = function() guarded(captureGear); guarded(armStatsSnapshot) end,  -- ADR 0049/0126
     GET_ITEM_INFO_RECEIVED = captureGearOnItemInfo,  -- fill login-uncached links (ADR 0054)
     -- SKILL_LINES_CHANGED: refresh the latest-wins ["skills"] snapshot (unchanged), then
     -- run the ADR 0116 safety-net diff to catch rank increases CHAT_MSG_SKILL missed.
-    SKILL_LINES_CHANGED = function() captureSkills(); diffSkillRanks() end,
+    -- ADR 0331 D1: each step guarded independently -- a failing snapshot must not also
+    -- swallow the diff step (or vice versa).
+    SKILL_LINES_CHANGED = function() guarded(captureSkills); guarded(diffSkillRanks) end,
     -- captureBank no-ops unless the bank frame is open, so pairing it with the bag
     -- refresh harmlessly catches bank-bag contents settling after a bank visit.
-    BAG_UPDATE_DELAYED = function() captureBags(); captureBank(); buildConsumableCache() end,
+    -- ADR 0331 D1: three independent capture steps, each guarded.
+    BAG_UPDATE_DELAYED = function() guarded(captureBags); guarded(captureBank); guarded(buildConsumableCache) end,
     BANKFRAME_OPENED = function()
         bankOpen = true
-        captureBank()
+        guarded(captureBank)
         -- The main bank's slot contents stream in a frame or two AFTER the frame
         -- opens, so an open-time read can catch only the already-cached slots
         -- (missing most items). Re-capture shortly after so the full bank lands.
-        if C_Timer and C_Timer.After then C_Timer.After(0.3, captureBank) end
+        if C_Timer and C_Timer.After then C_Timer.After(0.3, function() guarded(captureBank) end) end
     end,
     BANKFRAME_CLOSED = function() bankOpen = false end,
     PLAYERBANKSLOTS_CHANGED = captureBank,
@@ -3511,17 +3633,18 @@ local handlers = {
     -- Inbox mail (ADR 0065): gate on a mailbox being open; CheckInbox() requests the
     -- list (fires MAIL_INBOX_UPDATE), then capture on that update + a short delay so the
     -- attachments stream in (bank-style). MAIL_CLOSED stops capturing.
+    -- ADR 0331 D1: two independent capture attempts (immediate + delayed re-read), each guarded.
     MAIL_SHOW = function()
         mailOpen = true
         if CheckInbox then CheckInbox() end
-        captureMail()
-        if C_Timer and C_Timer.After then C_Timer.After(0.3, captureMail) end
+        guarded(captureMail)
+        if C_Timer and C_Timer.After then C_Timer.After(0.3, function() guarded(captureMail) end) end
     end,
     -- Both handlers also wipe the ADR 0247 double-capture guard wholesale, UNCONDITIONALLY
     -- (independent of mailOpen) -- MAIL_INBOX_UPDATE is the server's ack that slot contents
     -- have re-shuffled, and MAIL_CLOSED is the other point a reopened mailbox starts fresh.
     MAIL_CLOSED = function() mailOpen = false; mailGuard = {} end,
-    MAIL_INBOX_UPDATE = function() mailGuard = {}; captureMail() end,
+    MAIL_INBOX_UPDATE = function() mailGuard = {}; guarded(captureMail) end,
     -- XP-gain ledger (ADR 0117): each XP grant (kill or exploration) appends to
     -- ["xp_gains"]; PLAYER_XP_UPDATE maintains the in-memory running total only.
     CHAT_MSG_COMBAT_XP_GAIN = captureXpGain,
@@ -3536,7 +3659,8 @@ local handlers = {
     -- message text, so the dispatch must forward the event's payload (below).
     -- Fan-out: captureLootCoord (ADR 0118) co-subscribes the same event; captureLoot
     -- remains byte-for-byte create-only (ADR 0160) — neither handler touches the other.
-    CHAT_MSG_LOOT = function(msg) captureLoot(msg); captureLootCoord(msg) end,
+    -- ADR 0331 D1: two independent capture steps sharing one payload, each guarded.
+    CHAT_MSG_LOOT = function(msg) guarded(captureLoot, msg); guarded(captureLootCoord, msg) end,
     -- Skill-up event stream (ADR 0116): the PRIMARY capture path — parse the enUS
     -- "Your skill in X has increased to N." line. Forward the message payload like
     -- CHAT_MSG_LOOT above.
@@ -3575,15 +3699,17 @@ local handlers = {
     -- GROUP_ROSTER_UPDATE refreshes the member set. Talents (login seed above) also refresh
     -- on each point spent / talent update.
     -- COMBAT_LOG_EVENT_UNFILTERED is now STATIC (always-on, ADR 0114) — no longer in DYNAMIC_EVENTS.
+    -- Registered only where its payload accessor exists (ADR 0331 D4, EVENT_REQUIRES_GLOBAL below).
     PLAYER_ENTERING_WORLD = onEnteringWorld,
     COMBAT_LOG_EVENT_UNFILTERED = onCombatLogEvent,   -- STATIC: always-on (ADR 0114); fans out to ring + kill census
     -- GROUP_ROSTER_UPDATE is now STATIC (ADR 0128, previously the sole DYNAMIC_EVENTS member):
     -- refresh the dungeon-run roster when a run is open (0108 preserved), THEN always drive the
     -- world group-formation episode state machine (0128) — the two are independent consumers
     -- of the same event, never mutually exclusive.
+    -- ADR 0331 D1: two independent capture steps, each guarded.
     GROUP_ROSTER_UPDATE = function()
-        if openRun then refreshRunRoster() end
-        refreshWorldGroupRoster()
+        if openRun then guarded(refreshRunRoster) end
+        guarded(refreshWorldGroupRoster)
     end,
     CHARACTER_POINTS_CHANGED = captureTalents,
     PLAYER_TALENT_UPDATE = captureTalents,   -- modern-core event; pcall-guarded registration if absent
@@ -3637,6 +3763,19 @@ local handlers = {
     PETITION_CLOSED = onPetitionClosed,
 }
 
+-- ADR 0331 D4: an event whose handler depends on an accessor this client doesn't have is never
+-- registered at all -- registering it anyway just trades a swallowed Lua error (the pcall below)
+-- for a live "blocked from an action only available to the Blizzard UI" popup, on a client that
+-- flags the event restricted rather than unknown. Expressed as data, keyed by event name, so the
+-- next such event is a table row here, not another condition in the loop; looked up by name
+-- (_G[name]) the same way the file already reads other globals by name (e.g. the action-bar
+-- frame lookups above). COMBAT_LOG_EVENT_UNFILTERED names CombatLogGetCurrentEventInfo, the
+-- payload accessor its handler (onCombatLogEvent) reads; no other registered event names one
+-- today.
+local EVENT_REQUIRES_GLOBAL = {
+    COMBAT_LOG_EVENT_UNFILTERED = "CombatLogGetCurrentEventInfo",
+}
+
 -- `frame` is forward-declared in the dungeon section (the run state machine registers the
 -- dynamic events on it); assign it here.
 frame = CreateFrame("Frame")
@@ -3646,15 +3785,24 @@ for event in pairs(handlers) do
     -- registration silently bricked the addon (kept it at the prior schema) before this guard.
     -- DYNAMIC_EVENTS (roster, ADR 0108) are NOT registered here — the run state machine
     -- registers/unregisters them per run. COMBAT_LOG_EVENT_UNFILTERED is now STATIC (ADR 0114):
-    -- it is NOT in DYNAMIC_EVENTS, so it IS registered here at load, world-wide.
-    if not DYNAMIC_EVENTS[event] then pcall(frame.RegisterEvent, frame, event) end
+    -- it is NOT in DYNAMIC_EVENTS, so it registers here at load, world-wide -- PROVIDED its
+    -- required accessor (EVENT_REQUIRES_GLOBAL above) is present on this client.
+    local requiredGlobal = EVENT_REQUIRES_GLOBAL[event]
+    if not DYNAMIC_EVENTS[event] and not (requiredGlobal and not _G[requiredGlobal]) then
+        pcall(frame.RegisterEvent, frame, event)
+    end
 end
 -- Forward the event payload (…) to handlers. Most sections ignore it (their data is
 -- pulled fresh from the API), but CHAT_MSG_LOOT (ADR 0070) needs the message text.
+-- ADR 0331 D1: every handler runs through the SAME guard the multi-step handlers above use
+-- their steps through, so an unguarded single-step handler still can't unwind the dispatcher
+-- or corrupt a LATER event's dispatch in the same session.
 frame:SetScript("OnEvent", function(_, event, ...)
     local h = handlers[event]
-    if h then h(...) end
+    if h then guarded(h, ...) end
 end)
+
+end)()
 
 -- Money liveness heartbeat (ADR 0046): append the current balance on a ~15-min tick
 -- even when unchanged, so a quiet session still leaves anchors (the net-worth series

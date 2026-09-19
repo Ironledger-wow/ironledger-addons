@@ -20,6 +20,12 @@
     "GetTradeSkillInfo",
     "GetCraftInfo",
     "WOW_PROJECT_ID",
-    "GetBuildInfo"
+    "GetBuildInfo",
+    "GetNumSkillLines",
+    "GetSkillLineInfo",
+    "ExpandSkillHeader",
+    "GetTradeSkillLine",
+    "CombatLogGetCurrentEventInfo",
+    "C_TradeSkillUI.GetTradeSkillLine"
   ]
 }
