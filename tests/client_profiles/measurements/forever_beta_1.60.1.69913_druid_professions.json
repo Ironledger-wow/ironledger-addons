@@ -1,0 +1,886 @@
+{
+ "_about": "Second in-game measurement of the Forever beta client (1.60.1.69913), 2026-09-18, at PLAYER_LOGIN on a level 6 druid with Alchemy, Herbalism and Cooking, out of combat, no profession window open. Companion to forever_beta_1.60.1.69913.json (API existence and namespaces, unchanged between the two runs and not repeated here). `events` is the result of RegisterEvent on each event name under pcall ('unknown' = the client raised); the restricted combat-log and ping events were deliberately not tried. Source for the `forever` harness profile (ADR 0321 D7, ADR 0331 D5).",
+ "captured_at": 1789788446,
+ "events": {
+  "ACTIONBAR_SLOT_CHANGED": "known",
+  "AUCTION_BIDDER_LIST_UPDATE": "unknown",
+  "AUCTION_HOUSE_CLOSED": "known",
+  "AUCTION_HOUSE_SHOW": "known",
+  "AUCTION_OWNED_LIST_UPDATE": "unknown",
+  "BAG_UPDATE_DELAYED": "known",
+  "BANKFRAME_CLOSED": "known",
+  "BANKFRAME_OPENED": "known",
+  "BANK_TABS_CHANGED": "known",
+  "BIDS_UPDATED": "known",
+  "CHARACTER_POINTS_CHANGED": "known",
+  "CHAT_MSG_COMBAT_HONOR_GAIN": "known",
+  "CHAT_MSG_COMBAT_XP_GAIN": "known",
+  "CHAT_MSG_LOOT": "known",
+  "CHAT_MSG_SKILL": "known",
+  "CHAT_MSG_SYSTEM": "known",
+  "COMBAT_RATING_UPDATE": "known",
+  "CRAFT_SHOW": "unknown",
+  "CRAFT_UPDATE": "unknown",
+  "DELETE_ITEM_CONFIRM": "known",
+  "DISPLAY_SIZE_CHANGED": "known",
+  "EDIT_MODE_LAYOUTS_UPDATED": "known",
+  "GET_ITEM_INFO_RECEIVED": "known",
+  "GROUP_ROSTER_UPDATE": "known",
+  "GUILD_ROSTER_UPDATE": "known",
+  "HONOR_XP_UPDATE": "known",
+  "LEARNED_SPELL_IN_SKILL_LINE": "known",
+  "LEARNED_SPELL_IN_TAB": "unknown",
+  "MAIL_CLOSED": "known",
+  "MAIL_INBOX_UPDATE": "known",
+  "MAIL_SHOW": "known",
+  "NEW_RECIPE_LEARNED": "known",
+  "OWNED_AUCTIONS_UPDATED": "known",
+  "PETITION_CLOSED": "known",
+  "PETITION_SHOW": "known",
+  "PLAYERBANKBAGSLOTS_CHANGED": "unknown",
+  "PLAYERBANKSLOTS_CHANGED": "known",
+  "PLAYER_ACCOUNT_BANK_TAB_SLOTS_CHANGED": "known",
+  "PLAYER_ALIVE": "known",
+  "PLAYER_DEAD": "known",
+  "PLAYER_ENTERING_WORLD": "known",
+  "PLAYER_EQUIPMENT_CHANGED": "known",
+  "PLAYER_GUILD_UPDATE": "known",
+  "PLAYER_INTERACTION_MANAGER_FRAME_SHOW": "known",
+  "PLAYER_LEVEL_UP": "known",
+  "PLAYER_LOGIN": "known",
+  "PLAYER_LOGOUT": "known",
+  "PLAYER_MONEY": "known",
+  "PLAYER_TALENT_UPDATE": "known",
+  "PLAYER_UNGHOST": "known",
+  "PLAYER_XP_UPDATE": "known",
+  "QUEST_ACCEPTED": "known",
+  "QUEST_LOG_UPDATE": "known",
+  "QUEST_REMOVED": "known",
+  "QUEST_TURNED_IN": "known",
+  "REPLICATE_ITEM_LIST_UPDATE": "known",
+  "SKILL_LINES_CHANGED": "known",
+  "SPELLS_CHANGED": "known",
+  "TAXIMAP_OPENED": "known",
+  "TIME_PLAYED_MSG": "known",
+  "TRADE_SKILL_DATA_SOURCE_CHANGED": "known",
+  "TRADE_SKILL_LIST_UPDATE": "known",
+  "TRADE_SKILL_SHOW": "known",
+  "TRAINER_CLOSED": "known",
+  "TRAINER_SHOW": "known",
+  "TRAIT_CONFIG_UPDATED": "known",
+  "UI_INFO_MESSAGE": "known",
+  "UI_SCALE_CHANGED": "known",
+  "UNIT_QUEST_LOG_CHANGED": "known",
+  "UNIT_SPELLCAST_SUCCEEDED": "known",
+  "UNIT_STATS": "known",
+  "UPDATE_BATTLEFIELD_SCORE": "known",
+  "UPDATE_BINDINGS": "known",
+  "UPDATE_FACTION": "known",
+  "UPDATE_MACROS": "known",
+  "ZONE_CHANGED": "known",
+  "ZONE_CHANGED_INDOORS": "known",
+  "ZONE_CHANGED_NEW_AREA": "known",
+  "ZONE_CHANGED_SUBZONE": "unknown"
+ },
+ "product": "wow_classic_beta",
+ "values": {
+  "GetProfessionInfo": {
+   "slot1": {
+    "1": "Alchemy",
+    "10": 0,
+    "11": "Alchemy",
+    "2": 136240,
+    "3": 9,
+    "4": 75,
+    "5": 1,
+    "6": 14,
+    "7": 171,
+    "8": 0,
+    "9": -1,
+    "count": 11
+   },
+   "slot2": {
+    "1": "Herbalism",
+    "10": 0,
+    "11": "Herbalism",
+    "2": 136246,
+    "3": 22,
+    "4": 75,
+    "5": 2,
+    "6": 16,
+    "7": 182,
+    "8": 0,
+    "9": -1,
+    "count": 11
+   },
+   "slot5": {
+    "1": "Cooking",
+    "10": 0,
+    "11": "Cooking",
+    "2": 133971,
+    "3": 4,
+    "4": 75,
+    "5": 1,
+    "6": 19,
+    "7": 185,
+    "8": 0,
+    "9": -1,
+    "count": 11
+   }
+  },
+  "GetProfessions": {
+   "1": 4,
+   "2": 5,
+   "3": "<nil>",
+   "4": "<nil>",
+   "5": 6,
+   "6": "<nil>",
+   "7": "<nil>",
+   "count": 7
+  },
+  "GetUnitName": {
+   "1": "Binkbonk Dinkdonk",
+   "count": 1
+  },
+  "InCombat": {
+   "1": false,
+   "count": 1
+  },
+  "IsCombatLogRestricted": {
+   "1": true,
+   "count": 1
+  },
+  "TradeSkill_BaseProfessionInfo": {
+   "1": {
+    "expansionName": "",
+    "isPrimaryProfession": false,
+    "maxSkillLevel": 0,
+    "professionID": 0,
+    "professionName": "",
+    "skillLevel": 0,
+    "skillModifier": 0,
+    "sourceCounter": 0
+   },
+   "count": 1
+  },
+  "TradeSkill_ChildProfessionInfo": {
+   "1": {
+    "expansionName": "",
+    "isPrimaryProfession": false,
+    "maxSkillLevel": 0,
+    "professionID": 0,
+    "professionName": "",
+    "skillLevel": 0,
+    "skillModifier": 0,
+    "sourceCounter": 0
+   },
+   "count": 1
+  },
+  "TradeSkill_IsReady": {
+   "1": false,
+   "count": 1
+  },
+  "TradeSkill_recipe_count": 197,
+  "TradeSkill_recipes": [
+   {
+    "id": 1263078,
+    "info": {
+     "1": {
+      "alwaysUsesLowestQuality": true,
+      "canCreateMultiple": true,
+      "canSkillUp": true,
+      "categoryID": 2454,
+      "craftable": true,
+      "disabled": false,
+      "favorite": false,
+      "firstCraft": false,
+      "hasSingleItemOutput": false,
+      "hyperlink": "|cnIQ1:|Hitem:279990::::::::6:1484:::1:3524::::::|h[]|h|r",
+      "icon": 4777830,
+      "isDummyRecipe": false,
+      "isEnchantingRecipe": false,
+      "isGatheringRecipe": false,
+      "isRecraft": false,
+      "isSalvageRecipe": false,
+      "itemLevel": 60,
+      "learned": false,
+      "maxTrivialLevel": 300,
+      "name": "Alchemy Laboratory",
+      "numSkillUps": 1,
+      "recipeID": 1263078,
+      "relativeDifficulty": 0,
+      "skillLineAbilityID": 57031,
+      "supportsCraftingStats": false,
+      "supportsQualities": false
+     },
+     "count": 1
+    },
+    "link": {
+     "1": "|cnIQ1:|Hitem:279990::::::::6:1484:::1:3524::::::|h[]|h|r",
+     "count": 1
+    }
+   },
+   {
+    "id": 1263005,
+    "info": {
+     "1": {
+      "alwaysUsesLowestQuality": true,
+      "canCreateMultiple": true,
+      "canSkillUp": true,
+      "categoryID": 2454,
+      "craftable": true,
+      "disabled": false,
+      "favorite": false,
+      "firstCraft": false,
+      "hasSingleItemOutput": false,
+      "hyperlink": "|cnIQ1:|Hitem:279970::::::::6:1484:::1:3524::::::|h[]|h|r",
+      "icon": 3566827,
+      "isDummyRecipe": false,
+      "isEnchantingRecipe": false,
+      "isGatheringRecipe": false,
+      "isRecraft": false,
+      "isSalvageRecipe": false,
+      "itemLevel": 28,
+      "learned": false,
+      "maxTrivialLevel": 145,
+      "name": "Fermenter",
+      "numSkillUps": 1,
+      "recipeID": 1263005,
+      "relativeDifficulty": 0,
+      "skillLineAbilityID": 57006,
+      "supportsCraftingStats": false,
+      "supportsQualities": false
+     },
+     "count": 1
+    },
+    "link": {
+     "1": "|cnIQ1:|Hitem:279970::::::::6:1484:::1:3524::::::|h[]|h|r",
+     "count": 1
+    }
+   },
+   {
+    "id": 1230564,
+    "info": {
+     "1": {
+      "alwaysUsesLowestQuality": true,
+      "canCreateMultiple": true,
+      "canSkillUp": true,
+      "categoryID": 2454,
+      "craftable": true,
+      "disabled": false,
+      "favorite": false,
+      "firstCraft": false,
+      "hasSingleItemOutput": false,
+      "hyperlink": "|cnIQ1:|Hitem:279956::::::::6:1484:::1:3524::::::|h[Mana Well]|h|r",
+      "icon": 135738,
+      "isDummyRecipe": false,
+      "isEnchantingRecipe": false,
+      "isGatheringRecipe": false,
+      "isRecraft": false,
+      "isSalvageRecipe": false,
+      "itemLevel": 4,
+      "learned": false,
+      "maxTrivialLevel": 25,
+      "name": "Mana Well",
+      "numSkillUps": 1,
+      "recipeID": 1230564,
+      "relativeDifficulty": 0,
+      "skillLineAbilityID": 52646,
+      "supportsCraftingStats": false,
+      "supportsQualities": false
+     },
+     "count": 1
+    },
+    "link": {
+     "1": "|cnIQ1:|Hitem:279956::::::::6:1484:::1:3524::::::|h[Mana Well]|h|r",
+     "count": 1
+    }
+   },
+   {
+    "id": 22430,
+    "info": {
+     "1": {
+      "alwaysUsesLowestQuality": true,
+      "canCreateMultiple": true,
+      "canSkillUp": true,
+      "categoryID": 2448,
+      "craftable": true,
+      "disabled": false,
+      "favorite": false,
+      "firstCraft": false,
+      "hasSingleItemOutput": false,
+      "hyperlink": "|cnIQ1:|Hitem:17967::::::::6:1484:::1:3524::::::|h[]|h|r",
+      "icon": 134309,
+      "isDummyRecipe": false,
+      "isEnchantingRecipe": false,
+      "isGatheringRecipe": false,
+      "isRecraft": false,
+      "isSalvageRecipe": false,
+      "itemLevel": 60,
+      "learned": false,
+      "maxTrivialLevel": 330,
+      "name": "Refined Scale of Onyxia",
+      "numSkillUps": 1,
+      "recipeID": 22430,
+      "relativeDifficulty": 0,
+      "skillLineAbilityID": 12216,
+      "supportsCraftingStats": false,
+      "supportsQualities": false
+     },
+     "count": 1
+    },
+    "link": {
+     "1": "|cnIQ1:|Hitem:17967::::::::6:1484:::1:3524::::::|h[]|h|r",
+     "count": 1
+    }
+   }
+  ],
+  "UnitClass": {
+   "1": "Druid",
+   "2": "DRUID",
+   "3": 11,
+   "count": 3
+  },
+  "UnitFullName": {
+   "1": "Binkbonk Dinkdonk",
+   "2": "ClassicBetaPvE2",
+   "count": 2
+  },
+  "UnitLevel": {
+   "1": 6,
+   "count": 1
+  },
+  "UnitName": {
+   "1": "Binkbonk Dinkdonk",
+   "2": "<nil>",
+   "count": 2
+  },
+  "skill_lines_all": [
+   {
+    "1": {
+     "costType": 0,
+     "description": "",
+     "isAbandonable": false,
+     "isCollapsed": false,
+     "isHeader": true,
+     "maxRank": 0,
+     "minLevel": 0,
+     "modifier": 0,
+     "name": "Class Skills",
+     "parentSkillLineID": 0,
+     "rank": 0,
+     "rankCost": 0,
+     "skillID": 7,
+     "skillLineCategoryID": 0,
+     "stepCost": 0,
+     "tempPoints": 0
+    },
+    "count": 1
+   },
+   {
+    "1": {
+     "costType": 0,
+     "description": "",
+     "isAbandonable": false,
+     "isCollapsed": false,
+     "isHeader": false,
+     "maxRank": 1,
+     "minLevel": 0,
+     "modifier": 0,
+     "name": "Balance",
+     "parentSkillLineID": 0,
+     "rank": 1,
+     "rankCost": 0,
+     "skillID": 574,
+     "skillLineCategoryID": 7,
+     "stepCost": 0,
+     "tempPoints": 0
+    },
+    "count": 1
+   },
+   {
+    "1": {
+     "costType": 0,
+     "description": "",
+     "isAbandonable": false,
+     "isCollapsed": false,
+     "isHeader": false,
+     "maxRank": 1,
+     "minLevel": 0,
+     "modifier": 0,
+     "name": "Restoration",
+     "parentSkillLineID": 0,
+     "rank": 1,
+     "rankCost": 0,
+     "skillID": 573,
+     "skillLineCategoryID": 7,
+     "stepCost": 0,
+     "tempPoints": 0
+    },
+    "count": 1
+   },
+   {
+    "1": {
+     "costType": 0,
+     "description": "",
+     "isAbandonable": false,
+     "isCollapsed": false,
+     "isHeader": true,
+     "maxRank": 0,
+     "minLevel": 0,
+     "modifier": 0,
+     "name": "Professions",
+     "parentSkillLineID": 0,
+     "rank": 0,
+     "rankCost": 0,
+     "skillID": 11,
+     "skillLineCategoryID": 0,
+     "stepCost": 0,
+     "tempPoints": 0
+    },
+    "count": 1
+   },
+   {
+    "1": {
+     "costType": 0,
+     "description": "Higher alchemy skill allows you to learn higher level alchemy recipes.  Alchemy recipes can be found on trainers around the world as well as from quests and monsters.",
+     "isAbandonable": true,
+     "isCollapsed": false,
+     "isHeader": false,
+     "maxRank": 75,
+     "minLevel": 0,
+     "modifier": 0,
+     "name": "Alchemy",
+     "parentSkillLineID": 0,
+     "rank": 9,
+     "rankCost": 0,
+     "skillID": 171,
+     "skillLineCategoryID": 11,
+     "stepCost": 0,
+     "tempPoints": 0
+    },
+    "count": 1
+   },
+   {
+    "1": {
+     "costType": 0,
+     "description": "Higher alchemy skill allows you to learn higher level alchemy recipes.  Alchemy recipes can be found on trainers around the world as well as from quests and monsters.",
+     "isAbandonable": false,
+     "isCollapsed": false,
+     "isHeader": false,
+     "maxRank": 75,
+     "minLevel": 0,
+     "modifier": 0,
+     "name": "Alchemy",
+     "parentSkillLineID": 171,
+     "rank": 9,
+     "rankCost": 0,
+     "skillID": 2937,
+     "skillLineCategoryID": 11,
+     "stepCost": 0,
+     "tempPoints": 0
+    },
+    "count": 1
+   },
+   {
+    "1": {
+     "costType": 0,
+     "description": "Higher herbalism skill allows you to harvest more difficult herbs around the world.  If you cannot harvest a specific herb, then increase your skill by harvesting easier to gather herbs in lower level areas.",
+     "isAbandonable": true,
+     "isCollapsed": false,
+     "isHeader": false,
+     "maxRank": 75,
+     "minLevel": 0,
+     "modifier": 0,
+     "name": "Herbalism",
+     "parentSkillLineID": 0,
+     "rank": 22,
+     "rankCost": 0,
+     "skillID": 182,
+     "skillLineCategoryID": 11,
+     "stepCost": 0,
+     "tempPoints": 0
+    },
+    "count": 1
+   },
+   {
+    "1": {
+     "costType": 0,
+     "description": "Higher herbalism skill allows you to harvest more difficult herbs around the world.  If you cannot harvest a specific herb, then increase your skill by harvesting easier to gather herbs in lower level areas.",
+     "isAbandonable": false,
+     "isCollapsed": false,
+     "isHeader": false,
+     "maxRank": 75,
+     "minLevel": 0,
+     "modifier": 0,
+     "name": "Herbalism",
+     "parentSkillLineID": 182,
+     "rank": 22,
+     "rankCost": 0,
+     "skillID": 2944,
+     "skillLineCategoryID": 11,
+     "stepCost": 0,
+     "tempPoints": 0
+    },
+    "count": 1
+   },
+   {
+    "1": {
+     "costType": 0,
+     "description": "",
+     "isAbandonable": false,
+     "isCollapsed": false,
+     "isHeader": true,
+     "maxRank": 0,
+     "minLevel": 0,
+     "modifier": 0,
+     "name": "Secondary Skills",
+     "parentSkillLineID": 0,
+     "rank": 0,
+     "rankCost": 0,
+     "skillID": 9,
+     "skillLineCategoryID": 0,
+     "stepCost": 0,
+     "tempPoints": 0
+    },
+    "count": 1
+   },
+   {
+    "1": {
+     "costType": 0,
+     "description": "Higher cooking skill allows you to learn higher level cooking recipes.  Recipes can be found on trainers around the world as well as from quests and as drops from monsters.",
+     "isAbandonable": false,
+     "isCollapsed": false,
+     "isHeader": false,
+     "maxRank": 75,
+     "minLevel": 0,
+     "modifier": 0,
+     "name": "Cooking",
+     "parentSkillLineID": 0,
+     "rank": 4,
+     "rankCost": 0,
+     "skillID": 185,
+     "skillLineCategoryID": 9,
+     "stepCost": 0,
+     "tempPoints": 0
+    },
+    "count": 1
+   },
+   {
+    "1": {
+     "costType": 0,
+     "description": "Higher cooking skill allows you to learn higher level cooking recipes.  Recipes can be found on trainers around the world as well as from quests and as drops from monsters.",
+     "isAbandonable": false,
+     "isCollapsed": false,
+     "isHeader": false,
+     "maxRank": 75,
+     "minLevel": 0,
+     "modifier": 0,
+     "name": "Cooking",
+     "parentSkillLineID": 185,
+     "rank": 4,
+     "rankCost": 0,
+     "skillID": 2939,
+     "skillLineCategoryID": 9,
+     "stepCost": 0,
+     "tempPoints": 0
+    },
+    "count": 1
+   },
+   {
+    "1": {
+     "costType": 0,
+     "description": "",
+     "isAbandonable": false,
+     "isCollapsed": false,
+     "isHeader": true,
+     "maxRank": 0,
+     "minLevel": 0,
+     "modifier": 0,
+     "name": "Weapon Skills",
+     "parentSkillLineID": 0,
+     "rank": 0,
+     "rankCost": 0,
+     "skillID": 6,
+     "skillLineCategoryID": 0,
+     "stepCost": 0,
+     "tempPoints": 0
+    },
+    "count": 1
+   },
+   {
+    "1": {
+     "costType": 0,
+     "description": "Higher weapon skill increases your chance to hit.",
+     "isAbandonable": false,
+     "isCollapsed": false,
+     "isHeader": false,
+     "maxRank": 30,
+     "minLevel": 0,
+     "modifier": 0,
+     "name": "Daggers",
+     "parentSkillLineID": 0,
+     "rank": 1,
+     "rankCost": 0,
+     "skillID": 173,
+     "skillLineCategoryID": 6,
+     "stepCost": 0,
+     "tempPoints": 0
+    },
+    "count": 1
+   },
+   {
+    "1": {
+     "costType": 0,
+     "description": "Higher defense makes you harder to hit and makes monsters less likely to land a crushing blow.",
+     "isAbandonable": false,
+     "isCollapsed": false,
+     "isHeader": false,
+     "maxRank": 30,
+     "minLevel": 0,
+     "modifier": 0,
+     "name": "Defense",
+     "parentSkillLineID": 0,
+     "rank": 29,
+     "rankCost": 0,
+     "skillID": 95,
+     "skillLineCategoryID": 6,
+     "stepCost": 0,
+     "tempPoints": 0
+    },
+    "count": 1
+   },
+   {
+    "1": {
+     "costType": 0,
+     "description": "",
+     "isAbandonable": false,
+     "isCollapsed": false,
+     "isHeader": false,
+     "maxRank": 30,
+     "minLevel": 1,
+     "modifier": 0,
+     "name": "Feral Combat",
+     "parentSkillLineID": 0,
+     "rank": 1,
+     "rankCost": 0,
+     "skillID": 3014,
+     "skillLineCategoryID": 6,
+     "stepCost": 0,
+     "tempPoints": 0
+    },
+    "count": 1
+   },
+   {
+    "1": {
+     "costType": 0,
+     "description": "Higher weapon skill increases your chance to hit.",
+     "isAbandonable": false,
+     "isCollapsed": false,
+     "isHeader": false,
+     "maxRank": 30,
+     "minLevel": 0,
+     "modifier": 0,
+     "name": "Maces",
+     "parentSkillLineID": 0,
+     "rank": 1,
+     "rankCost": 0,
+     "skillID": 54,
+     "skillLineCategoryID": 6,
+     "stepCost": 0,
+     "tempPoints": 0
+    },
+    "count": 1
+   },
+   {
+    "1": {
+     "costType": 0,
+     "description": "Higher weapon skill increases your chance to hit.",
+     "isAbandonable": false,
+     "isCollapsed": false,
+     "isHeader": false,
+     "maxRank": 30,
+     "minLevel": 0,
+     "modifier": 0,
+     "name": "Staves",
+     "parentSkillLineID": 0,
+     "rank": 21,
+     "rankCost": 0,
+     "skillID": 136,
+     "skillLineCategoryID": 6,
+     "stepCost": 0,
+     "tempPoints": 0
+    },
+    "count": 1
+   },
+   {
+    "1": {
+     "costType": 0,
+     "description": "Higher weapon skill increases your chance to hit.",
+     "isAbandonable": false,
+     "isCollapsed": false,
+     "isHeader": false,
+     "maxRank": 30,
+     "minLevel": 0,
+     "modifier": 0,
+     "name": "Two-Handed Maces",
+     "parentSkillLineID": 0,
+     "rank": 1,
+     "rankCost": 0,
+     "skillID": 160,
+     "skillLineCategoryID": 6,
+     "stepCost": 0,
+     "tempPoints": 0
+    },
+    "count": 1
+   },
+   {
+    "1": {
+     "costType": 0,
+     "description": "Higher skill increases your chance to hit.",
+     "isAbandonable": false,
+     "isCollapsed": false,
+     "isHeader": false,
+     "maxRank": 30,
+     "minLevel": 0,
+     "modifier": 0,
+     "name": "Unarmed",
+     "parentSkillLineID": 0,
+     "rank": 1,
+     "rankCost": 0,
+     "skillID": 162,
+     "skillLineCategoryID": 6,
+     "stepCost": 0,
+     "tempPoints": 0
+    },
+    "count": 1
+   },
+   {
+    "1": {
+     "costType": 0,
+     "description": "",
+     "isAbandonable": false,
+     "isCollapsed": false,
+     "isHeader": true,
+     "maxRank": 0,
+     "minLevel": 0,
+     "modifier": 0,
+     "name": "Armor Proficiencies",
+     "parentSkillLineID": 0,
+     "rank": 0,
+     "rankCost": 0,
+     "skillID": 8,
+     "skillLineCategoryID": 0,
+     "stepCost": 0,
+     "tempPoints": 0
+    },
+    "count": 1
+   },
+   {
+    "1": {
+     "costType": 0,
+     "description": "Allows the wearing of cloth armor.",
+     "isAbandonable": false,
+     "isCollapsed": false,
+     "isHeader": false,
+     "maxRank": 1,
+     "minLevel": 0,
+     "modifier": 0,
+     "name": "Cloth",
+     "parentSkillLineID": 0,
+     "rank": 1,
+     "rankCost": 0,
+     "skillID": 415,
+     "skillLineCategoryID": 8,
+     "stepCost": 0,
+     "tempPoints": 0
+    },
+    "count": 1
+   },
+   {
+    "1": {
+     "costType": 0,
+     "description": "Allows the wearing of leather armor.",
+     "isAbandonable": false,
+     "isCollapsed": false,
+     "isHeader": false,
+     "maxRank": 1,
+     "minLevel": 0,
+     "modifier": 0,
+     "name": "Leather",
+     "parentSkillLineID": 0,
+     "rank": 1,
+     "rankCost": 0,
+     "skillID": 414,
+     "skillLineCategoryID": 8,
+     "stepCost": 0,
+     "tempPoints": 0
+    },
+    "count": 1
+   },
+   {
+    "1": {
+     "costType": 0,
+     "description": "",
+     "isAbandonable": false,
+     "isCollapsed": false,
+     "isHeader": true,
+     "maxRank": 0,
+     "minLevel": 0,
+     "modifier": 0,
+     "name": "Languages",
+     "parentSkillLineID": 0,
+     "rank": 0,
+     "rankCost": 0,
+     "skillID": 10,
+     "skillLineCategoryID": 0,
+     "stepCost": 0,
+     "tempPoints": 0
+    },
+    "count": 1
+   },
+   {
+    "1": {
+     "costType": 0,
+     "description": "",
+     "isAbandonable": false,
+     "isCollapsed": false,
+     "isHeader": false,
+     "maxRank": 300,
+     "minLevel": 0,
+     "modifier": 0,
+     "name": "Language: Common",
+     "parentSkillLineID": 0,
+     "rank": 300,
+     "rankCost": 0,
+     "skillID": 98,
+     "skillLineCategoryID": 10,
+     "stepCost": 0,
+     "tempPoints": 0
+    },
+    "count": 1
+   },
+   {
+    "1": {
+     "costType": 0,
+     "description": "",
+     "isAbandonable": false,
+     "isCollapsed": false,
+     "isHeader": false,
+     "maxRank": 300,
+     "minLevel": 0,
+     "modifier": 0,
+     "name": "Language: Darnassian",
+     "parentSkillLineID": 0,
+     "rank": 300,
+     "rankCost": 0,
+     "skillID": 113,
+     "skillLineCategoryID": 10,
+     "stepCost": 0,
+     "tempPoints": 0
+    },
+    "count": 1
+   }
+  ]
+ }
+}
