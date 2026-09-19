@@ -445,27 +445,45 @@ do
     local function snapshotTradeSkillUI()
         if not (C_TradeSkillUI and C_TradeSkillUI.GetAllRecipeIDs) then return nil end
         local profName
+        local baseInfo
+        if C_TradeSkillUI.GetBaseProfessionInfo then
+            baseInfo = C_TradeSkillUI.GetBaseProfessionInfo()
+        end
         if C_TradeSkillUI.GetTradeSkillLine then
             local _, name = C_TradeSkillUI.GetTradeSkillLine()
             profName = name
-        elseif C_TradeSkillUI.GetBaseProfessionInfo then
-            local info = C_TradeSkillUI.GetBaseProfessionInfo()
-            profName = info and info.professionName
+        elseif baseInfo then
+            profName = baseInfo.professionName
         end
         if unknownProfession(profName) then return nil end
+        -- ADR 0331 D3 amendment: measured on Forever that TRADE_SKILL_SHOW can name the
+        -- NEW profession (above) while GetAllRecipeIDs still serves the PREVIOUS one's
+        -- stale list -- opening Cooking right after Fishing answered Cooking/185 with
+        -- Fishing's three ids. IsRecipeInSkillLine(recipeID, professionID) is the id-
+        -- ownership source of truth; it only has a professionID to test against where
+        -- GetBaseProfessionInfo supplied one, so the GetTradeSkillLine/Era path (no id)
+        -- keeps filtering off and behaves exactly as before. IsRecipeInBaseSkillLine was
+        -- measured false for every recipe and is deliberately never called.
+        local baseProfessionID = baseInfo and baseInfo.professionID
         local known = {}
         for _, recipeID in ipairs(C_TradeSkillUI.GetAllRecipeIDs() or {}) do
             local info = C_TradeSkillUI.GetRecipeInfo(recipeID)
             if info and info.learned then
-                local productId = 0
-                if C_TradeSkillUI.GetRecipeItemLink then
-                    productId = itemIdFromLink(C_TradeSkillUI.GetRecipeItemLink(recipeID)) or 0
+                local owned = true
+                if C_TradeSkillUI.IsRecipeInSkillLine and baseProfessionID then
+                    owned = C_TradeSkillUI.IsRecipeInSkillLine(recipeID, baseProfessionID)
                 end
-                known[#known + 1] = {
-                    ["spell"] = recipeID,
-                    ["item"]  = productId,
-                    ["name"]  = info.name or "",
-                }
+                if owned then
+                    local productId = 0
+                    if C_TradeSkillUI.GetRecipeItemLink then
+                        productId = itemIdFromLink(C_TradeSkillUI.GetRecipeItemLink(recipeID)) or 0
+                    end
+                    known[#known + 1] = {
+                        ["spell"] = recipeID,
+                        ["item"]  = productId,
+                        ["name"]  = info.name or "",
+                    }
+                end
             end
         end
         return profName, known
@@ -3620,6 +3638,12 @@ local handlers = {
     PLAYERBANKBAGSLOTS_CHANGED = captureBank,
     TRADE_SKILL_SHOW = captureRecipes,
     TRADE_SKILL_LIST_UPDATE = captureRecipes,
+    -- ADR 0331 D3 amendment: measured on Forever that TRADE_SKILL_SHOW names the newly
+    -- opened profession while GetAllRecipeIDs still answers the PREVIOUS profession's
+    -- list; the correct list arrives on this event instead. The static registration
+    -- loop below already pcall-guards an event a client doesn't know, so a client
+    -- without this event (Era) is unaffected.
+    TRADE_SKILL_DATA_SOURCE_CHANGED = captureRecipes,
     CRAFT_SHOW = captureRecipes,
     CRAFT_UPDATE = captureRecipes,
     -- Own auctions (ADR 0048): gate capture on the AH being open; the owner list

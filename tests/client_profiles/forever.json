@@ -14,6 +14,7 @@
     "C_Spell.GetSpellInfo",
     "C_TradeSkillUI",
     "C_TradeSkillUI.GetBaseProfessionInfo",
+    "C_TradeSkillUI.IsRecipeInSkillLine",
     "C_SkillInfo",
     "WOW_PROJECT_ID",
     "GetBuildInfo"

@@ -1142,7 +1142,12 @@ end
 -- GetRecipeItemLink is deliberately left undefined (existence-guarded in the addon), so
 -- a captured recipe's `item` defaults to 0 — minimal fidelity, sufficient for the D4
 -- guard-symmetry property this mock exists to test.
-MOCK.tradeSkillUI = nil   -- nil = closed/never opened; {profession=, recipes={ {id,learned,name}, … }}
+-- {id, learned, name, professionId?} — `professionId` models the recipe's OWNING
+-- profession (ADR 0331 D3 amendment: `C_TradeSkillUI.IsRecipeInSkillLine`'s truth
+-- source); omitted (nil), a recipe is treated as owned by whichever profession is
+-- CURRENTLY staged in `MOCK.baseProfessionInfo` at call time (so every pre-amendment
+-- spec that never sets it keeps behaving as "owned by the open profession").
+MOCK.tradeSkillUI = nil   -- nil = closed/never opened; {profession=, recipes={ {id,learned,name,professionId?}, … }}
 function MOCK_OPEN_TRADESKILLUI(profession, recipes)
     MOCK.tradeSkillUI = { profession = profession, recipes = recipes or {} }
 end
@@ -1159,6 +1164,11 @@ MOCK.baseProfessionInfo = {
     isPrimaryProfession = false, expansionName = "", skillModifier = 0, sourceCounter = 0,
 }
 function MOCK_SET_BASE_PROFESSION_INFO(struct) MOCK.baseProfessionInfo = struct end
+-- ADR 0331 D3 amendment: `IsRecipeInSkillLine` call-through spy count is not needed (its
+-- truth is asserted on directly), but `IsRecipeInBaseSkillLine` IS spied on -- the
+-- amendment measured it false for every recipe and "not used"; a guard spec proves the
+-- fixed capture never even consults it.
+MOCK.isRecipeInBaseSkillLineCalls = 0
 C_TradeSkillUI = {
     GetTradeSkillLine = function()
         local t = MOCK.tradeSkillUI
@@ -1180,6 +1190,30 @@ C_TradeSkillUI = {
         return nil
     end,
     GetBaseProfessionInfo = function() return MOCK.baseProfessionInfo end,
+    -- ADR 0331 D3 amendment: true iff `recipeID`'s OWNING profession (its staged
+    -- `professionId`, defaulting to whichever profession is currently staged in
+    -- `MOCK.baseProfessionInfo`) equals `skillLineID`. Measured true for every recipe of
+    -- the open profession and false for a stale one carried over from a prior window.
+    IsRecipeInSkillLine = function(recipeID, skillLineID)
+        local t = MOCK.tradeSkillUI; if not t then return false end
+        for _, r in ipairs(t.recipes) do
+            if r.id == recipeID then
+                local owner = r.professionId
+                if owner == nil then
+                    owner = MOCK.baseProfessionInfo and MOCK.baseProfessionInfo.professionID
+                end
+                return owner == skillLineID
+            end
+        end
+        return false
+    end,
+    -- ADR 0331 D3 amendment: measured FALSE for every recipe on Forever and explicitly
+    -- "not used" by the fixed capture; this spy only counts calls so a spec can pin that
+    -- the fixed capture never consults it.
+    IsRecipeInBaseSkillLine = function(recipeID, skillLineID)
+        MOCK.isRecipeInBaseSkillLineCalls = MOCK.isRecipeInBaseSkillLineCalls + 1
+        return false
+    end,
 }
 
 -- Cursor object (ADR 0125/0268 D2 destroy capture). `GetCursorInfo()` returns
@@ -2144,6 +2178,10 @@ local _TOGGLABLE_API = {
     -- (forever_beta_1.60.1.69913.json's `exists` map) — the consumable-use cache's
     -- own reverse-lookup accessors.
     "GetItemSpell", "GetItemInfo",
+    -- ADR 0331 D3 amendment: measured PRESENT on Forever (the `C_TradeSkillUI` namespace
+    -- list in forever_beta_1.60.1.69913.json), unmeasured on Era — the harness-derived
+    -- Era profiles simply don't list it, so it's absent there by construction.
+    "C_TradeSkillUI.IsRecipeInSkillLine",
 }
 local function _nilTogglableApi(name)
     local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
@@ -2940,13 +2978,18 @@ class Addon:
         """Open the MODERN ``C_TradeSkillUI`` recipe-enumeration frame (ADR 0038's unified
         path; ADR 0268 D4 guard target) — independent of ``open_tradeskill()``'s legacy
         ``GetTradeSkillLine()``/selection model. ``recipes`` is a list of ``{"recipe_id",
-        "learned"?, "name"?}``; each recipe's product link is left unmocked
-        (``GetRecipeItemLink`` is not defined), so a captured ``item`` defaults to 0.
-        ``profession=None`` models the frame closed/not-ready (``GetTradeSkillLine()``
-        answers a nil profession)."""
+        "learned"?, "name"?, "profession_id"?}``; each recipe's product link is left
+        unmocked (``GetRecipeItemLink`` is not defined), so a captured ``item`` defaults to
+        0. ``profession=None`` models the frame closed/not-ready (``GetTradeSkillLine()``
+        answers a nil profession). ``profession_id`` (ADR 0331 D3 amendment) stages the
+        recipe's OWNING profession id for ``C_TradeSkillUI.IsRecipeInSkillLine`` — models
+        the measured stale-list defect when it disagrees with the currently-staged base
+        profession (``set_base_profession_info``); omitted, the recipe is treated as owned
+        by whichever profession is CURRENTLY staged there, so every pre-amendment call site
+        that never passes it is unaffected."""
         payload = [
             {"id": r["recipe_id"], "learned": r.get("learned", True),
-             "name": r.get("name", "Recipe")}
+             "name": r.get("name", "Recipe"), "professionId": r.get("profession_id")}
             for r in (recipes or [])
         ]
         self.g.MOCK_OPEN_TRADESKILLUI(profession, self._py_to_lua(payload))
@@ -2961,6 +3004,19 @@ class Addon:
         (Profession) frame family (both the modern ``C_TradeSkillUI`` and legacy
         ``GetNumTradeSkills`` paths)."""
         self.fire("TRADE_SKILL_SHOW")
+
+    def trade_skill_data_source_changed(self) -> None:
+        """Fire TRADE_SKILL_DATA_SOURCE_CHANGED (ADR 0331 D3 amendment): the event that
+        carries the CORRECT recipe list for the now-open profession, measured to arrive
+        after TRADE_SKILL_SHOW's stale one. A plain event name — dispatch is the generic
+        ``fire()`` mechanism, a no-op today since the addon does not yet register it."""
+        self.fire("TRADE_SKILL_DATA_SOURCE_CHANGED")
+
+    def is_recipe_in_base_skill_line_call_count(self) -> int:
+        """How many times the mock's ``C_TradeSkillUI.IsRecipeInBaseSkillLine`` has been
+        invoked since ``load_addon()`` (ADR 0331 D3 amendment: measured false for every
+        recipe and explicitly "not used"). Mirrors ``craft_recipe_link_call_count()``."""
+        return int(self.g.MOCK.isRecipeInBaseSkillLineCalls)
 
     def craft_show(self) -> None:
         """Fire CRAFT_SHOW — the ADR 0038 recipe-capture trigger for the legacy Craft
