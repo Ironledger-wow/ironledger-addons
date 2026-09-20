@@ -1,0 +1,80 @@
+{
+ "_about": "Fourth in-game measurement of the Forever beta client (1.60.1.69913), 2026-09-19: for every item in the bags, C_AuctionHouse.GetItemCommodityStatus(ItemLocation) as read when the auction house opened. Enum.ItemCommodityStatus: 0 Unknown, 1 Item, 2 Commodity. Answers ADR 0322 Q2.",
+ "product": "wow_classic_beta",
+ "scans": [
+  {
+   "at": 1789869944,
+   "enum": {
+    "Commodity": 2,
+    "Item": 1,
+    "Unknown": 0
+   },
+   "items": [
+    {
+     "isBound": false,
+     "itemID": 159,
+     "name": "Refreshing Spring Water",
+     "stackCount": 2,
+     "status": 2
+    },
+    {
+     "isBound": false,
+     "itemID": 2070,
+     "name": "Darnassian Bleu",
+     "stackCount": 4,
+     "status": 2
+    },
+    {
+     "isBound": true,
+     "itemID": 6948,
+     "name": "Hearthstone",
+     "stackCount": 1,
+     "status": 1
+    },
+    {
+     "isBound": false,
+     "itemID": 5997,
+     "name": "Elixir of Minor Defense",
+     "stackCount": 20,
+     "status": 2
+    },
+    {
+     "isBound": false,
+     "itemID": 2835,
+     "name": "Rough Stone",
+     "stackCount": 2,
+     "status": 2
+    },
+    {
+     "isBound": false,
+     "itemID": 2842,
+     "name": "Silver Bar",
+     "stackCount": 1,
+     "status": 2
+    },
+    {
+     "isBound": false,
+     "itemID": 279967,
+     "name": "Fish Bowl",
+     "stackCount": 3,
+     "status": 2
+    },
+    {
+     "isBound": false,
+     "itemID": 2458,
+     "name": "Elixir of Minor Fortitude",
+     "stackCount": 15,
+     "status": 2
+    },
+    {
+     "isBound": false,
+     "itemID": 5997,
+     "name": "Elixir of Minor Defense",
+     "stackCount": 20,
+     "status": 2
+    }
+   ],
+   "stage": "AUCTION_HOUSE_SHOW"
+  }
+ ]
+}
