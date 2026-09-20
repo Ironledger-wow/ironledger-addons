@@ -1,0 +1,1534 @@
+{
+ "_about": "Fourth in-game measurement of the Forever beta client (1.60.1.69913), 2026-09-20, level 9 druid, one session: login, two open-world fights with a consumable used, three subzone crossings, one bank visit, one /reload. Taken by the ClientProbe facet pass written for issue #44 (read-only getters, each under pcall), beside what CharacterTracker at 0f3a953 saved in the same session. Cast GUIDs are dropped. Source for the modern arms of the action-bar, bank, quest-log, defense and zone facets, and for where the restricted-value system reaches.",
+ "product": "wow_classic_beta",
+ "event_registration": {
+  "BANKFRAME_OPENED": "known",
+  "SPELLS_CHANGED": "known",
+  "UNIT_COMBAT": "known",
+  "BANK_TABS_CHANGED": "known",
+  "LEARNED_SPELL_IN_TAB": "unknown",
+  "PLAYER_DEAD": "known",
+  "LEARNED_SPELL_IN_SKILL_LINE": "known",
+  "PLAYER_INTERACTION_MANAGER_FRAME_SHOW": "known",
+  "UNIT_SPELLCAST_SUCCEEDED": "known",
+  "CHAT_MSG_COMBAT_HOSTILE_DEATH": "unknown",
+  "BANK_TAB_SETTINGS_UPDATED": "known",
+  "BANKFRAME_CLOSED": "known",
+  "ZONE_CHANGED_NEW_AREA": "known",
+  "ZONE_CHANGED_SUBZONE": "unknown",
+  "PLAYERBANKSLOTS_CHANGED": "known",
+  "ZONE_CHANGED_INDOORS": "known",
+  "ZONE_CHANGED": "known"
+ },
+ "secrecy_by_stage": [
+  {
+   "stage": "PLAYER_ENTERING_WORLD",
+   "InCombatLockdown": false,
+   "predicates": {
+    "ShouldUnitHealthMaxBeSecret": false,
+    "ShouldAurasBeSecret": false,
+    "ShouldUnitIdentityBeSecret": false,
+    "ShouldUnitPowerMaxBeSecret": false,
+    "ShouldUnitStatsBeSecret": false,
+    "HasSecretRestrictions": true
+   },
+   "secret_reads": [],
+   "plain_reads": [
+    "ContainerItem01",
+    "GetCritChance",
+    "GetDodgeChance",
+    "GetInventoryItemLink16",
+    "GetMoney",
+    "GetRealmName",
+    "GetSpellBonusDamage2",
+    "PlayerMapPosition",
+    "SkillLine1",
+    "UnitArmor",
+    "UnitAttackPower",
+    "UnitClass",
+    "UnitFactionGroup",
+    "UnitGUID",
+    "UnitHealthMax",
+    "UnitLevel",
+    "UnitName",
+    "UnitPowerMax",
+    "UnitResistance2",
+    "UnitStat1",
+    "UnitXP"
+   ]
+  },
+  {
+   "stage": "PLAYER_ENTERING_WORLD+1s",
+   "InCombatLockdown": false,
+   "predicates": {
+    "ShouldUnitHealthMaxBeSecret": false,
+    "ShouldAurasBeSecret": false,
+    "ShouldUnitIdentityBeSecret": false,
+    "ShouldUnitPowerMaxBeSecret": false,
+    "ShouldUnitStatsBeSecret": false,
+    "HasSecretRestrictions": true
+   },
+   "secret_reads": [],
+   "plain_reads": [
+    "ContainerItem01",
+    "GetCritChance",
+    "GetDodgeChance",
+    "GetInventoryItemLink16",
+    "GetMoney",
+    "GetRealmName",
+    "GetSpellBonusDamage2",
+    "PlayerMapPosition",
+    "SkillLine1",
+    "UnitArmor",
+    "UnitAttackPower",
+    "UnitClass",
+    "UnitFactionGroup",
+    "UnitGUID",
+    "UnitHealthMax",
+    "UnitLevel",
+    "UnitName",
+    "UnitPowerMax",
+    "UnitResistance2",
+    "UnitStat1",
+    "UnitXP"
+   ]
+  },
+  {
+   "stage": "PLAYER_REGEN_DISABLED",
+   "InCombatLockdown": false,
+   "predicates": {
+    "ShouldUnitHealthMaxBeSecret": false,
+    "ShouldAurasBeSecret": false,
+    "ShouldUnitIdentityBeSecret": false,
+    "ShouldUnitPowerMaxBeSecret": false,
+    "ShouldUnitStatsBeSecret": false,
+    "HasSecretRestrictions": true
+   },
+   "secret_reads": [],
+   "plain_reads": [
+    "ContainerItem01",
+    "GetCritChance",
+    "GetDodgeChance",
+    "GetInventoryItemLink16",
+    "GetMoney",
+    "GetRealmName",
+    "GetSpellBonusDamage2",
+    "PlayerMapPosition",
+    "SkillLine1",
+    "UnitArmor",
+    "UnitAttackPower",
+    "UnitClass",
+    "UnitFactionGroup",
+    "UnitGUID",
+    "UnitHealthMax",
+    "UnitLevel",
+    "UnitName",
+    "UnitPowerMax",
+    "UnitResistance2",
+    "UnitStat1",
+    "UnitXP"
+   ]
+  },
+  {
+   "stage": "PLAYER_REGEN_DISABLED+1s",
+   "InCombatLockdown": true,
+   "predicates": {
+    "ShouldUnitHealthMaxBeSecret": false,
+    "ShouldAurasBeSecret": true,
+    "ShouldUnitIdentityBeSecret": false,
+    "ShouldUnitPowerMaxBeSecret": false,
+    "ShouldUnitStatsBeSecret": true,
+    "HasSecretRestrictions": true
+   },
+   "secret_reads": [
+    "GetCritChance",
+    "GetDodgeChance",
+    "GetSpellBonusDamage2",
+    "UnitArmor",
+    "UnitAttackPower",
+    "UnitStat1"
+   ],
+   "plain_reads": [
+    "ContainerItem01",
+    "GetInventoryItemLink16",
+    "GetMoney",
+    "GetRealmName",
+    "PlayerMapPosition",
+    "SkillLine1",
+    "UnitClass",
+    "UnitFactionGroup",
+    "UnitGUID",
+    "UnitHealthMax",
+    "UnitLevel",
+    "UnitName",
+    "UnitPowerMax",
+    "UnitResistance2",
+    "UnitXP"
+   ]
+  },
+  {
+   "stage": "PLAYER_REGEN_ENABLED",
+   "InCombatLockdown": false,
+   "predicates": {
+    "ShouldUnitHealthMaxBeSecret": false,
+    "ShouldAurasBeSecret": false,
+    "ShouldUnitIdentityBeSecret": false,
+    "ShouldUnitPowerMaxBeSecret": false,
+    "ShouldUnitStatsBeSecret": false,
+    "HasSecretRestrictions": true
+   },
+   "secret_reads": [],
+   "plain_reads": [
+    "ContainerItem01",
+    "GetCritChance",
+    "GetDodgeChance",
+    "GetInventoryItemLink16",
+    "GetMoney",
+    "GetRealmName",
+    "GetSpellBonusDamage2",
+    "PlayerMapPosition",
+    "SkillLine1",
+    "UnitArmor",
+    "UnitAttackPower",
+    "UnitClass",
+    "UnitFactionGroup",
+    "UnitGUID",
+    "UnitHealthMax",
+    "UnitLevel",
+    "UnitName",
+    "UnitPowerMax",
+    "UnitResistance2",
+    "UnitStat1",
+    "UnitXP"
+   ]
+  },
+  {
+   "stage": "PLAYER_REGEN_ENABLED+1s",
+   "InCombatLockdown": false,
+   "predicates": {
+    "ShouldUnitHealthMaxBeSecret": false,
+    "ShouldAurasBeSecret": false,
+    "ShouldUnitIdentityBeSecret": false,
+    "ShouldUnitPowerMaxBeSecret": false,
+    "ShouldUnitStatsBeSecret": false,
+    "HasSecretRestrictions": true
+   },
+   "secret_reads": [],
+   "plain_reads": [
+    "ContainerItem01",
+    "GetCritChance",
+    "GetDodgeChance",
+    "GetInventoryItemLink16",
+    "GetMoney",
+    "GetRealmName",
+    "GetSpellBonusDamage2",
+    "PlayerMapPosition",
+    "SkillLine1",
+    "UnitArmor",
+    "UnitAttackPower",
+    "UnitClass",
+    "UnitFactionGroup",
+    "UnitGUID",
+    "UnitHealthMax",
+    "UnitLevel",
+    "UnitName",
+    "UnitPowerMax",
+    "UnitResistance2",
+    "UnitStat1",
+    "UnitXP"
+   ]
+  },
+  {
+   "stage": "PLAYER_REGEN_DISABLED",
+   "InCombatLockdown": false,
+   "predicates": {
+    "ShouldUnitHealthMaxBeSecret": false,
+    "ShouldAurasBeSecret": false,
+    "ShouldUnitIdentityBeSecret": false,
+    "ShouldUnitPowerMaxBeSecret": false,
+    "ShouldUnitStatsBeSecret": false,
+    "HasSecretRestrictions": true
+   },
+   "secret_reads": [],
+   "plain_reads": [
+    "ContainerItem01",
+    "GetCritChance",
+    "GetDodgeChance",
+    "GetInventoryItemLink16",
+    "GetMoney",
+    "GetRealmName",
+    "GetSpellBonusDamage2",
+    "PlayerMapPosition",
+    "SkillLine1",
+    "UnitArmor",
+    "UnitAttackPower",
+    "UnitClass",
+    "UnitFactionGroup",
+    "UnitGUID",
+    "UnitHealthMax",
+    "UnitLevel",
+    "UnitName",
+    "UnitPowerMax",
+    "UnitResistance2",
+    "UnitStat1",
+    "UnitXP"
+   ]
+  },
+  {
+   "stage": "PLAYER_REGEN_DISABLED+1s",
+   "InCombatLockdown": true,
+   "predicates": {
+    "ShouldUnitHealthMaxBeSecret": false,
+    "ShouldAurasBeSecret": true,
+    "ShouldUnitIdentityBeSecret": false,
+    "ShouldUnitPowerMaxBeSecret": false,
+    "ShouldUnitStatsBeSecret": true,
+    "HasSecretRestrictions": true
+   },
+   "secret_reads": [
+    "GetCritChance",
+    "GetDodgeChance",
+    "GetSpellBonusDamage2",
+    "UnitArmor",
+    "UnitAttackPower",
+    "UnitStat1"
+   ],
+   "plain_reads": [
+    "ContainerItem01",
+    "GetInventoryItemLink16",
+    "GetMoney",
+    "GetRealmName",
+    "PlayerMapPosition",
+    "SkillLine1",
+    "UnitClass",
+    "UnitFactionGroup",
+    "UnitGUID",
+    "UnitHealthMax",
+    "UnitLevel",
+    "UnitName",
+    "UnitPowerMax",
+    "UnitResistance2",
+    "UnitXP"
+   ]
+  },
+  {
+   "stage": "PLAYER_REGEN_ENABLED",
+   "InCombatLockdown": false,
+   "predicates": {
+    "ShouldUnitHealthMaxBeSecret": false,
+    "ShouldAurasBeSecret": false,
+    "ShouldUnitIdentityBeSecret": false,
+    "ShouldUnitPowerMaxBeSecret": false,
+    "ShouldUnitStatsBeSecret": false,
+    "HasSecretRestrictions": true
+   },
+   "secret_reads": [],
+   "plain_reads": [
+    "ContainerItem01",
+    "GetCritChance",
+    "GetDodgeChance",
+    "GetInventoryItemLink16",
+    "GetMoney",
+    "GetRealmName",
+    "GetSpellBonusDamage2",
+    "PlayerMapPosition",
+    "SkillLine1",
+    "UnitArmor",
+    "UnitAttackPower",
+    "UnitClass",
+    "UnitFactionGroup",
+    "UnitGUID",
+    "UnitHealthMax",
+    "UnitLevel",
+    "UnitName",
+    "UnitPowerMax",
+    "UnitResistance2",
+    "UnitStat1",
+    "UnitXP"
+   ]
+  },
+  {
+   "stage": "PLAYER_REGEN_ENABLED+1s",
+   "InCombatLockdown": false,
+   "predicates": {
+    "ShouldUnitHealthMaxBeSecret": false,
+    "ShouldAurasBeSecret": false,
+    "ShouldUnitIdentityBeSecret": false,
+    "ShouldUnitPowerMaxBeSecret": false,
+    "ShouldUnitStatsBeSecret": false,
+    "HasSecretRestrictions": true
+   },
+   "secret_reads": [],
+   "plain_reads": [
+    "ContainerItem01",
+    "GetCritChance",
+    "GetDodgeChance",
+    "GetInventoryItemLink16",
+    "GetMoney",
+    "GetRealmName",
+    "GetSpellBonusDamage2",
+    "PlayerMapPosition",
+    "SkillLine1",
+    "UnitArmor",
+    "UnitAttackPower",
+    "UnitClass",
+    "UnitFactionGroup",
+    "UnitGUID",
+    "UnitHealthMax",
+    "UnitLevel",
+    "UnitName",
+    "UnitPowerMax",
+    "UnitResistance2",
+    "UnitStat1",
+    "UnitXP"
+   ]
+  }
+ ],
+ "zone_events": [
+  {
+   "event": "ZONE_CHANGED_NEW_AREA",
+   "zone": "Zephras Isle",
+   "subzone": "Shen'dar Village",
+   "minimap": "Shen'dar Village",
+   "map": 2521
+  },
+  {
+   "event": "ZONE_CHANGED",
+   "zone": "Zephras Isle",
+   "subzone": "Shen'dar Highlands",
+   "minimap": "Shen'dar Highlands",
+   "map": 2521
+  },
+  {
+   "event": "ZONE_CHANGED",
+   "zone": "Zephras Isle",
+   "subzone": "Gustberry Lowlands",
+   "minimap": "Gustberry Lowlands",
+   "map": 2521
+  },
+  {
+   "event": "ZONE_CHANGED",
+   "zone": "Zephras Isle",
+   "subzone": "Valanaar",
+   "minimap": "Valanaar",
+   "map": 2521
+  }
+ ],
+ "interaction_manager_types_seen": [
+  3,
+  5,
+  7,
+  8,
+  17,
+  20,
+  21
+ ],
+ "bank_events_in_order": [
+  {
+   "event": "PLAYER_INTERACTION_MANAGER_FRAME_SHOW",
+   "args": {
+    "1": 8
+   }
+  },
+  {
+   "event": "BANK_TAB_SETTINGS_UPDATED",
+   "args": {
+    "1": 0
+   }
+  },
+  {
+   "event": "BANK_TABS_CHANGED",
+   "args": {
+    "1": 0
+   }
+  },
+  {
+   "event": "PLAYERBANKSLOTS_CHANGED",
+   "args": {
+    "1": 1
+   }
+  },
+  {
+   "event": "PLAYERBANKSLOTS_CHANGED",
+   "args": {
+    "1": 1
+   }
+  },
+  {
+   "event": "BANKFRAME_CLOSED",
+   "args": {}
+  }
+ ],
+ "bank_snapshots": [
+  {
+   "event": "BANKFRAME_OPENED",
+   "at": 1789934477,
+   "viewable": {
+    "1": {
+     "1": 0
+    },
+    "count": 1
+   },
+   "args": {},
+   "use_player_bags": {
+    "1": true,
+    "count": 1
+   },
+   "legacy": {
+    "5": {
+     "1": 4,
+     "count": 1
+    },
+    "7": {
+     "1": 0,
+     "count": 1
+    },
+    "6": {
+     "1": 0,
+     "count": 1
+    },
+    "9": {
+     "1": 0,
+     "count": 1
+    },
+    "8": {
+     "1": 0,
+     "count": 1
+    },
+    "-1": {
+     "1": 32,
+     "count": 1
+    },
+    "13": {
+     "1": 0,
+     "count": 1
+    },
+    "12": {
+     "1": 0,
+     "count": 1
+    },
+    "11": {
+     "1": 0,
+     "count": 1
+    },
+    "10": {
+     "1": 0,
+     "count": 1
+    }
+   },
+   "enum_bank_type": {
+    "Character": 0,
+    "Guild": 1,
+    "Account": 2
+   },
+   "types": {
+    "Character": {
+     "can_view": {
+      "1": true,
+      "count": 1
+     },
+     "tabs": {},
+     "can_use": {
+      "1": true,
+      "count": 1
+     },
+     "locked": {
+      "1": "<nil>",
+      "count": 1
+     },
+     "money": {
+      "1": 0,
+      "count": 1
+     },
+     "num_tabs": {
+      "1": 0,
+      "count": 1
+     }
+    },
+    "Guild": {
+     "can_view": {
+      "1": false,
+      "count": 1
+     },
+     "tabs": {},
+     "can_use": {
+      "1": false,
+      "count": 1
+     },
+     "locked": {
+      "1": "<nil>",
+      "count": 1
+     },
+     "money": {
+      "1": 0,
+      "count": 1
+     },
+     "num_tabs": {
+      "1": 0,
+      "count": 1
+     }
+    },
+    "Account": {
+     "can_view": {
+      "1": false,
+      "count": 1
+     },
+     "tabs": {},
+     "can_use": {
+      "1": false,
+      "count": 1
+     },
+     "locked": {
+      "1": "<nil>",
+      "count": 1
+     },
+     "money": {
+      "1": 0,
+      "count": 1
+     },
+     "num_tabs": {
+      "1": 0,
+      "count": 1
+     }
+    }
+   }
+  },
+  {
+   "event": "PLAYER_INTERACTION_MANAGER_FRAME_SHOW+1s",
+   "at": 1789934478,
+   "viewable": {
+    "1": {
+     "1": 0
+    },
+    "count": 1
+   },
+   "args": {
+    "1": 8
+   },
+   "use_player_bags": {
+    "1": true,
+    "count": 1
+   },
+   "legacy": {
+    "5": {
+     "1": 4,
+     "count": 1
+    },
+    "7": {
+     "1": 0,
+     "count": 1
+    },
+    "6": {
+     "1": 48,
+     "count": 1
+    },
+    "9": {
+     "1": 0,
+     "count": 1
+    },
+    "8": {
+     "1": 0,
+     "count": 1
+    },
+    "-1": {
+     "1": 32,
+     "count": 1
+    },
+    "13": {
+     "1": 0,
+     "count": 1
+    },
+    "12": {
+     "1": 0,
+     "count": 1
+    },
+    "11": {
+     "1": 0,
+     "count": 1
+    },
+    "10": {
+     "1": 0,
+     "count": 1
+    }
+   },
+   "enum_bank_type": {
+    "Character": 0,
+    "Guild": 1,
+    "Account": 2
+   },
+   "types": {
+    "Character": {
+     "can_view": {
+      "1": true,
+      "count": 1
+     },
+     "tabs": {
+      "1": {
+       "id": 6,
+       "items": {},
+       "occupied_sampled": 0,
+       "num_slots": {
+        "1": 48,
+        "count": 1
+       }
+      }
+     },
+     "first_tab_data": {
+      "bankType": 0,
+      "name": "Tab 1",
+      "tabNameEditBoxHeader": "Enter Bank Tab Name:",
+      "ID": 6,
+      "depositFlags": 0,
+      "icon": 134400,
+      "tabCleanupConfirmation": "Are you sure you want to automatically sort your items?|nThis will affect all tabs."
+     },
+     "can_use": {
+      "1": true,
+      "count": 1
+     },
+     "money": {
+      "1": 0,
+      "count": 1
+     },
+     "locked": {
+      "1": "<nil>",
+      "count": 1
+     },
+     "num_tabs": {
+      "1": 1,
+      "count": 1
+     }
+    },
+    "Guild": {
+     "can_view": {
+      "1": false,
+      "count": 1
+     },
+     "tabs": {},
+     "can_use": {
+      "1": false,
+      "count": 1
+     },
+     "locked": {
+      "1": "<nil>",
+      "count": 1
+     },
+     "money": {
+      "1": 0,
+      "count": 1
+     },
+     "num_tabs": {
+      "1": 0,
+      "count": 1
+     }
+    },
+    "Account": {
+     "can_view": {
+      "1": false,
+      "count": 1
+     },
+     "tabs": {},
+     "can_use": {
+      "1": false,
+      "count": 1
+     },
+     "locked": {
+      "1": "<nil>",
+      "count": 1
+     },
+     "money": {
+      "1": 0,
+      "count": 1
+     },
+     "num_tabs": {
+      "1": 0,
+      "count": 1
+     }
+    }
+   }
+  }
+ ],
+ "unit_spellcast_succeeded": {
+  "arg_shape": "unit, castGUID (dropped here), spellID, castBarID or nil",
+  "any_arg_secret_in_combat": false,
+  "spell_ids_seen": [
+   467,
+   673,
+   774,
+   836,
+   1126,
+   2368,
+   5177,
+   8921,
+   1259691,
+   1259705
+  ]
+ },
+ "unit_combat": {
+  "samples": [
+   {
+    "1": "player",
+    "2": "WOUND",
+    "3": "",
+    "4": 7,
+    "5": 1
+   },
+   {
+    "1": "player",
+    "2": "WOUND",
+    "3": "",
+    "4": 7,
+    "5": 1
+   },
+   {
+    "1": "player",
+    "2": "WOUND",
+    "3": "",
+    "4": 6,
+    "5": 1
+   },
+   {
+    "1": "player",
+    "2": "WOUND",
+    "3": "",
+    "4": 8,
+    "5": 1
+   }
+  ],
+  "any_arg_secret_in_combat": false
+ },
+ "spells_changed_args": [
+  {},
+  {},
+  {}
+ ],
+ "learned_spell_in_skill_line": "known to the client; did not fire this session (nothing trained)",
+ "questlog": {
+  "GetNumQuestLogEntries": {
+   "1": 5,
+   "2": 3,
+   "count": 2
+  },
+  "rows": [
+   {
+    "info": {
+     "1": {
+      "isAbandonOnDisable": false,
+      "sortAsNormalQuest": true,
+      "difficultyLevel": 0,
+      "headerSortKey": 1073758417,
+      "useMinimalHeader": false,
+      "questClassification": 7,
+      "isHeader": true,
+      "questLogIndex": 1,
+      "level": 0,
+      "isOnMap": true,
+      "isTask": false,
+      "isHidden": false,
+      "isInternalOnly": false,
+      "isCollapsed": true,
+      "startEvent": false,
+      "questID": 0,
+      "suggestedGroup": 0,
+      "isBounty": false,
+      "readyForTranslation": false,
+      "title": "Zephras Isle",
+      "overridesSortOrder": false,
+      "isStory": false,
+      "isAutoComplete": false,
+      "hasLocalPOI": false,
+      "isScaling": false
+     },
+     "count": 1
+    }
+   },
+   {
+    "objectives_count": {
+     "1": 3,
+     "count": 1
+    },
+    "first_objective": {
+     "1": {
+      "finished": false,
+      "numRequired": 6,
+      "type": "monster",
+      "text": "5/6 Al'Aketh Stormcaller slain",
+      "objectiveType": 0,
+      "numFulfilled": 5
+     },
+     "count": 1
+    },
+    "info": {
+     "1": {
+      "isAbandonOnDisable": false,
+      "sortAsNormalQuest": true,
+      "difficultyLevel": 8,
+      "useMinimalHeader": false,
+      "questClassification": 7,
+      "isHeader": false,
+      "questLogIndex": 2,
+      "level": 8,
+      "isOnMap": true,
+      "isTask": false,
+      "isHidden": false,
+      "isInternalOnly": false,
+      "isCollapsed": true,
+      "startEvent": false,
+      "questID": 92550,
+      "suggestedGroup": 0,
+      "isBounty": false,
+      "readyForTranslation": true,
+      "overridesSortOrder": false,
+      "title": "Havoc in the Highlands",
+      "isAutoComplete": false,
+      "isStory": false,
+      "hasLocalPOI": true,
+      "isScaling": true,
+      "frequency": 0
+     },
+     "count": 1
+    },
+    "link": {
+     "1": "|cffffff00|Hquest:92550:0|h[Havoc in the Highlands]|h|r",
+     "count": 1
+    },
+    "is_complete": {
+     "1": false,
+     "count": 1
+    }
+   },
+   {
+    "objectives_count": {
+     "1": 1,
+     "count": 1
+    },
+    "first_objective": {
+     "1": {
+      "finished": false,
+      "numRequired": 10,
+      "type": "item",
+      "text": "2/10 Stolen Shen'dar Supplies",
+      "objectiveType": 1,
+      "numFulfilled": 2
+     },
+     "count": 1
+    },
+    "info": {
+     "1": {
+      "isAbandonOnDisable": false,
+      "sortAsNormalQuest": true,
+      "difficultyLevel": 8,
+      "useMinimalHeader": false,
+      "questClassification": 7,
+      "isHeader": false,
+      "questLogIndex": 3,
+      "level": 8,
+      "isOnMap": true,
+      "isTask": false,
+      "isHidden": false,
+      "isInternalOnly": false,
+      "isCollapsed": true,
+      "startEvent": false,
+      "questID": 92551,
+      "suggestedGroup": 0,
+      "isBounty": false,
+      "readyForTranslation": true,
+      "overridesSortOrder": false,
+      "title": "Stolen Supplies",
+      "isAutoComplete": false,
+      "isStory": false,
+      "hasLocalPOI": true,
+      "isScaling": true,
+      "frequency": 0
+     },
+     "count": 1
+    },
+    "link": {
+     "1": "|cffffff00|Hquest:92551:0|h[Stolen Supplies]|h|r",
+     "count": 1
+    },
+    "is_complete": {
+     "1": false,
+     "count": 1
+    }
+   },
+   {
+    "info": {
+     "1": {
+      "isAbandonOnDisable": false,
+      "sortAsNormalQuest": true,
+      "difficultyLevel": 0,
+      "headerSortKey": 536871578,
+      "useMinimalHeader": false,
+      "questClassification": 7,
+      "isHeader": true,
+      "questLogIndex": 4,
+      "level": 0,
+      "isOnMap": true,
+      "isTask": false,
+      "isHidden": false,
+      "isInternalOnly": false,
+      "isCollapsed": true,
+      "startEvent": false,
+      "questID": 0,
+      "suggestedGroup": 0,
+      "isBounty": false,
+      "readyForTranslation": false,
+      "title": "Camping",
+      "overridesSortOrder": false,
+      "isStory": false,
+      "isAutoComplete": false,
+      "hasLocalPOI": false,
+      "isScaling": false
+     },
+     "count": 1
+    }
+   },
+   {
+    "objectives_count": {
+     "1": 1,
+     "count": 1
+    },
+    "first_objective": {
+     "1": {
+      "finished": true,
+      "numRequired": 1,
+      "type": "object",
+      "text": "Raise your herbalism skill to 20",
+      "objectiveType": 14,
+      "numFulfilled": 1
+     },
+     "count": 1
+    },
+    "info": {
+     "1": {
+      "isAbandonOnDisable": false,
+      "sortAsNormalQuest": true,
+      "difficultyLevel": 6,
+      "useMinimalHeader": false,
+      "questClassification": 7,
+      "isHeader": false,
+      "questLogIndex": 5,
+      "level": 6,
+      "isOnMap": true,
+      "isTask": false,
+      "isHidden": false,
+      "isInternalOnly": false,
+      "isCollapsed": true,
+      "startEvent": false,
+      "questID": 97968,
+      "suggestedGroup": 0,
+      "isBounty": false,
+      "readyForTranslation": true,
+      "overridesSortOrder": false,
+      "title": "Camping 101: Herbalism",
+      "isAutoComplete": false,
+      "isStory": false,
+      "hasLocalPOI": true,
+      "isScaling": true,
+      "frequency": 0
+     },
+     "count": 1
+    },
+    "link": {
+     "1": "|cff40c040|Hquest:97968:0|h[Camping 101: Herbalism]|h|r",
+     "count": 1
+    },
+    "is_complete": {
+     "1": true,
+     "count": 1
+    }
+   }
+  ]
+ },
+ "action": {
+  "exists": {
+   "GetActionInfo": "function",
+   "GetSpellSubtext": "nil",
+   "GetSpellInfo": "nil",
+   "C_ActionBar_HasAction": "function",
+   "GetItemInfo": "nil",
+   "C_Item_GetItemInfo": "function",
+   "GetBindingKey": "function",
+   "GetMacroInfo": "function",
+   "C_Spell_GetSpellInfo": "function",
+   "C_Spell_GetSpellSubtext": "function",
+   "HasAction": "function"
+  },
+  "shapeshift_form": {
+   "1": 0,
+   "count": 1
+  },
+  "bonus_bar_offset": {
+   "1": 0,
+   "count": 1
+  },
+  "probe_slots_1_to_180": {
+   "1": {
+    "1": "spell",
+    "2": 6603,
+    "3": "spell",
+    "count": 3
+   },
+   "2": {
+    "1": "spell",
+    "2": 5177,
+    "3": "spell",
+    "count": 3
+   },
+   "3": {
+    "1": "spell",
+    "2": 5186,
+    "3": "spell",
+    "count": 3
+   },
+   "25": {
+    "1": "item",
+    "2": 6948,
+    "count": 2
+   },
+   "33": {
+    "1": "spell",
+    "2": 2383,
+    "3": "spell",
+    "count": 3
+   },
+   "36": {
+    "1": "item",
+    "2": 279956,
+    "count": 2
+   },
+   "43": {
+    "1": "spell",
+    "2": 1278067,
+    "3": "spell",
+    "count": 3
+   },
+   "44": {
+    "1": "spell",
+    "2": 3273,
+    "3": "spell",
+    "count": 3
+   },
+   "45": {
+    "1": "spell",
+    "2": 2259,
+    "3": "spell",
+    "count": 3
+   },
+   "46": {
+    "1": "spell",
+    "2": 2550,
+    "3": "spell",
+    "count": 3
+   },
+   "47": {
+    "1": "item",
+    "2": 279981,
+    "count": 2
+   },
+   "48": {
+    "1": "item",
+    "2": 279967,
+    "count": 2
+   },
+   "49": {
+    "1": "item",
+    "2": 6888,
+    "count": 2
+   },
+   "50": {
+    "1": "item",
+    "2": 252030,
+    "count": 2
+   },
+   "51": {
+    "1": "item",
+    "2": 1179,
+    "count": 2
+   },
+   "52": {
+    "1": "item",
+    "2": 247754,
+    "count": 2
+   },
+   "53": {
+    "1": "item",
+    "2": 5997,
+    "count": 2
+   },
+   "69": {
+    "1": "spell",
+    "2": 1259705,
+    "3": "spell",
+    "count": 3
+   },
+   "72": {
+    "1": "spell",
+    "2": 1259416,
+    "3": "spell",
+    "count": 3
+   },
+   "145": {
+    "1": "spell",
+    "2": 8921,
+    "3": "spell",
+    "count": 3
+   },
+   "146": {
+    "1": "spell",
+    "2": 339,
+    "3": "spell",
+    "count": 3
+   },
+   "147": {
+    "1": "spell",
+    "2": 7620,
+    "3": "spell",
+    "count": 3
+   },
+   "148": {
+    "1": "spell",
+    "2": 774,
+    "3": "spell",
+    "count": 3
+   },
+   "153": {
+    "1": "spell",
+    "2": 467,
+    "3": "spell",
+    "count": 3
+   },
+   "154": {
+    "1": "spell",
+    "2": 1126,
+    "3": "spell",
+    "count": 3
+   },
+   "156": {
+    "1": "item",
+    "2": 255663,
+    "count": 2
+   },
+   "157": {
+    "1": "item",
+    "2": 1251,
+    "count": 2
+   },
+   "160": {
+    "1": "item",
+    "2": 1181,
+    "count": 2
+   }
+  },
+  "charactertracker_saved_slots": [
+   1,
+   2,
+   3,
+   25,
+   33,
+   36,
+   43,
+   44,
+   45,
+   46,
+   47,
+   48,
+   49,
+   50,
+   51,
+   52,
+   53,
+   69,
+   72
+  ],
+  "sample_spell_row": {
+   "C_Spell": {
+    "1": {
+     "originalIconID": 454058,
+     "name": "Attack",
+     "minRange": 0,
+     "castTime": 0,
+     "iconID": 454058,
+     "maxRange": 0,
+     "spellID": 6603
+    },
+    "count": 1
+   },
+   "info": {
+    "1": "spell",
+    "2": 6603,
+    "3": "spell",
+    "count": 3
+   },
+   "slot": 1,
+   "has": true,
+   "GetSpellInfo": "ABSENT",
+   "subtext": "ABSENT"
+  },
+  "sample_item_row": {
+   "has": true,
+   "info": {
+    "1": "item",
+    "2": 6948,
+    "count": 2
+   },
+   "C_Item": {
+    "1": "Hearthstone",
+    "2": "|cnIQ1:|Hitem:6948::::::::9:1484:::::::::|h[Hearthstone]|h|r",
+    "3": 1,
+    "4": 1,
+    "5": 0,
+    "6": "Miscellaneous",
+    "7": "Junk",
+    "8": 1,
+    "9": "INVTYPE_NON_EQUIP_IGNORE",
+    "10": 134414,
+    "11": 0,
+    "12": 15,
+    "13": 0,
+    "14": 1,
+    "15": 0,
+    "16": "<nil>",
+    "17": false,
+    "18": "",
+    "count": 18
+   },
+   "slot": 25
+  }
+ },
+ "defense": {
+  "UnitDefenseSkill": {
+   "1": 43,
+   "2": 0,
+   "count": 2
+  },
+  "UnitDefense": "ABSENT"
+ },
+ "talents": {
+  "config_info": {
+   "1": {
+    "ID": 2712344,
+    "type": 4,
+    "name": "Druid",
+    "usesSharedActionBars": false
+   },
+   "count": 1
+  },
+  "currency": {
+   "1": {},
+   "count": 1
+  },
+  "active_config": {
+   "1": 2712344,
+   "count": 1
+  },
+  "node_count": 51,
+  "legacy": {
+   "GetTalentInfo": "nil",
+   "spec": {
+    "1": 1,
+    "count": 1
+   },
+   "GetNumTalentTabs": "nil"
+  },
+  "nodes": {
+   "1": {
+    "1": {
+     "meetsEdgeRequirements": true,
+     "ranksIncreased": 0,
+     "totalMaxRanks": 2,
+     "posX": 10880,
+     "ID": 104909,
+     "canPurchaseRank": false,
+     "currentRank": 0,
+     "isVisible": true,
+     "posY": 4530,
+     "isDisplayError": false,
+     "flags": 0,
+     "isCascadeRepurchasable": false,
+     "type": 0,
+     "activeRank": 0,
+     "maxRanks": 2,
+     "isAvailable": false,
+     "ranksPurchased": 0,
+     "canRefundRank": false
+    },
+    "count": 1
+   },
+   "2": {
+    "1": {
+     "meetsEdgeRequirements": false,
+     "ranksIncreased": 0,
+     "totalMaxRanks": 1,
+     "posX": 9680,
+     "ID": 104910,
+     "canPurchaseRank": false,
+     "currentRank": 0,
+     "isVisible": true,
+     "posY": 5730,
+     "isDisplayError": false,
+     "flags": 0,
+     "isCascadeRepurchasable": false,
+     "type": 0,
+     "activeRank": 0,
+     "maxRanks": 1,
+     "isAvailable": false,
+     "ranksPurchased": 0,
+     "canRefundRank": false
+    },
+    "count": 1
+   },
+   "3": {
+    "1": {
+     "meetsEdgeRequirements": true,
+     "ranksIncreased": 0,
+     "totalMaxRanks": 3,
+     "posX": 9680,
+     "ID": 104911,
+     "canPurchaseRank": false,
+     "currentRank": 0,
+     "isVisible": true,
+     "posY": 4530,
+     "isDisplayError": false,
+     "flags": 0,
+     "isCascadeRepurchasable": false,
+     "type": 0,
+     "activeRank": 0,
+     "maxRanks": 3,
+     "isAvailable": false,
+     "ranksPurchased": 0,
+     "canRefundRank": false
+    },
+    "count": 1
+   },
+   "4": {
+    "1": {
+     "meetsEdgeRequirements": true,
+     "ranksIncreased": 0,
+     "totalMaxRanks": 1,
+     "posX": 10880,
+     "ID": 104912,
+     "canPurchaseRank": false,
+     "currentRank": 0,
+     "isVisible": true,
+     "posY": 3930,
+     "isDisplayError": false,
+     "flags": 0,
+     "isCascadeRepurchasable": false,
+     "type": 0,
+     "activeRank": 0,
+     "maxRanks": 1,
+     "isAvailable": false,
+     "ranksPurchased": 0,
+     "canRefundRank": false
+    },
+    "count": 1
+   },
+   "5": {
+    "1": {
+     "meetsEdgeRequirements": false,
+     "ranksIncreased": 0,
+     "totalMaxRanks": 5,
+     "posX": 10280,
+     "ID": 104913,
+     "canPurchaseRank": false,
+     "currentRank": 0,
+     "isVisible": true,
+     "posY": 5130,
+     "isDisplayError": false,
+     "flags": 0,
+     "isCascadeRepurchasable": false,
+     "type": 0,
+     "activeRank": 0,
+     "maxRanks": 5,
+     "isAvailable": false,
+     "ranksPurchased": 0,
+     "canRefundRank": false
+    },
+    "count": 1
+   },
+   "6": {
+    "1": {
+     "meetsEdgeRequirements": true,
+     "ranksIncreased": 0,
+     "totalMaxRanks": 3,
+     "posX": 10280,
+     "ID": 104914,
+     "canPurchaseRank": false,
+     "currentRank": 0,
+     "isVisible": true,
+     "posY": 3930,
+     "isDisplayError": false,
+     "flags": 0,
+     "isCascadeRepurchasable": false,
+     "type": 0,
+     "activeRank": 0,
+     "maxRanks": 3,
+     "isAvailable": false,
+     "ranksPurchased": 0,
+     "canRefundRank": false
+    },
+    "count": 1
+   }
+  },
+  "tree_id": 1089
+ },
+ "charactertracker_saved": {
+  "stats_degraded": [
+   "UnitDefense"
+  ],
+  "stats_defense": null,
+  "bank_containers": {
+   "5": {
+    "size": 4,
+    "occupied": 4,
+    "baglink_name": "Apprentice's Herb Pouch"
+   },
+   "6": {
+    "size": 48,
+    "occupied": 0,
+    "baglink_name": "Character Bank Tab Bag (DNT)"
+   },
+   "-1": {
+    "size": 32,
+    "occupied": 0,
+    "baglink_name": ""
+   }
+  },
+  "bags_containers": {
+   "1": {
+    "size": 6,
+    "occupied": 6,
+    "baglink_name": "Small Brown Pouch"
+   },
+   "2": {
+    "size": 6,
+    "occupied": 6,
+    "baglink_name": "Simple Leather Satchel"
+   },
+   "3": {
+    "size": 6,
+    "occupied": 2,
+    "baglink_name": "Small Brown Pouch"
+   },
+   "4": {
+    "size": 6,
+    "occupied": 0,
+    "baglink_name": "Small Brown Pouch"
+   },
+   "0": {
+    "size": 16,
+    "occupied": 16,
+    "baglink_name": ""
+   }
+  },
+  "zone_visits_subzones": [
+   "Shen'dar Village",
+   "Shen'dar Highlands",
+   "Gustberry Lowlands",
+   "Valanaar"
+  ],
+  "actionbar_slots_with_a_name": 0
+ }
+}
