@@ -28,6 +28,7 @@
     "CombatLogGetCurrentEventInfo",
     "C_TradeSkillUI.GetTradeSkillLine",
     "GetItemSpell",
-    "GetItemInfo"
+    "GetItemInfo",
+    "UnitDefense"
   ]
 }

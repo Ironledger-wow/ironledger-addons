@@ -2978,7 +2978,7 @@ end
 -- armStatsSnapshot/the PLAYER_REGEN_ENABLED handler further below, which read/arm off
 -- it) as the ONE new persistent top-level local this ADR needs — Lua 5.1 caps a
 -- function (the main chunk included) at 200 active locals and this file sits right at
--- that ceiling (ADR 0331), so `isSecret`/`noteSecret` above stay nested inside
+-- that ceiling (ADR 0331), so `isSecret`/`noteRead` above stay nested inside
 -- captureStats itself instead (they cost nothing against the main chunk's budget).
 local statsSecretPending = false
 local function captureStats()
@@ -2997,21 +2997,34 @@ local function captureStats()
     -- defBase+defMod all raise on a secret operand), so the sums stay deferred to
     -- the end of this function, after the gate below.
     local secretFound = false
-    local function noteSecret(ok, ...)
-        if not ok then return end
+    -- ADR 0300 D8 + ADR 0332 D1/D2 share ONE core, off the boolean `ok` alone (never
+    -- the value, which may be secret and untestable before the gate): on failure,
+    -- record the accessor's NAME into ["degraded"] (D8); on success, secrecy-check
+    -- every value the caller will actually use, flipping secretFound for D2's
+    -- whole-sheet skip below. Never both — a secret is a DIFFERENT client condition
+    -- from absent/failing (the call itself succeeded), so it is never recorded into
+    -- ["degraded"]. `readStat()` (single-value reads, below) and the sixteen raw
+    -- `pcall`s further down (multi-value reads whose `ok`/value locals must survive
+    -- past this point for the deferred arithmetic, since `readStat()` itself returns
+    -- only the value) both funnel through this one naming path and one secrecy path.
+    -- Previously each of those sixteen reads made two separate bookkeeping calls
+    -- (issue #44) — exactly the shape that let one obligation get remembered and the
+    -- other forgotten.
+    local function noteRead(ok, accessorName, ...)
+        if not ok then
+            table.insert(degraded, accessorName)
+            return
+        end
         for i = 1, select("#", ...) do
             if isSecret((select(i, ...))) then secretFound = true end
         end
     end
-    -- Read one accessor, recording its NAME into ["degraded"] on failure (D8) and
-    -- nilling only the field it feeds (D1/D2's per-read pcall guarantee, unchanged).
-    -- A secret is a DIFFERENT client condition from absent/failing (the call itself
-    -- succeeds), so it is never recorded into ["degraded"] — it only flips
-    -- secretFound, and D2's whole-sheet skip below is what actually acts on it.
+    -- Read one accessor and nil only the field it feeds on failure (D1/D2's per-read
+    -- pcall guarantee, unchanged).
     local function readStat(accessorName, fn, ...)
         local ok, value = pcall(fn, ...)
-        if not ok then table.insert(degraded, accessorName); return nil end
-        if isSecret(value) then secretFound = true end
+        noteRead(ok, accessorName, value)
+        if not ok then return nil end
         return value
     end
 
@@ -3020,16 +3033,17 @@ local function captureStats()
     local okSta, sta = pcall(UnitStat, "player", 3)
     local okInt, int = pcall(UnitStat, "player", 4)
     local okSpi, spi = pcall(UnitStat, "player", 5)
-    noteSecret(okStr, str); noteSecret(okAgi, agi); noteSecret(okSta, sta)
-    noteSecret(okInt, int); noteSecret(okSpi, spi)
+    noteRead(okStr, "UnitStat(1)", str); noteRead(okAgi, "UnitStat(2)", agi)
+    noteRead(okSta, "UnitStat(3)", sta); noteRead(okInt, "UnitStat(4)", int)
+    noteRead(okSpi, "UnitStat(5)", spi)
 
     -- No effective slot: the displayed value IS base + posBuff - negBuff. The sum
     -- itself is deferred past the secrecy gate below (ADR 0332 D2) — today's crash
     -- was exactly this arithmetic running on a secret operand.
     local okAp, apBase, apPos, apNeg = pcall(UnitAttackPower, "player")
-    noteSecret(okAp, apBase, apPos, apNeg)
+    noteRead(okAp, "UnitAttackPower", apBase, apPos, apNeg)
     local okRap, rapBase, rapPos, rapNeg = pcall(UnitRangedAttackPower, "player")
-    noteSecret(okRap, rapBase, rapPos, rapNeg)
+    noteRead(okRap, "UnitRangedAttackPower", rapBase, rapPos, rapNeg)
 
     local meleeCritPct = readStat("GetCritChance", GetCritChance)
     local rangedCritPct = readStat("GetRangedCritChance", GetRangedCritChance)
@@ -3039,27 +3053,27 @@ local function captureStats()
     -- base + modifier; the modifier is what +defense gear contributes. Sum deferred
     -- past the secrecy gate below, same reason as ap/rap above.
     local okDef, defBase, defMod = pcall(UnitDefense, "player")
-    noteSecret(okDef, defBase, defMod)
+    noteRead(okDef, "UnitDefense", defBase, defMod)
     local dodgePct = readStat("GetDodgeChance", GetDodgeChance)
     local parryPct = readStat("GetParryChance", GetParryChance)
     local blockPct = readStat("GetBlockChance", GetBlockChance)
     -- Slot 2 (effectiveArmor) is what the paperdoll draws; slot 1 excludes every aura, and
     -- vanilla implements item enchants AS auras, so an armor kit lives entirely in the gap.
     local okArmor, _armorBase, armor = pcall(UnitArmor, "player")
-    noteSecret(okArmor, armor)
+    noteRead(okArmor, "UnitArmor", armor)
 
     local okFire, fireRes = pcall(UnitResistance, "player", 2)
     local okNature, natureRes = pcall(UnitResistance, "player", 3)
     local okFrost, frostRes = pcall(UnitResistance, "player", 4)
     local okShadow, shadowRes = pcall(UnitResistance, "player", 5)
     local okArcane, arcaneRes = pcall(UnitResistance, "player", 6)
-    noteSecret(okFire, fireRes); noteSecret(okNature, natureRes)
-    noteSecret(okFrost, frostRes); noteSecret(okShadow, shadowRes)
-    noteSecret(okArcane, arcaneRes)
+    noteRead(okFire, "UnitResistance(2)", fireRes); noteRead(okNature, "UnitResistance(3)", natureRes)
+    noteRead(okFrost, "UnitResistance(4)", frostRes); noteRead(okShadow, "UnitResistance(5)", shadowRes)
+    noteRead(okArcane, "UnitResistance(6)", arcaneRes)
 
     local okHp, hpMax = pcall(UnitHealthMax, "player")
     local okMana, manaMax = pcall(UnitPowerMax, "player", 0)
-    noteSecret(okHp, hpMax); noteSecret(okMana, manaMax)
+    noteRead(okHp, "UnitHealthMax", hpMax); noteRead(okMana, "UnitPowerMax(0)", manaMax)
 
     -- Per-school spell power / spell crit (ADR 0300 D2), all seven spell schools
     -- including Physical. Each accessor is read INDEPENDENTLY per school so one

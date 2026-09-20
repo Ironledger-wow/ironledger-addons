@@ -29,6 +29,7 @@
     "C_TradeSkillUI.GetTradeSkillLine",
     "C_SkillInfo",
     "GetItemSpell",
-    "GetItemInfo"
+    "GetItemInfo",
+    "UnitDefense"
   ]
 }

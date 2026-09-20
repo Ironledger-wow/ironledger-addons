@@ -1843,10 +1843,21 @@ function MOCK_CLEAR_STAT_SECRET(name) MOCK.statSecret[name] = nil end
 -- accessor's CALL still succeeds (unlike statApiAbsent, which errors) — it just answers
 -- MOCK.SECRET_VALUE in EVERY slot it would normally fill, faithfully modelling the
 -- real client (the call doesn't fail; only arithmetic/inspection on the result does).
+-- GitHub #44 (ADR 0300 D8 gap): these eight multi-return accessors are called by
+-- `captureStats` through a RAW `pcall`, not the named `readStat()` helper, so until
+-- that gap is closed a failing one is never appended to `["degraded"]`. Each now also
+-- checks `MOCK.statApiAbsent` (mirroring the per-school `GetSpellBonusDamage`/
+-- `GetSpellCritChance` idiom above, keyed the SAME way — bare name, or
+-- "Name(arg)" where `captureStats` calls it with a distinguishing argument) so a spec
+-- can model "this accessor is absent on this client build" for these eight too. This
+-- is purely additive: nothing every pre-existing stats spec does sets these keys, so
+-- their behaviour is unchanged for every caller that doesn't opt in.
 function UnitStat(unit, i)
     if MOCK.statSecret["UnitStat"] then
         return MOCK.SECRET_VALUE, MOCK.SECRET_VALUE, MOCK.SECRET_VALUE, MOCK.SECRET_VALUE
     end
+    local key = "UnitStat(" .. tostring(i) .. ")"
+    if MOCK.statApiAbsent[key] then error(key .. " unavailable on this client") end
     local s = MOCK.stats
     local v = ({ s.str, s.agi, s.sta, s.int, s.spi })[i] or 0
     -- Slots 1 and 2 BOTH carry the buffed total on the real client (measured: STA 100 100 48 0),
@@ -1860,12 +1871,14 @@ function UnitAttackPower(unit)
     if MOCK.statSecret["UnitAttackPower"] then
         return MOCK.SECRET_VALUE, MOCK.SECRET_VALUE, MOCK.SECRET_VALUE
     end
+    if MOCK.statApiAbsent["UnitAttackPower"] then error("UnitAttackPower unavailable on this client") end
     return MOCK.stats.ap - MOCK.stats.apPosBuff, MOCK.stats.apPosBuff, 0
 end
 function UnitRangedAttackPower(unit)
     if MOCK.statSecret["UnitRangedAttackPower"] then
         return MOCK.SECRET_VALUE, MOCK.SECRET_VALUE, MOCK.SECRET_VALUE
     end
+    if MOCK.statApiAbsent["UnitRangedAttackPower"] then error("UnitRangedAttackPower unavailable on this client") end
     return MOCK.stats.rap - MOCK.stats.apPosBuff, MOCK.stats.apPosBuff, 0
 end
 
@@ -1933,26 +1946,33 @@ function UnitDefense(unit)
     if MOCK.statSecret["UnitDefense"] then
         return MOCK.SECRET_VALUE, MOCK.SECRET_VALUE
     end
+    if MOCK.statApiAbsent["UnitDefense"] then error("UnitDefense unavailable on this client") end
     return MOCK.stats.defense - MOCK.stats.defenseModifier, MOCK.stats.defenseModifier
 end
 function UnitArmor(unit)
     if MOCK.statSecret["UnitArmor"] then
         return MOCK.SECRET_VALUE, MOCK.SECRET_VALUE, MOCK.SECRET_VALUE, MOCK.SECRET_VALUE, MOCK.SECRET_VALUE
     end
+    if MOCK.statApiAbsent["UnitArmor"] then error("UnitArmor unavailable on this client") end
     local a = MOCK.stats.armor            -- what the paperdoll shows (effective)
     local pos = MOCK.stats.armorPosBuff
     return a - pos, a, a, pos, 0          -- base, effectiveArmor, armor, posBuff, negBuff
 end
 function UnitResistance(unit, school)
     if MOCK.statSecret["UnitResistance"] then return MOCK.SECRET_VALUE end
+    local key = "UnitResistance(" .. tostring(school) .. ")"
+    if MOCK.statApiAbsent[key] then error(key .. " unavailable on this client") end
     return MOCK.stats.resist[school] or 0
 end
 function UnitHealthMax(unit)
     if MOCK.statSecret["UnitHealthMax"] then return MOCK.SECRET_VALUE end
+    if MOCK.statApiAbsent["UnitHealthMax"] then error("UnitHealthMax unavailable on this client") end
     return MOCK.stats.hpMax
 end
 function UnitPowerMax(unit, powerType)
     if MOCK.statSecret["UnitPowerMax"] then return MOCK.SECRET_VALUE end
+    local key = "UnitPowerMax(" .. tostring(powerType) .. ")"
+    if MOCK.statApiAbsent[key] then error(key .. " unavailable on this client") end
     return MOCK.stats.manaMax
 end
 
@@ -2260,6 +2280,11 @@ local _TOGGLABLE_API = {
     -- profile simply omits it, leaving it nil there by construction (D1's own rule:
     -- detection is by existence).
     "issecretvalue",
+    -- GitHub #44: measured ABSENT on the Forever beta
+    -- (forever_beta_1.60.1.69913.json's `exists` map: "UnitDefense": "nil", `values`:
+    -- "UnitDefense": "ABSENT") — every classic_era* profile lists it present (measured/
+    -- harness-derived, unchanged from every pre-#44 caller), `forever.json` omits it.
+    "UnitDefense",
 }
 local function _nilTogglableApi(name)
     local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
@@ -3928,7 +3953,14 @@ class Addon:
         rest of the snapshot. Each ``name`` is the bare accessor name for a zero-arg
         accessor (``"GetCritChance"``) or ``"Name(school)"`` for a per-school one
         (``"GetSpellBonusDamage(3)"``) — the exact string ADR 0300 R4 requires the addon to
-        append to ``degraded``. Mirrors ``set_pvp_api_absent``."""
+        append to ``degraded``. Mirrors ``set_pvp_api_absent``. GitHub #44: this same keying
+        also covers the eight multi-return accessors `captureStats` reads through a raw
+        `pcall` rather than `readStat()` — ``"UnitStat(1)"``..``"UnitStat(5)"``,
+        ``"UnitAttackPower"``, ``"UnitRangedAttackPower"``, ``"UnitDefense"``,
+        ``"UnitArmor"``, ``"UnitResistance(2)"``..``"UnitResistance(6)"``,
+        ``"UnitHealthMax"``, ``"UnitPowerMax(0)"`` — so a spec can model one of those going
+        absent independent of its siblings, the same way it already could for the seven
+        zero-arg / two per-school accessors above."""
         for name in names:
             self.g.MOCK_SET_STAT_API_ABSENT(name)
 
