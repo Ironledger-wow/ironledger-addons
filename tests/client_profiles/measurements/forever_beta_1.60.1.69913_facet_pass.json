@@ -762,7 +762,8 @@
    8921,
    1259691,
    1259705
-  ]
+  ],
+  "operator_note": "The consumable used in the session was an Elixir of Minor Defense (item 5997, on action slot 53). Its use effect is spell 673, which is among spell_ids_seen, so the cast event identifies a consumable use by spell id. That cast's GUID began 'Cast-4-' where every other cast's began 'Cast-3-'; whether that field marks an item-triggered cast is unmeasured. The item-to-spell lookup the consumable cache needs exists as C_Item.GetItemSpell (listed in the C_Item namespace of forever_beta_1.60.1.69913.json); the bare GetItemSpell global is absent. Spell ids 1259691 and 1259705 are not identified."
  },
  "unit_combat": {
   "samples": [
