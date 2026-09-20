@@ -819,7 +819,8 @@
   ],
   "charactertracker_saved": {
    "spellLearns": "absent",
-   "trainerSpend": "absent"
+   "trainerSpend": "absent",
+   "caveat": "This session loaded CharacterTracker.lua while the behaviour-neutral scoping refactor (7991d8b) was mid-edit in the symlinked addon folder. The file compiled and every other facet saved normally, but the absent trainerSpend is not evidence about the client until it is re-measured on the committed file. The absent spellLearns is expected either way: the addon listens for LEARNED_SPELL_IN_TAB, which this client does not know."
   },
   "unmeasured": "whether TRAINER_SHOW / TRAINER_CLOSED fire on this client (both are known to it); the probe did not trace them in this session"
  },
