@@ -1551,5 +1551,77 @@
    "Valanaar"
   ],
   "actionbar_slots_with_a_name": 0
+ },
+ "containers": {
+  "_about": "Third session the same day, level 9 druid, on the committed addon (7991d8b).",
+  "bag_constants": {
+   "NUM_BAG_SLOTS": 4,
+   "NUM_TOTAL_EQUIPPED_BAG_SLOTS": 5,
+   "NUM_REAGENTBAG_SLOTS": 1,
+   "NUM_BANKBAGSLOTS": "<nil>",
+   "BACKPACK_CONTAINER": 0,
+   "BANK_CONTAINER": "<nil>"
+  },
+  "enum_bag_index": {
+   "Accountbanktab": -3,
+   "Characterbanktab": -2,
+   "Keyring": -1,
+   "Backpack": 0,
+   "Bag_1": 1,
+   "Bag_2": 2,
+   "Bag_3": 3,
+   "Bag_4": 4,
+   "ReagentBag": 5,
+   "CharacterBankTab_1": 6,
+   "CharacterBankTab_2": 7,
+   "CharacterBankTab_3": 8,
+   "CharacterBankTab_4": 9,
+   "CharacterBankTab_5": 10,
+   "CharacterBankTab_6": 11,
+   "CharacterBankTab_7": 12,
+   "CharacterBankTab_8": 13,
+   "CharacterBankTab_9": 14,
+   "AccountBankTab_1": 15,
+   "AccountBankTab_2": 16,
+   "AccountBankTab_3": 17,
+   "AccountBankTab_4": 18,
+   "AccountBankTab_5": 19,
+   "AccountBankTab_6": 20,
+   "AccountBankTab_7": 21,
+   "AccountBankTab_8": 22,
+   "AccountBankTab_9": 23
+  },
+  "container_sizes_away_from_the_bank": {
+   "-3": 0,
+   "-2": 0,
+   "-1": 32,
+   "0": 16,
+   "1": 6,
+   "2": 6,
+   "3": 6,
+   "4": 6,
+   "5": 4,
+   "6": 0,
+   "7": 0,
+   "8": 0,
+   "9": 0,
+   "10": 0,
+   "11": 0,
+   "12": 0,
+   "13": 0
+  }
+ },
+ "trainer_events": {
+  "_about": "A class trainer window opened and closed with nothing bought.",
+  "sequence": [
+   "TRAINER_SHOW",
+   "PLAYER_INTERACTION_MANAGER_FRAME_SHOW(7)",
+   "TRAINER_CLOSED",
+   "TRAINER_CLOSED",
+   "PLAYER_INTERACTION_MANAGER_FRAME_HIDE(7)",
+   "PLAYER_INTERACTION_MANAGER_FRAME_HIDE(7)"
+  ],
+  "trainer_update_count": 11,
+  "unmeasured": "a purchase on the committed addon: whether the trainerSpend ledger records it"
  }
 }
