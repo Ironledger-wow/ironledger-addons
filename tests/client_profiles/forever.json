@@ -17,7 +17,8 @@
     "C_TradeSkillUI.IsRecipeInSkillLine",
     "C_SkillInfo",
     "WOW_PROJECT_ID",
-    "GetBuildInfo"
+    "GetBuildInfo",
+    "issecretvalue"
   ],
   "restricted_events": ["COMBAT_LOG_EVENT_UNFILTERED"],
   "unknown_events": [

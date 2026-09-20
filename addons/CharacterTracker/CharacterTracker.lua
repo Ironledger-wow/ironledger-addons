@@ -2972,14 +2972,47 @@ end
 -- pre-8.0 Unit* accessors this client never had. Every failing accessor's NAME (or
 -- "Name(school)" for a per-school read) is appended to ["degraded"] so an absent API is
 -- visible on the first ingest rather than silently NULL forever.
+--
+-- ADR 0332 D3: true while a snapshot was skipped for being secret and no successful
+-- retake has happened since. Declared here (ahead of captureStats, which sets it, and
+-- armStatsSnapshot/the PLAYER_REGEN_ENABLED handler further below, which read/arm off
+-- it) as the ONE new persistent top-level local this ADR needs — Lua 5.1 caps a
+-- function (the main chunk included) at 200 active locals and this file sits right at
+-- that ceiling (ADR 0331), so `isSecret`/`noteSecret` above stay nested inside
+-- captureStats itself instead (they cost nothing against the main chunk's budget).
+local statsSecretPending = false
 local function captureStats()
     local degraded = {}
+    -- ADR 0332 D1: one helper answers "is this value secret" for the whole function;
+    -- no read below writes its own check. Detection is by EXISTENCE of the global
+    -- `issecretvalue` — a client that lacks it (Classic Era) has no secret-value
+    -- system at all, so this always answers false there and every read behaves
+    -- exactly as it did before this ADR.
+    local function isSecret(v)
+        return type(issecretvalue) == "function" and issecretvalue(v) == true
+    end
+    -- ADR 0332 D2: the sheet is all or nothing. A secret is noted here, never acted
+    -- on immediately — every value this function would USE gets read and checked
+    -- BEFORE any arithmetic is attempted (apBase+apPos-apNeg, the ranged equivalent,
+    -- defBase+defMod all raise on a secret operand), so the sums stay deferred to
+    -- the end of this function, after the gate below.
+    local secretFound = false
+    local function noteSecret(ok, ...)
+        if not ok then return end
+        for i = 1, select("#", ...) do
+            if isSecret((select(i, ...))) then secretFound = true end
+        end
+    end
     -- Read one accessor, recording its NAME into ["degraded"] on failure (D8) and
     -- nilling only the field it feeds (D1/D2's per-read pcall guarantee, unchanged).
+    -- A secret is a DIFFERENT client condition from absent/failing (the call itself
+    -- succeeds), so it is never recorded into ["degraded"] — it only flips
+    -- secretFound, and D2's whole-sheet skip below is what actually acts on it.
     local function readStat(accessorName, fn, ...)
         local ok, value = pcall(fn, ...)
-        if not ok then table.insert(degraded, accessorName) end
-        return ok and value or nil
+        if not ok then table.insert(degraded, accessorName); return nil end
+        if isSecret(value) then secretFound = true end
+        return value
     end
 
     local okStr, str = pcall(UnitStat, "player", 1)
@@ -2987,36 +3020,46 @@ local function captureStats()
     local okSta, sta = pcall(UnitStat, "player", 3)
     local okInt, int = pcall(UnitStat, "player", 4)
     local okSpi, spi = pcall(UnitStat, "player", 5)
+    noteSecret(okStr, str); noteSecret(okAgi, agi); noteSecret(okSta, sta)
+    noteSecret(okInt, int); noteSecret(okSpi, spi)
 
-    -- No effective slot: the displayed value IS base + posBuff - negBuff.
+    -- No effective slot: the displayed value IS base + posBuff - negBuff. The sum
+    -- itself is deferred past the secrecy gate below (ADR 0332 D2) — today's crash
+    -- was exactly this arithmetic running on a secret operand.
     local okAp, apBase, apPos, apNeg = pcall(UnitAttackPower, "player")
-    local ap = okAp and ((apBase or 0) + (apPos or 0) - (apNeg or 0)) or nil
+    noteSecret(okAp, apBase, apPos, apNeg)
     local okRap, rapBase, rapPos, rapNeg = pcall(UnitRangedAttackPower, "player")
-    local rap = okRap and ((rapBase or 0) + (rapPos or 0) - (rapNeg or 0)) or nil
+    noteSecret(okRap, rapBase, rapPos, rapNeg)
 
     local meleeCritPct = readStat("GetCritChance", GetCritChance)
     local rangedCritPct = readStat("GetRangedCritChance", GetRangedCritChance)
     local meleeHitPct = readStat("GetHitModifier", GetHitModifier)
     local spellHitPct = readStat("GetSpellHitModifier", GetSpellHitModifier)
 
-    -- base + modifier; the modifier is what +defense gear contributes.
+    -- base + modifier; the modifier is what +defense gear contributes. Sum deferred
+    -- past the secrecy gate below, same reason as ap/rap above.
     local okDef, defBase, defMod = pcall(UnitDefense, "player")
-    local defense = okDef and ((defBase or 0) + (defMod or 0)) or nil
+    noteSecret(okDef, defBase, defMod)
     local dodgePct = readStat("GetDodgeChance", GetDodgeChance)
     local parryPct = readStat("GetParryChance", GetParryChance)
     local blockPct = readStat("GetBlockChance", GetBlockChance)
     -- Slot 2 (effectiveArmor) is what the paperdoll draws; slot 1 excludes every aura, and
     -- vanilla implements item enchants AS auras, so an armor kit lives entirely in the gap.
     local okArmor, _armorBase, armor = pcall(UnitArmor, "player")
+    noteSecret(okArmor, armor)
 
     local okFire, fireRes = pcall(UnitResistance, "player", 2)
     local okNature, natureRes = pcall(UnitResistance, "player", 3)
     local okFrost, frostRes = pcall(UnitResistance, "player", 4)
     local okShadow, shadowRes = pcall(UnitResistance, "player", 5)
     local okArcane, arcaneRes = pcall(UnitResistance, "player", 6)
+    noteSecret(okFire, fireRes); noteSecret(okNature, natureRes)
+    noteSecret(okFrost, frostRes); noteSecret(okShadow, shadowRes)
+    noteSecret(okArcane, arcaneRes)
 
     local okHp, hpMax = pcall(UnitHealthMax, "player")
     local okMana, manaMax = pcall(UnitPowerMax, "player", 0)
+    noteSecret(okHp, hpMax); noteSecret(okMana, manaMax)
 
     -- Per-school spell power / spell crit (ADR 0300 D2), all seven spell schools
     -- including Physical. Each accessor is read INDEPENDENTLY per school so one
@@ -3029,6 +3072,23 @@ local function captureStats()
             ["critPct"] = readStat("GetSpellCritChance(" .. school .. ")", GetSpellCritChance, school),
         }
     end
+
+    -- ADR 0332 D2: any value read above being secret means the WHOLE sheet is
+    -- skipped — no arithmetic on any of it, ["stats"] keeps its previous snapshot
+    -- (or stays absent, since we simply never reach the write below), no error. D3:
+    -- leave a pending flag so PLAYER_REGEN_ENABLED retakes the snapshot once combat
+    -- ends; a capture that DOES complete clears whatever was pending, since the
+    -- values it just wrote are current.
+    if secretFound then
+        statsSecretPending = true
+        return
+    end
+    statsSecretPending = false
+
+    -- Arithmetic on the read values happens only now, past the secrecy gate above.
+    local ap = okAp and ((apBase or 0) + (apPos or 0) - (apNeg or 0)) or nil
+    local rap = okRap and ((rapBase or 0) + (rapPos or 0) - (rapNeg or 0)) or nil
+    local defense = okDef and ((defBase or 0) + (defMod or 0)) or nil
 
     entry()["stats"] = {
         ["ts"]            = time(),
@@ -3063,6 +3123,15 @@ end
 -- Debounce the four stat-change triggers: (re)arm ONE shared one-shot timer; the
 -- settled snapshot is captured only once it quiets (mirrors captureMoneyDebounced).
 -- Falls back to an immediate synchronous capture without C_Timer.
+--
+-- ADR 0332: the settle-time secrecy check now lives entirely INSIDE captureStats
+-- (statsSecretPending above), so this callback no longer needs its own guard against
+-- the arithmetic crash the ADR's Context measured — captureStats never reaches that
+-- arithmetic on a secret operand any more. This callback is intentionally still NOT
+-- routed through ADR 0331's `guarded()` dispatcher: `guarded` is defined LATER in
+-- this file than armStatsSnapshot, so the closure below cannot close over it as an
+-- upvalue without moving one of the two — out of scope for this change (flagged in
+-- the green-phase report rather than reordering large blocks of the file).
 local statsPending = false
 local function armStatsSnapshot()
     if not (C_Timer and C_Timer.After) then captureStats(); return end
@@ -3793,6 +3862,16 @@ local handlers = {
     -- PLAYER_LOGIN/PLAYER_EQUIPMENT_CHANGED above so the burst settles to one write.
     UNIT_STATS = armStatsSnapshot,
     COMBAT_RATING_UPDATE = armStatsSnapshot,
+    -- ADR 0332 D3: a stat-sheet snapshot skipped for being secret is retaken once
+    -- combat ends. Registered on every client — PLAYER_REGEN_ENABLED itself is
+    -- universal, not accessor-gated, so it registers on Classic Era too, where it is
+    -- simply always inert (statsSecretPending never gets set there, D1). Arms the
+    -- ORDINARY debounced snapshot; if that attempt is itself still secret,
+    -- statsSecretPending stays set (captureStats sets it again) and the next
+    -- PLAYER_REGEN_ENABLED retries. With nothing pending this is a no-op.
+    PLAYER_REGEN_ENABLED = function()
+        if statsSecretPending then armStatsSnapshot() end
+    end,
     -- Action-bar contents + resolved UI geometry (ADR 0260): all seven triggers arm the SAME
     -- shared debounced settle-capture (armActionBarsSnapshot); PLAYER_LOGIN/PLAYER_LOGOUT are
     -- wired inline above (alongside their other teardown/seed work). D8's Edit Mode metadata

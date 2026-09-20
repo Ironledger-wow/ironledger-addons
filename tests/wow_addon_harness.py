@@ -1725,6 +1725,34 @@ function GetBattlefieldStatData(playerIndex, statIndex)
     return MOCK.bg and MOCK.bg.objectives or 0
 end
 
+-- ── Secret values (ADR 0332 D4) ──────────────────────────────────────────────
+-- The Forever client's restricted-value system: a combat-readable stat can succeed
+-- (the accessor CALL does not error) yet answer a value the addon may hold but not
+-- inspect. Modelled as ONE reusable sentinel table, defined UNCONDITIONALLY here (not
+-- behind any profile toggle -- only `issecretvalue` itself, below, is togglable) so
+-- every accessor mock in the stat-sheet section can return it. Its metatable raises
+-- the EXACT message measured on the beta client (ADR 0332 Context) for every
+-- arithmetic/comparison/concatenation metamethod; `__tostring` answers "<secret
+-- number>" (also measured); a plain (non-metatable) `__secret__` field lets the
+-- HOST-SIDE `_to_py` below detect it without needing a Lua call. Deliberately does
+-- NOT touch `type()` (both design lenses agreed: unmeasured, and Lua's `type()` can't
+-- be overridden per-value anyway) -- `type(MOCK.SECRET_VALUE)` stays "table", exactly
+-- as `type()` of a real secret number reports "number" and is out of this harness's
+-- concern.
+local function _secretRaise() error("attempt to perform arithmetic on a secret number value") end
+MOCK.SECRET_VALUE = setmetatable({ __secret__ = true }, {
+    __add = _secretRaise, __sub = _secretRaise, __mul = _secretRaise, __div = _secretRaise,
+    __mod = _secretRaise, __pow = _secretRaise, __unm = _secretRaise,
+    __lt = _secretRaise, __le = _secretRaise, __concat = _secretRaise,
+    __tostring = function() return "<secret number>" end,
+})
+-- `issecretvalue(v)` (ADR 0332 D1): true iff `v` IS the sentinel above. A bare global,
+-- like `WOW_PROJECT_ID` -- present here unconditionally, then toggled off per client
+-- profile via `_TOGGLABLE_API`/`MOCK_APPLY_API_PROFILE` below, so a profile that omits
+-- "issecretvalue" from its `api` list (every classic_era* profile) correctly nils it
+-- back out, modelling a client with no secret-value system at all.
+function issecretvalue(v) return v == MOCK.SECRET_VALUE end
+
 -- ── Character stat-sheet snapshot (ADR 0126, corrected by ADR 0300) ──────────
 -- ADR 0300 D6: `captureStats` called five APIs Classic Era 1.15.9 does not have
 -- (UnitSpellDamage, GetCombatRatingBonus via CR_CRIT_MELEE/CR_HIT_MELEE, UnitDodge,
@@ -1787,6 +1815,12 @@ MOCK.stats = {
 -- to true make that accessor ERROR — the pcall-skip path (mirrors MOCK.pvpApiAbsent's
 -- UnitPVPRank error pattern, MOCK_SET_PVP_API_ABSENT precedent).
 MOCK.statApiAbsent = {}
+-- Accessor names (same keying as MOCK.statApiAbsent — bare name or "Name(school)")
+-- mapped to true make that accessor return MOCK.SECRET_VALUE in place of EVERY
+-- numeric value it returns, on every call (ADR 0332 D4, harness addition 3) — a
+-- DIFFERENT client condition from statApiAbsent: the call SUCCEEDS (no error), it
+-- just hands back something the addon may not compute on.
+MOCK.statSecret = {}
 function MOCK_SET_STAT(key, value) MOCK.stats[key] = value end
 function MOCK_SET_RESIST(school, value) MOCK.stats.resist[school] = value end
 function MOCK_SET_SCHOOL_STAT(school, sp, critPct)
@@ -1800,11 +1834,19 @@ function MOCK_SET_STAT_API_ABSENT(name) MOCK.statApiAbsent[name] = true end
 -- same test (the harness's only way to prove the debounced snapshot wholesale-OVERWRITES
 -- its degraded list rather than merging across captures).
 function MOCK_CLEAR_STAT_API_ABSENT(name) MOCK.statApiAbsent[name] = nil end
+function MOCK_SET_STAT_SECRET(name) MOCK.statSecret[name] = true end
+function MOCK_CLEAR_STAT_SECRET(name) MOCK.statSecret[name] = nil end
 
 -- Real Era stat APIs the snapshot reads (ADR 0126/0300 "Implementation impact"). Return
 -- positions are the harness-pinned contract (see the interface spec); the green-phase
--- reads through them.
+-- reads through them. Each now checks MOCK.statSecret FIRST (ADR 0332 D4): a secreted
+-- accessor's CALL still succeeds (unlike statApiAbsent, which errors) — it just answers
+-- MOCK.SECRET_VALUE in EVERY slot it would normally fill, faithfully modelling the
+-- real client (the call doesn't fail; only arithmetic/inspection on the result does).
 function UnitStat(unit, i)
+    if MOCK.statSecret["UnitStat"] then
+        return MOCK.SECRET_VALUE, MOCK.SECRET_VALUE, MOCK.SECRET_VALUE, MOCK.SECRET_VALUE
+    end
     local s = MOCK.stats
     local v = ({ s.str, s.agi, s.sta, s.int, s.spi })[i] or 0
     -- Slots 1 and 2 BOTH carry the buffed total on the real client (measured: STA 100 100 48 0),
@@ -1815,9 +1857,15 @@ end
 -- UnitAttackPower has NO effective slot: the displayed value IS base + posBuff - negBuff, so
 -- the base is derived back off the staged (displayed) number.
 function UnitAttackPower(unit)
+    if MOCK.statSecret["UnitAttackPower"] then
+        return MOCK.SECRET_VALUE, MOCK.SECRET_VALUE, MOCK.SECRET_VALUE
+    end
     return MOCK.stats.ap - MOCK.stats.apPosBuff, MOCK.stats.apPosBuff, 0
 end
 function UnitRangedAttackPower(unit)
+    if MOCK.statSecret["UnitRangedAttackPower"] then
+        return MOCK.SECRET_VALUE, MOCK.SECRET_VALUE, MOCK.SECRET_VALUE
+    end
     return MOCK.stats.rap - MOCK.stats.apPosBuff, MOCK.stats.apPosBuff, 0
 end
 
@@ -1825,30 +1873,37 @@ end
 -- individually — every one is a base-client Classic Era API except GetSpellHitModifier,
 -- which the wiki reports alongside a Patch 4.0.1 introduction; ADR 0300 D8 note).
 function GetCritChance()          -- Era 1.15.9 base client: melee crit %
+    if MOCK.statSecret["GetCritChance"] then return MOCK.SECRET_VALUE end
     if MOCK.statApiAbsent["GetCritChance"] then error("GetCritChance unavailable on this client") end
     return MOCK.stats.meleeCritPct
 end
 function GetRangedCritChance()    -- Era 1.15.9 base client: ranged crit %
+    if MOCK.statSecret["GetRangedCritChance"] then return MOCK.SECRET_VALUE end
     if MOCK.statApiAbsent["GetRangedCritChance"] then error("GetRangedCritChance unavailable on this client") end
     return MOCK.stats.rangedCritPct
 end
 function GetHitModifier()         -- Era 1.15.9 base client: melee hit %
+    if MOCK.statSecret["GetHitModifier"] then return MOCK.SECRET_VALUE end
     if MOCK.statApiAbsent["GetHitModifier"] then error("GetHitModifier unavailable on this client") end
     return MOCK.stats.meleeHitPct
 end
 function GetSpellHitModifier()    -- Era 1.15.9, Patch 4.0.1+ per the wiki: spell hit %
+    if MOCK.statSecret["GetSpellHitModifier"] then return MOCK.SECRET_VALUE end
     if MOCK.statApiAbsent["GetSpellHitModifier"] then error("GetSpellHitModifier unavailable on this client") end
     return MOCK.stats.spellHitPct
 end
 function GetDodgeChance()         -- Era 1.15.9 base client: dodge %
+    if MOCK.statSecret["GetDodgeChance"] then return MOCK.SECRET_VALUE end
     if MOCK.statApiAbsent["GetDodgeChance"] then error("GetDodgeChance unavailable on this client") end
     return MOCK.stats.dodgePct
 end
 function GetParryChance()         -- Era 1.15.9 base client: parry %
+    if MOCK.statSecret["GetParryChance"] then return MOCK.SECRET_VALUE end
     if MOCK.statApiAbsent["GetParryChance"] then error("GetParryChance unavailable on this client") end
     return MOCK.stats.parryPct
 end
 function GetBlockChance()         -- Era 1.15.9 base client: block %
+    if MOCK.statSecret["GetBlockChance"] then return MOCK.SECRET_VALUE end
     if MOCK.statApiAbsent["GetBlockChance"] then error("GetBlockChance unavailable on this client") end
     return MOCK.stats.blockPct
 end
@@ -1856,15 +1911,18 @@ end
 -- The two Era 1.15.9 one-arg (per-school) accessors ADR 0300 D2 reads through, over
 -- ALL SEVEN spell schools (including Physical). Absence is keyed by the FORMATTED
 -- "Name(school)" string (ADR 0300 R4), so ONE school can degrade independently of its
--- six siblings (MOCK_SET_STAT_API_ABSENT("GetSpellBonusDamage(3)")).
+-- six siblings (MOCK_SET_STAT_API_ABSENT("GetSpellBonusDamage(3)")) — secrecy (ADR 0332)
+-- is keyed the SAME way, so one school's spell power can be secret independently too.
 function GetSpellBonusDamage(school)   -- Era 1.15.9 base client: spell power for `school`
     local key = "GetSpellBonusDamage(" .. tostring(school) .. ")"
+    if MOCK.statSecret[key] then return MOCK.SECRET_VALUE end
     if MOCK.statApiAbsent[key] then error(key .. " unavailable on this client") end
     local s = MOCK.stats.schools[school]
     return s and s.sp or 0
 end
 function GetSpellCritChance(school)    -- Era 1.15.9 base client: spell crit % for `school`
     local key = "GetSpellCritChance(" .. tostring(school) .. ")"
+    if MOCK.statSecret[key] then return MOCK.SECRET_VALUE end
     if MOCK.statApiAbsent[key] then error(key .. " unavailable on this client") end
     local s = MOCK.stats.schools[school]
     return s and s.critPct or 0
@@ -1872,16 +1930,31 @@ end
 
 -- base, modifier — the displayed defense is their SUM, so the base is derived back off it.
 function UnitDefense(unit)
+    if MOCK.statSecret["UnitDefense"] then
+        return MOCK.SECRET_VALUE, MOCK.SECRET_VALUE
+    end
     return MOCK.stats.defense - MOCK.stats.defenseModifier, MOCK.stats.defenseModifier
 end
 function UnitArmor(unit)
+    if MOCK.statSecret["UnitArmor"] then
+        return MOCK.SECRET_VALUE, MOCK.SECRET_VALUE, MOCK.SECRET_VALUE, MOCK.SECRET_VALUE, MOCK.SECRET_VALUE
+    end
     local a = MOCK.stats.armor            -- what the paperdoll shows (effective)
     local pos = MOCK.stats.armorPosBuff
     return a - pos, a, a, pos, 0          -- base, effectiveArmor, armor, posBuff, negBuff
 end
-function UnitResistance(unit, school) return MOCK.stats.resist[school] or 0 end
-function UnitHealthMax(unit)          return MOCK.stats.hpMax end
-function UnitPowerMax(unit, powerType) return MOCK.stats.manaMax end
+function UnitResistance(unit, school)
+    if MOCK.statSecret["UnitResistance"] then return MOCK.SECRET_VALUE end
+    return MOCK.stats.resist[school] or 0
+end
+function UnitHealthMax(unit)
+    if MOCK.statSecret["UnitHealthMax"] then return MOCK.SECRET_VALUE end
+    return MOCK.stats.hpMax
+end
+function UnitPowerMax(unit, powerType)
+    if MOCK.statSecret["UnitPowerMax"] then return MOCK.SECRET_VALUE end
+    return MOCK.stats.manaMax
+end
 
 -- ── Action bars, resolved UI geometry, Edit Mode metadata (ADR 0260) ─────────
 -- Purely ADDITIVE. Every field defaults to empty/nil so pre-0260 specs (which never touch
@@ -2182,6 +2255,11 @@ local _TOGGLABLE_API = {
     -- list in forever_beta_1.60.1.69913.json), unmeasured on Era — the harness-derived
     -- Era profiles simply don't list it, so it's absent there by construction.
     "C_TradeSkillUI.IsRecipeInSkillLine",
+    -- ADR 0332 D1/D4: measured PRESENT on the Forever beta (ADR 0332 Context); the
+    -- Classic Era client has no secret-value system at all, so every classic_era*
+    -- profile simply omits it, leaving it nil there by construction (D1's own rule:
+    -- detection is by existence).
+    "issecretvalue",
 }
 local function _nilTogglableApi(name)
     local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
@@ -2220,7 +2298,15 @@ def _to_py(obj, _seen=None):
     FRESH wrapper object on every access: `is`, `id()` and `==` are all unusable, and
     `{table: ...}` would key on the wrapper rather than the table. The partially-built
     dict is registered BEFORE recursing, so a back-reference resolves to it and the
-    Python result mirrors the Lua cycle rather than exploding."""
+    Python result mirrors the Lua cycle rather than exploding.
+
+    SECRET-DROPPING (ADR 0332 D4): a value carrying the `__secret__` marker field (the
+    plain — not metatable — field `MOCK.SECRET_VALUE` is created with) is DROPPED from
+    the output dict entirely, exactly as the real client's SavedVariables serializer
+    renders a stored secret: the key goes missing, never `nil`/`None`. Checked by plain
+    table indexing (no Lua call needed — `__secret__` is an ordinary field, not behind
+    the sentinel's metatable), so this works regardless of whether the booted client
+    profile even defines `issecretvalue` at all."""
     if lupa.lua_type(obj) != "table":
         return obj
     if _seen is None:
@@ -2231,6 +2317,8 @@ def _to_py(obj, _seen=None):
     out: dict = {}
     _seen[key] = out
     for k, v in obj.items():
+        if lupa.lua_type(v) == "table" and v["__secret__"]:
+            continue
         out[k] = _to_py(v, _seen)
     return out
 
@@ -3852,6 +3940,48 @@ class Addon:
         for name in names:
             self.g.MOCK_CLEAR_STAT_API_ABSENT(name)
 
+    # secret-value staging (ADR 0332 D4, harness addition 3) --------------------
+    def set_stat_secret(self, *names: str) -> None:
+        """Make one or more Era stat accessors answer ``MOCK.SECRET_VALUE`` in place of
+        EVERY numeric value they normally return, on every call (ADR 0332 D1/D4) — the
+        call itself still SUCCEEDS (unlike ``set_stat_api_absent``, which makes the call
+        error), it just hands back the sentinel. Whole-accessor granularity, keyed
+        exactly like ``set_stat_api_absent``: the bare accessor name (``"UnitArmor"``)
+        or ``"Name(school)"`` for a per-school one (``"GetSpellBonusDamage(3)"``)."""
+        for name in names:
+            self.g.MOCK_SET_STAT_SECRET(name)
+
+    def clear_stat_secret(self, *names: str) -> None:
+        """Un-mark one or more accessors staged secret by ``set_stat_secret`` — models
+        the restriction lifting for just that accessor. Mirrors ``clear_stat_api_absent``."""
+        for name in names:
+            self.g.MOCK_CLEAR_STAT_SECRET(name)
+
+    # Every accessor name `captureStats` reads (mirrors the accessor set `set_stats`
+    # stages values for / `set_stat_api_absent` can degrade), so `set_stats_restricted`
+    # can mark or clear ALL of them in one call — the harness's model of "the whole
+    # stat sheet is unreadable right now" (ADR 0332 Context: every predicate answers
+    # secret at once, in combat).
+    _STAT_ACCESSOR_NAMES = (
+        "UnitStat", "UnitAttackPower", "UnitRangedAttackPower",
+        "GetCritChance", "GetRangedCritChance", "GetHitModifier", "GetSpellHitModifier",
+        "UnitDefense", "GetDodgeChance", "GetParryChance", "GetBlockChance",
+        "UnitArmor", "UnitResistance", "UnitHealthMax", "UnitPowerMax",
+        *(f"GetSpellBonusDamage({school})" for school in range(1, 8)),
+        *(f"GetSpellCritChance({school})" for school in range(1, 8)),
+    )
+
+    def set_stats_restricted(self, flag: bool) -> None:
+        """Mark (``flag=True``) or unmark (``flag=False``) EVERY stat accessor
+        ``captureStats`` reads as secret in one call (ADR 0332 D1/D2/D4) — the harness's
+        model of "the client is in combat, so the whole stat sheet reads secret right
+        now." ``flag`` is required (no default) so a call site always states its intent
+        explicitly."""
+        if flag:
+            self.set_stat_secret(*self._STAT_ACCESSOR_NAMES)
+        else:
+            self.clear_stat_secret(*self._STAT_ACCESSOR_NAMES)
+
     def equipment_changed(self) -> None:
         """Fire PLAYER_EQUIPMENT_CHANGED — a stat-sheet snapshot trigger (ADR 0126). Arms the
         debounced capture; call ``flush_timers()`` to settle it. Dispatches through the real
@@ -3865,6 +3995,16 @@ class Addon:
     def combat_rating_update(self) -> None:
         """Fire COMBAT_RATING_UPDATE — a stat-sheet snapshot trigger (ADR 0126)."""
         self.fire("COMBAT_RATING_UPDATE")
+
+    def player_regen_enabled(self) -> None:
+        """Fire PLAYER_REGEN_ENABLED — "combat has ended" (ADR 0332 D3). Registered on
+        every client (the event itself is universal, not accessor-gated), so on a client
+        that never skipped a snapshot (nothing pending) this is a no-op. When a prior
+        stat-sheet capture was skipped for being secret, this arms the ORDINARY
+        debounced snapshot (``flush_timers()`` still settles it) — if that retry is
+        itself still secret, nothing is written and the retry stays owed for the next
+        firing."""
+        self.fire("PLAYER_REGEN_ENABLED")
 
     def flush_timers(self) -> None:
         """Deliver the addon's queued one-shot ``C_Timer.After`` callbacks — the harness
