@@ -803,7 +803,26 @@
   {},
   {}
  ],
- "learned_spell_in_skill_line": "known to the client; did not fire this session (nothing trained)",
+ "learned_spell_in_skill_line": {
+  "_about": "Second session the same day: a new level 1 shaman trained one spell at a class trainer, then logged out.",
+  "args": {
+   "1": 8017,
+   "2": 2,
+   "3": false
+  },
+  "arg_shape": "spellID, skillLineIndex, isGuildPerkSpell (names from the published event signature; only the values are measured)",
+  "any_arg_secret": false,
+  "interaction_manager_type_seconds_before": 7,
+  "money_samples_around_it_copper": [
+   45,
+   35
+  ],
+  "charactertracker_saved": {
+   "spellLearns": "absent",
+   "trainerSpend": "absent"
+  },
+  "unmeasured": "whether TRAINER_SHOW / TRAINER_CLOSED fire on this client (both are known to it); the probe did not trace them in this session"
+ },
  "questlog": {
   "GetNumQuestLogEntries": {
    "1": 5,
