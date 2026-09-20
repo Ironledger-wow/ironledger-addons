@@ -221,9 +221,8 @@ local QUESTLOG_DEBOUNCE_SEC = 1
 -- in the file); PROFESSION_HEADERS/WEAPON_HEADERS, which only its legacy arm
 -- reads, are scoped inside this `do` block rather than added as more top-level
 -- main-chunk locals — Lua 5.1 caps a function (the main chunk included) at 200
--- ACTIVE locals, and this file sits right at that ceiling (ADR 0331). A
--- `do...end` block, unlike a function wrapper, costs no upvalues and its locals
--- stop counting at `end`.
+-- ACTIVE locals (ADR 0331). A `do...end` block, unlike a function wrapper, costs
+-- no upvalues and its locals stop counting at `end`.
 local snapshotSkills
 do
     -- Trade skills only here (armor/language skills stay out of scope; weapon
@@ -419,9 +418,9 @@ end
 -- name elsewhere in the file); everything it alone depends on
 -- (spellIdFromLink/snapshotTradeSkillUI/snapshotLegacyTradeSkill/snapshotLegacyCraft)
 -- is scoped inside this `do` block rather than added as more top-level main-chunk
--- locals — Lua 5.1 caps a function (the main chunk included) at 200 ACTIVE locals,
--- and this file sits right at that ceiling (ADR 0331). A `do...end` block, unlike a
--- function wrapper, costs no upvalues and its locals stop counting at `end`.
+-- locals — Lua 5.1 caps a function (the main chunk included) at 200 ACTIVE locals
+-- (ADR 0331). A `do...end` block, unlike a function wrapper, costs no upvalues and
+-- its locals stop counting at `end`.
 local snapshotOpenProfession
 do
     -- spell/recipe id from a recipe hyperlink. Classic recipe links vary by tag
@@ -704,59 +703,65 @@ end
 -- Pull one faction-list row by index from whichever reputation API this client exposes
 -- (legacy first). Returns name, factionID, standingID, barMin, barMax, barValue, isHeader;
 -- nil when the index is unreadable.
-local function reputationRow(i)
-    if GetFactionInfo then
-        local name, _, standingID, barMin, barMax, barValue, _, _, isHeader,
-              _, _, _, _, factionID = GetFactionInfo(i)
-        if name ~= nil then
-            return name, factionID, standingID, barMin, barMax, barValue, isHeader
+-- `snapshotReputation` is the ONE export the auction/gear/reputation capture cluster
+-- below needs; `reputationRow` is private to it (ADR 0331: a `do...end` block costs no
+-- upvalues, so its locals stop counting as active locals once `end` is reached).
+local snapshotReputation
+do
+    local function reputationRow(i)
+        if GetFactionInfo then
+            local name, _, standingID, barMin, barMax, barValue, _, _, isHeader,
+                  _, _, _, _, factionID = GetFactionInfo(i)
+            if name ~= nil then
+                return name, factionID, standingID, barMin, barMax, barValue, isHeader
+            end
         end
-    end
-    if C_Reputation and C_Reputation.GetFactionDataByIndex then
-        local d = C_Reputation.GetFactionDataByIndex(i)
-        if d then
-            return d.name, d.factionID, d.reaction, d.currentReactionThreshold,
-                   d.nextReactionThreshold, d.currentStanding, d.isHeader
+        if C_Reputation and C_Reputation.GetFactionDataByIndex then
+            local d = C_Reputation.GetFactionDataByIndex(i)
+            if d then
+                return d.name, d.factionID, d.reaction, d.currentReactionThreshold,
+                       d.nextReactionThreshold, d.currentStanding, d.isHeader
+            end
         end
-    end
-    return nil
-end
-
-local function snapshotReputation()
-    -- Expand all headers so every faction is visible (whichever API the client has).
-    if C_Reputation and C_Reputation.ExpandAllFactionHeaders then
-        C_Reputation.ExpandAllFactionHeaders()
-    elseif ExpandAllFactionHeaders then
-        ExpandAllFactionHeaders()
+        return nil
     end
 
-    local num = (GetNumFactions and GetNumFactions())
-        or (C_Reputation and C_Reputation.GetNumFactions and C_Reputation.GetNumFactions())
-        or 0
-    local factions = {}
-    local currentHeader = nil
-    local seq = 0
-    for i = 1, num do
-        local name, factionID, standing, barMin, barMax, barValue, isHeader = reputationRow(i)
-        if isHeader then currentHeader = name end
-        -- A real faction row has a non-zero factionID and a standing; a pure
-        -- organizational header (no factionID/standing) only sets the running group.
-        -- A header that ALSO has rep (rare in Era) is recorded too, grouped under itself.
-        if factionID and factionID ~= 0 and standing then
-            seq = seq + 1
-            factions[#factions + 1] = {
-                ["id"]       = factionID,
-                ["name"]     = name or "",
-                ["group"]    = currentHeader,
-                ["standing"] = standing,
-                ["min"]      = barMin or 0,
-                ["max"]      = barMax or 0,
-                ["cur"]      = barValue or 0,
-                ["seq"]      = seq,
-            }
+    snapshotReputation = function()
+        -- Expand all headers so every faction is visible (whichever API the client has).
+        if C_Reputation and C_Reputation.ExpandAllFactionHeaders then
+            C_Reputation.ExpandAllFactionHeaders()
+        elseif ExpandAllFactionHeaders then
+            ExpandAllFactionHeaders()
         end
+
+        local num = (GetNumFactions and GetNumFactions())
+            or (C_Reputation and C_Reputation.GetNumFactions and C_Reputation.GetNumFactions())
+            or 0
+        local factions = {}
+        local currentHeader = nil
+        local seq = 0
+        for i = 1, num do
+            local name, factionID, standing, barMin, barMax, barValue, isHeader = reputationRow(i)
+            if isHeader then currentHeader = name end
+            -- A real faction row has a non-zero factionID and a standing; a pure
+            -- organizational header (no factionID/standing) only sets the running group.
+            -- A header that ALSO has rep (rare in Era) is recorded too, grouped under itself.
+            if factionID and factionID ~= 0 and standing then
+                seq = seq + 1
+                factions[#factions + 1] = {
+                    ["id"]       = factionID,
+                    ["name"]     = name or "",
+                    ["group"]    = currentHeader,
+                    ["standing"] = standing,
+                    ["min"]      = barMin or 0,
+                    ["max"]      = barMax or 0,
+                    ["cur"]      = barValue or 0,
+                    ["seq"]      = seq,
+                }
+            end
+        end
+        return factions
     end
-    return factions
 end
 
 -- ── client identity stamp (ADR 0321 D3) ──────────────────────────────────────
@@ -857,53 +862,61 @@ end
 -- Cross-handler duplicates (both paths firing for the same tick) are dedup'd at
 -- ingest via the content key (realm, name, ts, skill), not here — the addon may
 -- append freely from both paths.
-local function appendSkillEvent(skill, level)
-    local c = entry()
-    local log = c["skill_events"]
-    if type(log) ~= "table" then log = {}; c["skill_events"] = log end
-    log[#log + 1] = { ["ts"] = time(), ["skill"] = skill, ["level"] = level }
-    -- FIFO ring: evict the oldest entry past the cap.
-    while #log > SKILL_EVENT_CAP do table.remove(log, 1) end
-end
-
--- CHAT_MSG_SKILL primary path: the enUS pattern is "Your skill in X has increased
--- to N." A non-matching (non-enUS) line appends nothing and falls through to the
--- SKILL_LINES_CHANGED safety net below (ADR 0116 gotcha 1). Skill-agnostic by
--- design: no profession-type filter (secondary skills captured too, gotcha 2).
-local function captureSkillMsg(msg)
-    local skill, level = msg:match("Your skill in (.+) has increased to (%d+)")
-    if not skill then return end
-    appendSkillEvent(skill, tonumber(level))
-end
-
--- Forward-only last-known-ranks baseline (ADR 0116 Decision). Populated on
--- PLAYER_LOGIN WITHOUT emitting events, so pre-existing ranks are never
--- back-filled as skill-ups; the SKILL_LINES_CHANGED safety net below diffs
--- against this table and updates it after each diff.
-local lastSkillRanks = {}
-local function seedSkillRanks()
-    -- ADR 0331 D2: no skill API at all yet -- seed an empty baseline rather than nil,
-    -- so diffSkillRanks below never indexes a nil table.
-    lastSkillRanks = snapshotSkills() or {}
-end
-
--- SKILL_LINES_CHANGED safety net: diff the current skill snapshot against the
--- last-known ranks and append one event, at the NEW rank, for each skill whose
--- rank increased (not already captured by the chat handler this tick). A skill
--- with no prior known rank (never seeded) is recorded as a new baseline, not
--- emitted — same forward-only rule as the login seed.
-local function diffSkillRanks()
-    local current = snapshotSkills()
-    -- ADR 0331 D2: neither skill API is present -- nothing to diff, and the prior
-    -- baseline is left in place for whenever the API comes back.
-    if current == nil then return end
-    for name, info in pairs(current) do
-        local prior = lastSkillRanks[name]
-        if prior and info.rank and prior.rank and info.rank > prior.rank then
-            appendSkillEvent(name, info.rank)
-        end
+-- `captureSkillMsg`/`seedSkillRanks`/`diffSkillRanks` are the exports the event handlers
+-- below call; `appendSkillEvent`/`lastSkillRanks` are private to this stream (ADR 0331: a
+-- `do...end` block costs no upvalues, so its locals stop counting once `end` is reached).
+local captureSkillMsg
+local seedSkillRanks
+local diffSkillRanks
+do
+    local function appendSkillEvent(skill, level)
+        local c = entry()
+        local log = c["skill_events"]
+        if type(log) ~= "table" then log = {}; c["skill_events"] = log end
+        log[#log + 1] = { ["ts"] = time(), ["skill"] = skill, ["level"] = level }
+        -- FIFO ring: evict the oldest entry past the cap.
+        while #log > SKILL_EVENT_CAP do table.remove(log, 1) end
     end
-    lastSkillRanks = current
+
+    -- CHAT_MSG_SKILL primary path: the enUS pattern is "Your skill in X has increased
+    -- to N." A non-matching (non-enUS) line appends nothing and falls through to the
+    -- SKILL_LINES_CHANGED safety net below (ADR 0116 gotcha 1). Skill-agnostic by
+    -- design: no profession-type filter (secondary skills captured too, gotcha 2).
+    captureSkillMsg = function(msg)
+        local skill, level = msg:match("Your skill in (.+) has increased to (%d+)")
+        if not skill then return end
+        appendSkillEvent(skill, tonumber(level))
+    end
+
+    -- Forward-only last-known-ranks baseline (ADR 0116 Decision). Populated on
+    -- PLAYER_LOGIN WITHOUT emitting events, so pre-existing ranks are never
+    -- back-filled as skill-ups; the SKILL_LINES_CHANGED safety net below diffs
+    -- against this table and updates it after each diff.
+    local lastSkillRanks = {}
+    seedSkillRanks = function()
+        -- ADR 0331 D2: no skill API at all yet -- seed an empty baseline rather than nil,
+        -- so diffSkillRanks below never indexes a nil table.
+        lastSkillRanks = snapshotSkills() or {}
+    end
+
+    -- SKILL_LINES_CHANGED safety net: diff the current skill snapshot against the
+    -- last-known ranks and append one event, at the NEW rank, for each skill whose
+    -- rank increased (not already captured by the chat handler this tick). A skill
+    -- with no prior known rank (never seeded) is recorded as a new baseline, not
+    -- emitted — same forward-only rule as the login seed.
+    diffSkillRanks = function()
+        local current = snapshotSkills()
+        -- ADR 0331 D2: neither skill API is present -- nothing to diff, and the prior
+        -- baseline is left in place for whenever the API comes back.
+        if current == nil then return end
+        for name, info in pairs(current) do
+            local prior = lastSkillRanks[name]
+            if prior and info.rank and prior.rank and info.rank > prior.rank then
+                appendSkillEvent(name, info.rank)
+            end
+        end
+        lastSkillRanks = current
+    end
 end
 
 local function captureBags()
@@ -938,182 +951,193 @@ end
 -- Group a list of owner-auction rows by the stable identity item:count:buyout — the
 -- same key captureBids already uses (ADR 0187 §1) — preserving each group's DOCUMENT
 -- order (the order the rows appear in `list`).
-local function groupAuctionsByIdentity(list)
-    local groups = {}
-    for _, row in ipairs(list) do
-        local key = row["item"] .. ":" .. row["count"] .. ":" .. row["buyout"]
-        local g = groups[key]
-        if not g then g = {}; groups[key] = g end
-        g[#g + 1] = row
+-- `ahOpen`/`captureAuctions`/`captureBids`/`captureGear`/`captureReputation` are the
+-- exports this cluster's handlers touch directly; everything else here (the auction-
+-- endings diff helpers, the reputation re-entry guard) is private to it (ADR 0331: a
+-- `do...end` block costs no upvalues, so its locals stop counting once `end` is reached).
+local ahOpen
+local captureAuctions
+local captureBids
+local captureGear
+local captureReputation
+do
+    local function groupAuctionsByIdentity(list)
+        local groups = {}
+        for _, row in ipairs(list) do
+            local key = row["item"] .. ":" .. row["count"] .. ":" .. row["buyout"]
+            local g = groups[key]
+            if not g then g = {}; groups[key] = g end
+            g[#g + 1] = row
+        end
+        return groups
     end
-    return groups
-end
 
--- D3: within each identity group, sort BOTH the prior and the fresh members by
--- timeleft DESCENDING and greedily match each prior member to the LARGEST not-yet-
--- consumed fresh member whose timeleft is at most the prior member's own (an
--- auction's timeleft only ever falls across its life, so a freshly reposted stack —
--- band 4 — can never absorb an about-to-expire one — band 1). Prior members left
--- unmatched are the endings, returned in the ORIGINAL prior-list document order (never
--- the sorted order) — a plain count subtraction (max(0, prior_n - now_n)) would
--- silently lose an ending whenever a same-price repost masks it.
-local function byTimeleftDescending(a, b) return a["timeleft"] > b["timeleft"] end
+    -- D3: within each identity group, sort BOTH the prior and the fresh members by
+    -- timeleft DESCENDING and greedily match each prior member to the LARGEST not-yet-
+    -- consumed fresh member whose timeleft is at most the prior member's own (an
+    -- auction's timeleft only ever falls across its life, so a freshly reposted stack —
+    -- band 4 — can never absorb an about-to-expire one — band 1). Prior members left
+    -- unmatched are the endings, returned in the ORIGINAL prior-list document order (never
+    -- the sorted order) — a plain count subtraction (max(0, prior_n - now_n)) would
+    -- silently lose an ending whenever a same-price repost masks it.
+    local function byTimeleftDescending(a, b) return a["timeleft"] > b["timeleft"] end
 
-local function findAuctionEndings(priorList, freshList)
-    local priorGroups = groupAuctionsByIdentity(priorList)
-    local freshGroups = groupAuctionsByIdentity(freshList)
+    local function findAuctionEndings(priorList, freshList)
+        local priorGroups = groupAuctionsByIdentity(priorList)
+        local freshGroups = groupAuctionsByIdentity(freshList)
 
-    local matched = {}   -- set: matched[priorRow] = true (keyed by table identity)
-    for key, priorMembers in pairs(priorGroups) do
-        local freshMembers = freshGroups[key] or {}
-        -- priorMembers/freshMembers are per-group arrays freshly built by
-        -- groupAuctionsByIdentity above and read nowhere else, so sorting them
-        -- in place is safe: it never reorders priorList itself, whose OWN
-        -- document order the endings result below is read back in.
-        table.sort(priorMembers, byTimeleftDescending)
-        table.sort(freshMembers, byTimeleftDescending)
+        local matched = {}   -- set: matched[priorRow] = true (keyed by table identity)
+        for key, priorMembers in pairs(priorGroups) do
+            local freshMembers = freshGroups[key] or {}
+            -- priorMembers/freshMembers are per-group arrays freshly built by
+            -- groupAuctionsByIdentity above and read nowhere else, so sorting them
+            -- in place is safe: it never reorders priorList itself, whose OWN
+            -- document order the endings result below is read back in.
+            table.sort(priorMembers, byTimeleftDescending)
+            table.sort(freshMembers, byTimeleftDescending)
 
-        local consumed = {}
-        for _, priorRow in ipairs(priorMembers) do
-            for fi, freshRow in ipairs(freshMembers) do
-                if not consumed[fi] and freshRow["timeleft"] <= priorRow["timeleft"] then
-                    consumed[fi] = true
-                    matched[priorRow] = true
-                    break
+            local consumed = {}
+            for _, priorRow in ipairs(priorMembers) do
+                for fi, freshRow in ipairs(freshMembers) do
+                    if not consumed[fi] and freshRow["timeleft"] <= priorRow["timeleft"] then
+                        consumed[fi] = true
+                        matched[priorRow] = true
+                        break
+                    end
                 end
             end
         end
-    end
 
-    local endings = {}
-    for _, row in ipairs(priorList) do
-        if not matched[row] then
-            endings[#endings + 1] = row
+        local endings = {}
+        for _, row in ipairs(priorList) do
+            if not matched[row] then
+                endings[#endings + 1] = row
+            end
         end
-    end
-    return endings
-end
-
--- Append one row per ending to the lazily-created, FIFO-capped ["auctionEndings"] ring
--- (the captureMailMoney idiom): every payload field is copied VERBATIM from the
--- unmatched PRIOR row (its last observed state), never from a fresh row.
-local function appendAuctionEndings(c, endings, ts, prevTs)
-    if #endings == 0 then return end
-    local log = c["auctionEndings"]
-    if type(log) ~= "table" then log = {}; c["auctionEndings"] = log end
-    for _, row in ipairs(endings) do
-        log[#log + 1] = {
-            ["ts"] = ts, ["prevTs"] = prevTs, ["item"] = row["item"], ["link"] = row["link"],
-            ["name"] = row["name"], ["count"] = row["count"], ["buyout"] = row["buyout"],
-            ["bid"] = row["bid"], ["timeleft"] = row["timeleft"],
-        }
-    end
-    while #log > AUCTION_ENDING_CAP do table.remove(log, 1) end
-end
-
--- Only write the auctions section while the AH is open (otherwise the prior,
--- possibly-stale snapshot is left intact, as ADR 0048 requires — bank-style). An
--- empty owner list while the AH IS open is a genuine "nothing posted" and clears it.
---
--- D2: BEFORE replacing ["auctions"], diff the fresh owner list against the PRIOR
--- ["auctions"]["list"] still in SavedVariables (persists across a reload/relog, so an
--- ending is caught across a logout the same way it is caught across a mailbox trip) and
--- append a row per disappeared auction. D5: a phantom ending (the owner list reporting
--- short while still streaming) is recorded raw, never guarded against here — capture
--- stays faithful to what the API reported (ADR 0007); a phantom ending never matches a
--- classifying mail downstream, so it is inert by construction.
-local ahOpen = false
-local function captureAuctions()
-    if not ahOpen then return end
-    local list = snapshotOwnerAuctions()
-    if not list then return end  -- owner list not readable yet
-
-    -- One `now` for both writes (the captureBids idiom): an ending's `ts` MUST equal
-    -- the `ts` of the snapshot that observed it, because the NEXT diff reads that same
-    -- value back as its `prevTs` — two separate time() calls could straddle a second
-    -- and leave a one-second hole between consecutive observation windows.
-    local now = time()
-    local c = entry()
-    local prior = c["auctions"]
-    if type(prior) == "table" and type(prior["list"]) == "table" then
-        -- findAuctionEndings only READS priorList (via groupAuctionsByIdentity's
-        -- ipairs walk); it never mutates it, so the prior snapshot can be passed
-        -- straight through with no defensive copy.
-        local endings = findAuctionEndings(prior["list"], list)
-        appendAuctionEndings(c, endings, now, prior["ts"])
+        return endings
     end
 
-    c["auctions"] = { ["ts"] = now, ["list"] = list }
-end
+    -- Append one row per ending to the lazily-created, FIFO-capped ["auctionEndings"] ring
+    -- (the captureMailMoney idiom): every payload field is copied VERBATIM from the
+    -- unmatched PRIOR row (its last observed state), never from a fresh row.
+    local function appendAuctionEndings(c, endings, ts, prevTs)
+        if #endings == 0 then return end
+        local log = c["auctionEndings"]
+        if type(log) ~= "table" then log = {}; c["auctionEndings"] = log end
+        for _, row in ipairs(endings) do
+            log[#log + 1] = {
+                ["ts"] = ts, ["prevTs"] = prevTs, ["item"] = row["item"], ["link"] = row["link"],
+                ["name"] = row["name"], ["count"] = row["count"], ["buyout"] = row["buyout"],
+                ["bid"] = row["bid"], ["timeleft"] = row["timeleft"],
+            }
+        end
+        while #log > AUCTION_ENDING_CAP do table.remove(log, 1) end
+    end
 
--- Only write the bids section while the AH is open — mirror of captureAuctions/ADR 0175.
--- A stale prior snapshot is left intact while the AH is closed; an empty bidder list
--- while the AH IS open is a genuine "no active bids" and clears it.
---
--- placed_ts carry-forward (ADR 0187 §1): stamp each row with a first-seen client
--- timestamp so "how long has my bid led" is derivable later. Match each new row to the
--- PREVIOUS saved snapshot by the stable auction identity item:count:buyout; inherit the
--- prior placed_ts only when that prior entry existed, WAS leading, and the new row is
--- STILL leading (an unbroken streak) — otherwise stamp a fresh time() now. That covers a
--- brand-new bid, a bid currently outbid, and a reclaim after Classic drops an outbid
--- bidder off the list entirely (reappearance is a genuine reset, not a continuation).
-local function captureBids()
-    if not ahOpen then return end
-    local list = snapshotBidderAuctions()
-    if not list then return end  -- bidder list not readable yet
+    -- Only write the auctions section while the AH is open (otherwise the prior,
+    -- possibly-stale snapshot is left intact, as ADR 0048 requires — bank-style). An
+    -- empty owner list while the AH IS open is a genuine "nothing posted" and clears it.
+    --
+    -- D2: BEFORE replacing ["auctions"], diff the fresh owner list against the PRIOR
+    -- ["auctions"]["list"] still in SavedVariables (persists across a reload/relog, so an
+    -- ending is caught across a logout the same way it is caught across a mailbox trip) and
+    -- append a row per disappeared auction. D5: a phantom ending (the owner list reporting
+    -- short while still streaming) is recorded raw, never guarded against here — capture
+    -- stays faithful to what the API reported (ADR 0007); a phantom ending never matches a
+    -- classifying mail downstream, so it is inert by construction.
+    ahOpen = false
+    captureAuctions = function()
+        if not ahOpen then return end
+        local list = snapshotOwnerAuctions()
+        if not list then return end  -- owner list not readable yet
 
-    local priorList = entry()["bids"]
-    local priorByKey = {}
-    if type(priorList) == "table" and type(priorList["list"]) == "table" then
-        for _, row in pairs(priorList["list"]) do
+        -- One `now` for both writes (the captureBids idiom): an ending's `ts` MUST equal
+        -- the `ts` of the snapshot that observed it, because the NEXT diff reads that same
+        -- value back as its `prevTs` — two separate time() calls could straddle a second
+        -- and leave a one-second hole between consecutive observation windows.
+        local now = time()
+        local c = entry()
+        local prior = c["auctions"]
+        if type(prior) == "table" and type(prior["list"]) == "table" then
+            -- findAuctionEndings only READS priorList (via groupAuctionsByIdentity's
+            -- ipairs walk); it never mutates it, so the prior snapshot can be passed
+            -- straight through with no defensive copy.
+            local endings = findAuctionEndings(prior["list"], list)
+            appendAuctionEndings(c, endings, now, prior["ts"])
+        end
+
+        c["auctions"] = { ["ts"] = now, ["list"] = list }
+    end
+
+    -- Only write the bids section while the AH is open — mirror of captureAuctions/ADR 0175.
+    -- A stale prior snapshot is left intact while the AH is closed; an empty bidder list
+    -- while the AH IS open is a genuine "no active bids" and clears it.
+    --
+    -- placed_ts carry-forward (ADR 0187 §1): stamp each row with a first-seen client
+    -- timestamp so "how long has my bid led" is derivable later. Match each new row to the
+    -- PREVIOUS saved snapshot by the stable auction identity item:count:buyout; inherit the
+    -- prior placed_ts only when that prior entry existed, WAS leading, and the new row is
+    -- STILL leading (an unbroken streak) — otherwise stamp a fresh time() now. That covers a
+    -- brand-new bid, a bid currently outbid, and a reclaim after Classic drops an outbid
+    -- bidder off the list entirely (reappearance is a genuine reset, not a continuation).
+    captureBids = function()
+        if not ahOpen then return end
+        local list = snapshotBidderAuctions()
+        if not list then return end  -- bidder list not readable yet
+
+        local priorList = entry()["bids"]
+        local priorByKey = {}
+        if type(priorList) == "table" and type(priorList["list"]) == "table" then
+            for _, row in pairs(priorList["list"]) do
+                local key = row["item"] .. ":" .. row["count"] .. ":" .. row["buyout"]
+                priorByKey[key] = row
+            end
+        end
+
+        local now = time()
+        for _, row in ipairs(list) do
             local key = row["item"] .. ":" .. row["count"] .. ":" .. row["buyout"]
-            priorByKey[key] = row
+            local prior = priorByKey[key]
+            if row["high_bidder"] and prior and prior["high_bidder"] and prior["placed_ts"] then
+                row["placed_ts"] = prior["placed_ts"]
+            else
+                row["placed_ts"] = now
+            end
         end
+
+        entry()["bids"] = { ["ts"] = now, ["list"] = list }
     end
 
-    local now = time()
-    for _, row in ipairs(list) do
-        local key = row["item"] .. ":" .. row["count"] .. ":" .. row["buyout"]
-        local prior = priorByKey[key]
-        if row["high_bidder"] and prior and prior["high_bidder"] and prior["placed_ts"] then
-            row["placed_ts"] = prior["placed_ts"]
-        else
-            row["placed_ts"] = now
-        end
+    -- Gear is always readable, so (unlike bank/auctions) capture is unconditional.
+    captureGear = function()
+        entry()["gear"] = { ["ts"] = time(), ["items"] = snapshotGear() }
     end
 
-    entry()["bids"] = { ["ts"] = now, ["list"] = list }
-end
-
--- Gear is always readable, so (unlike bank/auctions) capture is unconditional.
-local function captureGear()
-    entry()["gear"] = { ["ts"] = time(), ["items"] = snapshotGear() }
-end
-
--- Reputation is always readable; latest-wins overwrite like gear (ADR 0100). The walk
--- is pcall-guarded so any reputation-API drift skips the capture rather than erroring,
--- and an empty result (API not ready) never clobbers a known snapshot — every character
--- has at least its race/city factions, so zero factions means "not readable", not "none".
---
--- Re-entry guard (GitHub #29): snapshotReputation() calls ExpandAllFactionHeaders(),
--- and the real client fires UPDATE_FACTION SYNCHRONOUSLY from inside that call — the
--- handler table below routes UPDATE_FACTION straight back into captureReputation. With
--- no guard that is captureReputation -> snapshotReputation -> ExpandAllFactionHeaders ->
--- UPDATE_FACTION -> captureReputation -> ... until the real C stack overflows; the pcall
--- here only observes the error AFTER the stack is already gone, so it cannot substitute
--- for one. The flag is set BEFORE snapshotReputation can reach ExpandAllFactionHeaders,
--- so a nested re-entry (from either the UPDATE_FACTION handler or the PLAYER_LOGIN seed
--- call) returns immediately instead of recursing, and it is cleared unconditionally
--- right after the pcall — on the success path and the caught-error path alike — so one
--- bad walk can never wedge reputation capture off for the rest of the session.
-local reputationCaptureInProgress = false
-local function captureReputation()
-    if reputationCaptureInProgress then return end
-    reputationCaptureInProgress = true
-    local ok, factions = pcall(snapshotReputation)
-    reputationCaptureInProgress = false
-    if not ok or type(factions) ~= "table" or #factions == 0 then return end
-    entry()["reputation"] = { ["ts"] = time(), ["factions"] = factions }
+    -- Reputation is always readable; latest-wins overwrite like gear (ADR 0100). The walk
+    -- is pcall-guarded so any reputation-API drift skips the capture rather than erroring,
+    -- and an empty result (API not ready) never clobbers a known snapshot — every character
+    -- has at least its race/city factions, so zero factions means "not readable", not "none".
+    --
+    -- Re-entry guard (GitHub #29): snapshotReputation() calls ExpandAllFactionHeaders(),
+    -- and the real client fires UPDATE_FACTION SYNCHRONOUSLY from inside that call — the
+    -- handler table below routes UPDATE_FACTION straight back into captureReputation. With
+    -- no guard that is captureReputation -> snapshotReputation -> ExpandAllFactionHeaders ->
+    -- UPDATE_FACTION -> captureReputation -> ... until the real C stack overflows; the pcall
+    -- here only observes the error AFTER the stack is already gone, so it cannot substitute
+    -- for one. The flag is set BEFORE snapshotReputation can reach ExpandAllFactionHeaders,
+    -- so a nested re-entry (from either the UPDATE_FACTION handler or the PLAYER_LOGIN seed
+    -- call) returns immediately instead of recursing, and it is cleared unconditionally
+    -- right after the pcall — on the success path and the caught-error path alike — so one
+    -- bad walk can never wedge reputation capture off for the rest of the session.
+    local reputationCaptureInProgress = false
+    captureReputation = function()
+        if reputationCaptureInProgress then return end
+        reputationCaptureInProgress = true
+        local ok, factions = pcall(snapshotReputation)
+        reputationCaptureInProgress = false
+        if not ok or type(factions) ~= "table" or #factions == 0 then return end
+        entry()["reputation"] = { ["ts"] = time(), ["factions"] = factions }
+    end
 end
 
 -- ── guild membership + roster (ADR 0123) ─────────────────────────────────────
@@ -1128,113 +1152,124 @@ end
 -- The roster walk is pcall-guarded so a not-yet-downloaded / erroring roster API
 -- degrades to "no roster captured this flush" rather than crashing the addon — the
 -- guild block (from the separate, synchronous GetGuildInfo call) still lands.
-local function snapshotGuildRoster()
-    local num = GetNumGuildMembers()
-    local list = {}
-    for i = 1, (num or 0) do
-        local name, rankName, rankIndex, level, classStr = GetGuildRosterInfo(i)
-        if name then
-            local lastOnline = GetGuildRosterLastOnline and GetGuildRosterLastOnline(i)
-            list[#list + 1] = { ["name"] = name, ["rankName"] = rankName,
-                                ["rankIndex"] = rankIndex, ["level"] = level,
-                                ["classStr"] = classStr, ["lastOnline"] = lastOnline }
+-- `captureGuild`/`captureFlightpoints`/`captureGearOnItemInfo` are the exports this
+-- cluster's handlers call directly; `snapshotGuildRoster`/`gearIncomplete`/
+-- `gearInfoPending` are private to it (ADR 0331: a `do...end` block costs no upvalues,
+-- so its locals stop counting once `end` is reached). `scheduleGearRecapture` is exported
+-- too, since PLAYER_LOGIN calls it inline.
+local captureGuild
+local captureFlightpoints
+local scheduleGearRecapture
+local captureGearOnItemInfo
+do
+    local function snapshotGuildRoster()
+        local num = GetNumGuildMembers()
+        local list = {}
+        for i = 1, (num or 0) do
+            local name, rankName, rankIndex, level, classStr = GetGuildRosterInfo(i)
+            if name then
+                local lastOnline = GetGuildRosterLastOnline and GetGuildRosterLastOnline(i)
+                list[#list + 1] = { ["name"] = name, ["rankName"] = rankName,
+                                    ["rankIndex"] = rankIndex, ["level"] = level,
+                                    ["classStr"] = classStr, ["lastOnline"] = lastOnline }
+            end
+        end
+        return list
+    end
+
+    -- Written in GUILD_ROSTER_UPDATE: refresh ["guild"] (nil-safe skip when unguilded)
+    -- then, best-effort, wholesale-overwrite ["guildRoster"] with the current roster
+    -- (latest-wins — the guild-mate who left is gone, not appended-to; ADR 0123).
+    -- The just-downloaded roster's OWN entry (matched by player name) is the freshest
+    -- rank source when available — GetGuildInfo's cached rank return can lag one
+    -- roster refresh behind a same-tick promotion/demotion — falling back to
+    -- GetGuildInfo's rank fields when the roster is unreadable (pcall-guard tripped).
+    captureGuild = function()
+        local guildName, rankName, rankIndex = GetGuildInfo("player")
+        if not guildName then return end   -- unguilded: nil-safe skip (ADR 0123)
+
+        local ok, roster = pcall(snapshotGuildRoster)
+        if ok and type(roster) == "table" then
+            local playerName = UnitName("player")
+            for _, m in ipairs(roster) do
+                if m["name"] == playerName then
+                    rankName, rankIndex = m["rankName"], m["rankIndex"]
+                    break
+                end
+            end
+        end
+
+        local c = entry()
+        c["guild"] = { ["ts"] = time(), ["guildName"] = guildName, ["rankName"] = rankName,
+                       ["rankIndex"] = rankIndex }
+        if ok and type(roster) == "table" then
+            c["guildRoster"] = roster
         end
     end
-    return list
-end
 
--- Written in GUILD_ROSTER_UPDATE: refresh ["guild"] (nil-safe skip when unguilded)
--- then, best-effort, wholesale-overwrite ["guildRoster"] with the current roster
--- (latest-wins — the guild-mate who left is gone, not appended-to; ADR 0123).
--- The just-downloaded roster's OWN entry (matched by player name) is the freshest
--- rank source when available — GetGuildInfo's cached rank return can lag one
--- roster refresh behind a same-tick promotion/demotion — falling back to
--- GetGuildInfo's rank fields when the roster is unreadable (pcall-guard tripped).
-local function captureGuild()
-    local guildName, rankName, rankIndex = GetGuildInfo("player")
-    if not guildName then return end   -- unguilded: nil-safe skip (ADR 0123)
+    -- Known flight points (ADR 0127, flight-points half). The taxi-map node API
+    -- (NumTaxiNodes/TaxiNodeName/TaxiNodeGetType) is only valid WHILE the map is open, and
+    -- only exposes the character's CURRENT continent's nodes with per-open, unstable indices
+    -- — so this MERGES each visible node into an accumulate-by-name MAP rather than wholesale-
+    -- replacing (a Kalimdor open must not drop the previously-learned Eastern Kingdoms nodes).
+    -- A zero-node read (map closed / API dark) is a harmless no-op: it must NEVER clear the
+    -- accumulated set. Taxi SPEND is deliberately NOT captured here — it is canonical in
+    -- Journalator's journal_taxi (ADR 0158); building a ["taxispend"] facet would duplicate it.
+    captureFlightpoints = function()
+        local num = NumTaxiNodes and NumTaxiNodes() or 0
+        if not num or num == 0 then return end  -- map not open / dark API: no-op, never clears
 
-    local ok, roster = pcall(snapshotGuildRoster)
-    if ok and type(roster) == "table" then
-        local playerName = UnitName("player")
-        for _, m in ipairs(roster) do
-            if m["name"] == playerName then
-                rankName, rankIndex = m["rankName"], m["rankIndex"]
-                break
+        local c = entry()
+        c["flightpoints"] = c["flightpoints"] or { ["nodes"] = {} }
+        c["flightpoints"]["nodes"] = c["flightpoints"]["nodes"] or {}
+        local nodes = c["flightpoints"]["nodes"]
+        local now = time()
+        c["flightpoints"]["ts"] = now
+
+        for i = 1, num do
+            local name = TaxiNodeName(i)
+            local ntype = TaxiNodeGetType(i)
+            if name and name ~= "" then
+                nodes[name] = { ["type"] = ntype, ["ts"] = now }
             end
         end
     end
 
-    local c = entry()
-    c["guild"] = { ["ts"] = time(), ["guildName"] = guildName, ["rankName"] = rankName,
-                   ["rankIndex"] = rankIndex }
-    if ok and type(roster) == "table" then
-        c["guildRoster"] = roster
+    -- Equipped-item links are usually UNCACHED at PLAYER_LOGIN: the client has the item
+    -- id but not the full item record yet, so GetInventoryItemLink returns a link with an
+    -- empty "[]" name (and no random-suffix/enchant detail). The full record streams in a
+    -- moment later (GET_ITEM_INFO_RECEIVED), so re-capture on a short delay AND when item
+    -- info arrives, by which point links come through complete. captureGear wholesale-
+    -- overwrites, so the latest (fullest) capture wins (ADR 0049/0054 link-fidelity fix).
+    scheduleGearRecapture = function()
+        if not (C_Timer and C_Timer.After) then return end
+        C_Timer.After(2, captureGear)
+        C_Timer.After(6, captureGear)
     end
-end
 
--- Known flight points (ADR 0127, flight-points half). The taxi-map node API
--- (NumTaxiNodes/TaxiNodeName/TaxiNodeGetType) is only valid WHILE the map is open, and
--- only exposes the character's CURRENT continent's nodes with per-open, unstable indices
--- — so this MERGES each visible node into an accumulate-by-name MAP rather than wholesale-
--- replacing (a Kalimdor open must not drop the previously-learned Eastern Kingdoms nodes).
--- A zero-node read (map closed / API dark) is a harmless no-op: it must NEVER clear the
--- accumulated set. Taxi SPEND is deliberately NOT captured here — it is canonical in
--- Journalator's journal_taxi (ADR 0158); building a ["taxispend"] facet would duplicate it.
-local function captureFlightpoints()
-    local num = NumTaxiNodes and NumTaxiNodes() or 0
-    if not num or num == 0 then return end  -- map not open / dark API: no-op, never clears
-
-    local c = entry()
-    c["flightpoints"] = c["flightpoints"] or { ["nodes"] = {} }
-    c["flightpoints"]["nodes"] = c["flightpoints"]["nodes"] or {}
-    local nodes = c["flightpoints"]["nodes"]
-    local now = time()
-    c["flightpoints"]["ts"] = now
-
-    for i = 1, num do
-        local name = TaxiNodeName(i)
-        local ntype = TaxiNodeGetType(i)
-        if name and name ~= "" then
-            nodes[name] = { ["type"] = ntype, ["ts"] = now }
+    -- True while any equipped slot's link still has an empty "[]" name (record not cached
+    -- yet). Lets the item-info handler re-capture only WHILE gear is incomplete and stop
+    -- once every link has resolved — so it doesn't re-capture all session (item info
+    -- arrives constantly during play).
+    local function gearIncomplete()
+        for slot = FIRST_EQUIP_SLOT, LAST_EQUIP_SLOT do
+            local link = GetInventoryItemLink("player", slot)
+            if link and link:match("|h%[%]|h") then return true end
         end
+        return false
     end
-end
 
--- Equipped-item links are usually UNCACHED at PLAYER_LOGIN: the client has the item
--- id but not the full item record yet, so GetInventoryItemLink returns a link with an
--- empty "[]" name (and no random-suffix/enchant detail). The full record streams in a
--- moment later (GET_ITEM_INFO_RECEIVED), so re-capture on a short delay AND when item
--- info arrives, by which point links come through complete. captureGear wholesale-
--- overwrites, so the latest (fullest) capture wins (ADR 0049/0054 link-fidelity fix).
-local function scheduleGearRecapture()
-    if not (C_Timer and C_Timer.After) then return end
-    C_Timer.After(2, captureGear)
-    C_Timer.After(6, captureGear)
-end
-
--- True while any equipped slot's link still has an empty "[]" name (record not cached
--- yet). Lets the item-info handler re-capture only WHILE gear is incomplete and stop
--- once every link has resolved — so it doesn't re-capture all session (item info
--- arrives constantly during play).
-local function gearIncomplete()
-    for slot = FIRST_EQUIP_SLOT, LAST_EQUIP_SLOT do
-        local link = GetInventoryItemLink("player", slot)
-        if link and link:match("|h%[%]|h") then return true end
+    -- Debounced re-capture when an item record arrives (GET_ITEM_INFO_RECEIVED), but only
+    -- while gear is still incomplete — guarantees full links even on a cold cache that the
+    -- fixed login timers miss, then goes quiet.
+    local gearInfoPending = false
+    captureGearOnItemInfo = function()
+        if not gearIncomplete() then return end
+        if not (C_Timer and C_Timer.After) then captureGear(); return end
+        if gearInfoPending then return end
+        gearInfoPending = true
+        C_Timer.After(1, function() gearInfoPending = false; captureGear() end)
     end
-    return false
-end
-
--- Debounced re-capture when an item record arrives (GET_ITEM_INFO_RECEIVED), but only
--- while gear is still incomplete — guarantees full links even on a cold cache that the
--- fixed login timers miss, then goes quiet.
-local gearInfoPending = false
-local function captureGearOnItemInfo()
-    if not gearIncomplete() then return end
-    if not (C_Timer and C_Timer.After) then captureGear(); return end
-    if gearInfoPending then return end
-    gearInfoPending = true
-    C_Timer.After(1, function() gearInfoPending = false; captureGear() end)
 end
 
 -- Only write the mail section while a mailbox is open (otherwise the prior, possibly
@@ -1276,93 +1311,98 @@ end
 -- losing receipts): it is captured first-party below by captureMailMoney, a sibling hook
 -- on TakeInboxMoney. `ts` defaults to time() but may be passed explicitly so every item
 -- collected by one AutoLootMailItem call shares the SAME timestamp (gotcha 2).
-local function captureMailReceived(index, itemIndex, ts)
-    local name, itemID, _, count = GetInboxItem(index, itemIndex)
-    local _, _, sender, subject, _, _, daysLeft, _, wasRead = GetInboxHeaderInfo(index)
-    local link = GetInboxItemLink and GetInboxItemLink(index, itemIndex)
-    local itemId = itemID or itemIdFromLink(link)
-    if itemId == nil then return end  -- money-only slot: no attachment to record (gotcha 1)
+-- `captureMailReceived`/`captureMailMoney` are called only by the hook installers right
+-- below each of them, so neither needs to escape this block at all (ADR 0331: a
+-- `do...end` block costs no upvalues, so its locals stop counting once `end` is reached).
+do
+    local function captureMailReceived(index, itemIndex, ts)
+        local name, itemID, _, count = GetInboxItem(index, itemIndex)
+        local _, _, sender, subject, _, _, daysLeft, _, wasRead = GetInboxHeaderInfo(index)
+        local link = GetInboxItemLink and GetInboxItemLink(index, itemIndex)
+        local itemId = itemID or itemIdFromLink(link)
+        if itemId == nil then return end  -- money-only slot: no attachment to record (gotcha 1)
 
-    -- Double-capture guard (ADR 0247): a fingerprint of what this slot last recorded,
-    -- built nil-safe (sender/subject can legitimately be nil) so a mismatched retry
-    -- over the SAME still-populated slot returns without appending. The guard is keyed
-    -- per slot, not globally, so distinct slots (a two-attachment mail, seven identical
-    -- mails at seven indices) are unaffected; it is cleared wholesale elsewhere on
-    -- MAIL_INBOX_UPDATE/MAIL_CLOSED, at which point the slot is a fresh occupancy.
-    local key = index .. "|" .. itemIndex
-    local fp = (sender or "") .. "|" .. (subject or "") .. "|" .. tostring(itemId) .. "|" .. tostring(count)
-    if mailGuard[key] == fp then return end  -- same attachment already recorded for this slot
+        -- Double-capture guard (ADR 0247): a fingerprint of what this slot last recorded,
+        -- built nil-safe (sender/subject can legitimately be nil) so a mismatched retry
+        -- over the SAME still-populated slot returns without appending. The guard is keyed
+        -- per slot, not globally, so distinct slots (a two-attachment mail, seven identical
+        -- mails at seven indices) are unaffected; it is cleared wholesale elsewhere on
+        -- MAIL_INBOX_UPDATE/MAIL_CLOSED, at which point the slot is a fresh occupancy.
+        local key = index .. "|" .. itemIndex
+        local fp = (sender or "") .. "|" .. (subject or "") .. "|" .. tostring(itemId) .. "|" .. tostring(count)
+        if mailGuard[key] == fp then return end  -- same attachment already recorded for this slot
 
-    local c = entry()
-    local log = c["mailReceived"]
-    if type(log) ~= "table" then log = {}; c["mailReceived"] = log end
-    log[#log + 1] = { ["ts"] = ts or time(), ["sender"] = sender, ["itemId"] = itemId,
-                      ["name"] = name, ["qty"] = count, ["subject"] = subject,
-                      ["daysLeft"] = daysLeft, ["wasRead"] = wasRead }
-    while #log > MAIL_RECEIVED_CAP do table.remove(log, 1) end
-    mailGuard[key] = fp
-end
+        local c = entry()
+        local log = c["mailReceived"]
+        if type(log) ~= "table" then log = {}; c["mailReceived"] = log end
+        log[#log + 1] = { ["ts"] = ts or time(), ["sender"] = sender, ["itemId"] = itemId,
+                          ["name"] = name, ["qty"] = count, ["subject"] = subject,
+                          ["daysLeft"] = daysLeft, ["wasRead"] = wasRead }
+        while #log > MAIL_RECEIVED_CAP do table.remove(log, 1) end
+        mailGuard[key] = fp
+    end
 
--- Hook TakeInboxItem/AutoLootMailItem to snapshot the attachment BEFORE the server
--- moves it. Guarded exactly like the BuyTrainerService hook (only installs if both the
--- global function and hooksecurefunc exist).
-if TakeInboxItem and hooksecurefunc then
-    hooksecurefunc("TakeInboxItem", function(index, itemIndex)
-        captureMailReceived(index, itemIndex)
-    end)
-end
-if AutoLootMailItem and hooksecurefunc then
-    hooksecurefunc("AutoLootMailItem", function(index)
-        -- AutoLootMailItem takes only (index) and collects ALL of that mail's
-        -- attachments at once, so iterate the attachment slots — bounded by
-        -- ATTACHMENTS_MAX_RECEIVE (the SAME bound snapshotInbox uses), NOT
-        -- GetInboxNumItems() (that is the mail COUNT, not the per-mail attachment
-        -- count). Every item shares ONE ts (gotcha 2); nil-item slots (past the
-        -- mail's real attachment count) are skipped naturally by
-        -- captureMailReceived's itemId == nil gate.
-        local ts = time()
-        local maxAttach = ATTACHMENTS_MAX_RECEIVE or 16
-        for a = 1, maxAttach do
-            captureMailReceived(index, a, ts)
-        end
-    end)
-end
+    -- Hook TakeInboxItem/AutoLootMailItem to snapshot the attachment BEFORE the server
+    -- moves it. Guarded exactly like the BuyTrainerService hook (only installs if both the
+    -- global function and hooksecurefunc exist).
+    if TakeInboxItem and hooksecurefunc then
+        hooksecurefunc("TakeInboxItem", function(index, itemIndex)
+            captureMailReceived(index, itemIndex)
+        end)
+    end
+    if AutoLootMailItem and hooksecurefunc then
+        hooksecurefunc("AutoLootMailItem", function(index)
+            -- AutoLootMailItem takes only (index) and collects ALL of that mail's
+            -- attachments at once, so iterate the attachment slots — bounded by
+            -- ATTACHMENTS_MAX_RECEIVE (the SAME bound snapshotInbox uses), NOT
+            -- GetInboxNumItems() (that is the mail COUNT, not the per-mail attachment
+            -- count). Every item shares ONE ts (gotcha 2); nil-item slots (past the
+            -- mail's real attachment count) are skipped naturally by
+            -- captureMailReceived's itemId == nil gate.
+            local ts = time()
+            local maxAttach = ATTACHMENTS_MAX_RECEIVE or 16
+            for a = 1, maxAttach do
+                captureMailReceived(index, a, ts)
+            end
+        end)
+    end
 
--- ── received-mail cash receipt (ADR 0202) ────────────────────────────────────
--- Append-only per-collect cash ledger: one entry per COLLECT ACTION that moved money,
--- {ts, sender, money, subject, cod}. Populated by a SECURE POST-HOOK on the one call
--- that moves cash out of a mail — TakeInboxMoney(index) — mirroring captureMailReceived's
--- reliability note: hooksecurefunc runs the post-hook SYNCHRONOUSLY right after the
--- original call, before the server acks and clears the local inbox cache, so
--- GetInboxHeaderInfo still reads the header at hook time. TakeInboxMoney takes ONLY
--- (index) — there is no per-attachment iteration (unlike TakeInboxItem/AutoLootMailItem),
--- and OpenAllMail routes cash collection through it, so this one hook covers both the
--- manual coin button and mass-collect.
---
--- The whole header is captured, not bare money — sender/subject/cod are load-bearing for
--- a future in-transit match (ADR 0065) and cost nothing extra to read. No dedup: two
--- identical same-second receipts append two entries, content-keyed per ADR 0203 (an
--- ordinal derived from array order disambiguates them downstream).
-local function captureMailMoney(index, ts)
-    local _, _, sender, subject, money, cod, daysLeft, _, wasRead = GetInboxHeaderInfo(index)
-    if not money or money == 0 then return end  -- money-only receipt scoped to money > 0
+    -- ── received-mail cash receipt (ADR 0202) ────────────────────────────────────
+    -- Append-only per-collect cash ledger: one entry per COLLECT ACTION that moved money,
+    -- {ts, sender, money, subject, cod}. Populated by a SECURE POST-HOOK on the one call
+    -- that moves cash out of a mail — TakeInboxMoney(index) — mirroring captureMailReceived's
+    -- reliability note: hooksecurefunc runs the post-hook SYNCHRONOUSLY right after the
+    -- original call, before the server acks and clears the local inbox cache, so
+    -- GetInboxHeaderInfo still reads the header at hook time. TakeInboxMoney takes ONLY
+    -- (index) — there is no per-attachment iteration (unlike TakeInboxItem/AutoLootMailItem),
+    -- and OpenAllMail routes cash collection through it, so this one hook covers both the
+    -- manual coin button and mass-collect.
+    --
+    -- The whole header is captured, not bare money — sender/subject/cod are load-bearing for
+    -- a future in-transit match (ADR 0065) and cost nothing extra to read. No dedup: two
+    -- identical same-second receipts append two entries, content-keyed per ADR 0203 (an
+    -- ordinal derived from array order disambiguates them downstream).
+    local function captureMailMoney(index, ts)
+        local _, _, sender, subject, money, cod, daysLeft, _, wasRead = GetInboxHeaderInfo(index)
+        if not money or money == 0 then return end  -- money-only receipt scoped to money > 0
 
-    local c = entry()
-    local log = c["mailMoney"]
-    if type(log) ~= "table" then log = {}; c["mailMoney"] = log end
-    log[#log + 1] = { ["ts"] = ts or time(), ["sender"] = sender, ["money"] = money,
-                      ["subject"] = subject, ["cod"] = cod,
-                      ["daysLeft"] = daysLeft, ["wasRead"] = wasRead }
-    while #log > MAIL_MONEY_CAP do table.remove(log, 1) end
-end
+        local c = entry()
+        local log = c["mailMoney"]
+        if type(log) ~= "table" then log = {}; c["mailMoney"] = log end
+        log[#log + 1] = { ["ts"] = ts or time(), ["sender"] = sender, ["money"] = money,
+                          ["subject"] = subject, ["cod"] = cod,
+                          ["daysLeft"] = daysLeft, ["wasRead"] = wasRead }
+        while #log > MAIL_MONEY_CAP do table.remove(log, 1) end
+    end
 
--- Hook TakeInboxMoney to snapshot the header BEFORE the server moves the cash. Guarded
--- exactly like the TakeInboxItem install above (only installs if both the global function
--- and hooksecurefunc exist).
-if TakeInboxMoney and hooksecurefunc then
-    hooksecurefunc("TakeInboxMoney", function(index)
-        captureMailMoney(index)
-    end)
+    -- Hook TakeInboxMoney to snapshot the header BEFORE the server moves the cash. Guarded
+    -- exactly like the TakeInboxItem install above (only installs if both the global function
+    -- and hooksecurefunc exist).
+    if TakeInboxMoney and hooksecurefunc then
+        hooksecurefunc("TakeInboxMoney", function(index)
+            captureMailMoney(index)
+        end)
+    end
 end
 
 -- ── money (ADR 0046/0200) ─────────────────────────────────────────────────────
@@ -1426,57 +1466,65 @@ end
 -- loot: …"), which must NOT be captured. We detect a SELF pickup by the message's
 -- leading prefix, built from the *_SELF global strings (locale-correct) so a non-self
 -- or non-item message (currency, a groupmate's drop) is ignored.
-local SELF_LOOT_PREFIXES = {}   -- ordered { prefix=, src= }
-local function addLootPrefix(fmt, src, fallback)
-    local p = fmt and fmt:match("^(.-)%%")          -- text before the first %s/%d
-    if not p or p == "" then p = fallback end
-    if p then SELF_LOOT_PREFIXES[#SELF_LOOT_PREFIXES + 1] = { ["prefix"] = p, ["src"] = src } end
-end
-addLootPrefix(LOOT_ITEM_CREATED_SELF, "create", "You create: ")
-addLootPrefix(LOOT_ITEM_SELF,        "loot",   "You receive loot: ")
-addLootPrefix(LOOT_ITEM_PUSHED_SELF, "loot",   "You receive item: ")
-
-local function lootSrc(msg)
-    for _, e in ipairs(SELF_LOOT_PREFIXES) do
-        if msg:find(e.prefix, 1, true) then return e.src end
+-- `lootSrc` (read by captureLootCoord, further below) and `captureLoot` (a handler
+-- export) are this block's exports; `SELF_LOOT_PREFIXES`/`addLootPrefix` are private to
+-- it (ADR 0331: a `do...end` block costs no upvalues, so its locals stop counting once
+-- `end` is reached).
+local lootSrc
+local captureLoot
+do
+    local SELF_LOOT_PREFIXES = {}   -- ordered { prefix=, src= }
+    local function addLootPrefix(fmt, src, fallback)
+        local p = fmt and fmt:match("^(.-)%%")          -- text before the first %s/%d
+        if not p or p == "" then p = fallback end
+        if p then SELF_LOOT_PREFIXES[#SELF_LOOT_PREFIXES + 1] = { ["prefix"] = p, ["src"] = src } end
     end
-    return nil
-end
+    addLootPrefix(LOOT_ITEM_CREATED_SELF, "create", "You create: ")
+    addLootPrefix(LOOT_ITEM_SELF,        "loot",   "You receive loot: ")
+    addLootPrefix(LOOT_ITEM_PUSHED_SELF, "loot",   "You receive item: ")
 
--- Record one self create line (ADR 0070, narrowed by ADR 0160: create-only). Quantity is
--- the trailing "xN" of the _MULTIPLE formats (default 1 for a single item). Within-second
--- coalescing (ADR 0070 gotcha 2): a quantity flow must SUM, not dedupe, so two pickups of
--- the same (id, src) in the same 1-second time() bucket merge into one entry — and we scan
--- the whole current second (not just the last row) so interleaved items don't split a pair
--- that ingest's INSERT OR REPLACE on (…, item_id, source) would then collapse and lose.
--- Gathered/looted inflow (src='loot'/'pushed') is now canonical in Journalator journal_loot
--- (ADR 0160); the src filter below drops everything that isn't a craft output.
-local function captureLoot(msg)
-    if type(msg) ~= "string" then return end
-    local src = lootSrc(msg)
-    if src ~= "create" then return end     -- only "You create: …" lines captured (ADR 0160)
-    local id = itemIdFromLink(msg)
-    if not id then return end               -- no item link (money/currency) -> skip
-    local qty = tonumber(msg:match("x(%d+)%.?$")) or 1
-    local method = "craft"
-    local c = entry()
-    local log = c["loot"]
-    if type(log) ~= "table" then log = {}; c["loot"] = log end
-    local now = time()
-    for j = #log, 1, -1 do
-        local e = log[j]
-        if e["ts"] ~= now then break end    -- entries are append-ordered by ts
-        if e["id"] == id and e["src"] == src then
-            e["qty"] = (e["qty"] or 0) + qty
-            return
+    lootSrc = function(msg)
+        for _, e in ipairs(SELF_LOOT_PREFIXES) do
+            if msg:find(e.prefix, 1, true) then return e.src end
         end
+        return nil
     end
-    -- Dungeon attribution (ADR 0108): stamp the open party/raid run's instanceID onto the
-    -- pickup, or nil outside instances. Descriptive context on the existing loot row — never
-    -- a new row, so there is no loot double-count.
-    log[#log + 1] = { ["ts"] = now, ["id"] = id, ["qty"] = qty, ["src"] = src, ["m"] = method,
-                      ["instanceId"] = openRun and openRun.id or nil }
-    while #log > LOOT_BUFFER_CAP do table.remove(log, 1) end
+
+    -- Record one self create line (ADR 0070, narrowed by ADR 0160: create-only). Quantity is
+    -- the trailing "xN" of the _MULTIPLE formats (default 1 for a single item). Within-second
+    -- coalescing (ADR 0070 gotcha 2): a quantity flow must SUM, not dedupe, so two pickups of
+    -- the same (id, src) in the same 1-second time() bucket merge into one entry — and we scan
+    -- the whole current second (not just the last row) so interleaved items don't split a pair
+    -- that ingest's INSERT OR REPLACE on (…, item_id, source) would then collapse and lose.
+    -- Gathered/looted inflow (src='loot'/'pushed') is now canonical in Journalator journal_loot
+    -- (ADR 0160); the src filter below drops everything that isn't a craft output.
+    captureLoot = function(msg)
+        if type(msg) ~= "string" then return end
+        local src = lootSrc(msg)
+        if src ~= "create" then return end     -- only "You create: …" lines captured (ADR 0160)
+        local id = itemIdFromLink(msg)
+        if not id then return end               -- no item link (money/currency) -> skip
+        local qty = tonumber(msg:match("x(%d+)%.?$")) or 1
+        local method = "craft"
+        local c = entry()
+        local log = c["loot"]
+        if type(log) ~= "table" then log = {}; c["loot"] = log end
+        local now = time()
+        for j = #log, 1, -1 do
+            local e = log[j]
+            if e["ts"] ~= now then break end    -- entries are append-ordered by ts
+            if e["id"] == id and e["src"] == src then
+                e["qty"] = (e["qty"] or 0) + qty
+                return
+            end
+        end
+        -- Dungeon attribution (ADR 0108): stamp the open party/raid run's instanceID onto the
+        -- pickup, or nil outside instances. Descriptive context on the existing loot row — never
+        -- a new row, so there is no loot double-count.
+        log[#log + 1] = { ["ts"] = now, ["id"] = id, ["qty"] = qty, ["src"] = src, ["m"] = method,
+                          ["instanceId"] = openRun and openRun.id or nil }
+        while #log > LOOT_BUFFER_CAP do table.remove(log, 1) end
+    end
 end
 
 -- ── session telemetry (ADR 0080) ──────────────────────────────────────────────
@@ -1674,61 +1722,70 @@ end
 -- Resolve spell name + rank for a spellID, using the legacy GetSpellInfo fallback
 -- (C_Spell.GetSpellInfo is tried first for modern clients; the harness leaves it
 -- undefined so the legacy path exercises the actual multi-return).
-local function spellInfoByID(id)
-    if not id then return nil, nil end
-    if C_Spell and C_Spell.GetSpellInfo then
-        local info = C_Spell.GetSpellInfo(id)
-        if info then
-            local rank = C_Spell.GetSpellSubtext and C_Spell.GetSpellSubtext(id) or nil
-            return info.name, rank
+-- `onSpellLearned`/`onTrainerShow`/`onTrainerClosed` are the handler exports; the
+-- spell-name resolver and the trainer-bracket state are private to this cluster (ADR
+-- 0331: a `do...end` block costs no upvalues, so its locals stop counting once `end` is
+-- reached).
+local onSpellLearned
+local onTrainerShow
+local onTrainerClosed
+do
+    local function spellInfoByID(id)
+        if not id then return nil, nil end
+        if C_Spell and C_Spell.GetSpellInfo then
+            local info = C_Spell.GetSpellInfo(id)
+            if info then
+                local rank = C_Spell.GetSpellSubtext and C_Spell.GetSpellSubtext(id) or nil
+                return info.name, rank
+            end
         end
+        if GetSpellInfo then
+            local name, rank = GetSpellInfo(id)  -- legacy: (name, rank, icon, ...)
+            return name, rank
+        end
+        return nil, nil
     end
-    if GetSpellInfo then
-        local name, rank = GetSpellInfo(id)  -- legacy: (name, rank, icon, ...)
-        return name, rank
+
+    -- Trainer-bracket state (shared with onSpellLearned for the source heuristic).
+    local trainerOpen = false
+    local trainerOpenMoney = nil
+    local trainerPendingService = nil
+
+    onSpellLearned = function(spellID)
+        if not spellID then return end
+        local name, rank = spellInfoByID(spellID)
+        local source = trainerOpen and "trainer" or "unknown"
+        local c = entry()
+        local log = c["spellLearns"]
+        if type(log) ~= "table" then log = {}; c["spellLearns"] = log end
+        -- PURE append — NEVER coalesced on equal ts (gotcha 2: multi-service same-second)
+        log[#log + 1] = { ["ts"] = time(), ["spellId"] = spellID,
+                          ["name"] = name, ["rank"] = rank, ["source"] = source }
+        while #log > SPELL_LEARN_CAP do table.remove(log, 1) end
     end
-    return nil, nil
-end
 
--- Trainer-bracket state (shared with onSpellLearned for the source heuristic).
-local trainerOpen = false
-local trainerOpenMoney = nil
-local trainerPendingService = nil
+    onTrainerShow = function()
+        trainerOpen = true
+        trainerOpenMoney = GetMoney()
+        trainerPendingService = nil
+    end
 
-local function onSpellLearned(spellID)
-    if not spellID then return end
-    local name, rank = spellInfoByID(spellID)
-    local source = trainerOpen and "trainer" or "unknown"
-    local c = entry()
-    local log = c["spellLearns"]
-    if type(log) ~= "table" then log = {}; c["spellLearns"] = log end
-    -- PURE append — NEVER coalesced on equal ts (gotcha 2: multi-service same-second)
-    log[#log + 1] = { ["ts"] = time(), ["spellId"] = spellID,
-                      ["name"] = name, ["rank"] = rank, ["source"] = source }
-    while #log > SPELL_LEARN_CAP do table.remove(log, 1) end
-end
+    onTrainerClosed = function()
+        -- ADR 0158: trainerSpend write retired (Journalator's TrainingCosts is canonical).
+        -- Keep the bracket flag so onSpellLearned's source="trainer" heuristic still works.
+        trainerOpen = false
+        trainerOpenMoney = nil
+        trainerPendingService = nil
+    end
 
-local function onTrainerShow()
-    trainerOpen = true
-    trainerOpenMoney = GetMoney()
-    trainerPendingService = nil
-end
-
-local function onTrainerClosed()
-    -- ADR 0158: trainerSpend write retired (Journalator's TrainingCosts is canonical).
-    -- Keep the bracket flag so onSpellLearned's source="trainer" heuristic still works.
-    trainerOpen = false
-    trainerOpenMoney = nil
-    trainerPendingService = nil
-end
-
--- Hook BuyTrainerService to capture the service name before money moves.
--- Guarded exactly like the GetQuestReward hook (only installs if both exist).
-if BuyTrainerService and hooksecurefunc then
-    hooksecurefunc("BuyTrainerService", function(index)
-        local name = GetTrainerServiceInfo and (GetTrainerServiceInfo(index)) or nil
-        trainerPendingService = name or trainerPendingService
-    end)
+    -- Hook BuyTrainerService to capture the service name before money moves.
+    -- Guarded exactly like the GetQuestReward hook (only installs if both exist).
+    if BuyTrainerService and hooksecurefunc then
+        hooksecurefunc("BuyTrainerService", function(index)
+            local name = GetTrainerServiceInfo and (GetTrainerServiceInfo(index)) or nil
+            trainerPendingService = name or trainerPendingService
+        end)
+    end
 end
 
 -- ── XP-gain ledger (ADR 0117) ────────────────────────────────────────────────
@@ -1757,169 +1814,181 @@ local lastXpTotal = nil   -- in-memory running total for gap detection (no SV wr
 -- (player/pet source, target GUID matches); consumed by the next matching kill XP line
 -- within the 5-second recency window. In-memory only — never written to SavedVariables.
 -- Uses PARTY_KILL (not UNIT_DIED) because real Era UNIT_DIED carries no source fields.
+-- Kept a top-level local (not scoped below): onCombatLogEvent, far below, writes it too.
 local lastKill = nil      -- { name=, level=, t= } or nil
 
--- Append one XP-grant row to the bounded ring, shared by the kill and exploration legs.
--- `ts` is the event's ARRIVAL time — passed in rather than read live here, because the
--- unnamed-shape leg below (ADR 0281 D2) defers its append past a suppression window, and
--- a `time()` read at that later, settled moment would corrupt the row with the FLUSH
--- time instead of when the grant actually happened.
--- ADR 0143: only kill rows carry mobLevel, stamped iff the lastKill context is fresh
--- (≤5 s) AND the mob name matches AND the captured level is a number (nil = unreadable
--- at the kill instant). Exploration rows never carry one; nor do unnamed kill rows
--- (ADR 0281 D3) — `mob` is always `''` there, which can never equal a real lastKill name.
-local function appendXpGain(amount, restedBonus, groupBonus, source, mob, ts)
-    local c = entry()
-    local log = c["xp_gains"]
-    if type(log) ~= "table" then log = {}; c["xp_gains"] = log end
-    local newEntry = {
-        ["ts"]          = ts,
-        ["amount"]      = amount,
-        ["restedBonus"] = restedBonus,
-        ["groupBonus"]  = groupBonus,
-        ["source"]      = source,
-        ["mob"]         = mob,
-    }
-    if source == "kill" and lastKill and lastKill.name == mob
-       and type(lastKill.level) == "number"
-       and (ts - lastKill.t) <= 5 then
-        newEntry["mobLevel"] = lastKill.level
-    end
-    log[#log + 1] = newEntry
-    while #log > XP_GAIN_CAP do table.remove(log, 1) end
-end
-
--- ── ADR 0281 D2: unnamed party-kill XP is deferred behind a quest-turn-in suppression
--- window, order-agnostic in either direction ─────────────────────────────────────────
--- The unnamed "You gain N experience." shape is ALSO exactly what a quest turn-in emits
--- (no mob name to disambiguate at the addon layer — that's D6's job, at ingest, against
--- journal_quest), so a capture of it never appends synchronously. Two structures share
--- the work:
---   * pendingXpAppends — records for lines seen so far whose settle timer hasn't fired
---     yet. A `QUEST_TURNED_IN` arriving first cancels every one of them (amount-agnostic;
---     "was this THE turn-in" is D6's problem, not the addon's).
---   * xpSuppressUntil   — set by `QUEST_TURNED_IN` to `time() + QUEST_XP_SUPPRESS_SEC`;
---     an unnamed line ARRIVING within that window is dropped outright rather than even
---     being deferred (the turn-in-first ordering, which an empty pendingXpAppends cancel
---     cannot reach — see the ADR's 2026-08-14 amendment).
--- Cancellation is never retroactive: `rec.done` guards a record whose timer already fired
--- (the row is already written) against a later turn-in undoing it.
-local pendingXpAppends = {}
-local xpSuppressUntil = nil
-
-local function scheduleUnnamedXpGain(ts, amount, restedBonus, groupBonus)
-    if xpSuppressUntil and ts <= xpSuppressUntil then
-        return   -- turn-in-first half of D2: dropped outright, never deferred
-    end
-    local rec = { cancelled = false, done = false }
-    pendingXpAppends[#pendingXpAppends + 1] = rec
-    rec.settle = function()
-        if rec.done then return end
-        rec.done = true
-        for i, r in ipairs(pendingXpAppends) do
-            if r == rec then table.remove(pendingXpAppends, i); break end
+-- `onQuestTurnedInForXp`/`flushPendingXpAppends`/`captureXpGain`/`captureExplorationXp`/
+-- `onPlayerXpUpdate` are the handler exports; the append helper and the D2 suppression
+-- state are private to this ledger (ADR 0331: a `do...end` block costs no upvalues, so
+-- its locals stop counting once `end` is reached).
+local onQuestTurnedInForXp
+local flushPendingXpAppends
+local captureXpGain
+local captureExplorationXp
+local onPlayerXpUpdate
+do
+    -- Append one XP-grant row to the bounded ring, shared by the kill and exploration legs.
+    -- `ts` is the event's ARRIVAL time — passed in rather than read live here, because the
+    -- unnamed-shape leg below (ADR 0281 D2) defers its append past a suppression window, and
+    -- a `time()` read at that later, settled moment would corrupt the row with the FLUSH
+    -- time instead of when the grant actually happened.
+    -- ADR 0143: only kill rows carry mobLevel, stamped iff the lastKill context is fresh
+    -- (≤5 s) AND the mob name matches AND the captured level is a number (nil = unreadable
+    -- at the kill instant). Exploration rows never carry one; nor do unnamed kill rows
+    -- (ADR 0281 D3) — `mob` is always `''` there, which can never equal a real lastKill name.
+    local function appendXpGain(amount, restedBonus, groupBonus, source, mob, ts)
+        local c = entry()
+        local log = c["xp_gains"]
+        if type(log) ~= "table" then log = {}; c["xp_gains"] = log end
+        local newEntry = {
+            ["ts"]          = ts,
+            ["amount"]      = amount,
+            ["restedBonus"] = restedBonus,
+            ["groupBonus"]  = groupBonus,
+            ["source"]      = source,
+            ["mob"]         = mob,
+        }
+        if source == "kill" and lastKill and lastKill.name == mob
+           and type(lastKill.level) == "number"
+           and (ts - lastKill.t) <= 5 then
+            newEntry["mobLevel"] = lastKill.level
         end
-        if rec.cancelled then return end
-        appendXpGain(amount, restedBonus, groupBonus, "kill", "", ts)
-    end
-    if C_Timer and C_Timer.After then
-        C_Timer.After(QUEST_XP_SUPPRESS_SEC, rec.settle)
-    else
-        rec.settle()
-    end
-end
-
--- QUEST_TURNED_IN (re-registered here — ADR 0160 retired its LEDGER, not the event; the
--- dated live turn-in row itself stays canonical in Journalator's journal_quest). Both
--- halves of D2, order-agnostic: cancel whatever's currently pending, then arm the marker
--- that catches an unnamed line still to arrive.
-local function onQuestTurnedInForXp()
-    for _, r in ipairs(pendingXpAppends) do r.cancelled = true end
-    pendingXpAppends = {}
-    xpSuppressUntil = time() + QUEST_XP_SUPPRESS_SEC
-end
-
--- PLAYER_LOGOUT flush (ADR 0268 D3 precedent): a still-queued `C_Timer.After` closure
--- never fires once the client is writing SavedVariables and exiting, so settle whatever
--- remains pending right now — `rec.settle` re-applies the cancel check itself, so a
--- record already cancelled by an in-window turn-in stays dropped.
-local function flushPendingXpAppends()
-    local snapshot = {}
-    for i, r in ipairs(pendingXpAppends) do snapshot[i] = r end
-    for _, r in ipairs(snapshot) do r.settle() end
-end
-
--- Rested/group bonus suffix, shared by both captureXpGain branches below (named and
--- unnamed kill lines carry the identical suffix grammar). The three shapes the live Era
--- 1.15 client actually emits, read off its own chat log (ADR 0193 keeps
--- `Logs/WoWChatLog.txt` on) over 2,130 XP lines — 546 rested-only, 401 rested+group, 550
--- group-only:
---     "(+45 exp Rested bonus)"
---     "(+71 exp Rested bonus, +21 group bonus)"
---     "(+21 group bonus)"
--- Two details are load-bearing and both were wrong before: the figure carries a LEADING
--- PLUS (so a `%((%d+)` anchor never matched), and in a party the rested clause is
--- followed by a comma, not the closing paren (so a `bonus%)` anchor never matched
--- either). The group clause is a DIFFERENT bonus and carries no "exp", which is what
--- keeps a group-only line from reading as rested XP.
-local function parseXpBonusSuffix(msg)
-    local restedBonus = tonumber(msg:match("%+(%d+) exp %a+ bonus")) or 0
-    -- The party bonus is a SECOND, distinct quantity riding the same suffix
-    -- (COMBATLOG_XPGAIN_FIRSTPERSON_GROUP / …_EXHAUSTION1_GROUP). It carries no "exp",
-    -- which is exactly what keeps the two clauses apart.
-    local groupBonus = tonumber(msg:match("%+(%d+) group bonus")) or 0
-    return restedBonus, groupBonus
-end
-
-local function captureXpGain(msg)
-    if type(msg) ~= "string" then return end
-
-    -- Try kill formats first: "<Mob> dies, you gain <N> experience[. (<R> exp <Type> bonus | rested bonus: <R>)]"
-    -- Pattern: mob name, then the kill phrase, then optional rested suffix.
-    local killMob, killAmt = msg:match("^(.+) dies, you gain (%d+) experience%.")
-    if killMob and killAmt then
-        local amount = tonumber(killAmt)
-        local restedBonus, groupBonus = parseXpBonusSuffix(msg)
-        -- Named kills are UNCHANGED (ADR 0281): still synchronous, never suppressed or
-        -- deferred — a named kill is never a quest grant.
-        appendXpGain(amount, restedBonus, groupBonus, "kill", killMob, time())
-        return
+        log[#log + 1] = newEntry
+        while #log > XP_GAIN_CAP do table.remove(log, 1) end
     end
 
-    -- ADR 0281 D1: the unnamed party-kill shape — credited for a kill the player neither
-    -- witnessed nor tagged (a groupmate's kill outside view). Reuses the SAME suffix
-    -- grammar verbatim. D2: NOT appended synchronously — see scheduleUnnamedXpGain above.
-    local unnamedAmt = msg:match("^You gain (%d+) experience%.")
-    if unnamedAmt then
-        local amount = tonumber(unnamedAmt)
-        local restedBonus, groupBonus = parseXpBonusSuffix(msg)
-        scheduleUnnamedXpGain(time(), amount, restedBonus, groupBonus)
+    -- ── ADR 0281 D2: unnamed party-kill XP is deferred behind a quest-turn-in suppression
+    -- window, order-agnostic in either direction ─────────────────────────────────────────
+    -- The unnamed "You gain N experience." shape is ALSO exactly what a quest turn-in emits
+    -- (no mob name to disambiguate at the addon layer — that's D6's job, at ingest, against
+    -- journal_quest), so a capture of it never appends synchronously. Two structures share
+    -- the work:
+    --   * pendingXpAppends — records for lines seen so far whose settle timer hasn't fired
+    --     yet. A `QUEST_TURNED_IN` arriving first cancels every one of them (amount-agnostic;
+    --     "was this THE turn-in" is D6's problem, not the addon's).
+    --   * xpSuppressUntil   — set by `QUEST_TURNED_IN` to `time() + QUEST_XP_SUPPRESS_SEC`;
+    --     an unnamed line ARRIVING within that window is dropped outright rather than even
+    --     being deferred (the turn-in-first ordering, which an empty pendingXpAppends cancel
+    --     cannot reach — see the ADR's 2026-08-14 amendment).
+    -- Cancellation is never retroactive: `rec.done` guards a record whose timer already fired
+    -- (the row is already written) against a later turn-in undoing it.
+    local pendingXpAppends = {}
+    local xpSuppressUntil = nil
+
+    local function scheduleUnnamedXpGain(ts, amount, restedBonus, groupBonus)
+        if xpSuppressUntil and ts <= xpSuppressUntil then
+            return   -- turn-in-first half of D2: dropped outright, never deferred
+        end
+        local rec = { cancelled = false, done = false }
+        pendingXpAppends[#pendingXpAppends + 1] = rec
+        rec.settle = function()
+            if rec.done then return end
+            rec.done = true
+            for i, r in ipairs(pendingXpAppends) do
+                if r == rec then table.remove(pendingXpAppends, i); break end
+            end
+            if rec.cancelled then return end
+            appendXpGain(amount, restedBonus, groupBonus, "kill", "", ts)
+        end
+        if C_Timer and C_Timer.After then
+            C_Timer.After(QUEST_XP_SUPPRESS_SEC, rec.settle)
+        else
+            rec.settle()
+        end
     end
-end
 
--- Zone/area discovery XP (ADR 0117's exploration leg), on CHAT_MSG_SYSTEM.
---   ERR_ZONE_EXPLORED_XP = "Discovered %s: %d experience gained"
--- This is a SYSTEM message, NOT a CHAT_MSG_COMBAT_XP_GAIN one — that event carries kill
--- XP only. The leg shipped subscribed to the kill event and therefore never once fired:
--- the operator's own client chat log (ADR 0193) holds 108 discovery lines that the very
--- pattern below would have matched, against 0 exploration rows ever captured. Blizzard's
--- own chat consumers split the two events the same way (ChatCleaner's Experience.lua
--- matches ERR_ZONE_EXPLORED_XP under its CHAT_MSG_SYSTEM branch).
--- CHAT_MSG_SYSTEM carries plenty besides discoveries (offline notices, /afk, skill-ups),
--- so the pattern must anchor on the full "Discovered <area>: <N> experience gained"
--- shape, not merely on a trailing number.
-local function captureExplorationXp(msg)
-    if type(msg) ~= "string" then return end
-    local amount = tonumber(msg:match("^Discovered .+: (%d+) experience gained"))
-    if not amount then return end
-    appendXpGain(amount, 0, 0, "exploration", "", time())
-end
+    -- QUEST_TURNED_IN (re-registered here — ADR 0160 retired its LEDGER, not the event; the
+    -- dated live turn-in row itself stays canonical in Journalator's journal_quest). Both
+    -- halves of D2, order-agnostic: cancel whatever's currently pending, then arm the marker
+    -- that catches an unnamed line still to arrive.
+    onQuestTurnedInForXp = function()
+        for _, r in ipairs(pendingXpAppends) do r.cancelled = true end
+        pendingXpAppends = {}
+        xpSuppressUntil = time() + QUEST_XP_SUPPRESS_SEC
+    end
 
--- PLAYER_XP_UPDATE: maintain the in-memory running total for gap detection only.
--- The total XP at this moment is UnitXP("player") + (level-based cumulative XP),
--- but gap detection only needs the raw UnitXP delta per level — store just UnitXP.
-local function onPlayerXpUpdate()
-    lastXpTotal = UnitXP("player") or 0
+    -- PLAYER_LOGOUT flush (ADR 0268 D3 precedent): a still-queued `C_Timer.After` closure
+    -- never fires once the client is writing SavedVariables and exiting, so settle whatever
+    -- remains pending right now — `rec.settle` re-applies the cancel check itself, so a
+    -- record already cancelled by an in-window turn-in stays dropped.
+    flushPendingXpAppends = function()
+        local snapshot = {}
+        for i, r in ipairs(pendingXpAppends) do snapshot[i] = r end
+        for _, r in ipairs(snapshot) do r.settle() end
+    end
+
+    -- Rested/group bonus suffix, shared by both captureXpGain branches below (named and
+    -- unnamed kill lines carry the identical suffix grammar). The three shapes the live Era
+    -- 1.15 client actually emits, read off its own chat log (ADR 0193 keeps
+    -- `Logs/WoWChatLog.txt` on) over 2,130 XP lines — 546 rested-only, 401 rested+group, 550
+    -- group-only:
+    --     "(+45 exp Rested bonus)"
+    --     "(+71 exp Rested bonus, +21 group bonus)"
+    --     "(+21 group bonus)"
+    -- Two details are load-bearing and both were wrong before: the figure carries a LEADING
+    -- PLUS (so a `%((%d+)` anchor never matched), and in a party the rested clause is
+    -- followed by a comma, not the closing paren (so a `bonus%)` anchor never matched
+    -- either). The group clause is a DIFFERENT bonus and carries no "exp", which is what
+    -- keeps a group-only line from reading as rested XP.
+    local function parseXpBonusSuffix(msg)
+        local restedBonus = tonumber(msg:match("%+(%d+) exp %a+ bonus")) or 0
+        -- The party bonus is a SECOND, distinct quantity riding the same suffix
+        -- (COMBATLOG_XPGAIN_FIRSTPERSON_GROUP / …_EXHAUSTION1_GROUP). It carries no "exp",
+        -- which is exactly what keeps the two clauses apart.
+        local groupBonus = tonumber(msg:match("%+(%d+) group bonus")) or 0
+        return restedBonus, groupBonus
+    end
+
+    captureXpGain = function(msg)
+        if type(msg) ~= "string" then return end
+
+        -- Try kill formats first: "<Mob> dies, you gain <N> experience[. (<R> exp <Type> bonus | rested bonus: <R>)]"
+        -- Pattern: mob name, then the kill phrase, then optional rested suffix.
+        local killMob, killAmt = msg:match("^(.+) dies, you gain (%d+) experience%.")
+        if killMob and killAmt then
+            local amount = tonumber(killAmt)
+            local restedBonus, groupBonus = parseXpBonusSuffix(msg)
+            -- Named kills are UNCHANGED (ADR 0281): still synchronous, never suppressed or
+            -- deferred — a named kill is never a quest grant.
+            appendXpGain(amount, restedBonus, groupBonus, "kill", killMob, time())
+            return
+        end
+
+        -- ADR 0281 D1: the unnamed party-kill shape — credited for a kill the player neither
+        -- witnessed nor tagged (a groupmate's kill outside view). Reuses the SAME suffix
+        -- grammar verbatim. D2: NOT appended synchronously — see scheduleUnnamedXpGain above.
+        local unnamedAmt = msg:match("^You gain (%d+) experience%.")
+        if unnamedAmt then
+            local amount = tonumber(unnamedAmt)
+            local restedBonus, groupBonus = parseXpBonusSuffix(msg)
+            scheduleUnnamedXpGain(time(), amount, restedBonus, groupBonus)
+        end
+    end
+
+    -- Zone/area discovery XP (ADR 0117's exploration leg), on CHAT_MSG_SYSTEM.
+    --   ERR_ZONE_EXPLORED_XP = "Discovered %s: %d experience gained"
+    -- This is a SYSTEM message, NOT a CHAT_MSG_COMBAT_XP_GAIN one — that event carries kill
+    -- XP only. The leg shipped subscribed to the kill event and therefore never once fired:
+    -- the operator's own client chat log (ADR 0193) holds 108 discovery lines that the very
+    -- pattern below would have matched, against 0 exploration rows ever captured. Blizzard's
+    -- own chat consumers split the two events the same way (ChatCleaner's Experience.lua
+    -- matches ERR_ZONE_EXPLORED_XP under its CHAT_MSG_SYSTEM branch).
+    -- CHAT_MSG_SYSTEM carries plenty besides discoveries (offline notices, /afk, skill-ups),
+    -- so the pattern must anchor on the full "Discovered <area>: <N> experience gained"
+    -- shape, not merely on a trailing number.
+    captureExplorationXp = function(msg)
+        if type(msg) ~= "string" then return end
+        local amount = tonumber(msg:match("^Discovered .+: (%d+) experience gained"))
+        if not amount then return end
+        appendXpGain(amount, 0, 0, "exploration", "", time())
+    end
+
+    -- PLAYER_XP_UPDATE: maintain the in-memory running total for gap detection only.
+    -- The total XP at this moment is UnitXP("player") + (level-based cumulative XP),
+    -- but gap detection only needs the raw UnitXP delta per level — store just UnitXP.
+    onPlayerXpUpdate = function()
+        lastXpTotal = UnitXP("player") or 0
+    end
 end
 
 -- ── quest completion (ADR 0096, narrowed by ADR 0160) ────────────────────────────────────────
@@ -1965,87 +2034,94 @@ end
 -- only that read — objectives=[] on an objectives failure — while the quest's
 -- already-read GetInfo scalars and its OTHER status reads still land, and every
 -- other quest in the log is unaffected.
-local function questObjectives(questID)
-    local ok, raw = pcall(C_QuestLog.GetQuestObjectives, questID)
-    if not ok or type(raw) ~= "table" then return {} end
-    local objs = {}
-    for idx, o in ipairs(raw) do
-        objs[idx] = {
-            ["text"]      = o.text,
-            ["type"]      = o.type,
-            ["fulfilled"] = o.numFulfilled or 0,
-            ["required"]  = o.numRequired or 0,
-            ["finished"]  = o.finished and true or false,
-        }
-    end
-    return objs
-end
-
--- Classic Era 1.15 frequency enum -> our stored string. GetQuestLogTitle returns an INT
--- (1 default / 2 daily / 3 weekly); an unknown value maps to nil (free-form passthrough).
-local QUESTLOG_FREQ = { [1] = "default", [2] = "daily", [3] = "weekly" }
-
--- The walk itself: NOT pcall-guarded here (the caller wraps the whole settle-capture in an
--- outer pcall as a total-failure backstop, mirroring captureGuild's nested pcall shape).
---
--- Classic Era 1.15 API (VERIFIED IN-GAME — ADR 0211 amendment): the quest-log ENUMERATION
--- and per-quest title/status live in the LEGACY GLOBAL functions, NOT C_QuestLog. Only
--- GetQuestObjectives was modernized into C_QuestLog. The original modern-core guess
--- (C_QuestLog.GetNumQuestLogEntries/GetInfo/IsComplete/IsFailed) does not exist on this
--- client, so the up-front guard bailed and nothing was ever captured.
---   GetNumQuestLogEntries()  -> numEntries (headers + quests), numQuests
---   GetQuestLogTitle(index)  -> title, level, suggestedGroup, isHeader, isCollapsed,
---                               isComplete, frequency, questID, …   (positional)
---     isComplete: 1 = complete/ready-to-turn-in · -1 = failed · nil = in progress
---     frequency : 1 = default · 2 = daily · 3 = weekly
-local function snapshotQuestLog()
-    local quests = {}
-    local num = GetNumQuestLogEntries()
-    local zone = nil   -- the quest log groups quests under zone HEADER rows; each quest
-                       -- belongs to the most-recent header seen while walking (ADR 0211
-                       -- amendment). nil for a quest that precedes any header.
-    for i = 1, num do
-        local title, level, _, isHeader, _, isComplete, frequency, questID = GetQuestLogTitle(i)
-        if isHeader then
-            zone = title
-        elseif questID then
-            quests[questID] = {
-                ["title"]      = title,
-                ["level"]      = level or 0,
-                ["zone"]       = zone,
-                ["frequency"]  = QUESTLOG_FREQ[frequency],
-                ["complete"]   = isComplete == 1,
-                ["failed"]     = isComplete == -1,
-                ["objectives"] = questObjectives(questID),
+-- `armQuestLogSnapshot` is the ONE export this cluster needs (called inline elsewhere and
+-- by the handlers below); the walk helpers and the debounce flag are private to it (ADR
+-- 0331: a `do...end` block costs no upvalues, so its locals stop counting once `end` is
+-- reached).
+local armQuestLogSnapshot
+do
+    local function questObjectives(questID)
+        local ok, raw = pcall(C_QuestLog.GetQuestObjectives, questID)
+        if not ok or type(raw) ~= "table" then return {} end
+        local objs = {}
+        for idx, o in ipairs(raw) do
+            objs[idx] = {
+                ["text"]      = o.text,
+                ["type"]      = o.type,
+                ["fulfilled"] = o.numFulfilled or 0,
+                ["required"]  = o.numRequired or 0,
+                ["finished"]  = o.finished and true or false,
             }
         end
+        return objs
     end
-    return quests
-end
 
--- Settle-capture: the up-front guard skips the WHOLE capture (writing nothing, never
--- clobbering a prior snapshot) when this client build lacks the walk surface; the
--- outer pcall backstops a total failure of the walk itself. `ts` is stamped at settle
--- time (mirrors captureStats), not at whichever trigger armed the debounce.
-local function captureQuestLog()
-    if not (GetNumQuestLogEntries and GetQuestLogTitle
-            and C_QuestLog and C_QuestLog.GetQuestObjectives) then
-        return
+    -- Classic Era 1.15 frequency enum -> our stored string. GetQuestLogTitle returns an INT
+    -- (1 default / 2 daily / 3 weekly); an unknown value maps to nil (free-form passthrough).
+    local QUESTLOG_FREQ = { [1] = "default", [2] = "daily", [3] = "weekly" }
+
+    -- The walk itself: NOT pcall-guarded here (the caller wraps the whole settle-capture in an
+    -- outer pcall as a total-failure backstop, mirroring captureGuild's nested pcall shape).
+    --
+    -- Classic Era 1.15 API (VERIFIED IN-GAME — ADR 0211 amendment): the quest-log ENUMERATION
+    -- and per-quest title/status live in the LEGACY GLOBAL functions, NOT C_QuestLog. Only
+    -- GetQuestObjectives was modernized into C_QuestLog. The original modern-core guess
+    -- (C_QuestLog.GetNumQuestLogEntries/GetInfo/IsComplete/IsFailed) does not exist on this
+    -- client, so the up-front guard bailed and nothing was ever captured.
+    --   GetNumQuestLogEntries()  -> numEntries (headers + quests), numQuests
+    --   GetQuestLogTitle(index)  -> title, level, suggestedGroup, isHeader, isCollapsed,
+    --                               isComplete, frequency, questID, …   (positional)
+    --     isComplete: 1 = complete/ready-to-turn-in · -1 = failed · nil = in progress
+    --     frequency : 1 = default · 2 = daily · 3 = weekly
+    local function snapshotQuestLog()
+        local quests = {}
+        local num = GetNumQuestLogEntries()
+        local zone = nil   -- the quest log groups quests under zone HEADER rows; each quest
+                           -- belongs to the most-recent header seen while walking (ADR 0211
+                           -- amendment). nil for a quest that precedes any header.
+        for i = 1, num do
+            local title, level, _, isHeader, _, isComplete, frequency, questID = GetQuestLogTitle(i)
+            if isHeader then
+                zone = title
+            elseif questID then
+                quests[questID] = {
+                    ["title"]      = title,
+                    ["level"]      = level or 0,
+                    ["zone"]       = zone,
+                    ["frequency"]  = QUESTLOG_FREQ[frequency],
+                    ["complete"]   = isComplete == 1,
+                    ["failed"]     = isComplete == -1,
+                    ["objectives"] = questObjectives(questID),
+                }
+            end
+        end
+        return quests
     end
-    local ok, quests = pcall(snapshotQuestLog)
-    if not ok or type(quests) ~= "table" then return end
-    entry()["questlog"] = { ["captured"] = true, ["ts"] = time(), ["quests"] = quests }
-end
 
--- Debounce the six quest-log-change triggers: (re)arm ONE shared one-shot timer;
--- unconditional overwrite on settle (no change-gate), exactly like armStatsSnapshot.
--- Falls back to an immediate synchronous capture without C_Timer.
-local questLogPending = false
-local function armQuestLogSnapshot()
-    if not (C_Timer and C_Timer.After) then captureQuestLog(); return end
-    if questLogPending then return end
-    questLogPending = true
-    C_Timer.After(QUESTLOG_DEBOUNCE_SEC, function() questLogPending = false; captureQuestLog() end)
+    -- Settle-capture: the up-front guard skips the WHOLE capture (writing nothing, never
+    -- clobbering a prior snapshot) when this client build lacks the walk surface; the
+    -- outer pcall backstops a total failure of the walk itself. `ts` is stamped at settle
+    -- time (mirrors captureStats), not at whichever trigger armed the debounce.
+    local function captureQuestLog()
+        if not (GetNumQuestLogEntries and GetQuestLogTitle
+                and C_QuestLog and C_QuestLog.GetQuestObjectives) then
+            return
+        end
+        local ok, quests = pcall(snapshotQuestLog)
+        if not ok or type(quests) ~= "table" then return end
+        entry()["questlog"] = { ["captured"] = true, ["ts"] = time(), ["quests"] = quests }
+    end
+
+    -- Debounce the six quest-log-change triggers: (re)arm ONE shared one-shot timer;
+    -- unconditional overwrite on settle (no change-gate), exactly like armStatsSnapshot.
+    -- Falls back to an immediate synchronous capture without C_Timer.
+    local questLogPending = false
+    armQuestLogSnapshot = function()
+        if not (C_Timer and C_Timer.After) then captureQuestLog(); return end
+        if questLogPending then return end
+        questLogPending = true
+        C_Timer.After(QUESTLOG_DEBOUNCE_SEC, function() questLogPending = false; captureQuestLog() end)
+    end
 end
 
 -- ── trade-window (ADR 0158: capture retired) ─────────────────────────────────
@@ -2074,85 +2150,93 @@ end
 -- pre-level-10 character has no tabs yet) — the empty-guard, so a not-ready read never
 -- clobbers a known snapshot. `gold` (ADR 0115) is GetMoney() stamped at write time, so a
 -- LATER respec's moneyBefore reading is reliable.
-local function snapshotTalents()
-    if not (GetNumTalentTabs and GetTalentTabInfo and GetTalentInfo) then return nil end
-    local nTabs = GetNumTalentTabs() or 0
-    if nTabs == 0 then return nil end
-    local tabs = {}
-    for tab = 1, nTabs do
-        -- Classic Era (Anniversary 4.4.0+): GetTalentTabInfo(tab) ->
-        --   id, name, description, icon, pointsSpent, background, previewPointsSpent, isUnlocked
-        local _, name, _, _, spent = GetTalentTabInfo(tab)
-        local talents = {}
-        local nT = (GetNumTalents and GetNumTalents(tab)) or 0
-        for i = 1, nT do
-            -- Classic Era: GetTalentInfo(tab, i) -> name, iconTexture, tier, column, rank, maxRank, …
-            local tname, _, tier, col, rank, maxRank = GetTalentInfo(tab, i)
-            if rank and rank > 0 then
-                talents[#talents + 1] = { ["name"] = tname, ["rank"] = rank,
-                                          ["max"] = maxRank, ["tier"] = tier, ["col"] = col }
+-- `captureTalents` (a handler export) and `dominantSpec` (called from the dungeon-run
+-- capture below) are this cluster's exports; `snapshotTalents`/`totalSpent` are private
+-- to it (ADR 0331: a `do...end` block costs no upvalues, so its locals stop counting
+-- once `end` is reached).
+local captureTalents
+local dominantSpec
+do
+    local function snapshotTalents()
+        if not (GetNumTalentTabs and GetTalentTabInfo and GetTalentInfo) then return nil end
+        local nTabs = GetNumTalentTabs() or 0
+        if nTabs == 0 then return nil end
+        local tabs = {}
+        for tab = 1, nTabs do
+            -- Classic Era (Anniversary 4.4.0+): GetTalentTabInfo(tab) ->
+            --   id, name, description, icon, pointsSpent, background, previewPointsSpent, isUnlocked
+            local _, name, _, _, spent = GetTalentTabInfo(tab)
+            local talents = {}
+            local nT = (GetNumTalents and GetNumTalents(tab)) or 0
+            for i = 1, nT do
+                -- Classic Era: GetTalentInfo(tab, i) -> name, iconTexture, tier, column, rank, maxRank, …
+                local tname, _, tier, col, rank, maxRank = GetTalentInfo(tab, i)
+                if rank and rank > 0 then
+                    talents[#talents + 1] = { ["name"] = tname, ["rank"] = rank,
+                                              ["max"] = maxRank, ["tier"] = tier, ["col"] = col }
+                end
+            end
+            tabs[#tabs + 1] = { ["name"] = name, ["spent"] = spent or 0, ["talents"] = talents }
+        end
+        return tabs
+    end
+
+    -- Sum spent points across a tabs array/table (either the fresh `snapshotTalents()`
+    -- return or a stored `["talents"].tabs` table read back from SavedVariables).
+    local function totalSpent(tabs)
+        local total = 0
+        for _, t in pairs(tabs) do total = total + (t["spent"] or 0) end
+        return total
+    end
+
+    captureTalents = function()
+        local tabs = snapshotTalents()
+        if not tabs then return end   -- empty-guard: talent API not ready / no tabs yet
+
+        local c = entry()
+        local prior = c["talents"]
+
+        -- ADR 0115: BEFORE the latest-wins overwrite below destroys it, check whether the
+        -- new total spent points REGRESSED against the prior in-memory build — the
+        -- class-trainer respec signature. If so, snapshot the prior build (still readable
+        -- here) into the append-only ["respecs"] ring alongside both money readings.
+        if prior and type(prior["tabs"]) == "table" then
+            local priorTotal = totalSpent(prior["tabs"])
+            local newTotal = totalSpent(tabs)
+            if newTotal < priorTotal then
+                local log = c["respecs"]
+                if type(log) ~= "table" then log = {}; c["respecs"] = log end
+                -- Do NOT compact/renumber: respec_index (this array position) is the
+                -- stable ingest identity key. Respecs are rare, so an unbounded-enough
+                -- ring is fine — no table.remove(1) eviction here.
+                log[#log + 1] = {
+                    ["ts"]          = time(),
+                    ["moneyBefore"] = prior["gold"] or GetMoney(),
+                    ["moneyAfter"]  = GetMoney(),
+                    ["priorBuild"]  = { ["tabs"] = prior["tabs"] },
+                }
             end
         end
-        tabs[#tabs + 1] = { ["name"] = name, ["spent"] = spent or 0, ["talents"] = talents }
+
+        -- The latest-wins overwrite proceeds unchanged, now also stamping `gold` at
+        -- write time (ADR 0115) so a LATER respec's moneyBefore is reliable.
+        c["talents"] = { ["ts"] = time(), ["gold"] = GetMoney(), ["tabs"] = tabs }
     end
-    return tabs
-end
 
--- Sum spent points across a tabs array/table (either the fresh `snapshotTalents()`
--- return or a stored `["talents"].tabs` table read back from SavedVariables).
-local function totalSpent(tabs)
-    local total = 0
-    for _, t in pairs(tabs) do total = total + (t["spent"] or 0) end
-    return total
-end
-
-local function captureTalents()
-    local tabs = snapshotTalents()
-    if not tabs then return end   -- empty-guard: talent API not ready / no tabs yet
-
-    local c = entry()
-    local prior = c["talents"]
-
-    -- ADR 0115: BEFORE the latest-wins overwrite below destroys it, check whether the
-    -- new total spent points REGRESSED against the prior in-memory build — the
-    -- class-trainer respec signature. If so, snapshot the prior build (still readable
-    -- here) into the append-only ["respecs"] ring alongside both money readings.
-    if prior and type(prior["tabs"]) == "table" then
-        local priorTotal = totalSpent(prior["tabs"])
-        local newTotal = totalSpent(tabs)
-        if newTotal < priorTotal then
-            local log = c["respecs"]
-            if type(log) ~= "table" then log = {}; c["respecs"] = log end
-            -- Do NOT compact/renumber: respec_index (this array position) is the
-            -- stable ingest identity key. Respecs are rare, so an unbounded-enough
-            -- ring is fine — no table.remove(1) eviction here.
-            log[#log + 1] = {
-                ["ts"]          = time(),
-                ["moneyBefore"] = prior["gold"] or GetMoney(),
-                ["moneyAfter"]  = GetMoney(),
-                ["priorBuild"]  = { ["tabs"] = prior["tabs"] },
-            }
+    -- The character's current spec = the talent tab with the most points spent. Returns
+    -- (tabName, points), or (nil, nil) when talents aren't readable. Stamped onto each run at
+    -- close so the played-role is correct even if the character later respecs (the ["talents"]
+    -- facet itself is latest-wins with no history).
+    dominantSpec = function()
+        local tabs = snapshotTalents()
+        if not tabs then return nil, nil end
+        local bestName, bestPts = nil, -1
+        for _, t in ipairs(tabs) do
+            if (t["spent"] or 0) > bestPts then bestName, bestPts = t["name"], t["spent"] end
         end
+        if bestPts < 0 then return nil, nil end
+        return bestName, bestPts
     end
-
-    -- The latest-wins overwrite proceeds unchanged, now also stamping `gold` at
-    -- write time (ADR 0115) so a LATER respec's moneyBefore is reliable.
-    c["talents"] = { ["ts"] = time(), ["gold"] = GetMoney(), ["tabs"] = tabs }
-end
-
--- The character's current spec = the talent tab with the most points spent. Returns
--- (tabName, points), or (nil, nil) when talents aren't readable. Stamped onto each run at
--- close so the played-role is correct even if the character later respecs (the ["talents"]
--- facet itself is latest-wins with no history).
-local function dominantSpec()
-    local tabs = snapshotTalents()
-    if not tabs then return nil, nil end
-    local bestName, bestPts = nil, -1
-    for _, t in ipairs(tabs) do
-        if (t["spent"] or 0) > bestPts then bestName, bestPts = t["name"], t["spent"] end
-    end
-    if bestPts < 0 then return nil, nil end
-    return bestName, bestPts
 end
 
 -- ── dungeon-run capture (ADR 0108) ─────────────────────────────────────────────
@@ -2977,181 +3061,189 @@ end
 -- retake has happened since. Declared here (ahead of captureStats, which sets it, and
 -- armStatsSnapshot/the PLAYER_REGEN_ENABLED handler further below, which read/arm off
 -- it) as the ONE new persistent top-level local this ADR needs — Lua 5.1 caps a
--- function (the main chunk included) at 200 active locals and this file sits right at
--- that ceiling (ADR 0331), so `isSecret`/`noteRead` above stay nested inside
--- captureStats itself instead (they cost nothing against the main chunk's budget).
+-- function (the main chunk included) at 200 active locals (ADR 0331), so `isSecret`/
+-- `noteRead` above stay nested inside captureStats itself instead (they cost nothing
+-- against the main chunk's budget).
 local statsSecretPending = false
-local function captureStats()
-    local degraded = {}
-    -- ADR 0332 D1: one helper answers "is this value secret" for the whole function;
-    -- no read below writes its own check. Detection is by EXISTENCE of the global
-    -- `issecretvalue` — a client that lacks it (Classic Era) has no secret-value
-    -- system at all, so this always answers false there and every read behaves
-    -- exactly as it did before this ADR.
-    local function isSecret(v)
-        return type(issecretvalue) == "function" and issecretvalue(v) == true
-    end
-    -- ADR 0332 D2: the sheet is all or nothing. A secret is noted here, never acted
-    -- on immediately — every value this function would USE gets read and checked
-    -- BEFORE any arithmetic is attempted (apBase+apPos-apNeg, the ranged equivalent,
-    -- defBase+defMod all raise on a secret operand), so the sums stay deferred to
-    -- the end of this function, after the gate below.
-    local secretFound = false
-    -- ADR 0300 D8 + ADR 0332 D1/D2 share ONE core, off the boolean `ok` alone (never
-    -- the value, which may be secret and untestable before the gate): on failure,
-    -- record the accessor's NAME into ["degraded"] (D8); on success, secrecy-check
-    -- every value the caller will actually use, flipping secretFound for D2's
-    -- whole-sheet skip below. Never both — a secret is a DIFFERENT client condition
-    -- from absent/failing (the call itself succeeded), so it is never recorded into
-    -- ["degraded"]. `readStat()` (single-value reads, below) and the sixteen raw
-    -- `pcall`s further down (multi-value reads whose `ok`/value locals must survive
-    -- past this point for the deferred arithmetic, since `readStat()` itself returns
-    -- only the value) both funnel through this one naming path and one secrecy path.
-    -- Previously each of those sixteen reads made two separate bookkeeping calls
-    -- (issue #44) — exactly the shape that let one obligation get remembered and the
-    -- other forgotten.
-    local function noteRead(ok, accessorName, ...)
-        if not ok then
-            table.insert(degraded, accessorName)
+-- `armStatsSnapshot` is the ONE export the handlers below call; `captureStats` (and its
+-- own debounce flag, right below it) is private to it (ADR 0331: a `do...end` block costs
+-- no upvalues, so its locals stop counting once `end` is reached). `statsSecretPending`
+-- above stays a top-level local: the PLAYER_REGEN_ENABLED handler, far below, reads it
+-- directly as an upvalue.
+local armStatsSnapshot
+do
+    local function captureStats()
+        local degraded = {}
+        -- ADR 0332 D1: one helper answers "is this value secret" for the whole function;
+        -- no read below writes its own check. Detection is by EXISTENCE of the global
+        -- `issecretvalue` — a client that lacks it (Classic Era) has no secret-value
+        -- system at all, so this always answers false there and every read behaves
+        -- exactly as it did before this ADR.
+        local function isSecret(v)
+            return type(issecretvalue) == "function" and issecretvalue(v) == true
+        end
+        -- ADR 0332 D2: the sheet is all or nothing. A secret is noted here, never acted
+        -- on immediately — every value this function would USE gets read and checked
+        -- BEFORE any arithmetic is attempted (apBase+apPos-apNeg, the ranged equivalent,
+        -- defBase+defMod all raise on a secret operand), so the sums stay deferred to
+        -- the end of this function, after the gate below.
+        local secretFound = false
+        -- ADR 0300 D8 + ADR 0332 D1/D2 share ONE core, off the boolean `ok` alone (never
+        -- the value, which may be secret and untestable before the gate): on failure,
+        -- record the accessor's NAME into ["degraded"] (D8); on success, secrecy-check
+        -- every value the caller will actually use, flipping secretFound for D2's
+        -- whole-sheet skip below. Never both — a secret is a DIFFERENT client condition
+        -- from absent/failing (the call itself succeeded), so it is never recorded into
+        -- ["degraded"]. `readStat()` (single-value reads, below) and the sixteen raw
+        -- `pcall`s further down (multi-value reads whose `ok`/value locals must survive
+        -- past this point for the deferred arithmetic, since `readStat()` itself returns
+        -- only the value) both funnel through this one naming path and one secrecy path.
+        -- Previously each of those sixteen reads made two separate bookkeeping calls
+        -- (issue #44) — exactly the shape that let one obligation get remembered and the
+        -- other forgotten.
+        local function noteRead(ok, accessorName, ...)
+            if not ok then
+                table.insert(degraded, accessorName)
+                return
+            end
+            for i = 1, select("#", ...) do
+                if isSecret((select(i, ...))) then secretFound = true end
+            end
+        end
+        -- Read one accessor and nil only the field it feeds on failure (D1/D2's per-read
+        -- pcall guarantee, unchanged).
+        local function readStat(accessorName, fn, ...)
+            local ok, value = pcall(fn, ...)
+            noteRead(ok, accessorName, value)
+            if not ok then return nil end
+            return value
+        end
+
+        local okStr, str = pcall(UnitStat, "player", 1)
+        local okAgi, agi = pcall(UnitStat, "player", 2)
+        local okSta, sta = pcall(UnitStat, "player", 3)
+        local okInt, int = pcall(UnitStat, "player", 4)
+        local okSpi, spi = pcall(UnitStat, "player", 5)
+        noteRead(okStr, "UnitStat(1)", str); noteRead(okAgi, "UnitStat(2)", agi)
+        noteRead(okSta, "UnitStat(3)", sta); noteRead(okInt, "UnitStat(4)", int)
+        noteRead(okSpi, "UnitStat(5)", spi)
+
+        -- No effective slot: the displayed value IS base + posBuff - negBuff. The sum
+        -- itself is deferred past the secrecy gate below (ADR 0332 D2) — today's crash
+        -- was exactly this arithmetic running on a secret operand.
+        local okAp, apBase, apPos, apNeg = pcall(UnitAttackPower, "player")
+        noteRead(okAp, "UnitAttackPower", apBase, apPos, apNeg)
+        local okRap, rapBase, rapPos, rapNeg = pcall(UnitRangedAttackPower, "player")
+        noteRead(okRap, "UnitRangedAttackPower", rapBase, rapPos, rapNeg)
+
+        local meleeCritPct = readStat("GetCritChance", GetCritChance)
+        local rangedCritPct = readStat("GetRangedCritChance", GetRangedCritChance)
+        local meleeHitPct = readStat("GetHitModifier", GetHitModifier)
+        local spellHitPct = readStat("GetSpellHitModifier", GetSpellHitModifier)
+
+        -- base + modifier; the modifier is what +defense gear contributes. Sum deferred
+        -- past the secrecy gate below, same reason as ap/rap above.
+        local okDef, defBase, defMod = pcall(UnitDefense, "player")
+        noteRead(okDef, "UnitDefense", defBase, defMod)
+        local dodgePct = readStat("GetDodgeChance", GetDodgeChance)
+        local parryPct = readStat("GetParryChance", GetParryChance)
+        local blockPct = readStat("GetBlockChance", GetBlockChance)
+        -- Slot 2 (effectiveArmor) is what the paperdoll draws; slot 1 excludes every aura, and
+        -- vanilla implements item enchants AS auras, so an armor kit lives entirely in the gap.
+        local okArmor, _armorBase, armor = pcall(UnitArmor, "player")
+        noteRead(okArmor, "UnitArmor", armor)
+
+        local okFire, fireRes = pcall(UnitResistance, "player", 2)
+        local okNature, natureRes = pcall(UnitResistance, "player", 3)
+        local okFrost, frostRes = pcall(UnitResistance, "player", 4)
+        local okShadow, shadowRes = pcall(UnitResistance, "player", 5)
+        local okArcane, arcaneRes = pcall(UnitResistance, "player", 6)
+        noteRead(okFire, "UnitResistance(2)", fireRes); noteRead(okNature, "UnitResistance(3)", natureRes)
+        noteRead(okFrost, "UnitResistance(4)", frostRes); noteRead(okShadow, "UnitResistance(5)", shadowRes)
+        noteRead(okArcane, "UnitResistance(6)", arcaneRes)
+
+        local okHp, hpMax = pcall(UnitHealthMax, "player")
+        local okMana, manaMax = pcall(UnitPowerMax, "player", 0)
+        noteRead(okHp, "UnitHealthMax", hpMax); noteRead(okMana, "UnitPowerMax(0)", manaMax)
+
+        -- Per-school spell power / spell crit (ADR 0300 D2), all seven spell schools
+        -- including Physical. Each accessor is read INDEPENDENTLY per school so one
+        -- school's failure never touches another school's, or the sibling accessor's,
+        -- value (R4).
+        local schools = {}
+        for school = 1, 7 do
+            schools[school] = {
+                ["sp"]      = readStat("GetSpellBonusDamage(" .. school .. ")", GetSpellBonusDamage, school),
+                ["critPct"] = readStat("GetSpellCritChance(" .. school .. ")", GetSpellCritChance, school),
+            }
+        end
+
+        -- ADR 0332 D2: any value read above being secret means the WHOLE sheet is
+        -- skipped — no arithmetic on any of it, ["stats"] keeps its previous snapshot
+        -- (or stays absent, since we simply never reach the write below), no error. D3:
+        -- leave a pending flag so PLAYER_REGEN_ENABLED retakes the snapshot once combat
+        -- ends; a capture that DOES complete clears whatever was pending, since the
+        -- values it just wrote are current.
+        if secretFound then
+            statsSecretPending = true
             return
         end
-        for i = 1, select("#", ...) do
-            if isSecret((select(i, ...))) then secretFound = true end
-        end
-    end
-    -- Read one accessor and nil only the field it feeds on failure (D1/D2's per-read
-    -- pcall guarantee, unchanged).
-    local function readStat(accessorName, fn, ...)
-        local ok, value = pcall(fn, ...)
-        noteRead(ok, accessorName, value)
-        if not ok then return nil end
-        return value
-    end
+        statsSecretPending = false
 
-    local okStr, str = pcall(UnitStat, "player", 1)
-    local okAgi, agi = pcall(UnitStat, "player", 2)
-    local okSta, sta = pcall(UnitStat, "player", 3)
-    local okInt, int = pcall(UnitStat, "player", 4)
-    local okSpi, spi = pcall(UnitStat, "player", 5)
-    noteRead(okStr, "UnitStat(1)", str); noteRead(okAgi, "UnitStat(2)", agi)
-    noteRead(okSta, "UnitStat(3)", sta); noteRead(okInt, "UnitStat(4)", int)
-    noteRead(okSpi, "UnitStat(5)", spi)
+        -- Arithmetic on the read values happens only now, past the secrecy gate above.
+        local ap = okAp and ((apBase or 0) + (apPos or 0) - (apNeg or 0)) or nil
+        local rap = okRap and ((rapBase or 0) + (rapPos or 0) - (rapNeg or 0)) or nil
+        local defense = okDef and ((defBase or 0) + (defMod or 0)) or nil
 
-    -- No effective slot: the displayed value IS base + posBuff - negBuff. The sum
-    -- itself is deferred past the secrecy gate below (ADR 0332 D2) — today's crash
-    -- was exactly this arithmetic running on a secret operand.
-    local okAp, apBase, apPos, apNeg = pcall(UnitAttackPower, "player")
-    noteRead(okAp, "UnitAttackPower", apBase, apPos, apNeg)
-    local okRap, rapBase, rapPos, rapNeg = pcall(UnitRangedAttackPower, "player")
-    noteRead(okRap, "UnitRangedAttackPower", rapBase, rapPos, rapNeg)
-
-    local meleeCritPct = readStat("GetCritChance", GetCritChance)
-    local rangedCritPct = readStat("GetRangedCritChance", GetRangedCritChance)
-    local meleeHitPct = readStat("GetHitModifier", GetHitModifier)
-    local spellHitPct = readStat("GetSpellHitModifier", GetSpellHitModifier)
-
-    -- base + modifier; the modifier is what +defense gear contributes. Sum deferred
-    -- past the secrecy gate below, same reason as ap/rap above.
-    local okDef, defBase, defMod = pcall(UnitDefense, "player")
-    noteRead(okDef, "UnitDefense", defBase, defMod)
-    local dodgePct = readStat("GetDodgeChance", GetDodgeChance)
-    local parryPct = readStat("GetParryChance", GetParryChance)
-    local blockPct = readStat("GetBlockChance", GetBlockChance)
-    -- Slot 2 (effectiveArmor) is what the paperdoll draws; slot 1 excludes every aura, and
-    -- vanilla implements item enchants AS auras, so an armor kit lives entirely in the gap.
-    local okArmor, _armorBase, armor = pcall(UnitArmor, "player")
-    noteRead(okArmor, "UnitArmor", armor)
-
-    local okFire, fireRes = pcall(UnitResistance, "player", 2)
-    local okNature, natureRes = pcall(UnitResistance, "player", 3)
-    local okFrost, frostRes = pcall(UnitResistance, "player", 4)
-    local okShadow, shadowRes = pcall(UnitResistance, "player", 5)
-    local okArcane, arcaneRes = pcall(UnitResistance, "player", 6)
-    noteRead(okFire, "UnitResistance(2)", fireRes); noteRead(okNature, "UnitResistance(3)", natureRes)
-    noteRead(okFrost, "UnitResistance(4)", frostRes); noteRead(okShadow, "UnitResistance(5)", shadowRes)
-    noteRead(okArcane, "UnitResistance(6)", arcaneRes)
-
-    local okHp, hpMax = pcall(UnitHealthMax, "player")
-    local okMana, manaMax = pcall(UnitPowerMax, "player", 0)
-    noteRead(okHp, "UnitHealthMax", hpMax); noteRead(okMana, "UnitPowerMax(0)", manaMax)
-
-    -- Per-school spell power / spell crit (ADR 0300 D2), all seven spell schools
-    -- including Physical. Each accessor is read INDEPENDENTLY per school so one
-    -- school's failure never touches another school's, or the sibling accessor's,
-    -- value (R4).
-    local schools = {}
-    for school = 1, 7 do
-        schools[school] = {
-            ["sp"]      = readStat("GetSpellBonusDamage(" .. school .. ")", GetSpellBonusDamage, school),
-            ["critPct"] = readStat("GetSpellCritChance(" .. school .. ")", GetSpellCritChance, school),
+        entry()["stats"] = {
+            ["ts"]            = time(),
+            ["str"]           = okStr and str or nil,
+            ["agi"]           = okAgi and agi or nil,
+            ["sta"]           = okSta and sta or nil,
+            ["int"]           = okInt and int or nil,
+            ["spi"]           = okSpi and spi or nil,
+            ["ap"]            = okAp and ap or nil,
+            ["rap"]           = okRap and rap or nil,
+            ["meleeCritPct"]  = meleeCritPct,
+            ["rangedCritPct"] = rangedCritPct,
+            ["meleeHitPct"]   = meleeHitPct,
+            ["spellHitPct"]   = spellHitPct,
+            ["defense"]       = okDef and defense or nil,
+            ["dodgePct"]      = dodgePct,
+            ["parryPct"]      = parryPct,
+            ["blockPct"]      = blockPct,
+            ["armor"]         = okArmor and armor or nil,
+            ["fireRes"]       = okFire and fireRes or nil,
+            ["frostRes"]      = okFrost and frostRes or nil,
+            ["arcaneRes"]     = okArcane and arcaneRes or nil,
+            ["shadowRes"]     = okShadow and shadowRes or nil,
+            ["natureRes"]     = okNature and natureRes or nil,
+            ["hpMax"]         = okHp and hpMax or nil,
+            ["manaMax"]       = okMana and manaMax or nil,
+            ["schools"]       = schools,
+            ["degraded"]      = degraded,
         }
     end
 
-    -- ADR 0332 D2: any value read above being secret means the WHOLE sheet is
-    -- skipped — no arithmetic on any of it, ["stats"] keeps its previous snapshot
-    -- (or stays absent, since we simply never reach the write below), no error. D3:
-    -- leave a pending flag so PLAYER_REGEN_ENABLED retakes the snapshot once combat
-    -- ends; a capture that DOES complete clears whatever was pending, since the
-    -- values it just wrote are current.
-    if secretFound then
-        statsSecretPending = true
-        return
+    -- Debounce the four stat-change triggers: (re)arm ONE shared one-shot timer; the
+    -- settled snapshot is captured only once it quiets (mirrors captureMoneyDebounced).
+    -- Falls back to an immediate synchronous capture without C_Timer.
+    --
+    -- ADR 0332: the settle-time secrecy check now lives entirely INSIDE captureStats
+    -- (statsSecretPending above), so this callback no longer needs its own guard against
+    -- the arithmetic crash the ADR's Context measured — captureStats never reaches that
+    -- arithmetic on a secret operand any more. This callback is intentionally still NOT
+    -- routed through ADR 0331's `guarded()` dispatcher: `guarded` is defined LATER in
+    -- this file than armStatsSnapshot, so the closure below cannot close over it as an
+    -- upvalue without moving one of the two — out of scope for this change (flagged in
+    -- the green-phase report rather than reordering large blocks of the file).
+    local statsPending = false
+    armStatsSnapshot = function()
+        if not (C_Timer and C_Timer.After) then captureStats(); return end
+        if statsPending then return end
+        statsPending = true
+        C_Timer.After(STAT_DEBOUNCE_SEC, function() statsPending = false; captureStats() end)
     end
-    statsSecretPending = false
-
-    -- Arithmetic on the read values happens only now, past the secrecy gate above.
-    local ap = okAp and ((apBase or 0) + (apPos or 0) - (apNeg or 0)) or nil
-    local rap = okRap and ((rapBase or 0) + (rapPos or 0) - (rapNeg or 0)) or nil
-    local defense = okDef and ((defBase or 0) + (defMod or 0)) or nil
-
-    entry()["stats"] = {
-        ["ts"]            = time(),
-        ["str"]           = okStr and str or nil,
-        ["agi"]           = okAgi and agi or nil,
-        ["sta"]           = okSta and sta or nil,
-        ["int"]           = okInt and int or nil,
-        ["spi"]           = okSpi and spi or nil,
-        ["ap"]            = okAp and ap or nil,
-        ["rap"]           = okRap and rap or nil,
-        ["meleeCritPct"]  = meleeCritPct,
-        ["rangedCritPct"] = rangedCritPct,
-        ["meleeHitPct"]   = meleeHitPct,
-        ["spellHitPct"]   = spellHitPct,
-        ["defense"]       = okDef and defense or nil,
-        ["dodgePct"]      = dodgePct,
-        ["parryPct"]      = parryPct,
-        ["blockPct"]      = blockPct,
-        ["armor"]         = okArmor and armor or nil,
-        ["fireRes"]       = okFire and fireRes or nil,
-        ["frostRes"]      = okFrost and frostRes or nil,
-        ["arcaneRes"]     = okArcane and arcaneRes or nil,
-        ["shadowRes"]     = okShadow and shadowRes or nil,
-        ["natureRes"]     = okNature and natureRes or nil,
-        ["hpMax"]         = okHp and hpMax or nil,
-        ["manaMax"]       = okMana and manaMax or nil,
-        ["schools"]       = schools,
-        ["degraded"]      = degraded,
-    }
-end
-
--- Debounce the four stat-change triggers: (re)arm ONE shared one-shot timer; the
--- settled snapshot is captured only once it quiets (mirrors captureMoneyDebounced).
--- Falls back to an immediate synchronous capture without C_Timer.
---
--- ADR 0332: the settle-time secrecy check now lives entirely INSIDE captureStats
--- (statsSecretPending above), so this callback no longer needs its own guard against
--- the arithmetic crash the ADR's Context measured — captureStats never reaches that
--- arithmetic on a secret operand any more. This callback is intentionally still NOT
--- routed through ADR 0331's `guarded()` dispatcher: `guarded` is defined LATER in
--- this file than armStatsSnapshot, so the closure below cannot close over it as an
--- upvalue without moving one of the two — out of scope for this change (flagged in
--- the green-phase report rather than reordering large blocks of the file).
-local statsPending = false
-local function armStatsSnapshot()
-    if not (C_Timer and C_Timer.After) then captureStats(); return end
-    if statsPending then return end
-    statsPending = true
-    C_Timer.After(STAT_DEBOUNCE_SEC, function() statsPending = false; captureStats() end)
 end
 
 -- ── action bars, resolved UI geometry, Edit Mode metadata (ADR 0260) ─────────
@@ -3170,183 +3262,192 @@ end
 -- frame literally named "ActionBar1" — its container is "MainMenuBar" — so the two differ
 -- for that one row; every MultiBar* row's frame matches its logical name. Expressed as a
 -- per-row field, never a special case in the walk below.
-local ACTIONBAR_CANDIDATES = {
-    { bar = "ActionBar1",           frame = "MainMenuBar",          buttonPrefix = "ActionButton",             n = 12, bindPrefix = "ACTIONBUTTON" },
-    { bar = "MultiBarBottomLeft",   frame = "MultiBarBottomLeft",   buttonPrefix = "MultiBarBottomLeftButton", n = 12, bindPrefix = "MULTIACTIONBAR1BUTTON" },
-    { bar = "MultiBarBottomRight",  frame = "MultiBarBottomRight",  buttonPrefix = "MultiBarBottomRightButton", n = 12, bindPrefix = "MULTIACTIONBAR2BUTTON" },
-    { bar = "MultiBarRight",        frame = "MultiBarRight",        buttonPrefix = "MultiBarRightButton",      n = 12, bindPrefix = "MULTIACTIONBAR3BUTTON" },
-    { bar = "MultiBarLeft",         frame = "MultiBarLeft",         buttonPrefix = "MultiBarLeftButton",       n = 12, bindPrefix = "MULTIACTIONBAR4BUTTON" },
-}
--- D10: possession slots (121-132) and the pet/stance bars are out of scope. Possession
--- slots are excluded by simply never walking past the top of the real action-bar range;
--- the pet/stance bars are excluded by construction (their frame names are not in the
--- candidate list above).
-local ACTIONBAR_MAX_SLOT = 120
+-- `armActionBarsSnapshot`/`captureActionBarsAndUiFrames`/`captureEditMode` are the
+-- exports the handlers below call directly; the candidate table, the walk helpers, and
+-- the debounce flag are private to this cluster (ADR 0331: a `do...end` block costs no
+-- upvalues, so its locals stop counting once `end` is reached).
+local armActionBarsSnapshot
+local captureActionBarsAndUiFrames
+local captureEditMode
+do
+    local ACTIONBAR_CANDIDATES = {
+        { bar = "ActionBar1",           frame = "MainMenuBar",          buttonPrefix = "ActionButton",             n = 12, bindPrefix = "ACTIONBUTTON" },
+        { bar = "MultiBarBottomLeft",   frame = "MultiBarBottomLeft",   buttonPrefix = "MultiBarBottomLeftButton", n = 12, bindPrefix = "MULTIACTIONBAR1BUTTON" },
+        { bar = "MultiBarBottomRight",  frame = "MultiBarBottomRight",  buttonPrefix = "MultiBarBottomRightButton", n = 12, bindPrefix = "MULTIACTIONBAR2BUTTON" },
+        { bar = "MultiBarRight",        frame = "MultiBarRight",        buttonPrefix = "MultiBarRightButton",      n = 12, bindPrefix = "MULTIACTIONBAR3BUTTON" },
+        { bar = "MultiBarLeft",         frame = "MultiBarLeft",         buttonPrefix = "MultiBarLeftButton",       n = 12, bindPrefix = "MULTIACTIONBAR4BUTTON" },
+    }
+    -- D10: possession slots (121-132) and the pet/stance bars are out of scope. Possession
+    -- slots are excluded by simply never walking past the top of the real action-bar range;
+    -- the pet/stance bars are excluded by construction (their frame names are not in the
+    -- candidate list above).
+    local ACTIONBAR_MAX_SLOT = 120
 
--- Walk every candidate bar/button frame ONCE. Returns:
---   bars       — { [barName] = {first=, n=, shown=, scale=, rect={l,b,w,h}} }, one entry per
---                 WALKED bar (a bar frame that actually exists in _G), even one with zero
---                 occupied slots (R5).
---   buttonMap  — { [slot] = {rect={l,b,w,h}, bindCmd=<string|nil>} }, one entry per walked
---                 button whose `action` attribute resolved to a real slot number (D6:
---                 occupied or not — geometry coverage is independent of contents coverage).
--- Not pcall-guarded here (the two settle-capture callers below wrap the whole walk).
-local function walkActionBars()
-    local bars, buttonMap = {}, {}
-    for _, cand in ipairs(ACTIONBAR_CANDIDATES) do
-        -- Buttons are walked regardless of whether the BAR container frame itself is
-        -- present — contents/geometry coverage for a button is independent of the bar's own
-        -- geometry (a spec may seed only a button, or only a bar, in isolation).
-        local n, first = 0, nil
-        for i = 1, cand.n do
-            local btn = _G[cand.buttonPrefix .. i]
-            if btn then
-                n = n + 1
-                -- The plain FIELD `button.action` is the authoritative slot source live —
-                -- `GetAttribute("action")` is nil on every real action button. Fall back to
-                -- GetAttribute only when the field itself is absent (costs nothing).
-                local slot = btn.action
-                if slot == nil then slot = btn:GetAttribute("action") end
-                local l, b, w, h = btn:GetRect()
-                if slot then
-                    if first == nil or slot < first then first = slot end
-                    local bindCmd = cand.bindPrefix and (cand.bindPrefix .. i) or nil
-                    buttonMap[slot] = { rect = { l, b, w, h }, bindCmd = bindCmd }
+    -- Walk every candidate bar/button frame ONCE. Returns:
+    --   bars       — { [barName] = {first=, n=, shown=, scale=, rect={l,b,w,h}} }, one entry per
+    --                 WALKED bar (a bar frame that actually exists in _G), even one with zero
+    --                 occupied slots (R5).
+    --   buttonMap  — { [slot] = {rect={l,b,w,h}, bindCmd=<string|nil>} }, one entry per walked
+    --                 button whose `action` attribute resolved to a real slot number (D6:
+    --                 occupied or not — geometry coverage is independent of contents coverage).
+    -- Not pcall-guarded here (the two settle-capture callers below wrap the whole walk).
+    local function walkActionBars()
+        local bars, buttonMap = {}, {}
+        for _, cand in ipairs(ACTIONBAR_CANDIDATES) do
+            -- Buttons are walked regardless of whether the BAR container frame itself is
+            -- present — contents/geometry coverage for a button is independent of the bar's own
+            -- geometry (a spec may seed only a button, or only a bar, in isolation).
+            local n, first = 0, nil
+            for i = 1, cand.n do
+                local btn = _G[cand.buttonPrefix .. i]
+                if btn then
+                    n = n + 1
+                    -- The plain FIELD `button.action` is the authoritative slot source live —
+                    -- `GetAttribute("action")` is nil on every real action button. Fall back to
+                    -- GetAttribute only when the field itself is absent (costs nothing).
+                    local slot = btn.action
+                    if slot == nil then slot = btn:GetAttribute("action") end
+                    local l, b, w, h = btn:GetRect()
+                    if slot then
+                        if first == nil or slot < first then first = slot end
+                        local bindCmd = cand.bindPrefix and (cand.bindPrefix .. i) or nil
+                        buttonMap[slot] = { rect = { l, b, w, h }, bindCmd = bindCmd }
+                    end
                 end
             end
+            local barFrame = _G[cand.frame]
+            if barFrame then
+                bars[cand.bar] = {
+                    first = first, n = n,
+                    shown = barFrame:IsShown(), scale = barFrame:GetEffectiveScale(),
+                    rect = { barFrame:GetRect() },
+                }
+            end
         end
-        local barFrame = _G[cand.frame]
-        if barFrame then
-            bars[cand.bar] = {
-                first = first, n = n,
-                shown = barFrame:IsShown(), scale = barFrame:GetEffectiveScale(),
-                rect = { barFrame:GetRect() },
-            }
+        return bars, buttonMap
+    end
+
+    -- One occupied slot's contents (D2/D4/D5/R7). Contents are keyed by the flat slot id ALONE
+    -- (GetActionInfo/HasAction need no button frame — D2), independent of `walkActionBars`
+    -- above. Every read is individually pcall-guarded so a resolver hiccup degrades one field
+    -- to nil rather than dropping the row (mirrors captureStats). Never fabricates an absent
+    -- rank/link/key (R7) — a missing value is left nil, never a synthesized default.
+    local function slotContentEntry(slot, buttonMap)
+        if not HasAction(slot) then return nil end
+        local okInfo, atype, aid = pcall(GetActionInfo, slot)
+        if not okInfo or not atype then return nil end
+        local out = { ["t"] = atype, ["id"] = aid }
+        if atype == "spell" then
+            -- D5: rank-specific spellID (already `aid`) + rank TEXT together. GetSpellInfo's
+            -- own rank return is ALWAYS nil live (verified in-game) — the rank TEXT comes from
+            -- the separate GetSpellSubtext(spellID) call, never GetSpellInfo's rank slot.
+            local okS, name, _, icon = pcall(GetSpellInfo, aid)
+            if okS then
+                out["name"] = name
+                out["icon"] = icon
+                local okR, subtext = pcall(GetSpellSubtext, aid)
+                if okR then out["rank"] = subtext end
+            end
+        elseif atype == "item" then
+            -- D2/ADR 0021: full item link, never a bare id; nil (uncached) is never fabricated.
+            local okI, name, link = pcall(GetItemInfo, aid)
+            if okI then
+                out["name"] = name
+                out["link"] = link
+            end
+        elseif atype == "macro" then
+            -- D4: durable name+body+icon identity, re-read through the CURRENT (unstable)
+            -- macro index every capture — never cached across a renumber.
+            local okM, name, icon, body = pcall(GetMacroInfo, aid)
+            if okM then
+                out["name"] = name
+                out["icon"] = icon
+                out["body"] = body
+            end
         end
-    end
-    return bars, buttonMap
-end
-
--- One occupied slot's contents (D2/D4/D5/R7). Contents are keyed by the flat slot id ALONE
--- (GetActionInfo/HasAction need no button frame — D2), independent of `walkActionBars`
--- above. Every read is individually pcall-guarded so a resolver hiccup degrades one field
--- to nil rather than dropping the row (mirrors captureStats). Never fabricates an absent
--- rank/link/key (R7) — a missing value is left nil, never a synthesized default.
-local function slotContentEntry(slot, buttonMap)
-    if not HasAction(slot) then return nil end
-    local okInfo, atype, aid = pcall(GetActionInfo, slot)
-    if not okInfo or not atype then return nil end
-    local out = { ["t"] = atype, ["id"] = aid }
-    if atype == "spell" then
-        -- D5: rank-specific spellID (already `aid`) + rank TEXT together. GetSpellInfo's
-        -- own rank return is ALWAYS nil live (verified in-game) — the rank TEXT comes from
-        -- the separate GetSpellSubtext(spellID) call, never GetSpellInfo's rank slot.
-        local okS, name, _, icon = pcall(GetSpellInfo, aid)
-        if okS then
-            out["name"] = name
-            out["icon"] = icon
-            local okR, subtext = pcall(GetSpellSubtext, aid)
-            if okR then out["rank"] = subtext end
+        -- D9: one GetBindingKey per button during the walk already done above. A missing
+        -- binding resolves to nil (GetBindingKey's own contract), never an empty string.
+        local m = buttonMap[slot]
+        if m and m.bindCmd then
+            local okKey, key = pcall(GetBindingKey, m.bindCmd)
+            if okKey and key and key ~= "" then out["key"] = key end
         end
-    elseif atype == "item" then
-        -- D2/ADR 0021: full item link, never a bare id; nil (uncached) is never fabricated.
-        local okI, name, link = pcall(GetItemInfo, aid)
-        if okI then
-            out["name"] = name
-            out["link"] = link
+        return out
+    end
+
+    -- Settle-capture: ONE coupled pass writes BOTH ["actionbars"] and ["uiframes"] off the SAME
+    -- walk, stamping the SAME `ts` (amendment A1) — they describe one instant (a slot's icon and
+    -- the box it sits in), so capturing them together is the honest thing. `["actionbars"]["slots"]`
+    -- carries OCCUPIED slots only (R2); `["uiframes"]["buttons"]` carries a rect for EVERY walked
+    -- button, occupied or not (D6/amendment A2) — geometry coverage is independent of contents.
+    captureActionBarsAndUiFrames = function()
+        local bars, buttonMap = walkActionBars()
+        local ts = time()
+
+        local abBars = {}
+        for name, info in pairs(bars) do
+            abBars[name] = { first = info.first, n = info.n }
         end
-    elseif atype == "macro" then
-        -- D4: durable name+body+icon identity, re-read through the CURRENT (unstable)
-        -- macro index every capture — never cached across a renumber.
-        local okM, name, icon, body = pcall(GetMacroInfo, aid)
-        if okM then
-            out["name"] = name
-            out["icon"] = icon
-            out["body"] = body
+        local slots = {}
+        for slot = 1, ACTIONBAR_MAX_SLOT do
+            local e = slotContentEntry(slot, buttonMap)
+            if e then slots[slot] = e end
         end
-    end
-    -- D9: one GetBindingKey per button during the walk already done above. A missing
-    -- binding resolves to nil (GetBindingKey's own contract), never an empty string.
-    local m = buttonMap[slot]
-    if m and m.bindCmd then
-        local okKey, key = pcall(GetBindingKey, m.bindCmd)
-        if okKey and key and key ~= "" then out["key"] = key end
-    end
-    return out
-end
+        entry()["actionbars"] = { ["ts"] = ts, ["bars"] = abBars, ["slots"] = slots }
 
--- Settle-capture: ONE coupled pass writes BOTH ["actionbars"] and ["uiframes"] off the SAME
--- walk, stamping the SAME `ts` (amendment A1) — they describe one instant (a slot's icon and
--- the box it sits in), so capturing them together is the honest thing. `["actionbars"]["slots"]`
--- carries OCCUPIED slots only (R2); `["uiframes"]["buttons"]` carries a rect for EVERY walked
--- button, occupied or not (D6/amendment A2) — geometry coverage is independent of contents.
-local function captureActionBarsAndUiFrames()
-    local bars, buttonMap = walkActionBars()
-    local ts = time()
-
-    local abBars = {}
-    for name, info in pairs(bars) do
-        abBars[name] = { first = info.first, n = info.n }
+        local ufBars = {}
+        for name, info in pairs(bars) do
+            ufBars[name] = { ["shown"] = info.shown, ["scale"] = info.scale, ["rect"] = info.rect }
+        end
+        local buttons = {}
+        for slot, m in pairs(buttonMap) do
+            buttons[slot] = m.rect
+        end
+        entry()["uiframes"] = {
+            ["ts"] = ts,
+            ["screen"] = { ["w"] = GetScreenWidth(), ["h"] = GetScreenHeight(),
+                           ["scale"] = UIParent:GetEffectiveScale() },
+            ["bars"] = ufBars,
+            ["buttons"] = buttons,
+        }
     end
-    local slots = {}
-    for slot = 1, ACTIONBAR_MAX_SLOT do
-        local e = slotContentEntry(slot, buttonMap)
-        if e then slots[slot] = e end
-    end
-    entry()["actionbars"] = { ["ts"] = ts, ["bars"] = abBars, ["slots"] = slots }
 
-    local ufBars = {}
-    for name, info in pairs(bars) do
-        ufBars[name] = { ["shown"] = info.shown, ["scale"] = info.scale, ["rect"] = info.rect }
+    -- Debounce the seven contents/geometry triggers onto ONE shared one-shot timer (amendment
+    -- A1): PLAYER_LOGIN/ACTIONBAR_SLOT_CHANGED/UPDATE_MACROS/UPDATE_BINDINGS (contents) and
+    -- PLAYER_LOGIN/PLAYER_LOGOUT/UI_SCALE_CHANGED/DISPLAY_SIZE_CHANGED (geometry, amendment A3)
+    -- all arm the SAME timer, exactly like armStatsSnapshot/armQuestLogSnapshot. Falls back to
+    -- an immediate synchronous capture without C_Timer.
+    local actionBarsPending = false
+    armActionBarsSnapshot = function()
+        if not (C_Timer and C_Timer.After) then captureActionBarsAndUiFrames(); return end
+        if actionBarsPending then return end
+        actionBarsPending = true
+        C_Timer.After(ACTIONBAR_DEBOUNCE_SEC, function() actionBarsPending = false; captureActionBarsAndUiFrames() end)
     end
-    local buttons = {}
-    for slot, m in pairs(buttonMap) do
-        buttons[slot] = m.rect
+
+    -- D8: Edit Mode is supplementary metadata only — geometry (above) no longer depends on it.
+    -- Read ONLY on PLAYER_LOGIN + EDIT_MODE_LAYOUTS_UPDATED (never polled, never debounced — its
+    -- own independent clock, sibling of ["actionbars"]/["uiframes"] per D1). Every C_EditMode
+    -- read is pcall-guarded behind an existence check; a missing or erroring read OMITS the
+    -- ["editmode"] key entirely — never partial, never throwing (the ADR 0124 honor-API posture).
+    local function snapshotEditMode()
+        local raw = C_EditMode.GetLayouts()
+        local info = raw and raw.layoutInfo
+        if type(info) ~= "table" then return nil end
+        local layouts = {}
+        for i, l in ipairs(info.layouts or {}) do
+            layouts[i] = { ["name"] = l.name, ["type"] = l.type, ["systems"] = l.systems }
+        end
+        return { ["activeLayout"] = info.activeLayout, ["layouts"] = layouts }
     end
-    entry()["uiframes"] = {
-        ["ts"] = ts,
-        ["screen"] = { ["w"] = GetScreenWidth(), ["h"] = GetScreenHeight(),
-                       ["scale"] = UIParent:GetEffectiveScale() },
-        ["bars"] = ufBars,
-        ["buttons"] = buttons,
-    }
-end
 
--- Debounce the seven contents/geometry triggers onto ONE shared one-shot timer (amendment
--- A1): PLAYER_LOGIN/ACTIONBAR_SLOT_CHANGED/UPDATE_MACROS/UPDATE_BINDINGS (contents) and
--- PLAYER_LOGIN/PLAYER_LOGOUT/UI_SCALE_CHANGED/DISPLAY_SIZE_CHANGED (geometry, amendment A3)
--- all arm the SAME timer, exactly like armStatsSnapshot/armQuestLogSnapshot. Falls back to
--- an immediate synchronous capture without C_Timer.
-local actionBarsPending = false
-local function armActionBarsSnapshot()
-    if not (C_Timer and C_Timer.After) then captureActionBarsAndUiFrames(); return end
-    if actionBarsPending then return end
-    actionBarsPending = true
-    C_Timer.After(ACTIONBAR_DEBOUNCE_SEC, function() actionBarsPending = false; captureActionBarsAndUiFrames() end)
-end
-
--- D8: Edit Mode is supplementary metadata only — geometry (above) no longer depends on it.
--- Read ONLY on PLAYER_LOGIN + EDIT_MODE_LAYOUTS_UPDATED (never polled, never debounced — its
--- own independent clock, sibling of ["actionbars"]/["uiframes"] per D1). Every C_EditMode
--- read is pcall-guarded behind an existence check; a missing or erroring read OMITS the
--- ["editmode"] key entirely — never partial, never throwing (the ADR 0124 honor-API posture).
-local function snapshotEditMode()
-    local raw = C_EditMode.GetLayouts()
-    local info = raw and raw.layoutInfo
-    if type(info) ~= "table" then return nil end
-    local layouts = {}
-    for i, l in ipairs(info.layouts or {}) do
-        layouts[i] = { ["name"] = l.name, ["type"] = l.type, ["systems"] = l.systems }
+    captureEditMode = function()
+        if not (C_EditMode and C_EditMode.GetLayouts) then return end
+        local ok, result = pcall(snapshotEditMode)
+        if not ok or type(result) ~= "table" then return end
+        entry()["editmode"] = { ["ts"] = time(), ["activeLayout"] = result.activeLayout,
+                                ["layouts"] = result.layouts }
     end
-    return { ["activeLayout"] = info.activeLayout, ["layouts"] = layouts }
-end
-
-local function captureEditMode()
-    if not (C_EditMode and C_EditMode.GetLayouts) then return end
-    local ok, result = pcall(snapshotEditMode)
-    if not ok or type(result) ~= "table" then return end
-    entry()["editmode"] = { ["ts"] = time(), ["activeLayout"] = result.activeLayout,
-                            ["layouts"] = result.layouts }
 end
 
 -- ── item-destroy capture (ADR 0125, split confirm/commit by ADR 0268 D2) ────
@@ -3366,55 +3467,61 @@ end
 -- A second DELETE_ITEM_CONFIRM before any commit OVERWRITES the single-slot stash. The
 -- hook firing with no pending stash is a defensive no-op. FIFO ring capped at
 -- DESTROY_BUFFER_CAP. Never an engine input (ADRs 0026/0034 backtest purity).
-local pendingDestroy = nil
+-- `onDestroyItem` is the ONE handler export; the popup scanner and the pending-destroy
+-- stash are private to it (ADR 0331: a `do...end` block costs no upvalues, so its
+-- locals stop counting once `end` is reached).
+local onDestroyItem
+do
+    local pendingDestroy = nil
 
--- Locate the SHOWN StaticPopup that has an edit box (the confirmed-quantity input),
--- scanning StaticPopup1..STATICPOPUP_NUMDIALOGS — never hardcoding a slot. Identified by
--- IsShown() + edit-box presence only; never keyed off an unverified `.which` dialog
--- template string.
-local function findShownDestroyPopupQty()
-    local numDialogs = STATICPOPUP_NUMDIALOGS or 4
-    for i = 1, numDialogs do
-        local popup = _G["StaticPopup" .. i]
-        if popup and popup:IsShown() then
-            local editBox = _G["StaticPopup" .. i .. "EditBox"]
-            if editBox then
-                local qty = tonumber(editBox:GetText())
-                if qty then return qty end
+    -- Locate the SHOWN StaticPopup that has an edit box (the confirmed-quantity input),
+    -- scanning StaticPopup1..STATICPOPUP_NUMDIALOGS — never hardcoding a slot. Identified by
+    -- IsShown() + edit-box presence only; never keyed off an unverified `.which` dialog
+    -- template string.
+    local function findShownDestroyPopupQty()
+        local numDialogs = STATICPOPUP_NUMDIALOGS or 4
+        for i = 1, numDialogs do
+            local popup = _G["StaticPopup" .. i]
+            if popup and popup:IsShown() then
+                local editBox = _G["StaticPopup" .. i .. "EditBox"]
+                if editBox then
+                    local qty = tonumber(editBox:GetText())
+                    if qty then return qty end
+                end
             end
         end
+        return nil
     end
-    return nil
-end
 
-local function onDestroyItem()
-    -- Read cursor FIRST — it clears immediately after the event fires (gotcha 2).
-    local infoType, itemId, itemLink, count = GetCursorInfo()
-    if infoType ~= "item" or not itemId then return end
-    -- Extract the item name from the link (|h[Name]|h).
-    local name = itemLink and itemLink:match("|h%[(.-)%]|h") or nil
-    -- Confirmed quantity: the shown popup's edit box wins (partial-stack destroy);
-    -- fall back to the cursor item's stack count when no matching popup is found.
-    local qty = findShownDestroyPopupQty() or count
-    if not qty then return end
-    -- Stash only — the actual destroy hasn't happened yet; DeleteCursorItem commits it.
-    pendingDestroy = { ["itemId"] = itemId, ["name"] = name, ["qty"] = qty }
-end
+    onDestroyItem = function()
+        -- Read cursor FIRST — it clears immediately after the event fires (gotcha 2).
+        local infoType, itemId, itemLink, count = GetCursorInfo()
+        if infoType ~= "item" or not itemId then return end
+        -- Extract the item name from the link (|h[Name]|h).
+        local name = itemLink and itemLink:match("|h%[(.-)%]|h") or nil
+        -- Confirmed quantity: the shown popup's edit box wins (partial-stack destroy);
+        -- fall back to the cursor item's stack count when no matching popup is found.
+        local qty = findShownDestroyPopupQty() or count
+        if not qty then return end
+        -- Stash only — the actual destroy hasn't happened yet; DeleteCursorItem commits it.
+        pendingDestroy = { ["itemId"] = itemId, ["name"] = name, ["qty"] = qty }
+    end
 
--- Commit the stashed destroy on the call that actually destroys the cursor item.
--- Guarded exactly like the BuyTrainerService hook (only installs if both exist).
-if DeleteCursorItem and hooksecurefunc then
-    hooksecurefunc("DeleteCursorItem", function()
-        if not pendingDestroy then return end
-        local d = pendingDestroy
-        pendingDestroy = nil
-        local c = entry()
-        local log = c["destroyed"]
-        if type(log) ~= "table" then log = {}; c["destroyed"] = log end
-        log[#log + 1] = { ["ts"] = time(), ["itemId"] = d.itemId, ["name"] = d.name, ["qty"] = d.qty }
-        -- FIFO ring: evict the oldest entry past the cap.
-        while #log > DESTROY_BUFFER_CAP do table.remove(log, 1) end
-    end)
+    -- Commit the stashed destroy on the call that actually destroys the cursor item.
+    -- Guarded exactly like the BuyTrainerService hook (only installs if both exist).
+    if DeleteCursorItem and hooksecurefunc then
+        hooksecurefunc("DeleteCursorItem", function()
+            if not pendingDestroy then return end
+            local d = pendingDestroy
+            pendingDestroy = nil
+            local c = entry()
+            local log = c["destroyed"]
+            if type(log) ~= "table" then log = {}; c["destroyed"] = log end
+            log[#log + 1] = { ["ts"] = time(), ["itemId"] = d.itemId, ["name"] = d.name, ["qty"] = d.qty }
+            -- FIFO ring: evict the oldest entry past the cap.
+            while #log > DESTROY_BUFFER_CAP do table.remove(log, 1) end
+        end)
+    end
 end
 
 -- ── crafting spell-id capture (ADR 0121, rewritten by ADR 0268 D1) ───────────
@@ -3491,76 +3598,85 @@ end
 -- C_PetitionInfo (the modern namespace) is deliberately never referenced: it is nil on
 -- this client (verified in-game 2026-08-28, ADR 0312). ATTRIBUTION / DISPLAY only --
 -- NEVER an engine input (ADRs 0026/0034 backtest purity).
-local pendingCharter = nil   -- { shownTs, signedTs, petitionType, title, originator, isOriginator, minSigs, maxSigs } or nil
+-- `commitCharter`/`onPetitionShow`/`onPetitionClosed` are the exports the PLAYER_LOGOUT
+-- flush and the handlers below call directly; `pendingCharter`/`samePetitionIdentity` are
+-- private to this facet (ADR 0331: a `do...end` block costs no upvalues, so its locals
+-- stop counting once `end` is reached).
+local commitCharter
+local onPetitionShow
+local onPetitionClosed
+do
+    local pendingCharter = nil   -- { shownTs, signedTs, petitionType, title, originator, isOriginator, minSigs, maxSigs } or nil
 
--- Same (petitionType, title, originator) triple as the currently-pending record.
-local function samePetitionIdentity(pending, petitionType, title, originator)
-    return pending.petitionType == petitionType and pending.title == title
-        and pending.originator == originator
-end
-
--- Commit the pending charter: null the accumulator BEFORE appending, and append a
--- FRESH table (never the accumulator itself), so a post-commit SignPetition cannot
--- reach and mutate the already-committed row. A no-op when nothing is pending
--- (idempotent close).
-local function commitCharter()
-    if not pendingCharter then return end
-    local p = pendingCharter
-    pendingCharter = nil
-    local c = entry()
-    local log = c["charters"]
-    if type(log) ~= "table" then log = {}; c["charters"] = log end
-    log[#log + 1] = {
-        ["shownTs"] = p.shownTs, ["signedTs"] = p.signedTs,
-        ["petitionType"] = p.petitionType, ["title"] = p.title,
-        ["originator"] = p.originator, ["isOriginator"] = p.isOriginator,
-        ["minSigs"] = p.minSigs, ["maxSigs"] = p.maxSigs,
-    }
-    while #log > CHARTER_BUFFER_CAP do table.remove(log, 1) end
-end
-
-local function onPetitionShow()
-    if not GetPetitionInfo then return end
-    local petitionType, title, bodyText, maxSigs, originator, isOriginator, minSigs =
-        GetPetitionInfo()
-    if not petitionType then return end   -- unreadable: nothing staged (A17)
-
-    if pendingCharter and samePetitionIdentity(pendingCharter, petitionType, title, originator) then
-        -- Identity-keyed re-show: refresh in place, keep the ORIGINAL shownTs.
-        pendingCharter.petitionType = petitionType
-        pendingCharter.title = title
-        pendingCharter.originator = originator
-        pendingCharter.isOriginator = isOriginator
-        pendingCharter.minSigs = minSigs
-        pendingCharter.maxSigs = maxSigs
-        return
+    -- Same (petitionType, title, originator) triple as the currently-pending record.
+    local function samePetitionIdentity(pending, petitionType, title, originator)
+        return pending.petitionType == petitionType and pending.title == title
+            and pending.originator == originator
     end
 
-    commitCharter()   -- a differently-identified (or no) pending record commits first
-    pendingCharter = {
-        ["shownTs"] = time(),
-        ["petitionType"] = petitionType,
-        ["title"] = title,
-        ["originator"] = originator,
-        ["isOriginator"] = isOriginator,
-        ["minSigs"] = minSigs,
-        ["maxSigs"] = maxSigs,
-    }
-end
+    -- Commit the pending charter: null the accumulator BEFORE appending, and append a
+    -- FRESH table (never the accumulator itself), so a post-commit SignPetition cannot
+    -- reach and mutate the already-committed row. A no-op when nothing is pending
+    -- (idempotent close).
+    commitCharter = function()
+        if not pendingCharter then return end
+        local p = pendingCharter
+        pendingCharter = nil
+        local c = entry()
+        local log = c["charters"]
+        if type(log) ~= "table" then log = {}; c["charters"] = log end
+        log[#log + 1] = {
+            ["shownTs"] = p.shownTs, ["signedTs"] = p.signedTs,
+            ["petitionType"] = p.petitionType, ["title"] = p.title,
+            ["originator"] = p.originator, ["isOriginator"] = p.isOriginator,
+            ["minSigs"] = p.minSigs, ["maxSigs"] = p.maxSigs,
+        }
+        while #log > CHARTER_BUFFER_CAP do table.remove(log, 1) end
+    end
 
-local function onPetitionClosed()
-    commitCharter()
-end
+    onPetitionShow = function()
+        if not GetPetitionInfo then return end
+        local petitionType, title, bodyText, maxSigs, originator, isOriginator, minSigs =
+            GetPetitionInfo()
+        if not petitionType then return end   -- unreadable: nothing staged (A17)
 
--- Hook SignPetition to stamp the signing instant. Guarded exactly like the
--- BuyTrainerService hook (only installs if both the global function and
--- hooksecurefunc exist).
-if SignPetition and hooksecurefunc then
-    hooksecurefunc("SignPetition", function()
-        if not pendingCharter then return end     -- no-op: never fabricates a record
-        if pendingCharter.signedTs then return end -- first stamp wins (D3)
-        pendingCharter.signedTs = time()
-    end)
+        if pendingCharter and samePetitionIdentity(pendingCharter, petitionType, title, originator) then
+            -- Identity-keyed re-show: refresh in place, keep the ORIGINAL shownTs.
+            pendingCharter.petitionType = petitionType
+            pendingCharter.title = title
+            pendingCharter.originator = originator
+            pendingCharter.isOriginator = isOriginator
+            pendingCharter.minSigs = minSigs
+            pendingCharter.maxSigs = maxSigs
+            return
+        end
+
+        commitCharter()   -- a differently-identified (or no) pending record commits first
+        pendingCharter = {
+            ["shownTs"] = time(),
+            ["petitionType"] = petitionType,
+            ["title"] = title,
+            ["originator"] = originator,
+            ["isOriginator"] = isOriginator,
+            ["minSigs"] = minSigs,
+            ["maxSigs"] = maxSigs,
+        }
+    end
+
+    onPetitionClosed = function()
+        commitCharter()
+    end
+
+    -- Hook SignPetition to stamp the signing instant. Guarded exactly like the
+    -- BuyTrainerService hook (only installs if both the global function and
+    -- hooksecurefunc exist).
+    if SignPetition and hooksecurefunc then
+        hooksecurefunc("SignPetition", function()
+            if not pendingCharter then return end     -- no-op: never fabricates a record
+            if pendingCharter.signedTs then return end -- first stamp wins (D3)
+            pendingCharter.signedTs = time()
+        end)
+    end
 end
 
 -- ── event wiring (ADR 0331 D1/D4) ────────────────────────────────────────────
