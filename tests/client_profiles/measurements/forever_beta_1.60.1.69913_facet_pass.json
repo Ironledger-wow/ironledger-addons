@@ -1623,5 +1623,251 @@
   ],
   "trainer_update_count": 11,
   "unmeasured": "a purchase on the committed addon: whether the trainerSpend ledger records it"
+ },
+ "action_frames": {
+  "_about": "Fourth save the same day, level 9 druid. For each candidate bar: whether the frame exists, and for buttons 1 and 12 what GetAttribute('action'), the .action field and :CalculateAction() answer. ActionButton_CalculateAction does not exist.",
+  "constants": {
+   "NUM_ACTIONBAR_BUTTONS": 12,
+   "NUM_ACTIONBAR_PAGES": 6
+  },
+  "bars": {
+   "MainActionBar": {
+    "frame": "table",
+    "shown": true,
+    "button_count": 12,
+    "button_1": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 1,
+     "field": 1
+    },
+    "button_12": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 12,
+     "field": 12
+    }
+   },
+   "MainMenuBar": {
+    "frame": "nil",
+    "shown": "n/a",
+    "button_count": 12,
+    "button_1": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 1,
+     "field": 1
+    },
+    "button_12": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 12,
+     "field": 12
+    }
+   },
+   "MainMenuBarArtFrame": {
+    "frame": "nil",
+    "shown": "n/a",
+    "button_count": 12,
+    "button_1": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 1,
+     "field": 1
+    },
+    "button_12": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 12,
+     "field": 12
+    }
+   },
+   "MultiBar5": {
+    "frame": "table",
+    "shown": true,
+    "button_count": 12,
+    "button_1": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 145,
+     "field": 145
+    },
+    "button_12": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 156,
+     "field": 156
+    }
+   },
+   "MultiBar6": {
+    "frame": "table",
+    "shown": true,
+    "button_count": 12,
+    "button_1": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 157,
+     "field": 157
+    },
+    "button_12": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 168,
+     "field": 168
+    }
+   },
+   "MultiBar7": {
+    "frame": "table",
+    "shown": "n/a",
+    "button_count": 12,
+    "button_1": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 169,
+     "field": 169
+    },
+    "button_12": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 180,
+     "field": 180
+    }
+   },
+   "MultiBarBottomLeft": {
+    "frame": "table",
+    "shown": true,
+    "button_count": 12,
+    "button_1": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 61,
+     "field": 61
+    },
+    "button_12": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 72,
+     "field": 72
+    }
+   },
+   "MultiBarBottomRight": {
+    "frame": "table",
+    "shown": true,
+    "button_count": 12,
+    "button_1": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 49,
+     "field": 49
+    },
+    "button_12": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 60,
+     "field": 60
+    }
+   },
+   "MultiBarLeft": {
+    "frame": "table",
+    "shown": true,
+    "button_count": 12,
+    "button_1": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 37,
+     "field": 37
+    },
+    "button_12": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 48,
+     "field": 48
+    }
+   },
+   "MultiBarRight": {
+    "frame": "table",
+    "shown": true,
+    "button_count": 12,
+    "button_1": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 25,
+     "field": 25
+    },
+    "button_12": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 36,
+     "field": 36
+    }
+   },
+   "PetActionBar": {
+    "frame": "table",
+    "shown": "n/a",
+    "button_count": 10,
+    "button_1": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": "no-method",
+     "field": "<nil>"
+    },
+    "button_12": null
+   },
+   "StanceBar": {
+    "frame": "table",
+    "shown": "n/a",
+    "button_count": 10,
+    "button_1": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": "no-method",
+     "field": "<nil>"
+    },
+    "button_12": null
+   }
+  },
+  "charactertracker_walked": [
+   "MultiBarBottomLeft",
+   "MultiBarBottomRight",
+   "MultiBarLeft",
+   "MultiBarRight"
+  ]
+ },
+ "editmode": {
+  "_about": "C_EditMode.GetLayouts() answers a FLAT table. CharacterTracker reads raw.layoutInfo and each layout's name/type, so it wrote no editmode key in any session. character_editmode_system holds no row for any game.",
+  "top_keys": {
+   "layouts": "table",
+   "activeLayout": "number"
+  },
+  "nested_under_layoutInfo": false,
+  "activeLayout": 4,
+  "layouts": [
+   {
+    "keys": {
+     "layoutName": "string",
+     "layoutType": "number",
+     "systems": "table"
+    },
+    "layoutType": 1,
+    "system_count": 59
+   },
+   {
+    "keys": {
+     "layoutName": "string",
+     "layoutType": "number",
+     "systems": "table"
+    },
+    "layoutType": 1,
+    "system_count": 59
+   }
+  ],
+  "first_system_keys": {
+   "settings": "<table>",
+   "anchorInfo": "<table>",
+   "isInDefaultPosition": true,
+   "systemIndex": 1,
+   "system": 0
+  },
+  "on_disk": "WTF/Account/<acct>/edit-mode-cache-account.txt (packed layout strings) and <realm>/<character>/edit-mode-cache-character.txt"
  }
 }
