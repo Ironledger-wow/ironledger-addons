@@ -1,5 +1,5 @@
 {
-  "_about": "In-game measurement of the realized-activity ledgers on the Forever beta client (1.60.1.69913, interface 16001), 2026-09-20, one level 10-11 character over fifteen saved sessions. Taken for ADR 0336 D9 and ADR 0337 Q1 by LedgerProbe, a throwaway read-only addon (events observed, calls observed with hooksecurefunc post-hooks, every read a pure getter under pcall, a secret value recorded as '<secret>'). Player names and player GUIDs are dropped; creature and game-object GUIDs are kept because their id segment is the datum. Money is in copper. 'delta' values are the difference between the GetMoney() read on the call row and on the PLAYER_MONEY row that followed it.",
+  "_about": "In-game measurement of the realized-activity ledgers on the Forever beta client (1.60.1.69913, interface 16001), 2026-09-20 and 2026-09-21: a level 10-11 Alliance character over fifteen saved sessions, then a level 7 Horde character on a second realm for the reputation, container and Sell All Junk reads. Taken for ADR 0336 D9 and ADR 0337 Q1 by LedgerProbe, a throwaway read-only addon (events observed, calls observed with hooksecurefunc post-hooks, every read a pure getter under pcall, a secret value recorded as '<secret>'). Player names and player GUIDs are dropped; creature and game-object GUIDs are kept because their id segment is the datum. Money is in copper. 'delta' values are the difference between the GetMoney() read on the call row and on the PLAYER_MONEY row that followed it.",
   "product": "wow_classic_beta",
   "probe": {
     "journalator_loaded": false,
@@ -31,6 +31,7 @@
       {"kind": "mob item", "slot": [133707, "Cracked Bill", 1, null, 0, false, false, null, null, false], "slotType": 1, "source": ["Creature-0-4621-2991-81990-251707-000030B2CF", 1]},
       {"kind": "mob coin", "slot": [133789, "29 Copper", 0, null, 1, false, false, null, null, true], "slotType": 2, "source": ["Creature-0-4621-2991-81990-252802-000030B1E6", 29], "money": {"before": 338, "after": 367, "delta": 29}}
     ],
+    "container": {"_about": "A Battered Chest, second character, bags nearly full so three slots were looted by hand.", "LOOT_OPENED_args": [true, false], "map": 1412, "slots": [{"info": [133789, "34 Copper", 0, null, 1, false, false, null, null, true], "slotType": 2, "source": ["GameObject-0-6783-1-77531-106318-000031ABF6", 34]}, {"info": [134829, "Minor Healing Potion", 2, null, 1, false, false, null, null, false], "slotType": 1, "source": ["GameObject-0-6783-1-77531-106318-000031ABF6", 1]}, {"info": [134534, "Forest Mushroom Cap", 2, null, 1, false, false, null, null, false], "slotType": 1, "source": ["GameObject-0-6783-1-77531-106318-000031ABF6", 2]}], "_note": "a chest is a GameObject source like a herb node (object id 106318); the coin slot, PLAYER_MONEY (+34) and CHAT_MSG_MONEY behave exactly as on a mob. A hand loot is call LootSlot(slot), LOOT_SLOT_CHANGED x2, LOOT_SLOT_CLEARED x2, CHAT_MSG_LOOT; LOOT_CLOSED fired once here."},
     "target_is_not_the_source": "A Peacebloom node was looted while a mob was still targeted: UnitName('target') named the mob, GetLootSourceInfo named the node. The source must be read from GetLootSourceInfo.",
     "map": {"C_Map.GetBestMapForUnit": 2521}
   },
@@ -50,12 +51,22 @@
     "GetQuestItemInfo_returns": ["name", "texture", "quantity", "quality", "isUsable", "itemID", "questRewardContextFlags"],
     "reward_link_differs": "The link read at QUEST_COMPLETE carries bonus fields the received link does not (|Hitem:252032::::::::10:1484::11:1:3524::::::| against |Hitem:252032::::::::10:1484:::::::::|). The item id is the same.",
     "giver_guid_readable": "UnitGUID('npc') at QUEST_COMPLETE, e.g. Creature-0-4621-2991-81990-252800-000030B41B",
-    "reputation_by_faction_id": "NOT MEASURED: every reputation turn-in above predates the probe's faction-id reads, so only the name-bearing chat line was seen."
+    "reputation_by_faction_id": {
+      "_about": "Three turn-ins on the second character. Every faction's (factionID, currentStanding) was snapshotted through C_Reputation.GetFactionDataByIndex at QUEST_COMPLETE, at QUEST_TURNED_IN and on UPDATE_FACTION, and the snapshots were diffed.",
+      "GetQuestLogRewardFactionInfo(i)_returns": ["factionID", "amount in hundredths of a point"],
+      "turn_ins": [
+        {"QUEST_TURNED_IN": [96130, 350, 110], "numRepRewards": 5, "GetQuestLogRewardFactionInfo": [[81, 5000], [67, 1250], [68, 1250], [76, 1250], [530, 1250]], "standing_change_by_id": {"81": 50, "67": 13, "68": 13, "76": 13, "530": 13}, "chat_lines": 5, "_note": "1250 hundredths is 12.5 and the standing moved by 13: the offered amount is not the amount gained, the standings diff is"},
+        {"QUEST_TURNED_IN": [771, 625, 0], "numRepRewards": 1, "GetQuestLogRewardFactionInfo": [[81, 10000]], "standing_change_by_id": {"81": 100}},
+        {"QUEST_TURNED_IN": [748, 450, 0], "numRepRewards": 1, "GetQuestLogRewardFactionInfo": [[81, 10000]], "standing_change_by_id": {"81": 100}}
+      ],
+      "ordering": "On the first turn-in one faction's standing had already moved before QUEST_TURNED_IN and the other four moved by QUEST_TURNED_IN; on the other two the change landed on the UPDATE_FACTION 0.06s AFTER QUEST_TURNED_IN. A capture has to diff from QUEST_COMPLETE to a point after the turn-in, not at the event itself.",
+      "unanswered_reads": {"C_QuestLog.GetQuestLogMajorFactionReputationRewards": "returned an empty table", "C_QuestOffer.GetQuestOfferMajorFactionReputationRewards": "returned an empty table"}
+    }
   },
   "vendor": {
     "buy": {"call": "BuyMerchantItem(1, 5)", "C_MerchantFrame.GetItemInfo": {"name": "Forest Mushroom Cap", "price": 25, "stackCount": 5, "numAvailable": -1, "hasExtendedCost": false, "isPurchasable": true, "isUsable": true, "isQuestStartItem": false, "texture": 134534}, "GetMerchantItemID": 4604, "GetMerchantItemInfo": "ABSENT", "money": {"before": 757, "after": 732, "delta": -25, "player_money_lag_seconds": 0.4}},
     "sell": {"call": "C_Container.UseContainerItem(bag, slot, nil, 0, false) with MerchantFrame shown", "_note": "the sold item's itemID and stackCount are still readable from C_Container.GetContainerItemInfo in the post-hook; each sale is followed by its own PLAYER_MONEY then MERCHANT_UPDATE", "samples": [{"itemID": 252032, "stackCount": 20, "delta": 600}, {"itemID": 252032, "stackCount": 6, "delta": 180}, {"itemID": 1251, "stackCount": 3, "delta": 30}, {"itemID": 257332, "stackCount": 1, "delta": 139}]},
-    "sell_all_junk": {"_about": "The merchant window's Sell All Junk button (operator-confirmed). It produced one PLAYER_MONEY with NO C_Container.UseContainerItem call and no MERCHANT_UPDATE.", "delta": 623, "call_seen": "none of the hooks installed at the time; C_MerchantFrame.SellAllJunkItems was hooked afterwards and is not yet measured"},
+    "sell_all_junk": {"_about": "The merchant window's Sell All Junk button (operator-confirmed). It produced one PLAYER_MONEY with NO C_Container.UseContainerItem call and no MERCHANT_UPDATE.", "delta": 623, "call_seen": "none of the hooks installed at the time", "measured_under_the_hook": {"_about": "Second character, 2026-09-21.", "at_MERCHANT_SHOW": {"C_MerchantFrame.IsSellAllJunkEnabled": true, "C_MerchantFrame.GetNumJunkItems": 4}, "sequence": ["call C_MerchantFrame.SellAllJunkItems()", "PLAYER_MONEY (one, 0.55s later)"], "GetNumJunkItems_in_the_post_hook": 4, "money": {"before": 130, "after": 308, "delta": 178}, "_note": "the call takes no arguments and nothing reports the items sold; the four junk items were still in the bags when the post-hook ran, so they are enumerable there, but the client gives only the one total"}},
     "buyback": {"call": "BuybackItem(12)", "GetBuybackItemInfo": ["Galestrider Jerky", 133972, 11, 11, 0, true, false], "_returns": ["name", "texture", "price", "quantity", "numAvailable", "isUsable", "isBound"], "money": {"before": 2354, "after": 2343, "delta": -11}}
   },
   "trade": {
@@ -145,5 +156,5 @@
     "trousers_equipped": {"UnitDefenseSkill('player')": [53, 1], "UnitArmor('player')": [138, 419, 419, 281]},
     "_note": "UnitDefenseSkill returns (skill rank, gear modifier): the shown defense is the sum. UnitArmor returns four values here (Era returns five); slot 2 is the effective armor and slot 4 equals slot 2 minus slot 1."
   },
-  "not_covered": ["taxi (no flight was taken in any session)", "reputation by faction id", "a trade where the partner gives something", "a lootable container", "a Sell All Junk press under the hook added for it"]
+  "not_covered": ["taxi (no flight was taken in any session)", "a trade where the partner gives something"]
 }
