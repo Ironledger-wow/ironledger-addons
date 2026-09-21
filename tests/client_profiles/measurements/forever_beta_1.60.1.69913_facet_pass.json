@@ -1610,6 +1610,37 @@
    "11": 0,
    "12": 0,
    "13": 0
+  },
+  "after_buying_one_bank_bag_slot": {
+   "_about": "Sixth save: the operator bought one of the eight bank Bag Slots and put a Small Brown Pouch in it.",
+   "charactertracker_bank_containers": {
+    "-1": {
+     "size": 32,
+     "occupied": 0,
+     "bag": ""
+    },
+    "5": {
+     "size": 4,
+     "occupied": 4,
+     "bag": "Apprentice's Herb Pouch (277113)"
+    },
+    "6": {
+     "size": 48,
+     "occupied": 2,
+     "bag": "Character Bank Tab Bag (DNT) (242709)"
+    },
+    "7": {
+     "size": 6,
+     "occupied": 0,
+     "bag": "Small Brown Pouch (4496)"
+    }
+   },
+   "C_Bank_FetchPurchasedBankTabIDs_Character": [
+    6
+   ],
+   "C_Bank_FetchNumPurchasedBankTabs_Character": 1,
+   "finding": "The bought bag slot is container 7 (Enum.BagIndex.CharacterBankTab_2). C_Bank's purchased-tab list does not include it.",
+   "container_6_size_at_BANKFRAME_OPENED_this_visit": 48
   }
  },
  "trainer_events": {
@@ -1863,22 +1894,27 @@
   "activeLayout": 4,
   "layouts": [
    {
-    "keys": {
-     "layoutName": "string",
-     "layoutType": "number",
-     "systems": "table"
-    },
+    "layoutName": "Druid",
     "layoutType": 1,
-    "system_count": 59
+    "system_count": 59,
+    "moved_system_colon_index": [
+     "0:6",
+     "0:7",
+     "0:11",
+     "1:nil",
+     "3:1",
+     "3:2",
+     "3:3",
+     "8:nil"
+    ]
    },
    {
-    "keys": {
-     "layoutName": "string",
-     "layoutType": "number",
-     "systems": "table"
-    },
+    "layoutName": "Bankalt",
     "layoutType": 1,
-    "system_count": 59
+    "system_count": 59,
+    "moved_system_colon_index": [
+     "8:nil"
+    ]
    }
   ],
   "first_system_keys": {
@@ -1888,6 +1924,148 @@
    "systemIndex": 1,
    "system": 0
   },
-  "on_disk": "WTF/Account/<acct>/edit-mode-cache-account.txt (packed layout strings) and <realm>/<character>/edit-mode-cache-character.txt"
+  "on_disk": "WTF/Account/<acct>/edit-mode-cache-account.txt (packed layout strings) and <realm>/<character>/edit-mode-cache-character.txt",
+  "presets_from_EditModePresetLayoutManager": [
+   "Modern",
+   "Classic",
+   "Gamepad"
+  ],
+  "GetActiveLayoutInfo": {
+   "layoutName": "Druid",
+   "layoutType": 1
+  },
+  "index_rule_measured": "activeLayout 4 with 3 presets and saved layouts [Druid, Bankalt]: 4 - 3 = 1 = Druid, which is what EditModeManagerFrame:GetActiveLayoutInfo() names",
+  "enum_layout_type": {
+   "Override": 3,
+   "Preset": 0,
+   "Character": 2,
+   "Account": 1
+  },
+  "enum_system": {
+   "ActionBar": 0,
+   "CastBar": 1,
+   "Minimap": 2,
+   "UnitFrame": 3,
+   "EncounterBar": 4,
+   "ExtraAbilities": 5,
+   "AuraFrame": 6,
+   "TalkingHeadFrame": 7,
+   "ChatFrame": 8,
+   "VehicleLeaveButton": 9,
+   "LootFrame": 10,
+   "HudTooltip": 11,
+   "ObjectiveTracker": 12,
+   "MicroMenu": 13,
+   "Bags": 14,
+   "StatusTrackingBar": 15,
+   "DurabilityFrame": 16,
+   "TimerBars": 17,
+   "VehicleSeatIndicator": 18,
+   "ArchaeologyBar": 19,
+   "CooldownViewer": 20,
+   "PersonalResourceDisplay": 21,
+   "EncounterEvents": 22,
+   "DamageMeter": 23,
+   "RaidWarning": 24,
+   "TotemActionBar": 25,
+   "MainActionBarEndCap": 26,
+   "GroupFinder": 27,
+   "LossOfControl": 28,
+   "SwingTimer": 29
+  },
+  "first_system_full": {
+   "settings": {
+    "1": {
+     "value": 0,
+     "setting": 0
+    },
+    "8": {
+     "value": 1,
+     "setting": 9
+    },
+    "3": {
+     "value": 12,
+     "setting": 2
+    },
+    "2": {
+     "value": 1,
+     "setting": 1
+    },
+    "5": {
+     "value": 2,
+     "setting": 4
+    },
+    "4": {
+     "value": 5,
+     "setting": 3
+    },
+    "7": {
+     "value": 0,
+     "setting": 8
+    },
+    "6": {
+     "value": 0,
+     "setting": 6
+    }
+   },
+   "anchorInfo": {
+    "relativeTo": "MicroMenuContainer",
+    "point": "BOTTOMRIGHT",
+    "relativePoint": "BOTTOMLEFT",
+    "offsetY": -4,
+    "offsetX": -4.5
+   },
+   "isInDefaultPosition": true,
+   "systemIndex": 1,
+   "system": 0
+  }
+ },
+ "bindings": {
+  "count": 290,
+  "action_bar_commands_button_1_and_12": {
+   "ACTIONBUTTON1": "1",
+   "ACTIONBUTTON12": "=",
+   "ACTIONPAGE1": "SHIFT-1",
+   "ACTIONPAGE2": "SHIFT-2",
+   "ACTIONPAGE3": "SHIFT-3",
+   "ACTIONPAGE4": "SHIFT-4",
+   "ACTIONPAGE5": "SHIFT-5",
+   "ACTIONPAGE6": "SHIFT-6",
+   "BONUSACTIONBUTTON1": "CTRL-1",
+   "EXTRAACTIONBUTTON1": "<unbound>",
+   "MULTIACTIONBAR1BUTTON1": "SHIFT-BUTTON5",
+   "MULTIACTIONBAR1BUTTON12": "<unbound>",
+   "MULTIACTIONBAR2BUTTON1": "<unbound>",
+   "MULTIACTIONBAR2BUTTON12": "<unbound>",
+   "MULTIACTIONBAR3BUTTON1": "<unbound>",
+   "MULTIACTIONBAR3BUTTON12": "<unbound>",
+   "MULTIACTIONBAR4BUTTON1": "<unbound>",
+   "MULTIACTIONBAR4BUTTON12": "<unbound>",
+   "MULTIACTIONBAR5BUTTON1": "BUTTON5",
+   "MULTIACTIONBAR5BUTTON12": "<unbound>",
+   "MULTIACTIONBAR6BUTTON1": "<unbound>",
+   "MULTIACTIONBAR6BUTTON12": "<unbound>",
+   "MULTIACTIONBAR7BUTTON1": "<unbound>",
+   "MULTIACTIONBAR7BUTTON12": "<unbound>",
+   "NEXTACTIONPAGE": "SHIFT-DOWN",
+   "PREVIOUSACTIONPAGE": "SHIFT-UP",
+   "TOGGLEACTIONBARLOCK": "<unbound>"
+  }
+ },
+ "recipes_confirmation": {
+  "_about": "Alchemy, First Aid, Cooking and Fishing opened in turn in one session on the committed addon (the recipe-attribution fix, 3f0dd06).",
+  "charactertracker_known_counts": {
+   "Alchemy": 9,
+   "Cooking": 7,
+   "First Aid": 3,
+   "Fishing": 1
+  },
+  "probe_learned_counts_per_data_source_change": [
+   9,
+   3,
+   7,
+   1
+  ],
+  "finding": "Each profession holds only its own recipes; no list leaked into the next window."
  }
 }
