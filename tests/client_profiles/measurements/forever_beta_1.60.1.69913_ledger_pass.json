@@ -1,5 +1,5 @@
 {
-  "_about": "In-game measurement of the realized-activity ledgers on the Forever beta client (1.60.1.69913, interface 16001), 2026-09-20, one level 10-11 character over fourteen saved sessions. Taken for ADR 0336 D9 and ADR 0337 Q1 by LedgerProbe, a throwaway read-only addon (events observed, calls observed with hooksecurefunc post-hooks, every read a pure getter under pcall, a secret value recorded as '<secret>'). Player names and player GUIDs are dropped; creature and game-object GUIDs are kept because their id segment is the datum. Money is in copper. 'delta' values are the difference between the GetMoney() read on the call row and on the PLAYER_MONEY row that followed it.",
+  "_about": "In-game measurement of the realized-activity ledgers on the Forever beta client (1.60.1.69913, interface 16001), 2026-09-20, one level 10-11 character over fifteen saved sessions. Taken for ADR 0336 D9 and ADR 0337 Q1 by LedgerProbe, a throwaway read-only addon (events observed, calls observed with hooksecurefunc post-hooks, every read a pure getter under pcall, a secret value recorded as '<secret>'). Player names and player GUIDs are dropped; creature and game-object GUIDs are kept because their id segment is the datum. Money is in copper. 'delta' values are the difference between the GetMoney() read on the call row and on the PLAYER_MONEY row that followed it.",
   "product": "wow_classic_beta",
   "probe": {
     "journalator_loaded": false,
@@ -101,7 +101,36 @@
       "collect": "TakeInboxItem(index, 1) then CLOSE_INBOX_ITEM, MAIL_INBOX_UPDATE, MAIL_SUCCESS, CHAT_MSG_LOOT 'You receive item: ...'. The header and invoice are still readable in the TakeInboxItem post-hook.",
       "arrival": "all three mails were in the inbox within about 45 seconds of the action, with daysLeft 29.998 to 29.999"
     },
-    "not_measured": ["the seller-side invoice (sale proceeds, cut, deposit)", "an expired-auction mail", "a bid that is not a buyout, and an outbid refund", "C_AuctionHouse.ReplicateItems: the throttle interval and whether commodity stacks appear as rows"]
+    "not_measured": ["the seller-side invoice (sale proceeds, cut, deposit)", "an expired-auction mail", "a bid that is not a buyout, and an outbid refund", "the length of the ReplicateItems throttle (see the replicate section: only a lower bound)"]
+  },
+  "replicate": {
+    "_about": "One Auctionator replicate-mode scan followed by two hand-typed /run C_AuctionHouse.ReplicateItems() calls, auction house open throughout. Measured for ADR 0323's scanner.",
+    "calls": [
+      {"at_seconds": 0, "answered_by": "REPLICATE_ITEM_LIST_UPDATE 5.7s later", "GetNumReplicateItems": 52971},
+      {"at_seconds": 19, "answered_by": null},
+      {"at_seconds": 80, "answered_by": null}
+    ],
+    "refusal_is_silent": "A call inside the throttle window produced no event of any kind: no REPLICATE_ITEM_LIST_UPDATE, no UI_ERROR_MESSAGE, no AUCTION_HOUSE_SHOW_ERROR, no throttled-message event, and nothing in chat.",
+    "throttle_interval": "NOT MEASURED beyond a lower bound: longer than 80 seconds. Auctionator's own code assumes 15 minutes.",
+    "GetReplicateItemInfo_returns_18": ["name", "texture", "count", "qualityID", "usable", "level", "levelType", "minBid", "minIncrement", "buyoutPrice", "bidAmount", "highBidder", "bidderFullName", "owner", "ownerFullName", "saleStatus", "itemID", "hasAllInfo"],
+    "first_rows": [
+      ["Schematic: Small Seaforium Charge", 134942, 1, 2, false, 100, "SKILL_ABBR", 0, 0, 200, 0, null, null, null, null, 0, 4409, true],
+      ["Plans: Copper Chain Vest", 134942, 1, 2, false, 30, "SKILL_ABBR", 0, 0, 100, 0, null, null, null, null, 0, 3609, true],
+      ["Journeyman's Pants", 134590, 1, 2, true, 5, "REQ_LEVEL_ABBR", 0, 0, 400, 0, null, null, null, null, 0, 2958, true]
+    ],
+    "GetReplicateItemTimeLeft": 1,
+    "owner_is_nil": "owner and ownerFullName were nil on every one of the 25 rows kept verbatim, and minBid and minIncrement were 0",
+    "commodity_stacks_appear_as_rows": {"answer": true, "_about": "Of the first 4,000 rows, at least 40 carried a count above 1 (the probe stops collecting at 40). Each is one listing: count is the stack size and buyoutPrice is the total for the stack.", "samples": [{"index": 9, "itemID": 2770, "name": "Copper Ore", "count": 3, "buyoutPrice": 450}, {"index": 20, "itemID": 2770, "name": "Copper Ore", "count": 4, "buyoutPrice": 580}, {"index": 24, "itemID": 2770, "name": "Copper Ore", "count": 20, "buyoutPrice": 2900}, {"index": 16, "itemID": 2840, "name": "Copper Bar", "count": 13, "buyoutPrice": 1859}, {"index": 7, "itemID": 279276, "name": "Mathystral Amulet Fragment", "count": 4, "buyoutPrice": 2800}]},
+    "GetItemCommodityStatus_takes_no_item_id": "C_AuctionHouse.GetItemCommodityStatus(2770) raised 'bad argument #1 (Usage: local isCommodity = C_AuctionHouse.GetItemCommodityStatus(item))'; it answered when given an ItemLocation."
+  },
+  "auction_event_trace": {
+    "_about": "What fires on opening the house, on a browse, on a search, on the owner tab. Every server round trip is bracketed by AUCTION_HOUSE_THROTTLED_MESSAGE_SENT, then AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED with the answer's own event, then AUCTION_HOUSE_THROTTLED_SYSTEM_READY about 0.1s later.",
+    "open": ["call QueryBids(sorts, {})", "AUCTION_HOUSE_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW(21)", "BIDS_UPDATED"],
+    "browse": ["call SendBrowseQuery({searchString, sorts, minLevel, itemClassFilters, ...})", "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED"],
+    "search_commodity": ["call SendSearchQuery({itemID=2589, itemSuffix=0, itemLevel=5, battlePetSpeciesID=0}, {}, false)", "COMMODITY_SEARCH_RESULTS_UPDATED(2589) x2"],
+    "search_item": ["call SendSearchQuery(itemKey, sorts, separateOwnerItems)", "ITEM_SEARCH_RESULTS_UPDATED"],
+    "owner_tab": ["call QueryOwnedAuctions(sorts)", "OWNED_AUCTIONS_UPDATED x2"],
+    "own_auction_sold": {"event": "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION(4, 'Crawler Claw', 5497906)", "_note": "fired twice, 8s apart, with the auction house open, for an auction this character had posted 25 minutes earlier; notification type 4 with the auction's own id. Types seen so far: 1 on a cancel, 2 on a won buyout, 4 on a sale."}
   },
   "trainer_spend": {
     "_about": "Two profession recipes bought from an Alchemy trainer.",
