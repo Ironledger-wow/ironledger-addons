@@ -31,7 +31,7 @@
 --   ["talents"] — talent allocation (played-role source) (ADR 0108; PLAYER_LOGIN + CHARACTER_POINTS_CHANGED + PLAYER_TALENT_UPDATE, latest-wins; ADR 0115 adds a `gold` field stamped at write time)
 --   ["levelups"]— level-up ding ledger                  (ADR 0112; PLAYER_LEVEL_UP; ts/lvl/played/location/stat-deltas/talentPts, append-only)
 --   ["spellLearns"]— spell/ability learn ledger          (ADR 0113; LEARNED_SPELL_IN_TAB; ts/spellId/name/rank/source, append-only)
---   ["trainerSpend"]— trainer-session spend ledger       (ADR 0113; TRAINER_SHOW/TRAINER_CLOSED bracket + BuyTrainerService hook; ts/copper/service, append-only)
+--   ["trainerSpend"]— RETIRED, no longer written         (ADR 0158: Journalator's TrainingCosts is the canonical training-spend source. The TRAINER_SHOW/TRAINER_CLOSED bracket survives only to stamp ["spellLearns"] source="trainer"; rows written before 0158 may still sit in older saved files)
 --   ["xp_gains"]  — XP-grant event ledger                (ADR 0117; CHAT_MSG_COMBAT_XP_GAIN; ts/amount/restedBonus/source/mob, append-only; ADR 0281 D1/D2/D3 adds the unnamed party-kill shape, deferred behind a QUEST_TURNED_IN suppression window, source='kill'/mob='')
 --   ["deaths"]    — death-event ledger                   (ADR 0114; PLAYER_DEAD open + PLAYER_ALIVE/PLAYER_UNGHOST close + PLAYER_LOGOUT flush; always-on self-damage ring; ts/level/zone/subzone/x/y/mapid/killerGuid/killerName/spellId/spellName/rezTs, append-only)
 --   ["world_kills"]— open-world mob-kill census (flat dict keyed by "npcID:zoneID") (ADR 0119; PARTY_KILL outside a dungeon run, player/pet source only; {npc,name,zone,n,firstTs,lastTs}, cap-bounded; uses PARTY_KILL not UNIT_DIED because Era UNIT_DIED carries no source)
@@ -60,7 +60,7 @@
 --   ["charters"]     — guild/arena charter petition encounters (append-only)        (ADR 0312; PETITION_SHOW opens an in-memory pending record from GetPetitionInfo(), a SignPetition hooksecurefunc stamps signedTs (first stamp wins), PETITION_CLOSED/PLAYER_LOGOUT commits; identity-keyed re-show refreshes in place; {shownTs, signedTs, petitionType, title, originator, isOriginator, minSigs, maxSigs}, ring capped CHARTER_BUFFER_CAP, append-only; NO persisted scratch slot -- a hard disconnect loses the pending record, unlike ["openRun"])
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
--- ["spellLearns"], ["trainerSpend"], ["xp_gains"], ["deaths"], ["consumables"], ["destroyed"],
+-- ["spellLearns"], ["xp_gains"], ["deaths"], ["consumables"], ["destroyed"],
 -- ["crafts"], ["groupSessions"], ["skill_events"], ["mailReceived"], ["mailMoney"], ["respecs"],
 -- ["auctionEndings"], ["charters"],
 -- ["zone_visits"], ["pvpKills"], and ["bgResults"] are the append-only sections: an ARRAY of samples/events, not a
@@ -1703,19 +1703,20 @@ local function onLevelUp(newLevel, hpDelta, manaDelta, talentPts, strDelta, agiD
     while #log > LEVELUP_BUFFER_CAP do table.remove(log, 1) end
 end
 
--- ── spell-learn + trainer-spend ledger (ADR 0113) ────────────────────────────
--- Two new append-only sections:
+-- ── spell-learn ledger (ADR 0113; its trainer-spend half retired by ADR 0158) ─
+-- One append-only section:
 --   ["spellLearns"] — one entry per LEARNED_SPELL_IN_TAB: { ts, spellId, name, rank, source }
---   ["trainerSpend"] — one entry per trainer session with spend > 0: { ts, copper, service }
+-- ["trainerSpend"] is NO LONGER WRITTEN (ADR 0158: Journalator's TrainingCosts is the
+-- canonical training-spend source), so its absence from a saved file is by design.
 --
 -- Spell learns: synchronous GetSpellInfo resolver; source heuristic: "trainer" when
 -- the trainer frame bracket is open, "unknown" otherwise (gotcha 1: best-effort).
 -- PURE log[#log+1] append — NO same-second coalescing (gotcha 2: a multi-service
 -- session fires several LEARNED_SPELL_IN_TAB in one second; each is its own entry).
 --
--- Trainer spend: TRAINER_SHOW/TRAINER_CLOSED bracket with GetMoney() diff. Service
--- name captured by a BuyTrainerService hook reading GetTrainerServiceInfo(index).
--- Zero-spend sessions (copper <= 0) are discarded.
+-- Trainer bracket: TRAINER_SHOW/TRAINER_CLOSED still set `trainerOpen`, which is all
+-- the source heuristic above needs. The money diff and the BuyTrainerService
+-- service-name hook are leftovers of the retired spend write and feed nothing.
 --
 -- ATTRIBUTION / DISPLAY only — NEVER an engine input (ADRs 0026/0034 backtest purity).
 
@@ -3929,9 +3930,9 @@ local handlers = {
     -- Level-up ding (ADR 0112): synchronous PLAYER_LEVEL_UP capture — appends one entry to
     -- ["levelups"] with the Classic Era arg order (talentPts at arg4, stat deltas at args5–9).
     PLAYER_LEVEL_UP = onLevelUp,
-    -- Spell-learn + trainer-spend (ADR 0113): LEARNED_SPELL_IN_TAB fires on every learn;
-    -- TRAINER_SHOW/TRAINER_CLOSED bracket the trainer-spend money diff. The BuyTrainerService
-    -- hook (installed above at file-load time) captures the service name into trainerPendingService.
+    -- Spell-learn (ADR 0113): LEARNED_SPELL_IN_TAB fires on every learn; TRAINER_SHOW/
+    -- TRAINER_CLOSED bracket the trainer window so a learn inside it is stamped
+    -- source="trainer". The trainer-spend write itself is retired (ADR 0158).
     LEARNED_SPELL_IN_TAB = onSpellLearned,
     TRAINER_SHOW = onTrainerShow,
     TRAINER_CLOSED = onTrainerClosed,
