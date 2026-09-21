@@ -1,7 +1,12 @@
 {
   "measured": "forever_beta_1.60.1.69913",
   "project_id": 1,
-  "build": {"version": "1.60.1", "build": "69913", "date": "Sep 17 2026", "toc": 16001},
+  "build": {
+    "version": "1.60.1",
+    "build": "69913",
+    "date": "Sep 17 2026",
+    "toc": 16001
+  },
   "max_level": 60,
   "faction": "Alliance",
   "api": [
@@ -18,9 +23,13 @@
     "C_SkillInfo",
     "WOW_PROJECT_ID",
     "GetBuildInfo",
-    "issecretvalue"
+    "issecretvalue",
+    "C_Spell.GetSpellSubtext",
+    "C_Item.GetItemInfo"
   ],
-  "restricted_events": ["COMBAT_LOG_EVENT_UNFILTERED"],
+  "restricted_events": [
+    "COMBAT_LOG_EVENT_UNFILTERED"
+  ],
   "unknown_events": [
     "AUCTION_BIDDER_LIST_UPDATE",
     "AUCTION_OWNED_LIST_UPDATE",
@@ -59,5 +68,42 @@
     "AccountBankTab_8": 22,
     "AccountBankTab_9": 23
   },
-  "num_total_equipped_bag_slots": 5
+  "num_total_equipped_bag_slots": 5,
+  "edit_mode_presets": [
+    "Modern",
+    "Classic",
+    "Gamepad"
+  ],
+  "enum_edit_mode_system": {
+    "ActionBar": 0,
+    "CastBar": 1,
+    "Minimap": 2,
+    "UnitFrame": 3,
+    "EncounterBar": 4,
+    "ExtraAbilities": 5,
+    "AuraFrame": 6,
+    "TalkingHeadFrame": 7,
+    "ChatFrame": 8,
+    "VehicleLeaveButton": 9,
+    "LootFrame": 10,
+    "HudTooltip": 11,
+    "ObjectiveTracker": 12,
+    "MicroMenu": 13,
+    "Bags": 14,
+    "StatusTrackingBar": 15,
+    "DurabilityFrame": 16,
+    "TimerBars": 17,
+    "VehicleSeatIndicator": 18,
+    "ArchaeologyBar": 19,
+    "CooldownViewer": 20,
+    "PersonalResourceDisplay": 21,
+    "EncounterEvents": 22,
+    "DamageMeter": 23,
+    "RaidWarning": 24,
+    "TotemActionBar": 25,
+    "MainActionBarEndCap": 26,
+    "GroupFinder": 27,
+    "LossOfControl": 28,
+    "SwingTimer": 29
+  }
 }

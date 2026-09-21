@@ -58,9 +58,9 @@
 --   ["stats"]        — resolved stat-sheet snapshot (latest-wins)          (ADR 0126, corrected by ADR 0300; DEBOUNCED — a single shared one-shot ~0.5s timer collapses PLAYER_LOGIN/PLAYER_EQUIPMENT_CHANGED/UNIT_STATS/COMBAT_RATING_UPDATE bursts into one settled write; {ts, str, agi, sta, int, spi, ap, rap, meleeCritPct, rangedCritPct, meleeHitPct, spellHitPct, defense, dodgePct, parryPct, blockPct, armor, fireRes, frostRes, arcaneRes, shadowRes, natureRes, hpMax, manaMax, schools = { [1..7] = {sp=, critPct=} }, degraded = { accessor names that pcall-failed this capture }}, wholesale overwrite, no ring; reads through the real Classic Era 1.15.9 accessors — GetCritChance/GetRangedCritChance/GetHitModifier/GetSpellHitModifier/GetDodgeChance/GetParryChance/GetBlockChance/GetSpellBonusDamage(school)/GetSpellCritChance(school) — never the TBC+ combat-rating or pre-8.0 unit accessors)
 --   ["weapon_skills"] — weapon-proficiency training + ranks (latest-wins)   (ADR 0169; PLAYER_LOGIN + SKILL_LINES_CHANGED, same one-walk header expansion as ["skills"]; { [weaponType] = {rank=, max=} }, sibling facet — extends, not replaces, ["skills"])
 --   ["questlog"]     — active quest log snapshot (latest-wins)               (ADR 0211; DEBOUNCED — a single shared one-shot ~1s timer collapses PLAYER_LOGIN/PLAYER_ENTERING_WORLD/QUEST_ACCEPTED/QUEST_REMOVED/QUEST_LOG_UPDATE/UNIT_QUEST_LOG_CHANGED(player) bursts into one settled write; { captured=bool, ts=, quests = { [questID] = {title=, level=, frequency=, complete=bool, failed=bool, objectives = { {text=, type=, fulfilled=, required=, finished=bool}, … }}, … } }, wholesale overwrite via C_QuestLog.GetNumQuestLogEntries/GetInfo/GetQuestObjectives/IsComplete/IsFailed, header rows skipped; sibling of ["quests"] — the lifetime completed SET — not nested under it)
---   ["actionbars"]   — action-bar slot contents (latest-wins)                  (ADR 0260; DEBOUNCED — shares ONE one-shot timer with ["uiframes"] (amendment A1), same `ts`; PLAYER_LOGIN/ACTIONBAR_SLOT_CHANGED/UPDATE_MACROS/UPDATE_BINDINGS; { ts=, bars = { [barName] = {first=, n=} }, slots = { [slot] = {t=, id=, name=, rank=, icon=, link=, body=, key=} } } — bars lists every WALKED bar frame, slots carries OCCUPIED slots only; bar->{first,n} DERIVED from real button frames (D3), never a hardcoded slot-range)
+--   ["actionbars"]   — action-bar slot contents (latest-wins)                  (ADR 0260, extended by ADR 0334 D1/D2; DEBOUNCED — shares ONE one-shot timer with ["uiframes"] (amendment A1), same `ts`; PLAYER_LOGIN/ACTIONBAR_SLOT_CHANGED/UPDATE_MACROS/UPDATE_BINDINGS; { ts=, bars = { [barName] = {first=, n=} }, slots = { [slot] = {t=, id=, name=, rank=, icon=, link=, body=, key=} } } — bars lists every WALKED bar frame (main bar + MultiBarBottomLeft/BottomRight/Right/Left/5/6/7, the main bar resolving to the FIRST of MainMenuBar/MainActionBar that exists — D1), slots carries OCCUPIED slots only over 1..120 PLUS every slot a walked button's `.action` names (D2, no second ceiling constant); bar->{first,n} DERIVED from real button frames (D3), never a hardcoded slot-range; name/rank/icon/link resolved through the shared spellInfoByID/itemInfoByID helpers, modern C_Spell/C_Item preferred over legacy — ADR 0334 D3)
 --   ["uiframes"]     — resolved action-bar/button geometry (latest-wins)       (ADR 0260; DEBOUNCED on the SAME shared timer as ["actionbars"] (amendment A1); PLAYER_LOGIN/PLAYER_LOGOUT/UI_SCALE_CHANGED/DISPLAY_SIZE_CHANGED (amendment A3, supersedes the original Edit-Mode-exit trigger); { ts=, screen={w=,h=,scale=}, bars = { [barName] = {shown=, scale=, rect={l,b,w,h}} }, buttons = { [slot] = {l,b,w,h} } } — every walked button gets a rect, occupied or not (D6/amendment A2))
---   ["editmode"]     — Edit Mode layout metadata (latest-wins)                 (ADR 0260; independent clock — PLAYER_LOGIN + EDIT_MODE_LAYOUTS_UPDATED ONLY, never polled (D8); every C_EditMode read pcall-guarded behind an existence check; { ts=, activeLayout=, layouts = { [i] = {name=, type=, systems=} } }; OMITTED ENTIRELY — never partial — when C_EditMode is absent or a read errors)
+--   ["editmode"]     — Edit Mode layout metadata (latest-wins)                 (ADR 0260, re-read FLAT by ADR 0334 D4-D6; independent clock — PLAYER_LOGIN + EDIT_MODE_LAYOUTS_UPDATED ONLY, never polled (D8); every C_EditMode read pcall-guarded behind an existence check; { ts=, activeLayout=, presetCount= (KEY ABSENT when the preset manager is absent/errors), activePreset={name=,type=} (ONLY when activeLayout indexes a known preset), layouts = { [i] = {name=, type=, systems = { [j] = {system=, systemIndex=(nil for a single-instance system), systemName=(reverse Enum.EditModeSystem lookup, absent if unknown), isInDefaultPosition=} } } } — `anchorInfo`/`settings` are NEVER emitted; OMITTED ENTIRELY — never partial — when C_EditMode is absent, lacks a `layouts` key, or a read errors; an explicit EMPTY `layouts` still writes the section)
 --   ["charters"]     — guild/arena charter petition encounters (append-only)        (ADR 0312; PETITION_SHOW opens an in-memory pending record from GetPetitionInfo(), a SignPetition hooksecurefunc stamps signedTs (first stamp wins), PETITION_CLOSED/PLAYER_LOGOUT commits; identity-keyed re-show refreshes in place; {shownTs, signedTs, petitionType, title, originator, isOriginator, minSigs, maxSigs}, ring capped CHARTER_BUFFER_CAP, append-only; NO persisted scratch slot -- a hard disconnect loses the pending record, unlike ["openRun"])
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
@@ -121,7 +121,10 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 59
+local SCHEMA_VERSION = 60  -- ADR 0334: ["actionbars"] gains MultiBar5-7 + the D2 contents
+                            -- ceiling extension and D3's shared spell/item resolvers;
+                            -- ["editmode"] is re-read FLAT (D4-D6), a genuine emission-
+                            -- shape change even though no prior version ever wrote it.
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -1751,16 +1754,84 @@ local function onLevelUp(newLevel, hpDelta, manaDelta, talentPts, strDelta, agiD
     while #log > LEVELUP_BUFFER_CAP do table.remove(log, 1) end
 end
 
+-- ── shared spell/item lookup helpers (ADR 0334 D3) ───────────────────────────
+-- ONE resolver per kind, used by BOTH the spell-learn ledger below and the
+-- action-bar slot entry further down the file — neither call site keeps its own
+-- inline copy. The modern arm (`C_Spell`/`C_Item`) is tried first wherever it
+-- exists; a modern CACHE MISS (the accessor exists but answers nil for this id,
+-- Era's dual-arm case) falls through to the legacy global rather than stopping —
+-- only a client that genuinely lacks the modern arm skips straight to legacy.
+-- Every read is individually `pcall`-guarded (ADR 0124 honor-API posture); total
+-- absence of both arms leaves every field nil, never fabricated. These two names
+-- are the ONLY locals this cluster spends at top-level scope (ADR 0331: everywhere
+-- else a shared local is needed only within one `do...end` block, which costs no
+-- top-level headroom) — they must stay visible to the action-bar `do...end` block
+-- textually far below, which a `do...end`-local `spellInfoByID` could not reach.
+local spellInfoByID
+local itemInfoByID
+do
+    -- name, rankText, icon — modern: C_Spell.GetSpellInfo(id) (a TABLE: .name/.iconID)
+    -- + C_Spell.GetSpellSubtext(id); else legacy GetSpellInfo(id) (name, rank, icon) +
+    -- GetSpellSubtext(id), preferring the SEPARATE GetSpellSubtext call (GetSpellInfo's
+    -- own rank return is always nil live, verified in-game) and falling back to
+    -- GetSpellInfo's own rank return only when GetSpellSubtext itself answers nothing
+    -- (e.g. a build that never defines it) — never a fabricated rank either way.
+    spellInfoByID = function(id)
+        if not id then return nil, nil, nil end
+        if C_Spell and C_Spell.GetSpellInfo then
+            local ok, info = pcall(C_Spell.GetSpellInfo, id)
+            if ok and info then
+                local rank = nil
+                if C_Spell.GetSpellSubtext then
+                    local okR, r = pcall(C_Spell.GetSpellSubtext, id)
+                    if okR then rank = r end
+                end
+                return info.name, rank, info.iconID
+            end
+        end
+        if GetSpellInfo then
+            local ok, name, legacyRank, icon = pcall(GetSpellInfo, id)
+            if ok then
+                local rank = nil
+                if GetSpellSubtext then
+                    local okR, r = pcall(GetSpellSubtext, id)
+                    if okR then rank = r end
+                end
+                if rank == nil then rank = legacyRank end
+                return name, rank, icon
+            end
+        end
+        return nil, nil, nil
+    end
+
+    -- name, link — modern: C_Item.GetItemInfo(id) (the same positional shape as the
+    -- legacy global, from a namespace); else legacy GetItemInfo(id).
+    itemInfoByID = function(id)
+        if not id then return nil, nil end
+        if C_Item and C_Item.GetItemInfo then
+            local ok, name, link = pcall(C_Item.GetItemInfo, id)
+            if ok and name ~= nil then return name, link end
+        end
+        if GetItemInfo then
+            local ok, name, link = pcall(GetItemInfo, id)
+            if ok then return name, link end
+        end
+        return nil, nil
+    end
+end
+
 -- ── spell-learn ledger (ADR 0113; its trainer-spend half retired by ADR 0158) ─
 -- One append-only section:
 --   ["spellLearns"] — one entry per LEARNED_SPELL_IN_TAB: { ts, spellId, name, rank, source }
 -- ["trainerSpend"] is NO LONGER WRITTEN (ADR 0158: Journalator's TrainingCosts is the
 -- canonical training-spend source), so its absence from a saved file is by design.
 --
--- Spell learns: synchronous GetSpellInfo resolver; source heuristic: "trainer" when
--- the trainer frame bracket is open, "unknown" otherwise (gotcha 1: best-effort).
--- PURE log[#log+1] append — NO same-second coalescing (gotcha 2: a multi-service
--- session fires several LEARNED_SPELL_IN_TAB in one second; each is its own entry).
+-- Spell learns: synchronous resolver via the shared `spellInfoByID` above (ADR 0334
+-- D3 — modern C_Spell preferred, legacy GetSpellInfo fallback); source heuristic:
+-- "trainer" when the trainer frame bracket is open, "unknown" otherwise (gotcha 1:
+-- best-effort). PURE log[#log+1] append — NO same-second coalescing (gotcha 2: a
+-- multi-service session fires several LEARNED_SPELL_IN_TAB in one second; each is
+-- its own entry).
 --
 -- Trainer bracket: TRAINER_SHOW/TRAINER_CLOSED still set `trainerOpen`, which is all
 -- the source heuristic above needs. The money diff and the BuyTrainerService
@@ -1768,33 +1839,14 @@ end
 --
 -- ATTRIBUTION / DISPLAY only — NEVER an engine input (ADRs 0026/0034 backtest purity).
 
--- Resolve spell name + rank for a spellID, using the legacy GetSpellInfo fallback
--- (C_Spell.GetSpellInfo is tried first for modern clients; the harness leaves it
--- undefined so the legacy path exercises the actual multi-return).
 -- `onSpellLearned`/`onTrainerShow`/`onTrainerClosed` are the handler exports; the
--- spell-name resolver and the trainer-bracket state are private to this cluster (ADR
--- 0331: a `do...end` block costs no upvalues, so its locals stop counting once `end` is
--- reached).
+-- trainer-bracket state is private to this cluster (ADR 0331: a `do...end` block
+-- costs no upvalues, so its locals stop counting once `end` is reached). The spell
+-- resolver itself is the shared top-level `spellInfoByID` above, not a local copy.
 local onSpellLearned
 local onTrainerShow
 local onTrainerClosed
 do
-    local function spellInfoByID(id)
-        if not id then return nil, nil end
-        if C_Spell and C_Spell.GetSpellInfo then
-            local info = C_Spell.GetSpellInfo(id)
-            if info then
-                local rank = C_Spell.GetSpellSubtext and C_Spell.GetSpellSubtext(id) or nil
-                return info.name, rank
-            end
-        end
-        if GetSpellInfo then
-            local name, rank = GetSpellInfo(id)  -- legacy: (name, rank, icon, ...)
-            return name, rank
-        end
-        return nil, nil
-    end
-
     -- Trainer-bracket state (shared with onSpellLearned for the source heuristic).
     local trainerOpen = false
     local trainerOpenMoney = nil
@@ -3306,11 +3358,14 @@ end
 -- GetAttribute("action") read, not from the candidate list's position. `bindPrefix` is a
 -- SEPARATE, supplementary concern (D9 keybinding lookup only) — it plays no part in D3's
 -- bar/slot derivation.
--- `bar` is the LOGICAL name captured data keys off (ingest/query layer contract); `frame`
--- is the REAL frame name in `_G` its rect/shown/scale are read from. Era's main bar has no
--- frame literally named "ActionBar1" — its container is "MainMenuBar" — so the two differ
--- for that one row; every MultiBar* row's frame matches its logical name. Expressed as a
--- per-row field, never a special case in the walk below.
+-- `bar` is the LOGICAL name captured data keys off (ingest/query layer contract); `frames`
+-- is an ORDERED list of REAL candidate frame names in `_G` — the FIRST one that exists
+-- supplies the bar's rect/shown/scale (ADR 0334 D1: a bar can be measured under more than
+-- one container across clients/builds). Era's main bar has no frame literally named
+-- "ActionBar1" — its container is "MainMenuBar", with "MainActionBar" as the fallback the
+-- Forever beta actually answers (MainMenuBar is nil there); every MultiBar* row's single
+-- candidate frame matches its logical name. Expressed as a per-row field, never a special
+-- case in the walk below.
 -- `armActionBarsSnapshot`/`captureActionBarsAndUiFrames`/`captureEditMode` are the
 -- exports the handlers below call directly; the candidate table, the walk helpers, and
 -- the debounce flag are private to this cluster (ADR 0331: a `do...end` block costs no
@@ -3320,16 +3375,22 @@ local captureActionBarsAndUiFrames
 local captureEditMode
 do
     local ACTIONBAR_CANDIDATES = {
-        { bar = "ActionBar1",           frame = "MainMenuBar",          buttonPrefix = "ActionButton",             n = 12, bindPrefix = "ACTIONBUTTON" },
-        { bar = "MultiBarBottomLeft",   frame = "MultiBarBottomLeft",   buttonPrefix = "MultiBarBottomLeftButton", n = 12, bindPrefix = "MULTIACTIONBAR1BUTTON" },
-        { bar = "MultiBarBottomRight",  frame = "MultiBarBottomRight",  buttonPrefix = "MultiBarBottomRightButton", n = 12, bindPrefix = "MULTIACTIONBAR2BUTTON" },
-        { bar = "MultiBarRight",        frame = "MultiBarRight",        buttonPrefix = "MultiBarRightButton",      n = 12, bindPrefix = "MULTIACTIONBAR3BUTTON" },
-        { bar = "MultiBarLeft",         frame = "MultiBarLeft",         buttonPrefix = "MultiBarLeftButton",       n = 12, bindPrefix = "MULTIACTIONBAR4BUTTON" },
+        { bar = "ActionBar1",           frames = { "MainMenuBar", "MainActionBar" }, buttonPrefix = "ActionButton",             n = 12, bindPrefix = "ACTIONBUTTON" },
+        { bar = "MultiBarBottomLeft",   frames = { "MultiBarBottomLeft" },   buttonPrefix = "MultiBarBottomLeftButton", n = 12, bindPrefix = "MULTIACTIONBAR1BUTTON" },
+        { bar = "MultiBarBottomRight",  frames = { "MultiBarBottomRight" },  buttonPrefix = "MultiBarBottomRightButton", n = 12, bindPrefix = "MULTIACTIONBAR2BUTTON" },
+        { bar = "MultiBarRight",        frames = { "MultiBarRight" },        buttonPrefix = "MultiBarRightButton",      n = 12, bindPrefix = "MULTIACTIONBAR3BUTTON" },
+        { bar = "MultiBarLeft",         frames = { "MultiBarLeft" },         buttonPrefix = "MultiBarLeftButton",       n = 12, bindPrefix = "MULTIACTIONBAR4BUTTON" },
+        -- ADR 0334 D1: measured on both clients (Era and the Forever beta), owning slots
+        -- 145-180 — previously uncaptured and unnamed (D2 lets the contents walk reach them).
+        { bar = "MultiBar5",            frames = { "MultiBar5" },            buttonPrefix = "MultiBar5Button",          n = 12, bindPrefix = "MULTIACTIONBAR5BUTTON" },
+        { bar = "MultiBar6",            frames = { "MultiBar6" },            buttonPrefix = "MultiBar6Button",          n = 12, bindPrefix = "MULTIACTIONBAR6BUTTON" },
+        { bar = "MultiBar7",            frames = { "MultiBar7" },            buttonPrefix = "MultiBar7Button",          n = 12, bindPrefix = "MULTIACTIONBAR7BUTTON" },
     }
     -- D10: possession slots (121-132) and the pet/stance bars are out of scope. Possession
-    -- slots are excluded by simply never walking past the top of the real action-bar range;
-    -- the pet/stance bars are excluded by construction (their frame names are not in the
-    -- candidate list above).
+    -- slots are excluded by construction: the contents walk below reads 1..120 plus only the
+    -- slots a walked button's `.action` names (ADR 0334 D2), and no possession-slot button is
+    -- ever a candidate; the pet/stance bars are excluded by construction too (their frame
+    -- names are not in the candidate list above).
     local ACTIONBAR_MAX_SLOT = 120
 
     -- Walk every candidate bar/button frame ONCE. Returns:
@@ -3364,7 +3425,13 @@ do
                     end
                 end
             end
-            local barFrame = _G[cand.frame]
+            -- D1: the FIRST candidate frame that exists in `_G` supplies the bar row
+            -- (e.g. MainMenuBar over MainActionBar when both are present).
+            local barFrame = nil
+            for _, fname in ipairs(cand.frames) do
+                barFrame = _G[fname]
+                if barFrame then break end
+            end
             if barFrame then
                 bars[cand.bar] = {
                     first = first, n = n,
@@ -3387,23 +3454,19 @@ do
         if not okInfo or not atype then return nil end
         local out = { ["t"] = atype, ["id"] = aid }
         if atype == "spell" then
-            -- D5: rank-specific spellID (already `aid`) + rank TEXT together. GetSpellInfo's
-            -- own rank return is ALWAYS nil live (verified in-game) — the rank TEXT comes from
-            -- the separate GetSpellSubtext(spellID) call, never GetSpellInfo's rank slot.
-            local okS, name, _, icon = pcall(GetSpellInfo, aid)
-            if okS then
-                out["name"] = name
-                out["icon"] = icon
-                local okR, subtext = pcall(GetSpellSubtext, aid)
-                if okR then out["rank"] = subtext end
-            end
+            -- ADR 0334 D3: the shared spellInfoByID resolver (modern C_Spell preferred,
+            -- legacy fallback) — no inline copy here. A nil field is simply never assigned
+            -- (Lua's own no-fabrication behavior — R7).
+            local name, rank, icon = spellInfoByID(aid)
+            out["name"] = name
+            out["rank"] = rank
+            out["icon"] = icon
         elseif atype == "item" then
-            -- D2/ADR 0021: full item link, never a bare id; nil (uncached) is never fabricated.
-            local okI, name, link = pcall(GetItemInfo, aid)
-            if okI then
-                out["name"] = name
-                out["link"] = link
-            end
+            -- ADR 0334 D3/D2/ADR 0021: the shared itemInfoByID resolver; full item link,
+            -- never a bare id; nil (uncached or absent) is never fabricated.
+            local name, link = itemInfoByID(aid)
+            out["name"] = name
+            out["link"] = link
         elseif atype == "macro" then
             -- D4: durable name+body+icon identity, re-read through the CURRENT (unstable)
             -- macro index every capture — never cached across a renumber.
@@ -3437,10 +3500,20 @@ do
         for name, info in pairs(bars) do
             abBars[name] = { first = info.first, n = info.n }
         end
+        -- ADR 0334 D2: 1..120 unconditionally, PLUS every slot a walked button's `.action`
+        -- names (the MultiBar5-7 range, 145-180, on both measured clients) — no second
+        -- ceiling constant. A slot above 120 with no owning walked button (the excluded
+        -- transient possession range, D10) is never read.
         local slots = {}
         for slot = 1, ACTIONBAR_MAX_SLOT do
             local e = slotContentEntry(slot, buttonMap)
             if e then slots[slot] = e end
+        end
+        for slot in pairs(buttonMap) do
+            if slot > ACTIONBAR_MAX_SLOT then
+                local e = slotContentEntry(slot, buttonMap)
+                if e then slots[slot] = e end
+            end
         end
         entry()["actionbars"] = { ["ts"] = ts, ["bars"] = abBars, ["slots"] = slots }
 
@@ -3479,23 +3552,74 @@ do
     -- own independent clock, sibling of ["actionbars"]/["uiframes"] per D1). Every C_EditMode
     -- read is pcall-guarded behind an existence check; a missing or erroring read OMITS the
     -- ["editmode"] key entirely — never partial, never throwing (the ADR 0124 honor-API posture).
+    --
+    -- ADR 0334 D4: `GetLayouts()` is read FLAT — `{layouts, activeLayout}` — never the
+    -- retired nested `raw.layoutInfo` wrapper no client has ever been measured to answer.
+    -- A flat table with no `layouts` key omits the section; an explicit EMPTY `layouts`
+    -- still writes it (zero layouts is a captured state, not an absence).
+    -- ADR 0334 D5: reverse-lookup a system id's display name in `Enum.EditModeSystem`, at
+    -- capture, display text only — an id the enum lacks yields no `systemName` key, never
+    -- a crash or a fabricated label. `anchorInfo`/`settings` are never read, so they can
+    -- never leak into the emitted section.
+    local function systemNameFor(systemId)
+        for name, id in pairs(Enum and Enum.EditModeSystem or {}) do
+            if id == systemId then return name end
+        end
+        return nil
+    end
+
     local function snapshotEditMode()
         local raw = C_EditMode.GetLayouts()
-        local info = raw and raw.layoutInfo
-        if type(info) ~= "table" then return nil end
+        if type(raw) ~= "table" or type(raw.layouts) ~= "table" then return nil end
         local layouts = {}
-        for i, l in ipairs(info.layouts or {}) do
-            layouts[i] = { ["name"] = l.name, ["type"] = l.type, ["systems"] = l.systems }
+        for i, l in ipairs(raw.layouts) do
+            local systems = {}
+            for j, s in ipairs(l.systems or {}) do
+                local sysOut = { ["system"] = s.system,
+                                 ["isInDefaultPosition"] = s.isInDefaultPosition }
+                -- `systemIndex` is genuinely nil for single-instance systems (the cast bar,
+                -- the chat frame) — pass the absence through honestly rather than fabricate 0.
+                if s.systemIndex ~= nil then sysOut["systemIndex"] = s.systemIndex end
+                local sysName = systemNameFor(s.system)
+                if sysName ~= nil then sysOut["systemName"] = sysName end
+                systems[j] = sysOut
+            end
+            layouts[i] = { ["name"] = l.layoutName, ["type"] = l.layoutType, ["systems"] = systems }
         end
-        return { ["activeLayout"] = info.activeLayout, ["layouts"] = layouts }
+        local out = { ["activeLayout"] = raw.activeLayout, ["layouts"] = layouts }
+
+        -- ADR 0334 D6: preset count + (only when the active index IS a preset) the
+        -- preset's own identity. Presets are 1-based, so activeLayout=0 never indexes a
+        -- real preset even when presetCount is 0 (arithmetically 0 <= 0 but there is no
+        -- preset at position 0). No presetCount key at all when the manager is absent —
+        -- never a guessed 0.
+        if EditModePresetLayoutManager and EditModePresetLayoutManager.GetCopyOfPresetLayouts then
+            local presets = EditModePresetLayoutManager:GetCopyOfPresetLayouts()
+            if type(presets) == "table" then
+                local presetCount = #presets
+                out["presetCount"] = presetCount
+                if type(raw.activeLayout) == "number" and raw.activeLayout >= 1
+                   and raw.activeLayout <= presetCount then
+                    local preset = presets[raw.activeLayout]
+                    if preset then
+                        out["activePreset"] = { ["name"] = preset.layoutName,
+                                                ["type"] = preset.layoutType }
+                    end
+                end
+            end
+        end
+        return out
     end
 
     captureEditMode = function()
         if not (C_EditMode and C_EditMode.GetLayouts) then return end
         local ok, result = pcall(snapshotEditMode)
         if not ok or type(result) ~= "table" then return end
-        entry()["editmode"] = { ["ts"] = time(), ["activeLayout"] = result.activeLayout,
-                                ["layouts"] = result.layouts }
+        local out = { ["ts"] = time(), ["activeLayout"] = result.activeLayout,
+                     ["layouts"] = result.layouts }
+        if result.presetCount ~= nil then out["presetCount"] = result.presetCount end
+        if result.activePreset ~= nil then out["activePreset"] = result.activePreset end
+        entry()["editmode"] = out
     end
 end
 

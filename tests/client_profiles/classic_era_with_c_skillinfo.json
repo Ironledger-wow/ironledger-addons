@@ -35,7 +35,11 @@
     "C_SkillInfo",
     "GetItemSpell",
     "GetItemInfo",
-    "UnitDefense"
+    "UnitDefense",
+    "C_Spell.GetSpellSubtext",
+    "C_Item.GetItemInfo",
+    "GetSpellInfo",
+    "GetSpellSubtext"
   ],
   "unknown_events": [
     "BANK_TABS_CHANGED"
@@ -65,5 +69,36 @@
     "AccountBankTab_4": 16,
     "AccountBankTab_5": 17
   },
-  "num_total_equipped_bag_slots": null
+  "num_total_equipped_bag_slots": null,
+  "edit_mode_presets": [
+    "Modern",
+    "Classic"
+  ],
+  "enum_edit_mode_system": {
+    "ActionBar": 0,
+    "CastBar": 1,
+    "Minimap": 2,
+    "UnitFrame": 3,
+    "EncounterBar": 4,
+    "ExtraAbilities": 5,
+    "AuraFrame": 6,
+    "TalkingHeadFrame": 7,
+    "ChatFrame": 8,
+    "VehicleLeaveButton": 9,
+    "LootFrame": 10,
+    "HudTooltip": 11,
+    "ObjectiveTracker": 12,
+    "MicroMenu": 13,
+    "Bags": 14,
+    "StatusTrackingBar": 15,
+    "DurabilityFrame": 16,
+    "TimerBars": 17,
+    "VehicleSeatIndicator": 18,
+    "ArchaeologyBar": 19,
+    "CooldownViewer": 20,
+    "PersonalResourceDisplay": 21,
+    "EncounterEvents": 22,
+    "DamageMeter": 23,
+    "TotemActionBar": 24
+  }
 }

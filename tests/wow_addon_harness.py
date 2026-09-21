@@ -84,6 +84,15 @@ def load_client_profile(name: str) -> dict:
     # constant at all" (Era's own measured value).
     profile.setdefault("enum_bag_index", {})
     profile.setdefault("num_total_equipped_bag_slots", None)
+    # ADR 0334 harness additions 2/3: the Edit Mode preset-name roster
+    # (`EditModePresetLayoutManager:GetCopyOfPresetLayouts()`) and the client's own
+    # `Enum.EditModeSystem` reverse-lookup table (D5's system-name resolution). Both
+    # default so every pre-0334 profile is byte-for-byte unaffected: `[]` means "no
+    # presets" (a client build with no preset manager reachable), `{}` means "no
+    # system names known" (`Enum.EditModeSystem` still exists as a table, mirroring
+    # D6's `Enum.BagIndex` rule -- only its entries vary).
+    profile.setdefault("edit_mode_presets", [])
+    profile.setdefault("enum_edit_mode_system", {})
     return profile
 
 # Mock WoW client. Defined in Lua so the addon's `:method()` / multi-return call sites work
@@ -659,6 +668,42 @@ end
 MOCK.spellSubtext = {}
 function GetSpellSubtext(id) return MOCK.spellSubtext[id] end
 function MOCK_SET_SPELL_SUBTEXT(id, rank) MOCK.spellSubtext[id] = rank end
+
+-- ── C_Spell / C_Item modern arms (ADR 0334 D3, harness addition 4) ───────────
+-- ONE shared modern lookup surface for BOTH the spell-learn resolver and the
+-- action-bar slot entry (D3: neither call site keeps its own inline copy). Modern is
+-- preferred wherever it exists; Era measures BOTH arms present (dual-arm), Forever
+-- measures ONLY the modern arm (`GetSpellInfo`/`GetSpellSubtext`/`GetItemInfo` all nil
+-- there — see `_TOGGLABLE_API` below, which now gates the legacy globals too).
+-- `C_Spell.GetSpellInfo(id)` answers a TABLE (`.name`/`.iconID`/`.spellID`), never a
+-- multi-return, exactly like the real modern accessor; a cache miss returns nil.
+MOCK.spellModern = {}          -- id -> { name = , iconID =  }
+MOCK.spellSubtextModern = {}   -- id -> rank text, kept SEPARATE from the legacy table
+                                -- above so a spec can stage the two arms to DIFFERENT
+                                -- values and prove which one answered (D3).
+MOCK.itemModern = {}           -- id -> { name = , link =  }
+C_Spell = {
+    GetSpellInfo = function(id)
+        local s = MOCK.spellModern[id]
+        if not s then return nil end
+        return { name = s.name, iconID = s.iconID, spellID = id }
+    end,
+    GetSpellSubtext = function(id) return MOCK.spellSubtextModern[id] end,
+}
+function MOCK_SET_SPELL_MODERN(id, name, iconID) MOCK.spellModern[id] = { name = name, iconID = iconID } end
+function MOCK_SET_SPELL_SUBTEXT_MODERN(id, rank) MOCK.spellSubtextModern[id] = rank end
+-- `C_Item.GetItemInfo(id)` answers the SAME positional shape (name, link, ...) the
+-- legacy global does, from a namespace, per D3 — only the first two are modelled
+-- (nothing downstream of D3's `itemInfoByID` reads a third).
+C_Item = {
+    GetItemInfo = function(id)
+        local it = MOCK.itemModern[id]
+        if not it then return nil end
+        return it.name, it.link
+    end,
+}
+function MOCK_SET_ITEM_INFO_MODERN(id, name, link) MOCK.itemModern[id] = { name = name, link = link } end
+
 -- GetTrainerServiceInfo(index): name is the first return; the BuyTrainerService hook
 -- reads it BEFORE the purchase moves money (ADR 0113 trainer protocol).
 function GetTrainerServiceInfo(index)
@@ -999,7 +1044,7 @@ function GetInventoryItemLink() return nil end
 -- (D6: "Enum.BagIndex is ALWAYS a table; only its entries vary"). `NUM_TOTAL_EQUIPPED_
 -- BAG_SLOTS` is nil by default (Era's own measured value); `Addon.__init__` sets both
 -- from whichever profile is loaded, AFTER the API-existence pass.
-Enum = { BagIndex = {} }
+Enum = { BagIndex = {}, EditModeSystem = {} }
 NUM_TOTAL_EQUIPPED_BAG_SLOTS = nil
 -- Replace Enum.BagIndex's entries WHOLESALE from a profile's measured `enum_bag_index`
 -- dict -- a full replace, never a merge, so a profile that omits a name genuinely lacks
@@ -1011,6 +1056,15 @@ function MOCK_SET_BAG_INDEX_ENUM(t)
     end
 end
 function MOCK_SET_NUM_EQUIPPED_BAG_SLOTS(n) NUM_TOTAL_EQUIPPED_BAG_SLOTS = n end
+-- ADR 0334 harness addition 3: `Enum.EditModeSystem` (name -> int), staged the SAME
+-- way as `Enum.BagIndex` right above -- a REAL client-wide namespace, ALWAYS a table,
+-- only its entries vary per client profile (D5's system-name reverse lookup reads it).
+function MOCK_SET_EDITMODE_SYSTEM_ENUM(t)
+    Enum.EditModeSystem = {}
+    for k, v in pairs(t) do
+        Enum.EditModeSystem[k] = v
+    end
+end
 -- Model a SIZED-BUT-EMPTY (or emptied-back-to-0 / newly-unreadable) container: size is
 -- otherwise only derivable from MOCK_SET_BAG_ITEM bumping it up to a stocked slot's
 -- index, so a genuinely empty container (the just-opened bank main grid before its
@@ -2130,29 +2184,46 @@ function MOCK_SET_MACRO(index, name, icon, body)
     MOCK.macros[index] = { name = name, icon = icon, body = body }
 end
 
--- C_EditMode mock (D8). `GetLayouts()` mirrors the real shape
--- `{layoutInfo={activeLayout=, layouts={ {name=,type=,systems=}, … }}}`. `apiAbsent` nils
--- the WHOLE `C_EditMode` global (existence-guard path, mirrors
+-- C_EditMode mock (ADR 0334 D4/D7, harness addition 1). `GetLayouts()` mirrors the
+-- MEASURED FLAT shape `{layouts={ {layoutName=,layoutType=,systems=}, … }, activeLayout=}`
+-- (Era 1.15.9 and the Forever beta both measured this shape — the OLD nested
+-- `{layoutInfo={...}}` read is retired; no client has ever been seen to answer it).
+-- `layoutsKeyPresent=false` models a flat table with NO `layouts` key at all (distinct
+-- from an explicit empty `{}`, which IS present -- zero layouts is a captured state,
+-- D4). `apiAbsent` nils the WHOLE `C_EditMode` global (existence-guard path, mirrors
 -- `MOCK_SET_QUESTLOG_API_ABSENT`/`MOCK_SET_PVP_API_ABSENT`); `apiError` makes
 -- `GetLayouts()` error() while `C_EditMode` itself stays defined (pcall-guard path,
 -- mirrors `MOCK.pvpApiAbsent`'s `UnitPVPRank` error pattern) — the two are deliberately
--- distinct failure modes (D8). `readCallCount` lets a spec assert the "never polled"
--- contract (D8/D12).
-MOCK.editMode = { activeLayout = nil, layouts = {}, apiAbsent = false, apiError = false,
-                  readCallCount = 0, active = false }
+-- distinct failure modes. `readCallCount` lets a spec assert the "never polled" contract.
+MOCK.editMode = { activeLayout = nil, layouts = {}, layoutsKeyPresent = true,
+                  apiAbsent = false, apiError = false, readCallCount = 0, active = false }
 local function _EM_GetLayouts()
     MOCK.editMode.readCallCount = MOCK.editMode.readCallCount + 1
     if MOCK.editMode.apiError then
         error("C_EditMode.GetLayouts unavailable on this client")
     end
-    return { layoutInfo = { activeLayout = MOCK.editMode.activeLayout,
-                            layouts = MOCK.editMode.layouts } }
+    if not MOCK.editMode.layoutsKeyPresent then
+        return { activeLayout = MOCK.editMode.activeLayout }
+    end
+    return { layouts = MOCK.editMode.layouts, activeLayout = MOCK.editMode.activeLayout }
 end
 local function _EM_IsEditModeActive() return MOCK.editMode.active end
 C_EditMode = { GetLayouts = _EM_GetLayouts, IsEditModeActive = _EM_IsEditModeActive }
+-- `layouts` is a LIST of `{layoutName=,layoutType=,systems={ {system=,systemIndex=,
+-- isInDefaultPosition=,anchorInfo=?,settings=?}, … }}` dicts (the client's own keys --
+-- `anchorInfo`/`settings` may be staged too, to prove D5 never lets them leak into the
+-- captured data). `activeLayout` is the client's NUMBER (never a layout name — D6).
 function MOCK_SET_EDITMODE_LAYOUTS(activeLayout, layouts)
     MOCK.editMode.activeLayout = activeLayout
     MOCK.editMode.layouts = layouts or {}
+    MOCK.editMode.layoutsKeyPresent = true
+end
+-- Model a flat `C_EditMode.GetLayouts()` table with NO `layouts` key at all (D4 — an
+-- unmeasured/older client shape) — distinct from `MOCK_SET_EDITMODE_LAYOUTS(x, {})`,
+-- which is a PRESENT, empty `layouts`.
+function MOCK_SET_EDITMODE_LAYOUTS_KEY_ABSENT(activeLayout)
+    MOCK.editMode.activeLayout = activeLayout
+    MOCK.editMode.layoutsKeyPresent = false
 end
 function MOCK_SET_EDITMODE_API_ABSENT(b)
     MOCK.editMode.apiAbsent = b and true or false
@@ -2165,6 +2236,37 @@ end
 function MOCK_SET_EDITMODE_ERROR(b) MOCK.editMode.apiError = b and true or false end
 function MOCK_SET_EDITMODE_ACTIVE(b) MOCK.editMode.active = b and true or false end
 function MOCK_EDITMODE_READ_CALL_COUNT() return MOCK.editMode.readCallCount end
+
+-- ── EditModePresetLayoutManager mock (ADR 0334 D6, harness addition 2) ───────
+-- `:GetCopyOfPresetLayouts()` answers a LIST of `{layoutName=}` dicts — a preset's
+-- `layoutType` is UNMEASURED, so the default mock never invents one (a spec that wants
+-- one calls `MOCK_SET_EDITMODE_PRESET_TYPE` for that one preset). `presetManagerAbsent`
+-- nils the whole global (mirrors the C_EditMode existence-guard path above).
+MOCK.editModePresets = { names = {}, types = {}, managerAbsent = false }
+local function _EM_GetCopyOfPresetLayouts()
+    local out = {}
+    for i, presetName in ipairs(MOCK.editModePresets.names) do
+        out[i] = { layoutName = presetName, layoutType = MOCK.editModePresets.types[presetName] }
+    end
+    return out
+end
+EditModePresetLayoutManager = { GetCopyOfPresetLayouts = _EM_GetCopyOfPresetLayouts }
+-- `names`: an ordered list of preset NAMES (a Lua array — pass a Python list). A full
+-- replace, never a merge (mirrors MOCK_SET_BAG_INDEX_ENUM's convention).
+function MOCK_SET_EDITMODE_PRESETS(names)
+    MOCK.editModePresets.names = names or {}
+end
+function MOCK_SET_EDITMODE_PRESET_TYPE(name, layoutType)
+    MOCK.editModePresets.types[name] = layoutType
+end
+function MOCK_SET_EDITMODE_PRESET_MANAGER_ABSENT(b)
+    MOCK.editModePresets.managerAbsent = b and true or false
+    if MOCK.editModePresets.managerAbsent then
+        EditModePresetLayoutManager = nil
+    else
+        EditModePresetLayoutManager = { GetCopyOfPresetLayouts = _EM_GetCopyOfPresetLayouts }
+    end
+end
 
 -- Sound + taskbar-flash spy stubs (ADR 0319 D10, harness addition 1). Addon-agnostic WoW
 -- API -- any addon could call these, not just ChatWatcher -- so they land in the shared
@@ -2323,6 +2425,14 @@ local _TOGGLABLE_API = {
     -- "UnitDefense": "ABSENT") — every classic_era* profile lists it present (measured/
     -- harness-derived, unchanged from every pre-#44 caller), `forever.json` omits it.
     "UnitDefense",
+    -- ADR 0334 D3/D7, harness addition 4: the shared spell/item lookup helper's two
+    -- arms. "C_Spell.GetSpellInfo" is already registered above (ADR 0321-era entry);
+    -- its modern sibling "C_Spell.GetSpellSubtext" and the item-side modern accessor
+    -- join it here. The LEGACY globals "GetSpellInfo"/"GetSpellSubtext" become
+    -- togglable for the FIRST time — previously unconditional bare globals, now
+    -- measured ABSENT on Forever (forever_beta_1.60.1.69913_facet_pass.json's
+    -- `action.exists`) alongside the already-toggled legacy "GetItemInfo" above.
+    "C_Spell.GetSpellSubtext", "C_Item.GetItemInfo", "GetSpellInfo", "GetSpellSubtext",
 }
 local function _nilTogglableApi(name)
     local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
@@ -2453,6 +2563,11 @@ class Addon:
         # API-existence pass (mirrors every other profile-driven MOCK_SET_* call above).
         g.MOCK_SET_RESTRICTED_EVENTS(self.lua.table_from(profile["restricted_events"]))
         g.MOCK_SET_UNKNOWN_EVENTS(self.lua.table_from(profile["unknown_events"]))
+        # ADR 0334 harness additions 2/3: the Edit Mode preset-name roster and
+        # Enum.EditModeSystem, staged the SAME way as Enum.BagIndex above — a real
+        # client-wide namespace/manager, only its entries/roster vary per profile.
+        g.MOCK_SET_EDITMODE_PRESETS(self.lua.table_from(profile["edit_mode_presets"]))
+        g.MOCK_SET_EDITMODE_SYSTEM_ENUM(self.lua.table_from(profile["enum_edit_mode_system"]))
         if saved_vars:
             for name, value in saved_vars.items():
                 self.lua.globals()[name] = self._py_to_lua(value)
@@ -4255,13 +4370,42 @@ class Addon:
         if link is not None:
             self.g.MOCK_SET_ITEM_LINK(item_id, link)
 
-    def set_edit_mode_layouts(self, active_layout: str | None,
+    def set_spell_modern(self, spell_id: int, name: str, icon_id=None) -> None:
+        """Register a spell on the MODERN arm — ``C_Spell.GetSpellInfo(id)`` (ADR 0334
+        D3, harness addition 4) — a table return (``.name``/``.iconID``), independent of
+        the legacy ``set_spell`` table so a spec can stage the two arms to DIFFERENT
+        values and prove which one answered."""
+        self.g.MOCK_SET_SPELL_MODERN(spell_id, name, icon_id)
+
+    def set_spell_subtext_modern(self, spell_id: int, rank: str | None) -> None:
+        """Register a spell's rank TEXT on the MODERN arm — ``C_Spell.GetSpellSubtext(id)``
+        (ADR 0334 D3) — kept independent of the legacy ``set_spell_subtext`` table."""
+        self.g.MOCK_SET_SPELL_SUBTEXT_MODERN(spell_id, rank)
+
+    def set_item_info_modern(self, item_id: int, name: str, link: str | None = None) -> None:
+        """Register an item on the MODERN arm — ``C_Item.GetItemInfo(id)`` (ADR 0334 D3,
+        harness addition 4) — the SAME positional (name, link) shape the legacy global
+        answers, from a namespace, independent of the legacy ``set_item_info`` table."""
+        self.g.MOCK_SET_ITEM_INFO_MODERN(item_id, name, link)
+
+    def set_edit_mode_layouts(self, active_layout: int | None,
                               layouts: list[dict]) -> None:
-        """Stage ``C_EditMode.GetLayouts()``'s readable content (D8): ``active_layout``
-        plus a list of ``{"name", "type"?, "systems"?}`` dicts — omit ``"type"`` on an
-        entry to model shape drift (an unverified/older API returning a layout with no
-        ``type`` field, D8's honor-API posture)."""
+        """Stage ``C_EditMode.GetLayouts()``'s FLAT readable content (ADR 0334 D4/D7,
+        harness addition 1 — BREAKING: previously took a layout NAME; the client
+        answers a NUMBER, D6). ``layouts`` is a list of the client's own-keyed dicts:
+        ``{"layoutName", "layoutType"?, "systems"?}``, each system
+        ``{"system", "systemIndex"?, "isInDefaultPosition"?, "anchorInfo"?, "settings"?}``
+        — omit ``"layoutType"``/``"systemIndex"`` to model shape drift or the measured
+        single-instance-system case (D4/D5's honor-API posture); stage ``"anchorInfo"``/
+        ``"settings"`` on a system to prove D5 never lets them leak into captured data."""
         self.g.MOCK_SET_EDITMODE_LAYOUTS(active_layout, self._py_to_lua(layouts))
+
+    def set_edit_mode_layouts_key_missing(self, active_layout: int | None = None) -> None:
+        """Model a flat ``C_EditMode.GetLayouts()`` table with NO ``layouts`` key at all
+        (D4 — an unmeasured/older client shape) — distinct from
+        ``set_edit_mode_layouts(x, [])``, which is a PRESENT, empty ``layouts`` (a
+        captured state, per D4)."""
+        self.g.MOCK_SET_EDITMODE_LAYOUTS_KEY_ABSENT(active_layout)
 
     def set_edit_mode_api_absent(self, absent: bool = True) -> None:
         """Nil out the whole ``C_EditMode`` global (D8 existence-guard path). Mirrors
@@ -4272,6 +4416,26 @@ class Addon:
         """Make ``C_EditMode.GetLayouts()`` error() while ``C_EditMode`` itself stays
         defined (D8 pcall-guard path — distinct from outright absence)."""
         self.g.MOCK_SET_EDITMODE_ERROR(error)
+
+    def set_edit_mode_presets(self, names: list[str] | None) -> None:
+        """Stage ``EditModePresetLayoutManager:GetCopyOfPresetLayouts()`` (ADR 0334 D6,
+        harness addition 2) — an ORDERED list of preset NAMES; a preset object carries
+        ``layoutName`` ONLY by default (a preset's ``layoutType`` is unmeasured — see
+        ``set_edit_mode_preset_type`` for the one-off test that wants one). ``None``
+        clears to no presets (still a PRESENT, empty-roster manager — see
+        ``set_edit_mode_preset_manager_absent`` for the existence-guard path)."""
+        self.g.MOCK_SET_EDITMODE_PRESETS(self.lua.table_from(names or []))
+
+    def set_edit_mode_preset_type(self, name: str, layout_type: int) -> None:
+        """Stage ONE preset's ``layoutType`` (unmeasured on every real client so far —
+        the default mock never invents one; call this only where a spec genuinely needs
+        to pin an ``activePreset.type``)."""
+        self.g.MOCK_SET_EDITMODE_PRESET_TYPE(name, layout_type)
+
+    def set_edit_mode_preset_manager_absent(self, absent: bool = True) -> None:
+        """Nil out the whole ``EditModePresetLayoutManager`` global (D6 existence-guard
+        path — distinct from a present manager with an empty preset roster)."""
+        self.g.MOCK_SET_EDITMODE_PRESET_MANAGER_ABSENT(absent)
 
     def editmode_read_call_count(self) -> int:
         """How many times ``C_EditMode.GetLayouts()`` has been called — lets a spec assert
@@ -4352,11 +4516,39 @@ class Addon:
         return out
 
     def edit_mode(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
-        """The character's ``["editmode"]`` latest-wins metadata snapshot (ADR 0260), or
-        None if never captured OR omitted per D8 (an absent or erroring ``C_EditMode``
-        read)."""
+        """The character's ``["editmode"]`` latest-wins metadata snapshot (ADR 0334
+        D4-D6), or None if never captured OR omitted (an absent or erroring
+        ``C_EditMode`` read). Ratified emitted shape::
+
+            {"ts", "activeLayout": int, "presetCount": int (KEY ABSENT if unknown),
+             "activePreset": {"name", "type"} | (KEY ABSENT), "layouts": [
+                 {"name", "type", "systems": [
+                     {"system", "systemIndex"?, "systemName"?, "isInDefaultPosition"},
+                     ...]}, ...]}
+
+        Harness addition 5: ``layouts`` and each layout's ``systems`` arrive from the
+        Lua->Python conversion as a Lua-array-as-dict (``{1: {...}, 2: {...}}`` — 0260
+        A6) — FLATTENED here into ordered Python lists (sorted by the original 1..n
+        key) so a spec compares against a plain list, never a dict keyed by string/int
+        position. Every OTHER key is a direct passthrough."""
         raw = self.char(realm, name).get("editmode")
-        return raw if isinstance(raw, dict) else None
+        if not isinstance(raw, dict):
+            return None
+        out = dict(raw)
+        raw_layouts = out.get("layouts")
+        if isinstance(raw_layouts, dict):
+            ordered_layouts = []
+            for k in sorted(raw_layouts, key=lambda x: int(x)):
+                layout = raw_layouts[k]
+                if isinstance(layout, dict):
+                    layout = dict(layout)
+                    raw_systems = layout.get("systems")
+                    if isinstance(raw_systems, dict):
+                        layout["systems"] = [
+                            raw_systems[j] for j in sorted(raw_systems, key=lambda x: int(x))]
+                ordered_layouts.append(layout)
+            out["layouts"] = ordered_layouts
+        return out
 
 
 def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
