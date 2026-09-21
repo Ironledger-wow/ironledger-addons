@@ -29,5 +29,35 @@
     "LEARNED_SPELL_IN_TAB",
     "PLAYERBANKBAGSLOTS_CHANGED",
     "ZONE_CHANGED_SUBZONE"
-  ]
+  ],
+  "enum_bag_index": {
+    "Accountbanktab": -3,
+    "Characterbanktab": -2,
+    "Keyring": -1,
+    "Backpack": 0,
+    "Bag_1": 1,
+    "Bag_2": 2,
+    "Bag_3": 3,
+    "Bag_4": 4,
+    "ReagentBag": 5,
+    "CharacterBankTab_1": 6,
+    "CharacterBankTab_2": 7,
+    "CharacterBankTab_3": 8,
+    "CharacterBankTab_4": 9,
+    "CharacterBankTab_5": 10,
+    "CharacterBankTab_6": 11,
+    "CharacterBankTab_7": 12,
+    "CharacterBankTab_8": 13,
+    "CharacterBankTab_9": 14,
+    "AccountBankTab_1": 15,
+    "AccountBankTab_2": 16,
+    "AccountBankTab_3": 17,
+    "AccountBankTab_4": 18,
+    "AccountBankTab_5": 19,
+    "AccountBankTab_6": 20,
+    "AccountBankTab_7": 21,
+    "AccountBankTab_8": 22,
+    "AccountBankTab_9": 23
+  },
+  "num_total_equipped_bag_slots": 5
 }

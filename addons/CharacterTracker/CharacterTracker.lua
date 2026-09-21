@@ -10,8 +10,12 @@
 -- Sections (each carries its OWN capture `ts`, because each refreshes on its own
 -- events and the bank/recipes are only readable opportunistically):
 --   ["skills"]  — professions + ranks            (ADR 0031; PLAYER_LOGIN + SKILL_LINES_CHANGED)
---   ["bags"]    — carried bags 0–4: qty by itemID + per-(bag,slot) layout (ADRs 0036/0099; PLAYER_LOGIN + BAG_UPDATE_DELAYED)
---   ["bank"]    — bank -1 + 5–11: qty by itemID + per-(bag,slot) layout (ADRs 0036/0099; only while the bank frame is open)
+--   ["bags"]    — carried bags, numbered per client (ADR 0333: Era 0–4, Forever 0–5
+--                 including its profession bag slot): qty by itemID + per-(bag,slot)
+--                 layout (ADRs 0036/0099; PLAYER_LOGIN + BAG_UPDATE_DELAYED)
+--   ["bank"]    — bank, numbered per client (ADR 0333: Era -1/5–11, Forever 6–14): qty
+--                 by itemID + per-(bag,slot) layout (ADRs 0036/0099; only while the bank
+--                 frame is open)
 --   ["recipes"] — learned recipes per profession  (ADR 0038; only while a profession window is open)
 --   ["money"]   — liquid gold (copper) over time   (ADR 0046; login/logout + debounced change + heartbeat)
 --   ["auctions"]— my own open auctions             (ADR 0048; only while the AH owner list is loaded)
@@ -326,12 +330,12 @@ do
     end
 end
 
--- ── inventory: bags + bank (ADRs 0036/0099) ─────────────────────────────────
+-- ── inventory: bags + bank (ADRs 0036/0099/0333) ────────────────────────────
 -- One walk over a set of containers returns BOTH outputs (ADR 0099): the summed
 -- quantity-by-itemID map (the ADR 0036 aggregate, unchanged use) AND the per-(bag,
--- slot) LAYOUT, derived from the same pass so the two can never disagree. Bag ids
--- 0–4 are always readable; bank ids -1 and 5–11 only while the bank frame is open
--- (a closed bank returns 0 slots, which is why bank capture is gated on it).
+-- slot) LAYOUT, derived from the same pass so the two can never disagree. A bank
+-- container only ever reports real slots while the bank frame is open (a closed
+-- bank returns 0 slots, which is why bank capture is gated on it).
 --
 -- layout = { [bag] = { ["size"] = N, ["bagid"] =, ["baglink"] =,        -- bagid/baglink:
 --                      ["slots"] = { [slot] = { ["id"]=, ["n"]=, ["link"]= } } } }
@@ -339,8 +343,52 @@ end
 -- -1, which aren't items. OCCUPIED slots only; an empty-but-sized bag still records its
 -- size so the paperdoll draws the right grid. The full item ["link"] keeps random-suffix
 -- /enchant fidelity (ADR 0021), exactly like gear — that's what the slot hover resolves.
+--
+-- ADR 0333: a container NUMBER's meaning is per client, not universal — the legacy
+-- lists below are the Classic Era client's own numbering (bags 0–4, bank -1/5–11) and
+-- are read UNTOUCHED on that arm. A client whose own `Enum.BagIndex` names
+-- `CharacterBankTab_1` (D1) numbers containers differently (Forever: bags 0–5 including
+-- its profession bag slot, bank 6–14) and is read LIVE from that client's own published
+-- numbering instead (`carriedContainers`/`bankContainers` below), never from a second
+-- hardcoded list.
 local BAG_CONTAINERS  = { 0, 1, 2, 3, 4 }
 local BANK_CONTAINERS = { -1, 5, 6, 7, 8, 9, 10, 11 }
+
+-- D1: the arm is chosen by EXISTENCE, keyed specifically on `CharacterBankTab_1` —
+-- Era ships its own `Enum.BagIndex` too, but it never names that key (it calls
+-- container 6 `BankBag_1` instead), so the legacy arm above still wins there with no
+-- further check. Never dereference `Enum` beyond this one test on the legacy arm.
+local function modernContainerArm()
+    return Enum and Enum.BagIndex and Enum.BagIndex.CharacterBankTab_1 ~= nil
+end
+
+-- D2: the live carried set. Legacy arm: the literal BAG_CONTAINERS above. Modern arm:
+-- 0..NUM_TOTAL_EQUIPPED_BAG_SLOTS, read fresh on every call (never cached) so a live
+-- client value — or a fresh derivation after /reload — is always reflected. ONE shared
+-- set feeds both captureBags and buildConsumableCache.
+local function carriedContainers()
+    if not modernContainerArm() then return BAG_CONTAINERS end
+    local set = {}
+    for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do set[#set + 1] = bag end
+    return set
+end
+
+-- D3: the live bank set. Legacy arm: the literal BANK_CONTAINERS above, unchanged.
+-- Modern arm: every `Enum.BagIndex` entry whose
+-- key matches `CharacterBankTab_N` — never -1 (the keyring there, D4) and never an
+-- `AccountBankTab_N` (the account bank is not offered, D4) — sorted ascending so the
+-- emitted section never depends on `pairs()` order.
+local function bankContainers()
+    if not modernContainerArm() then return BANK_CONTAINERS end
+    local set = {}
+    for key, bag in pairs(Enum.BagIndex) do
+        if type(key) == "string" and key:match("^CharacterBankTab_%d+$") then
+            set[#set + 1] = bag
+        end
+    end
+    table.sort(set)
+    return set
+end
 
 local function snapshotContainers(containers)
     local items = {}
@@ -920,7 +968,7 @@ do
 end
 
 local function captureBags()
-    local items, containers = snapshotContainers(BAG_CONTAINERS)
+    local items, containers = snapshotContainers(carriedContainers())
     entry()["bags"] = { ["ts"] = time(), ["items"] = items, ["containers"] = containers }
 end
 
@@ -929,7 +977,7 @@ end
 local bankOpen = false
 local function captureBank()
     if not bankOpen then return end
-    local items, containers = snapshotContainers(BANK_CONTAINERS)
+    local items, containers = snapshotContainers(bankContainers())
     entry()["bank"] = { ["ts"] = time(), ["items"] = items, ["containers"] = containers }
 end
 
@@ -2529,7 +2577,7 @@ local function buildConsumableCache()
         return
     end
     consumableCache = {}
-    for _, bag in ipairs(BAG_CONTAINERS) do
+    for _, bag in ipairs(carriedContainers()) do
         local size = C_Container.GetContainerNumSlots(bag)
         if size and size > 0 then
             for slot = 1, size do
@@ -3836,6 +3884,13 @@ local handlers = {
     BANKFRAME_CLOSED = function() bankOpen = false end,
     PLAYERBANKSLOTS_CHANGED = captureBank,
     PLAYERBANKBAGSLOTS_CHANGED = captureBank,
+    -- ADR 0333 D8: the bank's main grid reports its true size only after this event
+    -- fires (measured: 0 slots at BANKFRAME_OPENED, the real size a beat later, in the
+    -- same second as BANK_TABS_CHANGED) — captureBank's own bankOpen gate applies, so
+    -- this is a no-op while the bank is closed, same as every other bank trigger.
+    -- Registration below is pcall-guarded, so this is safe to register unconditionally
+    -- even though Era's own client never sends the event.
+    BANK_TABS_CHANGED = captureBank,
     TRADE_SKILL_SHOW = captureRecipes,
     TRADE_SKILL_LIST_UPDATE = captureRecipes,
     -- ADR 0331 D3 amendment: measured on Forever that TRADE_SKILL_SHOW names the newly

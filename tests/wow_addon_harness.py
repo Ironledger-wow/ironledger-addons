@@ -75,6 +75,15 @@ def load_client_profile(name: str) -> dict:
     # Both default to `[]` so every pre-0331 profile is byte-for-byte unaffected.
     profile.setdefault("restricted_events", [])
     profile.setdefault("unknown_events", [])
+    # ADR 0333 D1/D2/D6/D7: the modern container-numbering surface a profile measures —
+    # the client's own `Enum.BagIndex` name->number table and `NUM_TOTAL_EQUIPPED_BAG_
+    # SLOTS`. Both default so every pre-0333 profile (and a profile that never measured
+    # this, i.e. every classic_era* fixture pre-dating this ADR) is byte-for-byte
+    # unaffected: `{}` means "no entries" (Enum.BagIndex still exists as a table, per
+    # D6 — only its entries vary), `None` means "this client never publishes the
+    # constant at all" (Era's own measured value).
+    profile.setdefault("enum_bag_index", {})
+    profile.setdefault("num_total_equipped_bag_slots", None)
     return profile
 
 # Mock WoW client. Defined in Lua so the addon's `:method()` / multi-return call sites work
@@ -982,6 +991,35 @@ C_Container = {
     end,
 }
 function GetInventoryItemLink() return nil end
+
+-- ── modern Enum.BagIndex + NUM_TOTAL_EQUIPPED_BAG_SLOTS (ADR 0333 D1/D2/D6) ──────
+-- `Enum` is a REAL, client-wide global namespace (not CharacterTracker-specific);
+-- EVERY measured client (Forever and Classic Era alike) defines `Enum.BagIndex` as a
+-- table, so it exists here UNCONDITIONALLY -- only its ENTRIES vary per client profile
+-- (D6: "Enum.BagIndex is ALWAYS a table; only its entries vary"). `NUM_TOTAL_EQUIPPED_
+-- BAG_SLOTS` is nil by default (Era's own measured value); `Addon.__init__` sets both
+-- from whichever profile is loaded, AFTER the API-existence pass.
+Enum = { BagIndex = {} }
+NUM_TOTAL_EQUIPPED_BAG_SLOTS = nil
+-- Replace Enum.BagIndex's entries WHOLESALE from a profile's measured `enum_bag_index`
+-- dict -- a full replace, never a merge, so a profile that omits a name genuinely lacks
+-- it (mirrors MOCK_SET_UNKNOWN_EVENTS/MOCK_SET_RESTRICTED_EVENTS above).
+function MOCK_SET_BAG_INDEX_ENUM(t)
+    Enum.BagIndex = {}
+    for k, v in pairs(t) do
+        Enum.BagIndex[k] = v
+    end
+end
+function MOCK_SET_NUM_EQUIPPED_BAG_SLOTS(n) NUM_TOTAL_EQUIPPED_BAG_SLOTS = n end
+-- Model a SIZED-BUT-EMPTY (or emptied-back-to-0 / newly-unreadable) container: size is
+-- otherwise only derivable from MOCK_SET_BAG_ITEM bumping it up to a stocked slot's
+-- index, so a genuinely empty container (the just-opened bank main grid before its
+-- slot data streams in, or a container that stops being readable on a later visit)
+-- needs this explicit setter (ADR 0333 harness addition 2).
+function MOCK_SET_BAG_SIZE(bag, size)
+    if not MOCK.bags[bag] then MOCK.bags[bag] = { size = size, slots = {} } end
+    MOCK.bags[bag].size = size
+end
 -- Consumable-use lookups (ADR 0122). GetItemSpell(itemID) is the reverse lookup mapping a
 -- usable item to its cast spell — (spellName, spellID) for a registered item, nil for a
 -- non-usable one (a cache miss). GetItemInfo(itemID) returns the item's display name as its
@@ -2406,6 +2444,11 @@ class Addon:
         g.WOW_PROJECT_ID = profile["project_id"]
         api_set = self.lua.table_from({name: True for name in profile["api"]})
         g.MOCK_APPLY_API_PROFILE(api_set)
+        # ADR 0333 D6: the modern container-numbering surface, staged right after the
+        # API-existence pass (Enum.BagIndex is a REAL client-wide namespace, not one of
+        # the togglable API names above — every profile gets it, only its entries vary).
+        g.MOCK_SET_BAG_INDEX_ENUM(self.lua.table_from(profile["enum_bag_index"]))
+        g.MOCK_SET_NUM_EQUIPPED_BAG_SLOTS(profile["num_total_equipped_bag_slots"])
         # ADR 0331 D5: stage the profile's restricted/unknown event sets AFTER the
         # API-existence pass (mirrors every other profile-driven MOCK_SET_* call above).
         g.MOCK_SET_RESTRICTED_EVENTS(self.lua.table_from(profile["restricted_events"]))
@@ -2904,6 +2947,16 @@ class Addon:
         handler forwards the payload (like CHAT_MSG_LOOT) to append a `["quests"]["turnins"]`
         row."""
         self.fire("QUEST_TURNED_IN", quest_id, xp, money)
+
+    # container layout setters (ADR 0333 harness addition 2) -----------------
+    def set_bag_size(self, bag: int, size: int) -> None:
+        """Model a SIZED-BUT-EMPTY container (or one that shrinks back to 0 slots on a
+        later visit): `MOCK_SET_BAG_ITEM` only ever bumps a container's size UP to a
+        stocked slot's index, so a container with no stocked slot at all — the bank's
+        just-opened main grid before its contents stream in, or one that goes stale/
+        unreadable on a later visit — needs this explicit setter to report a size other
+        than the harness's own 0 default."""
+        self.g.MOCK_SET_BAG_SIZE(bag, size)
 
     # consumable-use ledger (ADR 0122) --------------------------------------
     def stock_consumable(self, item_id: int, spell_id: int, *, item_name: str,
