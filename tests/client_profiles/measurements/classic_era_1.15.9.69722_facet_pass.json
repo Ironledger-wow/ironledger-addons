@@ -1,0 +1,432 @@
+{
+ "_about": "First probe measurement of the Classic Era client (1.15.9.69722, interface 11509, WOW_PROJECT_ID 2), 2026-09-20, one login on a level 1 priest, taken with the same ClientProbe facet pass used on the Forever beta. Source for the Era questions on ADR 0333 (Q5) and ADR 0334 (Q1). It was also the first Era launch since the Forever beta was installed: CharacterTracker's 6.1 MB saved file was read at launch and written back at logout, so the beta's saved-variables bug (issue #47) does not affect this client.",
+ "product": "wow_classic_era",
+ "containers": {
+  "bag_constants": {
+   "NUM_BAG_SLOTS": 4,
+   "NUM_TOTAL_EQUIPPED_BAG_SLOTS": "<nil>",
+   "NUM_REAGENTBAG_SLOTS": "<nil>",
+   "NUM_BANKBAGSLOTS": 6,
+   "BACKPACK_CONTAINER": 0,
+   "BANK_CONTAINER": -1
+  },
+  "enum_bag_index": {
+   "Accountbanktab": -5,
+   "Bankbag": -4,
+   "Reagentbank": -3,
+   "Keyring": -2,
+   "Bank": -1,
+   "Backpack": 0,
+   "Bag_1": 1,
+   "Bag_2": 2,
+   "Bag_3": 3,
+   "Bag_4": 4,
+   "ReagentBag": 5,
+   "BankBag_1": 6,
+   "BankBag_2": 7,
+   "BankBag_3": 8,
+   "BankBag_4": 9,
+   "BankBag_5": 10,
+   "BankBag_6": 11,
+   "BankBag_7": 12,
+   "AccountBankTab_1": 13,
+   "AccountBankTab_2": 14,
+   "AccountBankTab_3": 15,
+   "AccountBankTab_4": 16,
+   "AccountBankTab_5": 17
+  },
+  "container_sizes_away_from_the_bank": {
+   "-3": 0,
+   "-2": 32,
+   "-1": 24,
+   "0": 16,
+   "1": 12,
+   "2": 12,
+   "3": 12,
+   "4": 12,
+   "5": 0,
+   "6": 0,
+   "7": 0,
+   "8": 0,
+   "9": 0,
+   "10": 0,
+   "11": 0,
+   "12": 0,
+   "13": 0
+  },
+  "finding": "Enum.BagIndex has no CharacterBankTab_N entry and NUM_TOTAL_EQUIPPED_BAG_SLOTS is nil. The enum that IS present does not describe this client's live numbering: it names BankBag_1 as 6 and ReagentBag as 5, while the system of record holds Era bank bags captured at containers 5, 6 and 7 (six characters have one at 5). The keyring is -2 (32 slots) and the base bank -1 (24 slots)."
+ },
+ "editmode": {
+  "top_keys": {
+   "layouts": "table",
+   "activeLayout": "number"
+  },
+  "nested_under_layoutInfo": false,
+  "activeLayout": 7,
+  "presets_from_EditModePresetLayoutManager": [
+   "Modern",
+   "Classic"
+  ],
+  "GetActiveLayoutInfo": {
+   "layoutName": "Moneypleaze",
+   "layoutType": 2
+  },
+  "enum_layout_type": {
+   "Override": 3,
+   "Preset": 0,
+   "Character": 2,
+   "Account": 1
+  },
+  "enum_system": {
+   "ActionBar": 0,
+   "CastBar": 1,
+   "Minimap": 2,
+   "UnitFrame": 3,
+   "EncounterBar": 4,
+   "ExtraAbilities": 5,
+   "AuraFrame": 6,
+   "TalkingHeadFrame": 7,
+   "ChatFrame": 8,
+   "VehicleLeaveButton": 9,
+   "LootFrame": 10,
+   "HudTooltip": 11,
+   "ObjectiveTracker": 12,
+   "MicroMenu": 13,
+   "Bags": 14,
+   "StatusTrackingBar": 15,
+   "DurabilityFrame": 16,
+   "TimerBars": 17,
+   "VehicleSeatIndicator": 18,
+   "ArchaeologyBar": 19,
+   "CooldownViewer": 20,
+   "PersonalResourceDisplay": 21,
+   "EncounterEvents": 22,
+   "DamageMeter": 23,
+   "TotemActionBar": 24
+  },
+  "layouts": [
+   {
+    "layoutName": "My Default",
+    "layoutType": 1,
+    "system_count": 31,
+    "keys": {
+     "layoutName": "string",
+     "layoutType": "number",
+     "systems": "table"
+    },
+    "moved_count": 17
+   },
+   {
+    "layoutName": "Pickleslover",
+    "layoutType": 1,
+    "system_count": 31,
+    "keys": {
+     "layoutName": "string",
+     "layoutType": "number",
+     "systems": "table"
+    },
+    "moved_count": 17
+   },
+   {
+    "layoutName": "Foottickler",
+    "layoutType": 1,
+    "system_count": 31,
+    "keys": {
+     "layoutName": "string",
+     "layoutType": "number",
+     "systems": "table"
+    },
+    "moved_count": 15
+   },
+   {
+    "layoutName": "Default",
+    "layoutType": 1,
+    "system_count": 31,
+    "keys": {
+     "layoutName": "string",
+     "layoutType": "number",
+     "systems": "table"
+    },
+    "moved_count": 21
+   },
+   {
+    "layoutName": "Moneypleaze",
+    "layoutType": 2,
+    "system_count": 31,
+    "keys": {
+     "layoutName": "string",
+     "layoutType": "number",
+     "systems": "table"
+    },
+    "moved_count": 20
+   }
+  ],
+  "first_system_full": {
+   "settings": {
+    "1": {
+     "value": 0,
+     "setting": 0
+    },
+    "8": {
+     "value": 1,
+     "setting": 9
+    },
+    "3": {
+     "value": 12,
+     "setting": 2
+    },
+    "2": {
+     "value": 1,
+     "setting": 1
+    },
+    "5": {
+     "value": 3,
+     "setting": 4
+    },
+    "4": {
+     "value": 5,
+     "setting": 3
+    },
+    "7": {
+     "value": 1,
+     "setting": 8
+    },
+    "6": {
+     "value": 1,
+     "setting": 6
+    }
+   },
+   "anchorInfo": {
+    "relativeTo": "UIParent",
+    "point": "CENTER",
+    "relativePoint": "CENTER",
+    "offsetY": -180,
+    "offsetX": 0
+   },
+   "isInDefaultPosition": false,
+   "systemIndex": 1,
+   "system": 0
+  },
+  "finding": "The same FLAT shape as Forever. Two presets precede five saved layouts; activeLayout 7 is the fifth saved layout, a Character-type layout, which GetActiveLayoutInfo() also names. So the index rule holds with a different preset count, and the capture has been failing on this client for the same reason."
+ },
+ "action": {
+  "exists": {
+   "GetActionInfo": "function",
+   "GetSpellSubtext": "function",
+   "GetSpellInfo": "function",
+   "C_ActionBar_HasAction": "function",
+   "GetItemInfo": "function",
+   "C_Item_GetItemInfo": "function",
+   "GetBindingKey": "function",
+   "GetMacroInfo": "function",
+   "C_Spell_GetSpellInfo": "function",
+   "C_Spell_GetSpellSubtext": "function",
+   "HasAction": "function"
+  },
+  "constants": {
+   "NUM_ACTIONBAR_BUTTONS": 12,
+   "NUM_ACTIONBAR_PAGES": 6
+  },
+  "bars": {
+   "MainActionBar": {
+    "frame": "table",
+    "button_count": 12,
+    "button_1": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 1,
+     "field": 1
+    },
+    "button_12": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 12,
+     "field": 12
+    }
+   },
+   "MainMenuBar": {
+    "frame": "table",
+    "button_count": 12,
+    "button_1": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 1,
+     "field": 1
+    },
+    "button_12": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 12,
+     "field": 12
+    }
+   },
+   "MainMenuBarArtFrame": {
+    "frame": "table",
+    "button_count": 12,
+    "button_1": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 1,
+     "field": 1
+    },
+    "button_12": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 12,
+     "field": 12
+    }
+   },
+   "MultiBar5": {
+    "frame": "table",
+    "button_count": 12,
+    "button_1": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 145,
+     "field": 145
+    },
+    "button_12": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 156,
+     "field": 156
+    }
+   },
+   "MultiBar6": {
+    "frame": "table",
+    "button_count": 12,
+    "button_1": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 157,
+     "field": 157
+    },
+    "button_12": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 168,
+     "field": 168
+    }
+   },
+   "MultiBar7": {
+    "frame": "table",
+    "button_count": 12,
+    "button_1": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 169,
+     "field": 169
+    },
+    "button_12": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 180,
+     "field": 180
+    }
+   },
+   "MultiBarBottomLeft": {
+    "frame": "table",
+    "button_count": 12,
+    "button_1": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 61,
+     "field": 61
+    },
+    "button_12": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 72,
+     "field": 72
+    }
+   },
+   "MultiBarBottomRight": {
+    "frame": "table",
+    "button_count": 12,
+    "button_1": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 49,
+     "field": 49
+    },
+    "button_12": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 60,
+     "field": 60
+    }
+   },
+   "MultiBarLeft": {
+    "frame": "table",
+    "button_count": 12,
+    "button_1": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 37,
+     "field": 37
+    },
+    "button_12": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 48,
+     "field": 48
+    }
+   },
+   "MultiBarRight": {
+    "frame": "table",
+    "button_count": 12,
+    "button_1": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 25,
+     "field": 25
+    },
+    "button_12": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": 36,
+     "field": 36
+    }
+   },
+   "PetActionBar": {
+    "frame": "table",
+    "button_count": 10,
+    "button_1": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": "no-method",
+     "field": "<nil>"
+    },
+    "button_12": null
+   },
+   "StanceBar": {
+    "frame": "table",
+    "button_count": 10,
+    "button_1": {
+     "attr": "<nil>",
+     "calc": "no-fn",
+     "method": "no-method",
+     "field": "<nil>"
+    },
+    "button_12": null
+   }
+  },
+  "bar_5_binding_commands": {
+   "MULTIACTIONBAR7BUTTON1": "<unbound>",
+   "MULTIACTIONBAR5BUTTON1": "<unbound>",
+   "MULTIACTIONBAR6BUTTON1": "<unbound>",
+   "MULTIACTIONBAR5BUTTON12": "<unbound>",
+   "MULTIACTIONBAR6BUTTON12": "<unbound>",
+   "MULTIACTIONBAR7BUTTON12": "<unbound>"
+  },
+  "finding": "MainMenuBar and MainActionBar both exist. MultiBar5, MultiBar6 and MultiBar7 exist here too and own slots 145 to 180, so the 120-slot walk and the five-bar candidate list miss them on this client as well. Both the legacy globals and C_Spell / C_Item exist."
+ },
+ "defense": {
+  "UnitDefenseSkill": "ABSENT",
+  "UnitDefense": {
+   "1": 1,
+   "2": 0,
+   "count": 2
+  }
+ }
+}
