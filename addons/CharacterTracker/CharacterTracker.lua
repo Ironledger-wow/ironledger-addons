@@ -121,10 +121,8 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 60  -- ADR 0334: ["actionbars"] gains MultiBar5-7 + the D2 contents
-                            -- ceiling extension and D3's shared spell/item resolvers;
-                            -- ["editmode"] is re-read FLAT (D4-D6), a genuine emission-
-                            -- shape change even though no prior version ever wrote it.
+local SCHEMA_VERSION = 61  -- ADR 0339: entry() captures the player's race token, so
+                            -- every character's profile row re-writes at its next login.
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -876,6 +874,10 @@ local function entry()
     -- Class token, e.g. "PALADIN" (locale-independent, for color/crest; ADR 0054).
     -- UnitClass returns (localizedName, englishToken, classID); keep the token.
     c["class"] = select(2, UnitClass("player"))
+    -- Race token, e.g. "Orc" (locale-independent, ADR 0339 D1). UnitRace returns
+    -- (localizedName, englishToken, raceID); keep the token, unguarded like its
+    -- neighbours -- it's a core unit accessor on every client (ADR 0321's registry).
+    c["race"] = select(2, UnitRace("player"))
     -- Rename-stable self GUID (ADR 0182): Player-<realmID>-<hexSerial>, assigned at
     -- character creation and unchanged by a display-name rename (though NOT stable across a
     -- realm transfer). Read dynamically each capture, not cached, so it always reflects the

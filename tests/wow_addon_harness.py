@@ -241,8 +241,12 @@ function MOCK_ENTER(id, name, itype, diff)
     MOCK.instance = { id = id, name = name, type = itype or "party", difficulty = diff or "Normal" }
 end
 function MOCK_LEAVE() MOCK.instance = nil end
-function MOCK_ADD_UNIT(unit, guid, name, class, level)
-    MOCK.units[unit] = { guid = guid, name = name, class = class, level = level }
+-- `race` (ADR 0339 harness addition 1) is a trailing 6th field, stored VERBATIM (no
+-- folding/validation, exactly like `class`) and may be nil — every pre-0339 5-arg
+-- caller leaves it unset, so `MOCK.units[unit].race` reads nil for them exactly as
+-- it always has (there was no `race` field at all before this addition).
+function MOCK_ADD_UNIT(unit, guid, name, class, level, race)
+    MOCK.units[unit] = { guid = guid, name = name, class = class, level = level, race = race }
     if unit ~= "player" then MOCK.groupNum = MOCK.groupNum + 1 end
 end
 -- Mutate an existing unit's level in place (e.g. drop the player's UnitLevel to a stale
@@ -529,6 +533,14 @@ function UnitName(u) local x = MOCK.units[u]; return x and x.name or nil end
 function UnitClass(u) local x = MOCK.units[u]; return nil, (x and x.class or nil) end  -- (localized, TOKEN)
 function UnitLevel(u) local x = MOCK.units[u]; return x and x.level or nil end
 function UnitFactionGroup(u) return MOCK.faction end
+-- `UnitRace` (ADR 0339 harness addition 2) -- a core unit accessor present on every
+-- client (D1), so unlike the togglable `api`-profile namespaces it is UNCONDITIONAL
+-- in `_PRELUDE`, beside its three neighbours above. Three returns, mirroring the real
+-- `UnitRace(unit) -> localizedName, englishToken, raceID`; only the 2nd (the token) is
+-- ever read by the addon. Note Lua truthiness: an empty-string race is TRUTHY, so
+-- `x.race or nil` with `x.race == ""` evaluates to `""`, not nil -- an "answered
+-- empty" race survives distinct from a "never answered" (nil) one.
+function UnitRace(u) local x = MOCK.units[u]; return nil, (x and x.race or nil), nil end
 
 function CombatLogGetCurrentEventInfo()
     local c = MOCK.clog
@@ -2679,8 +2691,12 @@ class Addon:
     def leave_instance(self) -> None:
         self.g.MOCK_LEAVE()
 
-    def add_unit(self, unit: str, guid: str, name: str, cls: str, level: int) -> None:
-        self.g.MOCK_ADD_UNIT(unit, guid, name, cls, level)
+    def add_unit(self, unit: str, guid: str, name: str, cls: str, level: int,
+                 race: str | None = None) -> None:
+        """`race` (ADR 0339 harness addition 3): trailing optional arg forwarded to
+        `MOCK_ADD_UNIT` verbatim (nil/None by default), so every existing 5-arg call
+        site is unaffected."""
+        self.g.MOCK_ADD_UNIT(unit, guid, name, cls, level, race)
 
     def clear_group(self) -> None:
         self.g.MOCK_CLEAR_GROUP()
@@ -4553,13 +4569,16 @@ class Addon:
 
 def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
                player_class: str = "DRUID", player_level: int = 21,
-               realm: str = "Whitemane", client: str = "classic_era") -> Addon:
+               realm: str = "Whitemane", client: str = "classic_era",
+               player_race: str | None = None) -> Addon:
     """Boot the addon with a player unit already present (the minimum every capture path
     needs: `entry()` reads realm/name/class to key the SavedVariables row). Pass
     ``client="classic_era_no_timer"`` to model a client build lacking ``C_Timer``
     entirely (ADR 0211 sync-fallback case) — see ``Addon.__init__`` (ADR 0321 D6;
-    replaces the retired ``c_timer=False`` flag)."""
+    replaces the retired ``c_timer=False`` flag). `player_race` (ADR 0339 harness
+    addition 4) forwards to the internal `add_unit`; defaults to `None`, so every
+    existing spec keeps capturing no race at all."""
     a = Addon(client=client)
     a.g.MOCK_SET_REALM(realm)   # wire the advertised realm kwarg to GetRealmName()
-    a.add_unit("player", player_guid, player_name, player_class, player_level)
+    a.add_unit("player", player_guid, player_name, player_class, player_level, player_race)
     return a
