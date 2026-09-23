@@ -5,156 +5,1226 @@
     "journalator_loaded": false,
     "issecretvalue_exists": true,
     "every_registered_event_was_known_to_the_client": true,
-    "hooked": ["AcceptTrade", "AutoLootMailItem", "BuyMerchantItem", "BuyTrainerService", "BuybackItem", "CancelTrade", "GetQuestReward", "InitiateTrade", "LootSlot", "PickupMerchantItem", "RepairAllItems", "SellCursorItem", "SendMail", "TakeInboxItem", "TakeInboxMoney", "TakeTaxiNode", "C_Container.PickupContainerItem", "C_Container.UseContainerItem", "C_AuctionHouse.CalculateCommodityDeposit", "C_AuctionHouse.CalculateItemDeposit", "C_AuctionHouse.CancelAuction", "C_AuctionHouse.CancelCommoditiesPurchase", "C_AuctionHouse.ConfirmCommoditiesPurchase", "C_AuctionHouse.PlaceBid", "C_AuctionHouse.PostCommodity", "C_AuctionHouse.PostItem", "C_AuctionHouse.QueryBids", "C_AuctionHouse.QueryOwnedAuctions", "C_AuctionHouse.ReplicateItems", "C_AuctionHouse.SendBrowseQuery", "C_AuctionHouse.SendSearchQuery", "C_AuctionHouse.SendSellSearchQuery", "C_AuctionHouse.StartCommoditiesPurchase"],
-    "absent": ["UseContainerItem", "GetMerchantItemInfo"]
+    "hooked": [
+      "AcceptTrade",
+      "AutoLootMailItem",
+      "BuyMerchantItem",
+      "BuyTrainerService",
+      "BuybackItem",
+      "CancelTrade",
+      "GetQuestReward",
+      "InitiateTrade",
+      "LootSlot",
+      "PickupMerchantItem",
+      "RepairAllItems",
+      "SellCursorItem",
+      "SendMail",
+      "TakeInboxItem",
+      "TakeInboxMoney",
+      "TakeTaxiNode",
+      "C_Container.PickupContainerItem",
+      "C_Container.UseContainerItem",
+      "C_AuctionHouse.CalculateCommodityDeposit",
+      "C_AuctionHouse.CalculateItemDeposit",
+      "C_AuctionHouse.CancelAuction",
+      "C_AuctionHouse.CancelCommoditiesPurchase",
+      "C_AuctionHouse.ConfirmCommoditiesPurchase",
+      "C_AuctionHouse.PlaceBid",
+      "C_AuctionHouse.PostCommodity",
+      "C_AuctionHouse.PostItem",
+      "C_AuctionHouse.QueryBids",
+      "C_AuctionHouse.QueryOwnedAuctions",
+      "C_AuctionHouse.ReplicateItems",
+      "C_AuctionHouse.SendBrowseQuery",
+      "C_AuctionHouse.SendSearchQuery",
+      "C_AuctionHouse.SendSellSearchQuery",
+      "C_AuctionHouse.StartCommoditiesPurchase"
+    ],
+    "absent": [
+      "UseContainerItem",
+      "GetMerchantItemInfo"
+    ]
+  },
+  "owed": {
+    "_about": "The single list of what this pass still has to measure. Issue #53 and epic #38 point here and carry no copy. An entry is deleted when its result lands in this file; the issue closes when the list is empty. Each needs the client.",
+    "items": [
+      {
+        "id": "seller_invoice",
+        "for": "ADR 0337 D3",
+        "what": "Collect the sale mail for the Crawler Claws that sold 2026-09-20 (auction 5497906) on the Alliance character and record GetInboxInvoiceInfo: proceeds, the house cut, whether the deposit returns."
+      },
+      {
+        "id": "expiry_mail",
+        "for": "ADR 0337 Q2",
+        "what": "Collect the expiry mails for the Scroll: CWAL and Scroll of Protection 8-hour posts of 2026-09-20 and record whether they carry an invoice (a cancel mail carries none)."
+      },
+      {
+        "id": "bid_not_buyout",
+        "for": "ADR 0337 D3",
+        "what": "Place a bid below buyout, then be outbid, and record the bid mail and the refund."
+      },
+      {
+        "id": "taxi",
+        "for": "ADR 0336 D9",
+        "what": "Take one flight. Three flight-map openings on 2026-09-21 took none, so TakeTaxiNode and the fare are unseen."
+      },
+      {
+        "id": "trade_partner_side",
+        "for": "ADR 0336 D11",
+        "what": "One trade where the partner gives an item or copper, so GetTradeTargetItemInfo and GetTargetTradeMoney above zero are seen."
+      },
+      {
+        "id": "replicate_throttle",
+        "for": "ADR 0323 D3",
+        "what": "With the auction house open, call C_AuctionHouse.ReplicateItems() at about 5, 10, 15 and 20 minutes after an accepted call; the first answered call bounds the interval. Only a lower bound of 80 s is known, and a refusal is silent."
+      }
+    ]
   },
   "secrecy": {
     "_about": "GetMoney() was read on every recorded row (2,151 rows; 171 of the 1,404 rows recorded after the combat flag was added had UnitAffectingCombat('player') true) and never returned a secret. Loot reads taken in combat were plain values too.",
     "money_secret_rows": 0,
-    "loot_in_combat": {"combat": true, "slots_readable": true, "source_readable": true, "money_before": 437, "money_after": 461, "coin": 24}
+    "loot_in_combat": {
+      "combat": true,
+      "slots_readable": true,
+      "source_readable": true,
+      "money_before": 437,
+      "money_after": 461,
+      "coin": 24
+    }
   },
   "reload_artifact": "TAXIMAP_CLOSED fires once about three seconds before every /reload with no taxi map open. It is UI teardown, not a flight-map event.",
   "repair": {
-    "sequence": ["PLAYER_INTERACTION_MANAGER_FRAME_SHOW(3)", "MERCHANT_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW(5)", "MERCHANT_UPDATE", "call RepairAllItems()", "UPDATE_INVENTORY_DURABILITY x5", "PLAYER_MONEY", "MERCHANT_CLOSED x2", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE(5) x2"],
-    "at_merchant_show": {"CanMerchantRepair": true, "GetRepairAllCost": [13, true], "UnitGUID_npc": "Creature-0-4621-2991-81990-271465-00003012FF"},
-    "at_repair_call": {"GetRepairAllCost": [13, true], "_note": "still readable in the post-hook"},
-    "money": {"before": 351, "after": 338, "delta": -13, "player_money_lag_seconds": 0.6}
+    "sequence": [
+      "PLAYER_INTERACTION_MANAGER_FRAME_SHOW(3)",
+      "MERCHANT_SHOW",
+      "PLAYER_INTERACTION_MANAGER_FRAME_SHOW(5)",
+      "MERCHANT_UPDATE",
+      "call RepairAllItems()",
+      "UPDATE_INVENTORY_DURABILITY x5",
+      "PLAYER_MONEY",
+      "MERCHANT_CLOSED x2",
+      "PLAYER_INTERACTION_MANAGER_FRAME_HIDE(5) x2"
+    ],
+    "at_merchant_show": {
+      "CanMerchantRepair": true,
+      "GetRepairAllCost": [
+        13,
+        true
+      ],
+      "UnitGUID_npc": "Creature-0-4621-2991-81990-271465-00003012FF"
+    },
+    "at_repair_call": {
+      "GetRepairAllCost": [
+        13,
+        true
+      ],
+      "_note": "still readable in the post-hook"
+    },
+    "money": {
+      "before": 351,
+      "after": 338,
+      "delta": -13,
+      "player_money_lag_seconds": 0.6
+    }
   },
   "loot": {
-    "sequence_per_loot": ["LOOT_READY(autoLoot=true)", "LOOT_OPENED", "LOOT_READY", "LOOT_SLOT_CLEARED per slot", "LOOT_CLOSED x2", "CHAT_MSG_LOOT per item", "PLAYER_MONEY (coin only)", "CHAT_MSG_MONEY (coin only, about 1s later)"],
-    "_note": "LOOT_READY fires twice and LOOT_CLOSED fires twice on every loot. LootSlot() is not called under auto-loot; it was called only for manual loots with full bags.",
-    "GetLootSlotInfo_returns": ["icon", "name", "quantity", "currencyID", "quality", "locked", "isQuestItem", "questID", "isActive", "isCoin"],
-    "GetLootSourceInfo_returns": ["sourceGUID", "quantity"],
-    "samples": [
-      {"kind": "herb node", "slot": [133939, "Peacebloom", 1, null, 1, false, false, null, null, false], "slotType": 1, "source": ["GameObject-0-4621-2991-81990-1618-000030B545", 1], "link": "|cnIQ1:|Hitem:2447::::::::10:1484:::::::::|h[Peacebloom]|h|r"},
-      {"kind": "quest object", "slot_name": "Ripe Stormapple", "slotType": 1, "source": ["GameObject-0-4621-2991-81990-578937-000030B182", 1]},
-      {"kind": "mob item", "slot": [133707, "Cracked Bill", 1, null, 0, false, false, null, null, false], "slotType": 1, "source": ["Creature-0-4621-2991-81990-251707-000030B2CF", 1]},
-      {"kind": "mob coin", "slot": [133789, "29 Copper", 0, null, 1, false, false, null, null, true], "slotType": 2, "source": ["Creature-0-4621-2991-81990-252802-000030B1E6", 29], "money": {"before": 338, "after": 367, "delta": 29}}
+    "sequence_per_loot": [
+      "LOOT_READY(autoLoot=true)",
+      "LOOT_OPENED",
+      "LOOT_READY",
+      "LOOT_SLOT_CLEARED per slot",
+      "LOOT_CLOSED x2",
+      "CHAT_MSG_LOOT per item",
+      "PLAYER_MONEY (coin only)",
+      "CHAT_MSG_MONEY (coin only, about 1s later)"
     ],
-    "container": {"_about": "A Battered Chest, second character, bags nearly full so three slots were looted by hand.", "LOOT_OPENED_args": [true, false], "map": 1412, "slots": [{"info": [133789, "34 Copper", 0, null, 1, false, false, null, null, true], "slotType": 2, "source": ["GameObject-0-6783-1-77531-106318-000031ABF6", 34]}, {"info": [134829, "Minor Healing Potion", 2, null, 1, false, false, null, null, false], "slotType": 1, "source": ["GameObject-0-6783-1-77531-106318-000031ABF6", 1]}, {"info": [134534, "Forest Mushroom Cap", 2, null, 1, false, false, null, null, false], "slotType": 1, "source": ["GameObject-0-6783-1-77531-106318-000031ABF6", 2]}], "_note": "a chest is a GameObject source like a herb node (object id 106318); the coin slot, PLAYER_MONEY (+34) and CHAT_MSG_MONEY behave exactly as on a mob. A hand loot is call LootSlot(slot), LOOT_SLOT_CHANGED x2, LOOT_SLOT_CLEARED x2, CHAT_MSG_LOOT; LOOT_CLOSED fired once here."},
+    "_note": "LOOT_READY fires twice and LOOT_CLOSED fires twice on every loot. LootSlot() is not called under auto-loot; it was called only for manual loots with full bags.",
+    "GetLootSlotInfo_returns": [
+      "icon",
+      "name",
+      "quantity",
+      "currencyID",
+      "quality",
+      "locked",
+      "isQuestItem",
+      "questID",
+      "isActive",
+      "isCoin"
+    ],
+    "GetLootSourceInfo_returns": [
+      "sourceGUID",
+      "quantity"
+    ],
+    "samples": [
+      {
+        "kind": "herb node",
+        "slot": [
+          133939,
+          "Peacebloom",
+          1,
+          null,
+          1,
+          false,
+          false,
+          null,
+          null,
+          false
+        ],
+        "slotType": 1,
+        "source": [
+          "GameObject-0-4621-2991-81990-1618-000030B545",
+          1
+        ],
+        "link": "|cnIQ1:|Hitem:2447::::::::10:1484:::::::::|h[Peacebloom]|h|r"
+      },
+      {
+        "kind": "quest object",
+        "slot_name": "Ripe Stormapple",
+        "slotType": 1,
+        "source": [
+          "GameObject-0-4621-2991-81990-578937-000030B182",
+          1
+        ]
+      },
+      {
+        "kind": "mob item",
+        "slot": [
+          133707,
+          "Cracked Bill",
+          1,
+          null,
+          0,
+          false,
+          false,
+          null,
+          null,
+          false
+        ],
+        "slotType": 1,
+        "source": [
+          "Creature-0-4621-2991-81990-251707-000030B2CF",
+          1
+        ]
+      },
+      {
+        "kind": "mob coin",
+        "slot": [
+          133789,
+          "29 Copper",
+          0,
+          null,
+          1,
+          false,
+          false,
+          null,
+          null,
+          true
+        ],
+        "slotType": 2,
+        "source": [
+          "Creature-0-4621-2991-81990-252802-000030B1E6",
+          29
+        ],
+        "money": {
+          "before": 338,
+          "after": 367,
+          "delta": 29
+        }
+      }
+    ],
+    "container": {
+      "_about": "A Battered Chest, second character, bags nearly full so three slots were looted by hand.",
+      "LOOT_OPENED_args": [
+        true,
+        false
+      ],
+      "map": 1412,
+      "slots": [
+        {
+          "info": [
+            133789,
+            "34 Copper",
+            0,
+            null,
+            1,
+            false,
+            false,
+            null,
+            null,
+            true
+          ],
+          "slotType": 2,
+          "source": [
+            "GameObject-0-6783-1-77531-106318-000031ABF6",
+            34
+          ]
+        },
+        {
+          "info": [
+            134829,
+            "Minor Healing Potion",
+            2,
+            null,
+            1,
+            false,
+            false,
+            null,
+            null,
+            false
+          ],
+          "slotType": 1,
+          "source": [
+            "GameObject-0-6783-1-77531-106318-000031ABF6",
+            1
+          ]
+        },
+        {
+          "info": [
+            134534,
+            "Forest Mushroom Cap",
+            2,
+            null,
+            1,
+            false,
+            false,
+            null,
+            null,
+            false
+          ],
+          "slotType": 1,
+          "source": [
+            "GameObject-0-6783-1-77531-106318-000031ABF6",
+            2
+          ]
+        }
+      ],
+      "_note": "a chest is a GameObject source like a herb node (object id 106318); the coin slot, PLAYER_MONEY (+34) and CHAT_MSG_MONEY behave exactly as on a mob. A hand loot is call LootSlot(slot), LOOT_SLOT_CHANGED x2, LOOT_SLOT_CLEARED x2, CHAT_MSG_LOOT; LOOT_CLOSED fired once here."
+    },
     "target_is_not_the_source": "A Peacebloom node was looted while a mob was still targeted: UnitName('target') named the mob, GetLootSourceInfo named the node. The source must be read from GetLootSourceInfo.",
-    "map": {"C_Map.GetBestMapForUnit": 2521}
+    "map": {
+      "C_Map.GetBestMapForUnit": 2521
+    }
   },
   "quest_turn_in": {
-    "sequence": ["QUEST_COMPLETE", "call GetQuestReward(choiceIndex)", "CHAT_MSG_COMBAT_XP_GAIN", "CHAT_MSG_SYSTEM x2-3", "QUEST_TURNED_IN(questID, xp, money)", "QUEST_LOOT_RECEIVED(questID, itemLink, quantity) per item received", "CHAT_MSG_COMBAT_FACTION_CHANGE (reputation quests)", "PLAYER_MONEY (money quests)", "QUEST_REMOVED(questID, false)"],
+    "sequence": [
+      "QUEST_COMPLETE",
+      "call GetQuestReward(choiceIndex)",
+      "CHAT_MSG_COMBAT_XP_GAIN",
+      "CHAT_MSG_SYSTEM x2-3",
+      "QUEST_TURNED_IN(questID, xp, money)",
+      "QUEST_LOOT_RECEIVED(questID, itemLink, quantity) per item received",
+      "CHAT_MSG_COMBAT_FACTION_CHANGE (reputation quests)",
+      "PLAYER_MONEY (money quests)",
+      "QUEST_REMOVED(questID, false)"
+    ],
     "_note": "QUEST_LOOT_RECEIVED is not strictly ordered against QUEST_TURNED_IN (one turn-in had one before and one after); group by its questID. QUEST_FINISHED fires several times around a turn-in and is not a usable trigger.",
     "turn_ins": [
-      {"QUEST_TURNED_IN": [92679, 390, 0], "GetQuestReward_arg": 0, "numRewards": 0, "numChoices": 0, "received": []},
-      {"QUEST_TURNED_IN": [92682, 775, 0], "GetQuestReward_arg": 0, "numRewards": 1, "numChoices": 0, "received": [[252032, 5]]},
-      {"QUEST_TURNED_IN": [92684, 600, 0], "GetQuestReward_arg": 3, "numRewards": 1, "numChoices": 3, "choices_item_ids": [257340, 257331, 257334], "received": [[252032, 5], [257334, 1]], "_note": "GetQuestReward's argument is the index of the chosen reward; the chosen item arrives as a QUEST_LOOT_RECEIVED like any other."},
-      {"QUEST_TURNED_IN": [92698, 200, 0], "GetQuestReward_arg": 0, "numRewards": 0, "numChoices": 0, "received": []},
-      {"QUEST_TURNED_IN": [92683, 600, 0], "GetQuestReward_arg": 0, "numRewards": 2, "numChoices": 0, "received": [[263329, 1], [2455, 5]]},
-      {"QUEST_TURNED_IN": [92849, 850, 0], "numRepRewards": 1, "faction_change_line": "Reputation with High Order increased by 100."},
-      {"QUEST_TURNED_IN": [92703, 600, 0], "GetQuestReward_arg": 1, "numRepRewards": 2, "received": [[263312, 1]], "faction_change_line": "Reputation with High Order increased by 100.", "_note": "two reputation rewards reported, one faction-change line seen"},
-      {"QUEST_TURNED_IN": [92850, 850, 700], "GetRewardMoney_at_QUEST_COMPLETE": 700, "numRepRewards": 1, "money": {"before": 1253, "after": 1953, "delta": 700, "player_money_lag_seconds": 0.2}, "faction_change_line": "Reputation with High Order increased by 100."}
+      {
+        "QUEST_TURNED_IN": [
+          92679,
+          390,
+          0
+        ],
+        "GetQuestReward_arg": 0,
+        "numRewards": 0,
+        "numChoices": 0,
+        "received": []
+      },
+      {
+        "QUEST_TURNED_IN": [
+          92682,
+          775,
+          0
+        ],
+        "GetQuestReward_arg": 0,
+        "numRewards": 1,
+        "numChoices": 0,
+        "received": [
+          [
+            252032,
+            5
+          ]
+        ]
+      },
+      {
+        "QUEST_TURNED_IN": [
+          92684,
+          600,
+          0
+        ],
+        "GetQuestReward_arg": 3,
+        "numRewards": 1,
+        "numChoices": 3,
+        "choices_item_ids": [
+          257340,
+          257331,
+          257334
+        ],
+        "received": [
+          [
+            252032,
+            5
+          ],
+          [
+            257334,
+            1
+          ]
+        ],
+        "_note": "GetQuestReward's argument is the index of the chosen reward; the chosen item arrives as a QUEST_LOOT_RECEIVED like any other."
+      },
+      {
+        "QUEST_TURNED_IN": [
+          92698,
+          200,
+          0
+        ],
+        "GetQuestReward_arg": 0,
+        "numRewards": 0,
+        "numChoices": 0,
+        "received": []
+      },
+      {
+        "QUEST_TURNED_IN": [
+          92683,
+          600,
+          0
+        ],
+        "GetQuestReward_arg": 0,
+        "numRewards": 2,
+        "numChoices": 0,
+        "received": [
+          [
+            263329,
+            1
+          ],
+          [
+            2455,
+            5
+          ]
+        ]
+      },
+      {
+        "QUEST_TURNED_IN": [
+          92849,
+          850,
+          0
+        ],
+        "numRepRewards": 1,
+        "faction_change_line": "Reputation with High Order increased by 100."
+      },
+      {
+        "QUEST_TURNED_IN": [
+          92703,
+          600,
+          0
+        ],
+        "GetQuestReward_arg": 1,
+        "numRepRewards": 2,
+        "received": [
+          [
+            263312,
+            1
+          ]
+        ],
+        "faction_change_line": "Reputation with High Order increased by 100.",
+        "_note": "two reputation rewards reported, one faction-change line seen"
+      },
+      {
+        "QUEST_TURNED_IN": [
+          92850,
+          850,
+          700
+        ],
+        "GetRewardMoney_at_QUEST_COMPLETE": 700,
+        "numRepRewards": 1,
+        "money": {
+          "before": 1253,
+          "after": 1953,
+          "delta": 700,
+          "player_money_lag_seconds": 0.2
+        },
+        "faction_change_line": "Reputation with High Order increased by 100."
+      }
     ],
-    "GetQuestItemInfo_returns": ["name", "texture", "quantity", "quality", "isUsable", "itemID", "questRewardContextFlags"],
+    "GetQuestItemInfo_returns": [
+      "name",
+      "texture",
+      "quantity",
+      "quality",
+      "isUsable",
+      "itemID",
+      "questRewardContextFlags"
+    ],
     "reward_link_differs": "The link read at QUEST_COMPLETE carries bonus fields the received link does not (|Hitem:252032::::::::10:1484::11:1:3524::::::| against |Hitem:252032::::::::10:1484:::::::::|). The item id is the same.",
     "giver_guid_readable": "UnitGUID('npc') at QUEST_COMPLETE, e.g. Creature-0-4621-2991-81990-252800-000030B41B",
     "reputation_by_faction_id": {
       "_about": "Three turn-ins on the second character. Every faction's (factionID, currentStanding) was snapshotted through C_Reputation.GetFactionDataByIndex at QUEST_COMPLETE, at QUEST_TURNED_IN and on UPDATE_FACTION, and the snapshots were diffed.",
-      "GetQuestLogRewardFactionInfo(i)_returns": ["factionID", "amount in hundredths of a point"],
+      "GetQuestLogRewardFactionInfo(i)_returns": [
+        "factionID",
+        "amount in hundredths of a point"
+      ],
       "turn_ins": [
-        {"QUEST_TURNED_IN": [96130, 350, 110], "numRepRewards": 5, "GetQuestLogRewardFactionInfo": [[81, 5000], [67, 1250], [68, 1250], [76, 1250], [530, 1250]], "standing_change_by_id": {"81": 50, "67": 13, "68": 13, "76": 13, "530": 13}, "chat_lines": 5, "_note": "1250 hundredths is 12.5 and the standing moved by 13: the offered amount is not the amount gained, the standings diff is"},
-        {"QUEST_TURNED_IN": [771, 625, 0], "numRepRewards": 1, "GetQuestLogRewardFactionInfo": [[81, 10000]], "standing_change_by_id": {"81": 100}},
-        {"QUEST_TURNED_IN": [748, 450, 0], "numRepRewards": 1, "GetQuestLogRewardFactionInfo": [[81, 10000]], "standing_change_by_id": {"81": 100}}
+        {
+          "QUEST_TURNED_IN": [
+            96130,
+            350,
+            110
+          ],
+          "numRepRewards": 5,
+          "GetQuestLogRewardFactionInfo": [
+            [
+              81,
+              5000
+            ],
+            [
+              67,
+              1250
+            ],
+            [
+              68,
+              1250
+            ],
+            [
+              76,
+              1250
+            ],
+            [
+              530,
+              1250
+            ]
+          ],
+          "standing_change_by_id": {
+            "81": 50,
+            "67": 13,
+            "68": 13,
+            "76": 13,
+            "530": 13
+          },
+          "chat_lines": 5,
+          "_note": "1250 hundredths is 12.5 and the standing moved by 13: the offered amount is not the amount gained, the standings diff is"
+        },
+        {
+          "QUEST_TURNED_IN": [
+            771,
+            625,
+            0
+          ],
+          "numRepRewards": 1,
+          "GetQuestLogRewardFactionInfo": [
+            [
+              81,
+              10000
+            ]
+          ],
+          "standing_change_by_id": {
+            "81": 100
+          }
+        },
+        {
+          "QUEST_TURNED_IN": [
+            748,
+            450,
+            0
+          ],
+          "numRepRewards": 1,
+          "GetQuestLogRewardFactionInfo": [
+            [
+              81,
+              10000
+            ]
+          ],
+          "standing_change_by_id": {
+            "81": 100
+          }
+        }
       ],
       "ordering": "On the first turn-in one faction's standing had already moved before QUEST_TURNED_IN and the other four moved by QUEST_TURNED_IN; on the other two the change landed on the UPDATE_FACTION 0.06s AFTER QUEST_TURNED_IN. A capture has to diff from QUEST_COMPLETE to a point after the turn-in, not at the event itself.",
-      "unanswered_reads": {"C_QuestLog.GetQuestLogMajorFactionReputationRewards": "returned an empty table", "C_QuestOffer.GetQuestOfferMajorFactionReputationRewards": "returned an empty table"}
+      "unanswered_reads": {
+        "C_QuestLog.GetQuestLogMajorFactionReputationRewards": "returned an empty table",
+        "C_QuestOffer.GetQuestOfferMajorFactionReputationRewards": "returned an empty table"
+      }
     }
   },
   "vendor": {
-    "buy": {"call": "BuyMerchantItem(1, 5)", "C_MerchantFrame.GetItemInfo": {"name": "Forest Mushroom Cap", "price": 25, "stackCount": 5, "numAvailable": -1, "hasExtendedCost": false, "isPurchasable": true, "isUsable": true, "isQuestStartItem": false, "texture": 134534}, "GetMerchantItemID": 4604, "GetMerchantItemInfo": "ABSENT", "money": {"before": 757, "after": 732, "delta": -25, "player_money_lag_seconds": 0.4}},
-    "sell": {"call": "C_Container.UseContainerItem(bag, slot, nil, 0, false) with MerchantFrame shown", "_note": "the sold item's itemID and stackCount are still readable from C_Container.GetContainerItemInfo in the post-hook; each sale is followed by its own PLAYER_MONEY then MERCHANT_UPDATE", "samples": [{"itemID": 252032, "stackCount": 20, "delta": 600}, {"itemID": 252032, "stackCount": 6, "delta": 180}, {"itemID": 1251, "stackCount": 3, "delta": 30}, {"itemID": 257332, "stackCount": 1, "delta": 139}]},
-    "sell_all_junk": {"_about": "The merchant window's Sell All Junk button (operator-confirmed). It produced one PLAYER_MONEY with NO C_Container.UseContainerItem call and no MERCHANT_UPDATE.", "delta": 623, "call_seen": "none of the hooks installed at the time", "measured_under_the_hook": {"_about": "Second character, 2026-09-21.", "at_MERCHANT_SHOW": {"C_MerchantFrame.IsSellAllJunkEnabled": true, "C_MerchantFrame.GetNumJunkItems": 4}, "sequence": ["call C_MerchantFrame.SellAllJunkItems()", "PLAYER_MONEY (one, 0.55s later)"], "GetNumJunkItems_in_the_post_hook": 4, "money": {"before": 130, "after": 308, "delta": 178}, "_note": "the call takes no arguments and nothing reports the items sold; the four junk items were still in the bags when the post-hook ran, so they are enumerable there, but the client gives only the one total"}},
-    "buyback": {"call": "BuybackItem(12)", "GetBuybackItemInfo": ["Galestrider Jerky", 133972, 11, 11, 0, true, false], "_returns": ["name", "texture", "price", "quantity", "numAvailable", "isUsable", "isBound"], "money": {"before": 2354, "after": 2343, "delta": -11}}
+    "buy": {
+      "call": "BuyMerchantItem(1, 5)",
+      "C_MerchantFrame.GetItemInfo": {
+        "name": "Forest Mushroom Cap",
+        "price": 25,
+        "stackCount": 5,
+        "numAvailable": -1,
+        "hasExtendedCost": false,
+        "isPurchasable": true,
+        "isUsable": true,
+        "isQuestStartItem": false,
+        "texture": 134534
+      },
+      "GetMerchantItemID": 4604,
+      "GetMerchantItemInfo": "ABSENT",
+      "money": {
+        "before": 757,
+        "after": 732,
+        "delta": -25,
+        "player_money_lag_seconds": 0.4
+      }
+    },
+    "sell": {
+      "call": "C_Container.UseContainerItem(bag, slot, nil, 0, false) with MerchantFrame shown",
+      "_note": "the sold item's itemID and stackCount are still readable from C_Container.GetContainerItemInfo in the post-hook; each sale is followed by its own PLAYER_MONEY then MERCHANT_UPDATE",
+      "samples": [
+        {
+          "itemID": 252032,
+          "stackCount": 20,
+          "delta": 600
+        },
+        {
+          "itemID": 252032,
+          "stackCount": 6,
+          "delta": 180
+        },
+        {
+          "itemID": 1251,
+          "stackCount": 3,
+          "delta": 30
+        },
+        {
+          "itemID": 257332,
+          "stackCount": 1,
+          "delta": 139
+        }
+      ]
+    },
+    "sell_all_junk": {
+      "_about": "The merchant window's Sell All Junk button (operator-confirmed). It produced one PLAYER_MONEY with NO C_Container.UseContainerItem call and no MERCHANT_UPDATE.",
+      "delta": 623,
+      "call_seen": "none of the hooks installed at the time",
+      "measured_under_the_hook": {
+        "_about": "Second character, 2026-09-21.",
+        "at_MERCHANT_SHOW": {
+          "C_MerchantFrame.IsSellAllJunkEnabled": true,
+          "C_MerchantFrame.GetNumJunkItems": 4
+        },
+        "sequence": [
+          "call C_MerchantFrame.SellAllJunkItems()",
+          "PLAYER_MONEY (one, 0.55s later)"
+        ],
+        "GetNumJunkItems_in_the_post_hook": 4,
+        "money": {
+          "before": 130,
+          "after": 308,
+          "delta": 178
+        },
+        "_note": "the call takes no arguments and nothing reports the items sold; the four junk items were still in the bags when the post-hook ran, so they are enumerable there, but the client gives only the one total"
+      }
+    },
+    "buyback": {
+      "call": "BuybackItem(12)",
+      "GetBuybackItemInfo": [
+        "Galestrider Jerky",
+        133972,
+        11,
+        11,
+        0,
+        true,
+        false
+      ],
+      "_returns": [
+        "name",
+        "texture",
+        "price",
+        "quantity",
+        "numAvailable",
+        "isUsable",
+        "isBound"
+      ],
+      "money": {
+        "before": 2354,
+        "after": 2343,
+        "delta": -11
+      }
+    }
   },
   "trade": {
-    "refused": {"sequence": ["call InitiateTrade('target')", "CHAT_MSG_SYSTEM 'You have requested to trade with <name>.'", "TRADE_CLOSED", "CHAT_MSG_SYSTEM '<name> is busy right now.'"], "_note": "no TRADE_SHOW, no UI_INFO_MESSAGE 251, no money change"},
+    "refused": {
+      "sequence": [
+        "call InitiateTrade('target')",
+        "CHAT_MSG_SYSTEM 'You have requested to trade with <name>.'",
+        "TRADE_CLOSED",
+        "CHAT_MSG_SYSTEM '<name> is busy right now.'"
+      ],
+      "_note": "no TRADE_SHOW, no UI_INFO_MESSAGE 251, no money change"
+    },
     "completed": {
-      "sequence": ["call InitiateTrade('target')", "TRADE_SHOW", "TRADE_TARGET_ITEM_CHANGED(1) x28", "TRADE_PLAYER_ITEM_CHANGED(1)", "TRADE_ACCEPT_UPDATE(1, 0)", "TRADE_CLOSED x2", "UI_INFO_MESSAGE(251, 'Trade complete.')", "PLAYER_MONEY"],
-      "partner_guid": {"UnitGUID('NPC') at TRADE_SHOW": "Player-4620-<dropped>", "UnitGUID('NPC') at TRADE_CLOSED": null},
-      "at_TRADE_ACCEPT_UPDATE": {"GetPlayerTradeMoney": 500, "GetTargetTradeMoney": 0, "GetTradePlayerItemInfo(1)": ["Linen Cloth", 132889, 10, 1, null, false, false, 2589], "_returns": ["name", "texture", "quantity", "quality", "enchant", "canLoseTransmog", "isBound", "itemID"]},
+      "sequence": [
+        "call InitiateTrade('target')",
+        "TRADE_SHOW",
+        "TRADE_TARGET_ITEM_CHANGED(1) x28",
+        "TRADE_PLAYER_ITEM_CHANGED(1)",
+        "TRADE_ACCEPT_UPDATE(1, 0)",
+        "TRADE_CLOSED x2",
+        "UI_INFO_MESSAGE(251, 'Trade complete.')",
+        "PLAYER_MONEY"
+      ],
+      "partner_guid": {
+        "UnitGUID('NPC') at TRADE_SHOW": "Player-4620-<dropped>",
+        "UnitGUID('NPC') at TRADE_CLOSED": null
+      },
+      "at_TRADE_ACCEPT_UPDATE": {
+        "GetPlayerTradeMoney": 500,
+        "GetTargetTradeMoney": 0,
+        "GetTradePlayerItemInfo(1)": [
+          "Linen Cloth",
+          132889,
+          10,
+          1,
+          null,
+          false,
+          false,
+          2589
+        ],
+        "_returns": [
+          "name",
+          "texture",
+          "quantity",
+          "quality",
+          "enchant",
+          "canLoseTransmog",
+          "isBound",
+          "itemID"
+        ]
+      },
       "at_TRADE_CLOSED": "every trade accessor already reads empty",
-      "money": {"before": 2343, "after": 1843, "delta": -500},
+      "money": {
+        "before": 2343,
+        "after": 1843,
+        "delta": -500
+      },
       "AcceptTrade_hook_fired": false,
       "second_TRADE_ACCEPT_UPDATE_seen": false
     },
     "not_measured": "the partner's side carried nothing, so GetTradeTargetItemInfo with an item and GetTargetTradeMoney above zero are untested"
   },
   "mail_sent": {
-    "sequence": ["MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_SEND_INFO_UPDATE per attachment", "SEND_MAIL_COD_CHANGED", "SEND_MAIL_MONEY_CHANGED x2", "call SendMail(recipient, subject, body)", "SEND_MAIL_MONEY_CHANGED", "SEND_MAIL_COD_CHANGED", "MAIL_SEND_SUCCESS", "MAIL_SUCCESS", "PLAYER_MONEY", "UI_INFO_MESSAGE(472, 'Mail sent.')"],
-    "readable_in_the_SendMail_post_hook": {"GetSendMailMoney": 500, "GetSendMailCOD": 0, "GetSendMailPrice": 590, "GetSendMailItem(i)": [["Galestrider Jerky", 252022, 133972, 11, 1], ["Pungent Skycheddar", 252030, 133954, 2, 1], ["Windstone", 255663, 5172975, 12, 1]], "_returns": ["name", "itemID", "texture", "count", "quality"]},
+    "sequence": [
+      "MAIL_SHOW",
+      "MAIL_INBOX_UPDATE",
+      "MAIL_SEND_INFO_UPDATE per attachment",
+      "SEND_MAIL_COD_CHANGED",
+      "SEND_MAIL_MONEY_CHANGED x2",
+      "call SendMail(recipient, subject, body)",
+      "SEND_MAIL_MONEY_CHANGED",
+      "SEND_MAIL_COD_CHANGED",
+      "MAIL_SEND_SUCCESS",
+      "MAIL_SUCCESS",
+      "PLAYER_MONEY",
+      "UI_INFO_MESSAGE(472, 'Mail sent.')"
+    ],
+    "readable_in_the_SendMail_post_hook": {
+      "GetSendMailMoney": 500,
+      "GetSendMailCOD": 0,
+      "GetSendMailPrice": 590,
+      "GetSendMailItem(i)": [
+        [
+          "Galestrider Jerky",
+          252022,
+          133972,
+          11,
+          1
+        ],
+        [
+          "Pungent Skycheddar",
+          252030,
+          133954,
+          2,
+          1
+        ],
+        [
+          "Windstone",
+          255663,
+          5172975,
+          12,
+          1
+        ]
+      ],
+      "_returns": [
+        "name",
+        "itemID",
+        "texture",
+        "count",
+        "quality"
+      ]
+    },
     "_note": "GetSendMailPrice is money sent plus postage: 590 = 500 + 30 per attachment x 3. The subject defaulted to the first attachment, 'Galestrider Jerky (11)'.",
-    "money": {"before": 1843, "after": 1253, "delta": -590}
+    "money": {
+      "before": 1843,
+      "after": 1253,
+      "delta": -590
+    }
   },
   "auction": {
     "post": {
-      "sequence": ["call C_AuctionHouse.PostItem(itemLocation, duration, quantity, bid, buyout) or PostCommodity(itemLocation, duration, quantity, unitPrice)", "AUCTION_HOUSE_AUCTION_CREATED(auctionID)", "PLAYER_MONEY"],
+      "sequence": [
+        "call C_AuctionHouse.PostItem(itemLocation, duration, quantity, bid, buyout) or PostCommodity(itemLocation, duration, quantity, unitPrice)",
+        "AUCTION_HOUSE_AUCTION_CREATED(auctionID)",
+        "PLAYER_MONEY"
+      ],
       "posts": [
-        {"call": "PostItem(<ItemLocation>, 2, 1, nil, 100)", "itemID": 211785, "GetItemCommodityStatus": 1, "auctionID": 5497539, "CalculateItemDeposit_read_in_post_hook": 0, "money_delta": -3},
-        {"call": "PostCommodity(<ItemLocation>, 2, 3, 15)", "itemID": 2675, "GetItemCommodityStatus": 2, "auctionID": 5497906, "CalculateCommodityDeposit(2675, 2, 3)_read_in_post_hook": 4, "money_delta": -100},
-        {"call": "PostCommodity(<ItemLocation>, 2, 18, 13)", "itemID": 2447, "GetItemCommodityStatus": 2, "auctionID": 5498034, "CalculateCommodityDeposit(2447, 2, 18)_read_in_post_hook": 36, "money_delta": -100}
+        {
+          "call": "PostItem(<ItemLocation>, 2, 1, nil, 100)",
+          "itemID": 211785,
+          "GetItemCommodityStatus": 1,
+          "auctionID": 5497539,
+          "CalculateItemDeposit_read_in_post_hook": 0,
+          "money_delta": -3
+        },
+        {
+          "call": "PostCommodity(<ItemLocation>, 2, 3, 15)",
+          "itemID": 2675,
+          "GetItemCommodityStatus": 2,
+          "auctionID": 5497906,
+          "CalculateCommodityDeposit(2675, 2, 3)_read_in_post_hook": 4,
+          "money_delta": -100
+        },
+        {
+          "call": "PostCommodity(<ItemLocation>, 2, 18, 13)",
+          "itemID": 2447,
+          "GetItemCommodityStatus": 2,
+          "auctionID": 5498034,
+          "CalculateCommodityDeposit(2447, 2, 18)_read_in_post_hook": 36,
+          "money_delta": -100
+        }
       ],
       "deposit_mismatch": "The deposit accessors, read in the post-hook with the arguments the UI itself had just used, returned 0, 4 and 36 while the money actually charged was 3, 100 and 100.",
-      "deposit_mismatch_confirmed": {"_about": "A fourth post, PostCommodity(<ItemLocation>, 2, 1, 25) of item 3013. The UI's own CalculateCommodityDeposit(3013, 2, 1) call, made BEFORE the post, was re-asked with identical arguments inside its hook.", "accessor_answer": 4, "auctionID": 5512670, "money_delta": -100, "_note": "all three commodity posts were charged exactly 100 whatever the accessor said; the charge is only observable as the PLAYER_MONEY drop after AUCTION_HOUSE_AUCTION_CREATED"},
+      "deposit_mismatch_confirmed": {
+        "_about": "A fourth post, PostCommodity(<ItemLocation>, 2, 1, 25) of item 3013. The UI's own CalculateCommodityDeposit(3013, 2, 1) call, made BEFORE the post, was re-asked with identical arguments inside its hook.",
+        "accessor_answer": 4,
+        "auctionID": 5512670,
+        "money_delta": -100,
+        "_note": "all three commodity posts were charged exactly 100 whatever the accessor said; the charge is only observable as the PLAYER_MONEY drop after AUCTION_HOUSE_AUCTION_CREATED"
+      },
       "owned_list_is_stale_at_created": "GetNumOwnedAuctions() still read 0 at AUCTION_HOUSE_AUCTION_CREATED; the new rows appeared after the UI's next QueryOwnedAuctions.",
-      "GetOwnedAuctionInfo_row": {"auctionID": 5497906, "itemKey": {"itemID": 2675, "itemSuffix": 0, "itemLevel": 13, "battlePetSpeciesID": 0}, "quantity": 3, "buyoutAmount": 15, "timeLeftSeconds": 28789, "status": 0, "_note": "buyoutAmount is the unit price on a commodity row; an item row also carries itemLink; duration 2 produced about 8 hours"}
+      "GetOwnedAuctionInfo_row": {
+        "auctionID": 5497906,
+        "itemKey": {
+          "itemID": 2675,
+          "itemSuffix": 0,
+          "itemLevel": 13,
+          "battlePetSpeciesID": 0
+        },
+        "quantity": 3,
+        "buyoutAmount": 15,
+        "timeLeftSeconds": 28789,
+        "status": 0,
+        "_note": "buyoutAmount is the unit price on a commodity row; an item row also carries itemLink; duration 2 produced about 8 hours"
+      }
     },
-    "cancel": {"sequence": ["call C_AuctionHouse.CancelAuction(5498034)", "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION(1, '', 111)", "AUCTION_CANCELED(111)", "call QueryOwnedAuctions", "OWNED_AUCTIONS_UPDATED x2 (3 rows, then 2)"], "money_delta": 0, "_note": "AUCTION_CANCELED also fired after both purchases below, with 0 and with the bought auction's id, so it does not mean a cancellation of one's own auction."},
-    "commodity_purchase": {"sequence": ["call StartCommoditiesPurchase(2589, 5, 43)", "COMMODITY_PRICE_UPDATED(43, 215)", "call ConfirmCommoditiesPurchase(2589, 5)", "COMMODITY_PURCHASE_SUCCEEDED()", "call CancelCommoditiesPurchase()", "AUCTION_HOUSE_PURCHASE_COMPLETED(0)", "AUCTION_CANCELED(0)", "PLAYER_MONEY"], "money_delta": -215, "_note": "COMMODITY_PRICE_UPDATED carries (unitPrice, totalPrice); the succeeded event carries nothing."},
-    "item_buyout": {"sequence": ["call PlaceBid(5490764, 600)", "PLAYER_MONEY", "BIDS_UPDATED", "AUCTION_HOUSE_PURCHASE_COMPLETED(5490764)", "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION(2, 'Hunting Gloves', 5490764)", "AUCTION_CANCELED(5490764)"], "money_delta": -600, "_note": "the events carry the auction id and a name, never the item id.", "resolved_by_auction_id": {"_about": "A second buyout, read in the PlaceBid(5464497, 300) post-hook.", "C_AuctionHouse.GetAuctionInfoByID(5464497)": {"buyoutAmount": 300, "itemKey": {"itemID": 6269, "itemSuffix": 14316, "itemLevel": 12, "battlePetSpeciesID": 0}, "itemLink": "|cnIQ2:|Hitem:6269::::::::11:1484::1:1:12736:1:28:7000:::::|h[Pioneer Trousers of Defense]|h|r"}, "money_delta": -300, "_note": "the random suffix is numeric only in itemKey.itemSuffix; the link carries it as bonus ids, not in the classic suffix field"}},
+    "cancel": {
+      "sequence": [
+        "call C_AuctionHouse.CancelAuction(5498034)",
+        "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION(1, '', 111)",
+        "AUCTION_CANCELED(111)",
+        "call QueryOwnedAuctions",
+        "OWNED_AUCTIONS_UPDATED x2 (3 rows, then 2)"
+      ],
+      "money_delta": 0,
+      "_note": "AUCTION_CANCELED also fired after both purchases below, with 0 and with the bought auction's id, so it does not mean a cancellation of one's own auction."
+    },
+    "commodity_purchase": {
+      "sequence": [
+        "call StartCommoditiesPurchase(2589, 5, 43)",
+        "COMMODITY_PRICE_UPDATED(43, 215)",
+        "call ConfirmCommoditiesPurchase(2589, 5)",
+        "COMMODITY_PURCHASE_SUCCEEDED()",
+        "call CancelCommoditiesPurchase()",
+        "AUCTION_HOUSE_PURCHASE_COMPLETED(0)",
+        "AUCTION_CANCELED(0)",
+        "PLAYER_MONEY"
+      ],
+      "money_delta": -215,
+      "_note": "COMMODITY_PRICE_UPDATED carries (unitPrice, totalPrice); the succeeded event carries nothing."
+    },
+    "item_buyout": {
+      "sequence": [
+        "call PlaceBid(5490764, 600)",
+        "PLAYER_MONEY",
+        "BIDS_UPDATED",
+        "AUCTION_HOUSE_PURCHASE_COMPLETED(5490764)",
+        "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION(2, 'Hunting Gloves', 5490764)",
+        "AUCTION_CANCELED(5490764)"
+      ],
+      "money_delta": -600,
+      "_note": "the events carry the auction id and a name, never the item id.",
+      "resolved_by_auction_id": {
+        "_about": "A second buyout, read in the PlaceBid(5464497, 300) post-hook.",
+        "C_AuctionHouse.GetAuctionInfoByID(5464497)": {
+          "buyoutAmount": 300,
+          "itemKey": {
+            "itemID": 6269,
+            "itemSuffix": 14316,
+            "itemLevel": 12,
+            "battlePetSpeciesID": 0
+          },
+          "itemLink": "|cnIQ2:|Hitem:6269::::::::11:1484::1:1:12736:1:28:7000:::::|h[Pioneer Trousers of Defense]|h|r"
+        },
+        "money_delta": -300,
+        "_note": "the random suffix is numeric only in itemKey.itemSuffix; the link carries it as bonus ids, not in the classic suffix field"
+      }
+    },
     "mail": {
-      "GetInboxHeaderInfo_returns_15": ["packageIcon", "stationeryIcon", "sender", "subject", "money", "CODAmount", "daysLeft", "itemCount", "wasRead", "wasReturned", "textCreated", "canReply", "isGM", "firstItemQuantity", "firstItemLink"],
-      "won_item": {"header": [132939, 134939, "Alliance Auction House", "Auction won: Hunting Gloves", 0, 0, 29.99929428100586, 1, true, false, true, false, false, 1, "|cnIQ2:|Hitem:2976::::::::11:1484::1::1:28:7000:::::|h[Hunting Gloves]|h|r"], "GetInboxInvoiceInfo": ["buyer", "Hunting Gloves", "<seller name>", 600, 600, 0, 0, 0, 0, 0, 1, false], "GetInboxItem(i,1)": ["Hunting Gloves", 2976, 132939, 1, 2, true, false]},
-      "won_commodity": {"header_subject": "Auction won: Linen Cloth (5)", "GetInboxInvoiceInfo": ["buyer", "Linen Cloth", null, 215, 5, 0, 0, 0, 0, 0, 5, false], "GetInboxItem(i,1)": ["Linen Cloth", 2589, 132889, 5, 1, true, false], "_note": "no seller name; the 4th return is the total paid and the 5th reads 5, not a buyout"},
-      "canceled": {"header_subject": "Auction canceled: Peacebloom (18)", "GetInboxInvoiceInfo": [null, null, null, 0, 0, 0, 0], "GetInboxItem(i,1)": ["Peacebloom", 2447, 133939, 18, 1, true, false], "_note": "a cancellation mail carries NO invoice; only the sender, the localized subject and the attachment"},
+      "GetInboxHeaderInfo_returns_15": [
+        "packageIcon",
+        "stationeryIcon",
+        "sender",
+        "subject",
+        "money",
+        "CODAmount",
+        "daysLeft",
+        "itemCount",
+        "wasRead",
+        "wasReturned",
+        "textCreated",
+        "canReply",
+        "isGM",
+        "firstItemQuantity",
+        "firstItemLink"
+      ],
+      "won_item": {
+        "header": [
+          132939,
+          134939,
+          "Alliance Auction House",
+          "Auction won: Hunting Gloves",
+          0,
+          0,
+          29.99929428100586,
+          1,
+          true,
+          false,
+          true,
+          false,
+          false,
+          1,
+          "|cnIQ2:|Hitem:2976::::::::11:1484::1::1:28:7000:::::|h[Hunting Gloves]|h|r"
+        ],
+        "GetInboxInvoiceInfo": [
+          "buyer",
+          "Hunting Gloves",
+          "<seller name>",
+          600,
+          600,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          false
+        ],
+        "GetInboxItem(i,1)": [
+          "Hunting Gloves",
+          2976,
+          132939,
+          1,
+          2,
+          true,
+          false
+        ]
+      },
+      "won_commodity": {
+        "header_subject": "Auction won: Linen Cloth (5)",
+        "GetInboxInvoiceInfo": [
+          "buyer",
+          "Linen Cloth",
+          null,
+          215,
+          5,
+          0,
+          0,
+          0,
+          0,
+          0,
+          5,
+          false
+        ],
+        "GetInboxItem(i,1)": [
+          "Linen Cloth",
+          2589,
+          132889,
+          5,
+          1,
+          true,
+          false
+        ],
+        "_note": "no seller name; the 4th return is the total paid and the 5th reads 5, not a buyout"
+      },
+      "canceled": {
+        "header_subject": "Auction canceled: Peacebloom (18)",
+        "GetInboxInvoiceInfo": [
+          null,
+          null,
+          null,
+          0,
+          0,
+          0,
+          0
+        ],
+        "GetInboxItem(i,1)": [
+          "Peacebloom",
+          2447,
+          133939,
+          18,
+          1,
+          true,
+          false
+        ],
+        "_note": "a cancellation mail carries NO invoice; only the sender, the localized subject and the attachment"
+      },
       "collect": "TakeInboxItem(index, 1) then CLOSE_INBOX_ITEM, MAIL_INBOX_UPDATE, MAIL_SUCCESS, CHAT_MSG_LOOT 'You receive item: ...'. The header and invoice are still readable in the TakeInboxItem post-hook.",
       "arrival": "all three mails were in the inbox within about 45 seconds of the action, with daysLeft 29.998 to 29.999"
-    },
-    "not_measured": ["the seller-side invoice (sale proceeds, cut, deposit)", "an expired-auction mail", "a bid that is not a buyout, and an outbid refund", "the length of the ReplicateItems throttle (see the replicate section: only a lower bound)"]
+    }
   },
   "replicate": {
     "_about": "One Auctionator replicate-mode scan followed by two hand-typed /run C_AuctionHouse.ReplicateItems() calls, auction house open throughout. Measured for ADR 0323's scanner.",
     "calls": [
-      {"at_seconds": 0, "answered_by": "REPLICATE_ITEM_LIST_UPDATE 5.7s later", "GetNumReplicateItems": 52971},
-      {"at_seconds": 19, "answered_by": null},
-      {"at_seconds": 80, "answered_by": null}
+      {
+        "at_seconds": 0,
+        "answered_by": "REPLICATE_ITEM_LIST_UPDATE 5.7s later",
+        "GetNumReplicateItems": 52971
+      },
+      {
+        "at_seconds": 19,
+        "answered_by": null
+      },
+      {
+        "at_seconds": 80,
+        "answered_by": null
+      }
     ],
     "refusal_is_silent": "A call inside the throttle window produced no event of any kind: no REPLICATE_ITEM_LIST_UPDATE, no UI_ERROR_MESSAGE, no AUCTION_HOUSE_SHOW_ERROR, no throttled-message event, and nothing in chat.",
-    "throttle_interval": "NOT MEASURED beyond a lower bound: longer than 80 seconds. Auctionator's own code assumes 15 minutes.",
-    "GetReplicateItemInfo_returns_18": ["name", "texture", "count", "qualityID", "usable", "level", "levelType", "minBid", "minIncrement", "buyoutPrice", "bidAmount", "highBidder", "bidderFullName", "owner", "ownerFullName", "saleStatus", "itemID", "hasAllInfo"],
+    "throttle_interval": "longer than 80 seconds (two calls 19 s and 80 s after an accepted one were refused). Auctionator's own code assumes 15 minutes.",
+    "GetReplicateItemInfo_returns_18": [
+      "name",
+      "texture",
+      "count",
+      "qualityID",
+      "usable",
+      "level",
+      "levelType",
+      "minBid",
+      "minIncrement",
+      "buyoutPrice",
+      "bidAmount",
+      "highBidder",
+      "bidderFullName",
+      "owner",
+      "ownerFullName",
+      "saleStatus",
+      "itemID",
+      "hasAllInfo"
+    ],
     "first_rows": [
-      ["Schematic: Small Seaforium Charge", 134942, 1, 2, false, 100, "SKILL_ABBR", 0, 0, 200, 0, null, null, null, null, 0, 4409, true],
-      ["Plans: Copper Chain Vest", 134942, 1, 2, false, 30, "SKILL_ABBR", 0, 0, 100, 0, null, null, null, null, 0, 3609, true],
-      ["Journeyman's Pants", 134590, 1, 2, true, 5, "REQ_LEVEL_ABBR", 0, 0, 400, 0, null, null, null, null, 0, 2958, true]
+      [
+        "Schematic: Small Seaforium Charge",
+        134942,
+        1,
+        2,
+        false,
+        100,
+        "SKILL_ABBR",
+        0,
+        0,
+        200,
+        0,
+        null,
+        null,
+        null,
+        null,
+        0,
+        4409,
+        true
+      ],
+      [
+        "Plans: Copper Chain Vest",
+        134942,
+        1,
+        2,
+        false,
+        30,
+        "SKILL_ABBR",
+        0,
+        0,
+        100,
+        0,
+        null,
+        null,
+        null,
+        null,
+        0,
+        3609,
+        true
+      ],
+      [
+        "Journeyman's Pants",
+        134590,
+        1,
+        2,
+        true,
+        5,
+        "REQ_LEVEL_ABBR",
+        0,
+        0,
+        400,
+        0,
+        null,
+        null,
+        null,
+        null,
+        0,
+        2958,
+        true
+      ]
     ],
     "GetReplicateItemTimeLeft": 1,
     "owner_is_nil": "owner and ownerFullName were nil on every one of the 25 rows kept verbatim, and minBid and minIncrement were 0",
-    "commodity_stacks_appear_as_rows": {"answer": true, "_about": "Of the first 4,000 rows, at least 40 carried a count above 1 (the probe stops collecting at 40). Each is one listing: count is the stack size and buyoutPrice is the total for the stack.", "samples": [{"index": 9, "itemID": 2770, "name": "Copper Ore", "count": 3, "buyoutPrice": 450}, {"index": 20, "itemID": 2770, "name": "Copper Ore", "count": 4, "buyoutPrice": 580}, {"index": 24, "itemID": 2770, "name": "Copper Ore", "count": 20, "buyoutPrice": 2900}, {"index": 16, "itemID": 2840, "name": "Copper Bar", "count": 13, "buyoutPrice": 1859}, {"index": 7, "itemID": 279276, "name": "Mathystral Amulet Fragment", "count": 4, "buyoutPrice": 2800}]},
+    "commodity_stacks_appear_as_rows": {
+      "answer": true,
+      "_about": "Of the first 4,000 rows, at least 40 carried a count above 1 (the probe stops collecting at 40). Each is one listing: count is the stack size and buyoutPrice is the total for the stack.",
+      "samples": [
+        {
+          "index": 9,
+          "itemID": 2770,
+          "name": "Copper Ore",
+          "count": 3,
+          "buyoutPrice": 450
+        },
+        {
+          "index": 20,
+          "itemID": 2770,
+          "name": "Copper Ore",
+          "count": 4,
+          "buyoutPrice": 580
+        },
+        {
+          "index": 24,
+          "itemID": 2770,
+          "name": "Copper Ore",
+          "count": 20,
+          "buyoutPrice": 2900
+        },
+        {
+          "index": 16,
+          "itemID": 2840,
+          "name": "Copper Bar",
+          "count": 13,
+          "buyoutPrice": 1859
+        },
+        {
+          "index": 7,
+          "itemID": 279276,
+          "name": "Mathystral Amulet Fragment",
+          "count": 4,
+          "buyoutPrice": 2800
+        }
+      ]
+    },
     "GetItemCommodityStatus_takes_no_item_id": "C_AuctionHouse.GetItemCommodityStatus(2770) raised 'bad argument #1 (Usage: local isCommodity = C_AuctionHouse.GetItemCommodityStatus(item))'; it answered when given an ItemLocation."
   },
   "auction_event_trace": {
     "_about": "What fires on opening the house, on a browse, on a search, on the owner tab. Every server round trip is bracketed by AUCTION_HOUSE_THROTTLED_MESSAGE_SENT, then AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED with the answer's own event, then AUCTION_HOUSE_THROTTLED_SYSTEM_READY about 0.1s later.",
-    "open": ["call QueryBids(sorts, {})", "AUCTION_HOUSE_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW(21)", "BIDS_UPDATED"],
-    "browse": ["call SendBrowseQuery({searchString, sorts, minLevel, itemClassFilters, ...})", "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED"],
-    "search_commodity": ["call SendSearchQuery({itemID=2589, itemSuffix=0, itemLevel=5, battlePetSpeciesID=0}, {}, false)", "COMMODITY_SEARCH_RESULTS_UPDATED(2589) x2"],
-    "search_item": ["call SendSearchQuery(itemKey, sorts, separateOwnerItems)", "ITEM_SEARCH_RESULTS_UPDATED"],
-    "owner_tab": ["call QueryOwnedAuctions(sorts)", "OWNED_AUCTIONS_UPDATED x2"],
-    "own_auction_sold": {"event": "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION(4, 'Crawler Claw', 5497906)", "_note": "fired twice, 8s apart, with the auction house open, for an auction this character had posted 25 minutes earlier; notification type 4 with the auction's own id. Types seen so far: 1 on a cancel, 2 on a won buyout, 4 on a sale."}
+    "open": [
+      "call QueryBids(sorts, {})",
+      "AUCTION_HOUSE_SHOW",
+      "PLAYER_INTERACTION_MANAGER_FRAME_SHOW(21)",
+      "BIDS_UPDATED"
+    ],
+    "browse": [
+      "call SendBrowseQuery({searchString, sorts, minLevel, itemClassFilters, ...})",
+      "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED"
+    ],
+    "search_commodity": [
+      "call SendSearchQuery({itemID=2589, itemSuffix=0, itemLevel=5, battlePetSpeciesID=0}, {}, false)",
+      "COMMODITY_SEARCH_RESULTS_UPDATED(2589) x2"
+    ],
+    "search_item": [
+      "call SendSearchQuery(itemKey, sorts, separateOwnerItems)",
+      "ITEM_SEARCH_RESULTS_UPDATED"
+    ],
+    "owner_tab": [
+      "call QueryOwnedAuctions(sorts)",
+      "OWNED_AUCTIONS_UPDATED x2"
+    ],
+    "own_auction_sold": {
+      "event": "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION(4, 'Crawler Claw', 5497906)",
+      "_note": "fired twice, 8s apart, with the auction house open, for an auction this character had posted 25 minutes earlier; notification type 4 with the auction's own id. Types seen so far: 1 on a cancel, 2 on a won buyout, 4 on a sale."
+    }
   },
   "trainer_spend": {
     "_about": "Two profession recipes bought from an Alchemy trainer.",
-    "sequence": ["TRAINER_SHOW", "TRAINER_UPDATE", "call BuyTrainerService(1)", "CHAT_MSG_SYSTEM 'You have learned how to create a new item: <name>.'", "TRAINER_UPDATE", "TRAINER_UPDATE", "PLAYER_MONEY", "TRAINER_CLOSED"],
-    "readable_in_the_BuyTrainerService_post_hook": {"GetTrainerServiceInfo(1)": ["Cerulean Dye", "available", 1021860, 0, "", "Reagents"], "GetTrainerServiceCost(1)": 150, "GetTrainerServiceSkillLine(1)": "Alchemy", "GetTrainerServiceItemLink(1)": "|cnIQ2:|Hitem:249409::::::::11:1484:::1:3524::::::|h[Cerulean Dye]|h|r", "UnitGUID('npc')": "Creature-0-4621-2991-81990-257005-00003012FF"},
-    "money": [{"before": 1130, "after": 980, "delta": -150, "player_money_lag_seconds": 0.4}, {"before": 980, "after": 830, "delta": -150}],
+    "sequence": [
+      "TRAINER_SHOW",
+      "TRAINER_UPDATE",
+      "call BuyTrainerService(1)",
+      "CHAT_MSG_SYSTEM 'You have learned how to create a new item: <name>.'",
+      "TRAINER_UPDATE",
+      "TRAINER_UPDATE",
+      "PLAYER_MONEY",
+      "TRAINER_CLOSED"
+    ],
+    "readable_in_the_BuyTrainerService_post_hook": {
+      "GetTrainerServiceInfo(1)": [
+        "Cerulean Dye",
+        "available",
+        1021860,
+        0,
+        "",
+        "Reagents"
+      ],
+      "GetTrainerServiceCost(1)": 150,
+      "GetTrainerServiceSkillLine(1)": "Alchemy",
+      "GetTrainerServiceItemLink(1)": "|cnIQ2:|Hitem:249409::::::::11:1484:::1:3524::::::|h[Cerulean Dye]|h|r",
+      "UnitGUID('npc')": "Creature-0-4621-2991-81990-257005-00003012FF"
+    },
+    "money": [
+      {
+        "before": 1130,
+        "after": 980,
+        "delta": -150,
+        "player_money_lag_seconds": 0.4
+      },
+      {
+        "before": 980,
+        "after": 830,
+        "delta": -150
+      }
+    ],
     "_note": "Both purchases were BuyTrainerService(1): the list re-indexes after a purchase. The bought service was still at its index with status 'available' when the post-hook read it. No LEARNED_SPELL_IN_SKILL_LINE fired for a recipe."
   },
   "defense_skill": {
     "_about": "Issue #44's open question. UnitDefense is absent on this client; UnitDefenseSkill exists. Read twice in one session, without and with item 6269 'Pioneer Trousers of Defense' (+1 defense) in the leg slot.",
-    "legs_empty": {"UnitDefenseSkill('player')": [53, 0], "UnitArmor('player')": [138, 365, 365, 227]},
-    "trousers_equipped": {"UnitDefenseSkill('player')": [53, 1], "UnitArmor('player')": [138, 419, 419, 281]},
+    "legs_empty": {
+      "UnitDefenseSkill('player')": [
+        53,
+        0
+      ],
+      "UnitArmor('player')": [
+        138,
+        365,
+        365,
+        227
+      ]
+    },
+    "trousers_equipped": {
+      "UnitDefenseSkill('player')": [
+        53,
+        1
+      ],
+      "UnitArmor('player')": [
+        138,
+        419,
+        419,
+        281
+      ]
+    },
     "_note": "UnitDefenseSkill returns (skill rank, gear modifier): the shown defense is the sum. UnitArmor returns four values here (Era returns five); slot 2 is the effective armor and slot 4 equals slot 2 minus slot 1."
-  },
-  "not_covered": ["taxi (no flight was taken in any session)", "a trade where the partner gives something"]
+  }
 }
