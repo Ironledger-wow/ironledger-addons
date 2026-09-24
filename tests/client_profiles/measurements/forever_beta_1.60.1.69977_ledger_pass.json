@@ -1,0 +1,274 @@
+{
+  "_about": "Second session of the ledger measurement pass on the Forever beta client, now build 1.60.1.69977 (interface 16001, client date Sep 22 2026), 2026-09-23 evening: an Alliance character on one realm, then three Horde characters on a second realm. Continues forever_beta_1.60.1.69913_ledger_pass.json, whose owed list it closes out; the owed list now lives here. Taken for ADR 0336 D9, ADR 0337 Q1 and ADR 0323 D3 by LedgerProbe (the same read-only probe as the first session) and ReplicateProbe, a throwaway addon that made the ReplicateItems calls on a timer and recorded every answer. Each character's save was archived as the client wrote it, because the beta never reads a save back (issues #45/#47). Player names and player GUIDs are dropped. Money is in copper. 'delta' values are the difference between the GetMoney() read on the call row and on the PLAYER_MONEY row that followed it.",
+  "product": "wow_classic_beta",
+  "probe": {
+    "build": [
+      "1.60.1",
+      "69977",
+      "Sep 22 2026",
+      16001
+    ],
+    "journalator_loaded": false,
+    "auctionator_loaded_during_replicate": false,
+    "hooks_and_events": "LedgerProbe hooked and registered the same set as the first session (see forever_beta_1.60.1.69913_ledger_pass.json probe); every hook installed and every event was known to the client on this build."
+  },
+  "owed": {
+    "_about": "The single list of what this pass still has to measure. Issue #53 and epic #38 point here and carry no copy. An entry is deleted when its result lands in this file; the issue closes when the list is empty. Each needs the client.",
+    "items": [
+      {
+        "id": "trade_partner_side",
+        "for": "ADR 0336 D11",
+        "what": "One completed trade where the partner puts in an item and some copper, so GetTradeTargetItemInfo and GetTargetTradeMoney above zero are seen, and where in the event sequence they are still readable. No willing partner was found on 2026-09-23."
+      },
+      {
+        "id": "sale_mail_arrival",
+        "for": "ADR 0337 Q5",
+        "what": "Post a cheap buyout-only item and stay logged in until it sells (AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION type 4). Record how long after the notification the 'Auction successful' mail appears and its daysLeft when it does, to compare with seller_invoice.daysLeft, which read 30 three days after an offline sale."
+      }
+    ]
+  },
+  "seller_invoice": {
+    "_about": "The sale mail for the 3 Crawler Claw posted as a commodity on 2026-09-20 (auction 5497906, PostCommodity(<ItemLocation>, 2, 3, 15), charged 100 at posting), collected on the Alliance character on 2026-09-23 by clicking it open.",
+    "collect_call": "AutoLootMailItem(1). No TakeInboxMoney call happened; the money came out of the mail through AutoLootMailItem. The header and invoice were readable in its post-hook.",
+    "header": [
+      null,
+      134939,
+      "Alliance Auction House",
+      "Auction successful: Crawler Claw (3)",
+      142,
+      0,
+      30,
+      null,
+      false,
+      false,
+      true,
+      false,
+      false,
+      null,
+      null
+    ],
+    "GetInboxInvoiceInfo": [
+      "seller",
+      "Crawler Claw",
+      "",
+      45,
+      3,
+      99,
+      2,
+      0,
+      0,
+      0,
+      3,
+      false
+    ],
+    "reconciliation": "4th return 45 is the sale total (3 x 15); 5th reads 3, the quantity, as the buyer-side commodity invoice's 5th read its quantity; 6th 99 is the deposit returned; 7th 2 is the house cut. 45 - 2 + 99 = 142 = the header's money = the PLAYER_MONEY delta (517 to 659).",
+    "deposit_returned_vs_charged": "99 returned against 100 charged at posting.",
+    "buyer_name": "the 3rd return (the counterparty) is an empty string on a commodity sale, as it was nil on the buyer-side commodity invoice",
+    "daysLeft": {
+      "value": 30,
+      "_note": "Read 30 at collection, three days after the sale notification of 2026-09-20 (AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION(4, 'Crawler Claw', 5497906)). The two expiry mails from the same posting day, in the same inbox at the same moment, read 27.50. So this sale mail's countdown did not start at the sale. The character had not logged in between 2026-09-21 and 2026-09-23."
+    },
+    "sequence": [
+      "call AutoLootMailItem(1)",
+      "MAIL_INBOX_UPDATE",
+      "CLOSE_INBOX_ITEM(1)",
+      "MAIL_SUCCESS x2",
+      "PLAYER_MONEY"
+    ]
+  },
+  "expiry_mail": {
+    "_about": "The expiry mails for the two 8-hour posts of 2026-09-20, collected on the Alliance character by clicking each open.",
+    "scroll_cwal": {
+      "header_subject": "Auction expired: Scroll: CWAL",
+      "header": [
+        237446,
+        134939,
+        "Alliance Auction House",
+        "Auction expired: Scroll: CWAL",
+        0,
+        0,
+        27.49269676208496,
+        1,
+        false,
+        false,
+        true,
+        false,
+        false,
+        1,
+        "|cnIQ1:|Hitem:211785::::::::11:1484:::::::::|h[Scroll: CWAL]|h|r"
+      ],
+      "GetInboxInvoiceInfo": [
+        null,
+        null,
+        null,
+        0,
+        0,
+        0,
+        0
+      ],
+      "GetInboxItem(i,1)": [
+        "Scroll: CWAL",
+        211785,
+        237446,
+        1,
+        1,
+        false,
+        false
+      ]
+    },
+    "scroll_of_protection": {
+      "header_subject": "Retrieving data",
+      "header": [
+        134943,
+        134939,
+        "Alliance Auction House",
+        "Retrieving data",
+        0,
+        0,
+        27.50209426879883,
+        1,
+        false,
+        false,
+        true,
+        false,
+        false,
+        1,
+        "|cnIQ1:|Hitem:3013::::::::11:1484:::::::::|h[Scroll of Protection]|h|r"
+      ],
+      "GetInboxInvoiceInfo": [
+        null,
+        null,
+        null,
+        0,
+        0,
+        0,
+        0
+      ],
+      "GetInboxItem(i,1)": [
+        "Scroll of Protection",
+        3013,
+        134943,
+        1,
+        1,
+        true,
+        false
+      ],
+      "_note": "The subject read the placeholder 'Retrieving data' on every read, including in the collect post-hook; the client had not loaded it. The attachment's item id and link were readable throughout."
+    },
+    "result": "An expiry mail carries NO invoice: the same seven-value shape as a cancellation mail (three nils then four zeros). Only the sender, the subject and the attachment carry the fact.",
+    "collect_call": "AutoLootMailItem(index), then CLOSE_INBOX_ITEM, MAIL_SUCCESS, and CHAT_MSG_LOOT 'You receive item: ...'."
+  },
+  "auction_post": {
+    "_about": "Posting a non-commodity item (Fishing Pole, item 6256, GetItemCommodityStatus 1) with a starting bid, on the second realm's Horde character. The deposit read 0 for every attempt.",
+    "attempts": [
+      {
+        "call": "PostItem(<ItemLocation>, 2, 1, 1, 10100)",
+        "result": "AUCTION_HOUSE_SHOW_ERROR(10), no AUCTION_HOUSE_AUCTION_CREATED, no money change"
+      },
+      {
+        "call": "PostItem(<ItemLocation>, 2, 1, 1, 10100)",
+        "result": "AUCTION_HOUSE_SHOW_ERROR(10), after closing and reopening the auction house"
+      },
+      {
+        "call": "PostItem(<ItemLocation>, 2, 1, 5, 10100)",
+        "result": "AUCTION_HOUSE_SHOW_ERROR(10)"
+      },
+      {
+        "call": "PostItem(<ItemLocation>, 2, 1, nil, 100)",
+        "result": "AUCTION_HOUSE_AUCTION_CREATED(11302748): buyout only, posted with Buyout Mode on"
+      },
+      {
+        "call": "PostItem(<ItemLocation>, 2, 1, 100, 10100)",
+        "result": "AUCTION_HOUSE_AUCTION_CREATED(11308457), after cancelling 11302748"
+      }
+    ],
+    "error_10": "Enum.AuctionHouseError value 10 is 'DatabaseError', read in-game with a /run over Enum.AuctionHouseError. The server gives no more specific reason.",
+    "minimum_bid": "Starting bids of 1 and 5 were refused and 100 was accepted, with the same 10100 buyout. The threshold lies somewhere above 5 and at or below 100; not bracketed further.",
+    "buyout_mode": "Operator observation: the Sell tab opens with 'Buyout Mode' checked, which hides the bid field and posts buyout-only; the bid field appears only when it is unchecked. The browse and search interface offers no way to find auctions by bid.",
+    "cancel": {
+      "sequence": [
+        "call C_AuctionHouse.CancelAuction(11302748)",
+        "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION(1, '', 11302748)",
+        "AUCTION_CANCELED(11302748)"
+      ],
+      "mail": "'Auction canceled: Fishing Pole', collected by AutoLootMailItem"
+    }
+  },
+  "bid_on_own_account": {
+    "_about": "Another Horde character on the same account and realm tried to bid on auction 11308457.",
+    "result": "Refused by the auction house window with the message 'You can't buy your own auction'. No PlaceBid call was made (LedgerProbe recorded none), so the refusal is client-side, before any server request. The auction belonged to a different character on the same account."
+  },
+  "taxi": {
+    "_about": "One flight, Thunder Bluff to Orgrimmar, on the level 11 Horde character.",
+    "sequence": [
+      "TAXIMAP_OPENED(1)",
+      "call TakeTaxiNode(2)",
+      "TAXIMAP_CLOSED x2",
+      "PLAYER_CONTROL_LOST",
+      "PLAYER_MONEY",
+      "PLAYER_CONTROL_GAINED (207 s later, on landing)"
+    ],
+    "at_TakeTaxiNode_post_hook": {
+      "TaxiNodeName(2)": "Orgrimmar, Durotar",
+      "TaxiNodeCost(2)": 48,
+      "TaxiNodeGetType(2)": "REACHABLE",
+      "current_node": {
+        "index": 1,
+        "name": "Thunder Bluff, Mulgore"
+      },
+      "NumTaxiNodes": 22,
+      "C_Map.GetBestMapForUnit": 1456
+    },
+    "money": {
+      "before": 244,
+      "after": 196,
+      "delta": -48
+    },
+    "_note": "TaxiNodeCost read in the post-hook equals the money actually charged. The legacy TaxiNode* accessors and C_TaxiMap.GetAllTaxiNodes both answered; the modern list carries nodeID per slot (Thunder Bluff 22, Orgrimmar 23), which the legacy accessors do not. TAXIMAP_CLOSED also fires at /reload and logout with no map open (see the first session's reload_artifact)."
+  },
+  "replicate_throttle": {
+    "_about": "ADR 0323 D3. ReplicateProbe, on the Horde character at the Orgrimmar auctioneer with the auction house open throughout, Auctionator not loaded. Calls were made from a C_Timer-free OnUpdate clock except the anchor, which was made from the /rp start slash command. A call counts as answered if REPLICATE_ITEM_LIST_UPDATE arrived within 60 s.",
+    "calls": [
+      {
+        "label": "anchor",
+        "at_seconds_since_reference": 0,
+        "answered": true,
+        "answer_delay_s": 12.0,
+        "GetNumReplicateItems": 66879,
+        "event_count": 26
+      },
+      {
+        "label": "phase1_300s",
+        "at_seconds_since_reference": 300,
+        "answered": false
+      },
+      {
+        "label": "phase1_600s",
+        "at_seconds_since_reference": 600,
+        "answered": false
+      },
+      {
+        "label": "phase1_900s",
+        "at_seconds_since_reference": 900,
+        "answered": true,
+        "answer_delay_s": 11.9,
+        "GetNumReplicateItems": 66681,
+        "event_count": 28
+      },
+      {
+        "label": "bisect_750s",
+        "at_seconds_since_reference": 750,
+        "reference": "the answered phase1_900s call, with no call in between",
+        "answered": false
+      }
+    ],
+    "throttle_interval": "more than 750 s and at most 900 s (over 12:30, at most 15:00) from an answered call to the next answered call.",
+    "refused_calls_do_not_restart_the_window": "The 900 s call was answered 300 s after the refused 600 s call. Had a refused call restarted the window, that would need an interval of at most 300 s, which the refused 750 s bisect call rules out.",
+    "timer_calls_are_honoured": "The answered 900 s call was made from an OnUpdate clock, not a keypress. No ADDON_ACTION_BLOCKED or ADDON_ACTION_FORBIDDEN fired.",
+    "no_foreign_calls": "LedgerProbe's hook on C_AuctionHouse.ReplicateItems saw exactly the five calls ReplicateProbe made; ReplicateProbe's own hook recorded no call it did not make.",
+    "one_answer_is_a_burst": "Each answered call fired REPLICATE_ITEM_LIST_UPDATE 26 and 28 times within about 0.1 s, every one reading the same GetNumReplicateItems. One answer is one burst, not one event.",
+    "IsThrottledMessageSystemReady": "true at every call, refused ones included; it does not report this throttle.",
+    "refusal_is_silent": "confirmed again: the three refused calls produced no event of any kind.",
+    "rows": "GetReplicateItemInfo's owner and ownerFullName were nil on all 25 rows LedgerProbe kept from each answer, as on build 69913; at least 40 of the first 4,000 rows carried a stack count above 1."
+  }
+}

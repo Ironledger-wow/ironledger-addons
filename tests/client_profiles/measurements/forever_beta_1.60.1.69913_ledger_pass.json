@@ -46,39 +46,7 @@
     ]
   },
   "owed": {
-    "_about": "The single list of what this pass still has to measure. Issue #53 and epic #38 point here and carry no copy. An entry is deleted when its result lands in this file; the issue closes when the list is empty. Each needs the client.",
-    "items": [
-      {
-        "id": "seller_invoice",
-        "for": "ADR 0337 D3",
-        "what": "Collect the sale mail for the Crawler Claws that sold 2026-09-20 (auction 5497906) on the Alliance character and record GetInboxInvoiceInfo: proceeds, the house cut, whether the deposit returns."
-      },
-      {
-        "id": "expiry_mail",
-        "for": "ADR 0337 Q2",
-        "what": "Collect the expiry mails for the Scroll: CWAL and Scroll of Protection 8-hour posts of 2026-09-20 and record whether they carry an invoice (a cancel mail carries none)."
-      },
-      {
-        "id": "bid_not_buyout",
-        "for": "ADR 0337 D3",
-        "what": "Place a bid below buyout, then be outbid, and record the bid mail and the refund."
-      },
-      {
-        "id": "taxi",
-        "for": "ADR 0336 D9",
-        "what": "Take one flight. Three flight-map openings on 2026-09-21 took none, so TakeTaxiNode and the fare are unseen."
-      },
-      {
-        "id": "trade_partner_side",
-        "for": "ADR 0336 D11",
-        "what": "One trade where the partner gives an item or copper, so GetTradeTargetItemInfo and GetTargetTradeMoney above zero are seen."
-      },
-      {
-        "id": "replicate_throttle",
-        "for": "ADR 0323 D3",
-        "what": "With the auction house open, call C_AuctionHouse.ReplicateItems() at about 5, 10, 15 and 20 minutes after an accepted call; the first answered call bounds the interval. Only a lower bound of 80 s is known, and a refusal is silent."
-      }
-    ]
+    "_about": "Moved: the owed list continues in forever_beta_1.60.1.69977_ledger_pass.json, where the second session of this pass was recorded on the next beta build. Its seller_invoice, expiry_mail, taxi and replicate_throttle results are there; bid_not_buyout was withdrawn by operator ruling (bids are out of scope for the Forever launch, ADR 0337 D10)."
   },
   "secrecy": {
     "_about": "GetMoney() was read on every recorded row (2,151 rows; 171 of the 1,404 rows recorded after the combat flag was added had UnitAffectingCombat('player') true) and never returned a secret. Loot reads taken in combat were plain values too.",
