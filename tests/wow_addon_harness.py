@@ -736,6 +736,37 @@ C_Item = {
 }
 function MOCK_SET_ITEM_INFO_MODERN(id, name, link) MOCK.itemModern[id] = { name = name, link = link } end
 
+-- ── Item tooltip capture (ADR 0345 harness addition) ─────────────────────────
+-- C_Item.RequestLoadItemDataByID / C_Item.IsItemDataCachedByID / C_TooltipInfo.GetItemByID
+-- are the three APIs the item-tooltip walk facet needs (0345 D2), each measured present on
+-- the Forever beta and absent on Classic Era (existence-gated per 0321 D1) -- so all three
+-- are dotted _TOGGLABLE_API entries below, nilled off C_Item/C_TooltipInfo individually on
+-- any profile that omits them, never a whole-namespace toggle (C_Item.GetItemInfo, ADR
+-- 0334, must stay independently controllable on the SAME namespace table).
+MOCK.itemLoadRequestCalls = {}       -- ordered spy log of every RequestLoadItemDataByID(id)
+MOCK.itemDataCached = {}             -- itemID -> bool, IsItemDataCachedByID's backing store
+MOCK.itemTooltipData = {}            -- itemID -> lines array, or nil = "no data"/uncached
+C_Item.RequestLoadItemDataByID = function(id)
+    MOCK.itemLoadRequestCalls[#MOCK.itemLoadRequestCalls + 1] = id
+end
+C_Item.IsItemDataCachedByID = function(id) return MOCK.itemDataCached[id] == true end
+function MOCK_SET_ITEM_DATA_CACHED(id, cached) MOCK.itemDataCached[id] = cached end
+C_TooltipInfo = {
+    GetItemByID = function(id)
+        local lines = MOCK.itemTooltipData[id]
+        if lines == nil then return nil end
+        return { lines = lines }
+    end,
+}
+function MOCK_SET_ITEM_TOOLTIP_DATA(id, lines) MOCK.itemTooltipData[id] = lines end
+
+-- InCombatLockdown() is a universal client accessor present on every build this addon
+-- ships to (unlike the three above, it is NOT existence-gated / not in _TOGGLABLE_API) --
+-- defaults false, settable per test.
+MOCK.inCombat = false
+function InCombatLockdown() return MOCK.inCombat end
+function MOCK_SET_IN_COMBAT(flag) MOCK.inCombat = flag end
+
 -- GetTrainerServiceInfo(index): name is the first return; the BuyTrainerService hook
 -- reads it BEFORE the purchase moves money (ADR 0113 trainer protocol).
 function GetTrainerServiceInfo(index)
@@ -2465,6 +2496,11 @@ local _TOGGLABLE_API = {
     -- measured ABSENT on Forever (forever_beta_1.60.1.69913_facet_pass.json's
     -- `action.exists`) alongside the already-toggled legacy "GetItemInfo" above.
     "C_Spell.GetSpellSubtext", "C_Item.GetItemInfo", "GetSpellInfo", "GetSpellSubtext",
+    -- ADR 0345 D2/harness addition: the three item-tooltip-walk APIs, measured present
+    -- on the Forever beta (forever_beta_1.60.1.69913.json) and absent from every
+    -- classic_era* profile (existence-gated, 0321 D1).
+    "C_TooltipInfo.GetItemByID", "C_Item.RequestLoadItemDataByID",
+    "C_Item.IsItemDataCachedByID",
 }
 local function _nilTogglableApi(name)
     local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
@@ -2533,7 +2569,8 @@ class Addon:
     `mock_*` helpers, `fire()` events, and read `db()`."""
 
     def __init__(self, client: str = "classic_era", addon_path: Path | None = None,
-                 saved_vars: dict | None = None, cvars: dict | None = None):
+                 saved_vars: dict | None = None, cvars: dict | None = None,
+                 item_catalog: dict[str, "list[int] | str"] | None = None):
         """`client` (ADR 0321 D6, replacing the retired `c_timer=` flag): the NAMED
         client profile (`tests/client_profiles/<client>.json`, loaded via
         `load_client_profile`) this boot models. Applied AFTER `_PRELUDE` and BEFORE
@@ -2570,7 +2607,19 @@ class Addon:
         staged via `MOCK_SET_CVAR` AFTER `_PRELUDE` and BEFORE the addon chunk executes
         — modelling the real client, where every CVar is already resolved before any
         addon's file runs. Defaults to `None` (nothing staged, so `GetCVar` reads nil for
-        anything not set), so every pre-0319 caller is byte-for-byte unaffected."""
+        anything not set), so every pre-0319 caller is byte-for-byte unaffected.
+
+        `item_catalog` (ADR 0345 D1, harness addition): a `{"<version>": <ids>}` dict
+        staged as the global `CharacterTrackerItemCatalog = { ["<version>"] = "<csv>"}`
+        AFTER `saved_vars`/`cvars` and BEFORE the addon chunk executes — modelling the
+        toc's D6 load order (`ItemCatalog.lua` before `CharacterTracker.lua`) without a
+        second addon file. `<ids>` is either a `list[int]` (comma-joined, ascending as
+        given — no sorting/dedup done by the harness, so a spec can stage duplicates or
+        an out-of-order list deliberately) or a raw `str` (staged VERBATIM, letting a
+        spec model a malformed/hand-edited catalog string — trailing comma, non-numeric
+        token). Defaults to `None`: `CharacterTrackerItemCatalog` is left entirely
+        undefined, modelling a client with no generated catalog file at all (D1: "a
+        client with no list walks nothing")."""
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         self.lua.execute(_PRELUDE)
         profile = load_client_profile(client)
@@ -2606,6 +2655,14 @@ class Addon:
         if cvars:
             for name, value in cvars.items():
                 self.lua.globals().MOCK_SET_CVAR(name, value)
+        if item_catalog is not None:
+            entries = []
+            for version, ids in item_catalog.items():
+                csv = ids if isinstance(ids, str) else ",".join(str(i) for i in ids)
+                entries.append('["%s"] = "%s"' % (version, csv))
+            self.lua.execute(
+                "CharacterTrackerItemCatalog = {%s}" % ", ".join(entries)
+            )
         self._addon_path = addon_path or _ADDON
         self.lua.execute(self._addon_path.read_text())
         self.g = self.lua.globals()
@@ -4434,6 +4491,64 @@ class Addon:
         answers, from a namespace, independent of the legacy ``set_item_info`` table."""
         self.g.MOCK_SET_ITEM_INFO_MODERN(item_id, name, link)
 
+    # item-tooltip walk (ADR 0345 harness addition) --------------------------
+    def item_load_requests(self) -> list[int]:
+        """Every ``C_Item.RequestLoadItemDataByID(id)`` call so far, in call order —
+        MAY contain duplicates (the mock is a raw spy log; a spec asserting dedup
+        checks the LIST, the mock never dedups for it)."""
+        raw = self.g.MOCK.itemLoadRequestCalls
+        if lupa.lua_type(raw) != "table":
+            return []
+        return [int(raw[i]) for i in range(1, len(raw) + 1)]
+
+    def set_item_data_cached(self, item_id: int, cached: bool = True) -> None:
+        """Back ``C_Item.IsItemDataCachedByID(item_id)``'s return from here on (default
+        ``False``/unset for any id never staged)."""
+        self.g.MOCK_SET_ITEM_DATA_CACHED(item_id, cached)
+
+    def set_tooltip_data(self, item_id: int, lines: list[dict] | None) -> None:
+        """Back ``C_TooltipInfo.GetItemByID(item_id)``'s return: ``None`` models "no
+        data" (a nil return, even if cached — the defensive/malformed-answer case); a
+        list of line dicts (``leftText``, optional ``rightText``/``leftColor``/
+        ``rightColor``/``price``) models a real tooltip answer, wrapped as
+        ``{lines = <array>}`` (the real ``TooltipData`` shape). A line's colour may be
+        an ordinary ``{"r":, "g":, "b":}`` dict OR an object returned by
+        :meth:`color_mixin` (passed through as-is); a field value may also be
+        ``a.g.MOCK.SECRET_VALUE`` to stage the ADR 0332 secret-value hazard."""
+        value = self._py_to_lua(lines) if lines is not None else None
+        self.g.MOCK_SET_ITEM_TOOLTIP_DATA(item_id, value)
+
+    def color_mixin(self, r: float, g: float, b: float):
+        """A Lua table exposing ``:GetRGB()`` returning ``(r, g, b)`` — the ColorMixin
+        shape (ADR 0345 R3) — as opposed to a plain ``{r=, g=, b=}`` table; the addon
+        must read either. Pass the returned object as a line's ``leftColor``/
+        ``rightColor`` in :meth:`set_tooltip_data`."""
+        return self.lua.eval(
+            "(function(r,g,b) return { GetRGB = function(self) return r,g,b end } end)(%r,%r,%r)"
+            % (r, g, b)
+        )
+
+    def item_data_load_result(self, item_id: int, success: bool = True) -> None:
+        """Sugar for ``self.fire("ITEM_DATA_LOAD_RESULT", item_id, success)`` — the
+        client's own delivery event once a requested item's data finishes loading."""
+        self.fire("ITEM_DATA_LOAD_RESULT", item_id, success)
+
+    def set_in_combat(self, flag: bool) -> None:
+        """Back ``InCombatLockdown()``'s return from here on (default ``False``)."""
+        self.g.MOCK_SET_IN_COMBAT(flag)
+
+    def item_tooltips(self, build: str | None = None):
+        """``CharacterTrackerDB.itemTooltips`` as a Python dict (or ``None`` if the
+        addon has never created the key — no walk has captured anything yet). Pass
+        ``build`` to read just that build's sub-dict (``None`` if that build has no
+        entry either)."""
+        raw = self.db().get("itemTooltips")
+        if not isinstance(raw, dict):
+            return None
+        if build is None:
+            return raw
+        return raw.get(build)
+
     def set_edit_mode_layouts(self, active_layout: int | None,
                               layouts: list[dict]) -> None:
         """Stage ``C_EditMode.GetLayouts()``'s FLAT readable content (ADR 0334 D4/D7,
@@ -4601,15 +4716,22 @@ def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
                player_class: str = "DRUID", player_level: int = 21,
                realm: str = "Whitemane", client: str = "classic_era",
                player_race: str | None = None,
-               player_surname: str | None = None) -> Addon:
+               player_surname: str | None = None,
+               item_catalog: dict[str, "list[int] | str"] | None = None,
+               saved_vars: dict | None = None) -> Addon:
     """Boot the addon with a player unit already present (the minimum every capture path
     needs: `entry()` reads realm/name/class to key the SavedVariables row). Pass
     ``client="classic_era_no_timer"`` to model a client build lacking ``C_Timer``
     entirely (ADR 0211 sync-fallback case) — see ``Addon.__init__`` (ADR 0321 D6;
     replaces the retired ``c_timer=False`` flag). `player_race` (ADR 0339 harness
     addition 4) forwards to the internal `add_unit`; defaults to `None`, so every
-    existing spec keeps capturing no race at all."""
-    a = Addon(client=client)
+    existing spec keeps capturing no race at all. `item_catalog` / `saved_vars` (ADR
+    0345 harness addition) forward verbatim to `Addon.__init__`, both defaulting to
+    `None` — every existing caller (neither kwarg given) is byte-for-byte unaffected;
+    a test that needs one gets a player unit set up for free (login() otherwise fires
+    unrelated captures — e.g. the periodic money ticker — that need `player` to
+    resolve, independent of whatever this ADR's own facet is doing)."""
+    a = Addon(client=client, item_catalog=item_catalog, saved_vars=saved_vars)
     a.g.MOCK_SET_REALM(realm)   # wire the advertised realm kwarg to GetRealmName()
     a.add_unit("player", player_guid, player_name, player_class, player_level, player_race,
                player_surname)

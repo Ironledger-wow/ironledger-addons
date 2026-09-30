@@ -25,7 +25,10 @@
     "GetBuildInfo",
     "issecretvalue",
     "C_Spell.GetSpellSubtext",
-    "C_Item.GetItemInfo"
+    "C_Item.GetItemInfo",
+    "C_TooltipInfo.GetItemByID",
+    "C_Item.RequestLoadItemDataByID",
+    "C_Item.IsItemDataCachedByID"
   ],
   "restricted_events": [
     "COMBAT_LOG_EVENT_UNFILTERED"

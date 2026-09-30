@@ -113,6 +113,8 @@
 -- app/ingest_weapon_skills.py (["weapon_skills"] -> character_weapon_skill).
 -- app/ingest_actionbars.py (["actionbars"]/["uiframes"]/["editmode"] -> character_action_slot/
 --   character_action_bar/character_ui_viewport/character_editmode_system, ADR 0260).
+-- app/ingest_item_tooltips.py (["itemTooltips"] -> item_tooltip, ADR 0345 -- ACCOUNT-WIDE,
+--   a sibling of ["chars"], not nested under any one character).
 -- We own this schema, so it is shaped for a clean line-oriented parse (mirrors how we
 -- parse AHDB).
 --
@@ -121,8 +123,8 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 62  -- ADR 0342: every name read is the client's full name (unitName),
-                            -- so a surnamed character re-keys at its next login.
+local SCHEMA_VERSION = 63  -- ADR 0345: account-wide ["itemTooltips"] section (in-client
+                            -- captured item tooltips) + the ItemCatalog.lua toc load order.
 
 -- ADR 0342: a character's name is the client's FULL name (given name plus any surname),
 -- never UnitName's first return, which drops the surname. showServer=false keeps the
@@ -3171,10 +3173,17 @@ end
 -- retake has happened since. Declared here (ahead of captureStats, which sets it, and
 -- armStatsSnapshot/the PLAYER_REGEN_ENABLED handler further below, which read/arm off
 -- it) as the ONE new persistent top-level local this ADR needs — Lua 5.1 caps a
--- function (the main chunk included) at 200 active locals (ADR 0331), so `isSecret`/
--- `noteRead` above stay nested inside captureStats itself instead (they cost nothing
--- against the main chunk's budget).
+-- function (the main chunk included) at 200 active locals (ADR 0331), so `noteRead`
+-- stays nested inside captureStats itself instead (it costs nothing against the main
+-- chunk's budget).
 local statsSecretPending = false
+-- ADR 0332 D1: the ONE answer to "is this value secret", shared by every capture that
+-- reads a possibly-secret value (captureStats, the item-tooltip walk, ADR 0345).
+-- Detection is by EXISTENCE of the global `issecretvalue`: a client that lacks it
+-- (Classic Era) has no secret-value system, so this always answers false there.
+local function isSecretValue(v)
+    return type(issecretvalue) == "function" and issecretvalue(v) == true
+end
 -- `armStatsSnapshot` is the ONE export the handlers below call; `captureStats` (and its
 -- own debounce flag, right below it) is private to it (ADR 0331: a `do...end` block costs
 -- no upvalues, so its locals stop counting once `end` is reached). `statsSecretPending`
@@ -3184,14 +3193,8 @@ local armStatsSnapshot
 do
     local function captureStats()
         local degraded = {}
-        -- ADR 0332 D1: one helper answers "is this value secret" for the whole function;
-        -- no read below writes its own check. Detection is by EXISTENCE of the global
-        -- `issecretvalue` — a client that lacks it (Classic Era) has no secret-value
-        -- system at all, so this always answers false there and every read behaves
-        -- exactly as it did before this ADR.
-        local function isSecret(v)
-            return type(issecretvalue) == "function" and issecretvalue(v) == true
-        end
+        -- ADR 0332 D1: every read below checks through the shared `isSecretValue`.
+        local isSecret = isSecretValue
         -- ADR 0332 D2: the sheet is all or nothing. A secret is noted here, never acted
         -- on immediately — every value this function would USE gets read and checked
         -- BEFORE any arithmetic is attempted (apBase+apPos-apNeg, the ranged equivalent,
@@ -4207,6 +4210,235 @@ local handlers = {
     PETITION_SHOW = onPetitionShow,
     PETITION_CLOSED = onPetitionClosed,
 }
+
+-- ── Item tooltip capture walk (ADR 0345 D1-D3) ────────────────────────────────
+-- Walks a generated catalog of item ids (`CharacterTrackerItemCatalog`, staged by
+-- ItemCatalog.lua ahead of this file, D6), capturing each item's rendered
+-- tooltip via C_TooltipInfo.GetItemByID once the client has actually cached its
+-- data (C_Item.RequestLoadItemDataByID / C_Item.IsItemDataCachedByID).
+-- Existence-gated (0321 D1): a client lacking any of the three APIs, or with no
+-- catalog entry at all for its own running version, never touches
+-- CharacterTrackerDB.itemTooltips.
+--
+-- Hung ENTIRELY off `handlers` (an EXISTING top-level local) rather than adding a
+-- new persistent top-level local of its own: the main chunk sits near Lua 5.1's
+-- 200-active-local ceiling (#48, ADR 0331), so every local this facet needs lives
+-- inside this one `do...end` block and stops counting the moment `end` is
+-- reached -- exactly the discipline the rest of this file already applies to a
+-- private helper cluster (see captureStats/armStatsSnapshot above).
+do
+    local BATCH_SIZE = 10             -- ids requested per tick (R6)
+    local MAX_TOOLTIP_ATTEMPTS = 3    -- GetItemByID retries before an id is skipped (R7)
+
+    local walkStarted = false
+    local walkBuild = nil
+    local catalogIds = {}
+    local cursor = 1
+    local pending = {}    -- itemID -> true: requested, not yet finished
+    local finished = {}   -- itemID -> true: captured / skipped / already stored
+    local attempts = {}   -- itemID -> GetItemByID attempts made so far
+    local ticker = nil
+
+    -- One line field, falling back to the older raw-args shape (R4):
+    -- `line.args[k].field == fieldName`, whose value sits under `sub`
+    -- ("stringVal"/"intVal"/"colorVal").
+    local function fieldRaw(line, fieldName, sub)
+        local v = line[fieldName]
+        if v ~= nil then return v end
+        local args = line.args
+        if type(args) ~= "table" then return nil end
+        for i = 1, #args do
+            local a = args[i]
+            if type(a) == "table" and a.field == fieldName then
+                return a[sub]
+            end
+        end
+        return nil
+    end
+
+    -- rrggbb (lowercase, zero-padded) from a ColorMixin (:GetRGB()) or a plain
+    -- {r=,g=,b=} table (R3); returns (hex, secret) -- secret true means ANY
+    -- component answered the ADR 0332 sentinel, never partially rendered.
+    local function colourHex(raw)
+        if raw == nil then return nil, false end
+        if isSecretValue(raw) then return nil, true end
+        local r, g, b
+        if type(raw) == "table" and type(raw.GetRGB) == "function" then
+            r, g, b = raw:GetRGB()
+        elseif type(raw) == "table" then
+            r, g, b = raw.r, raw.g, raw.b
+        else
+            return nil, false
+        end
+        if isSecretValue(r) or isSecretValue(g) or isSecretValue(b) then return nil, true end
+        local function chan(x)
+            local n = math.floor((x or 0) * 255 + 0.5)
+            if n < 0 then n = 0 elseif n > 255 then n = 255 end
+            return n
+        end
+        return string.format("%02x%02x%02x", chan(r), chan(g), chan(b)), false
+    end
+
+    -- The raw captured lines (R2), or (nil, true) the instant ANY value anywhere
+    -- (text, colour or price) answers secret -- the whole item is dropped, never
+    -- partially stored (0332 D1).
+    local function buildTooltipLines(rawLines)
+        local out = {}
+        for i = 1, #rawLines do
+            local line = rawLines[i]
+            local left = fieldRaw(line, "leftText", "stringVal")
+            if isSecretValue(left) then return nil, true end
+            local right = fieldRaw(line, "rightText", "stringVal")
+            if isSecretValue(right) then return nil, true end
+            local price = fieldRaw(line, "price", "intVal")
+            if isSecretValue(price) then return nil, true end
+            local leftColor, secretL = colourHex(fieldRaw(line, "leftColor", "colorVal"))
+            if secretL then return nil, true end
+            local rightColor, secretR = colourHex(fieldRaw(line, "rightColor", "colorVal"))
+            if secretR then return nil, true end
+            out[i] = {
+                ["left"] = left, ["right"] = right,
+                ["leftColor"] = leftColor, ["rightColor"] = rightColor,
+                ["price"] = price,
+            }
+        end
+        return out, false
+    end
+
+    local function alreadyStored(id)
+        local root = CharacterTrackerDB
+        if type(root) ~= "table" then return false end
+        local tips = root["itemTooltips"]
+        if type(tips) ~= "table" then return false end
+        local forBuild = tips[walkBuild]
+        if type(forBuild) ~= "table" then return false end
+        return forBuild[id] ~= nil
+    end
+
+    local function storeTooltip(id, lines)
+        if type(CharacterTrackerDB) ~= "table" then
+            CharacterTrackerDB = { ["v"] = SCHEMA_VERSION, ["chars"] = {} }
+        end
+        if type(CharacterTrackerDB["itemTooltips"]) ~= "table" then
+            CharacterTrackerDB["itemTooltips"] = {}
+        end
+        if type(CharacterTrackerDB["itemTooltips"][walkBuild]) ~= "table" then
+            CharacterTrackerDB["itemTooltips"][walkBuild] = {}
+        end
+        CharacterTrackerDB["itemTooltips"][walkBuild][id] = lines
+    end
+
+    local function finish(id)
+        finished[id] = true
+        pending[id] = nil
+    end
+
+    -- Capture one id if it is now cached (R6/R7): tries GetItemByID, retried on
+    -- later ticks up to MAX_TOOLTIP_ATTEMPTS, then skipped for the session. A
+    -- secret anywhere in the answer skips the item -- nothing stored, no error.
+    local function tryCapture(id)
+        if finished[id] then pending[id] = nil; return end
+        if not C_Item.IsItemDataCachedByID(id) then return end
+        attempts[id] = (attempts[id] or 0) + 1
+        local data = C_TooltipInfo.GetItemByID(id)
+        local lines = type(data) == "table" and data.lines or nil
+        if type(lines) ~= "table" then
+            if attempts[id] >= MAX_TOOLTIP_ATTEMPTS then finish(id) end
+            return
+        end
+        local mapped, secret = buildTooltipLines(lines)
+        finish(id)
+        if secret then return end
+        storeTooltip(id, mapped)
+    end
+
+    local function walkComplete()
+        return cursor > #catalogIds and next(pending) == nil
+    end
+
+    -- One tick (R6): out of combat only. (a) re-check every still-pending id for
+    -- a cache flip a poll must discover even with no ITEM_DATA_LOAD_RESULT ever
+    -- firing; (b) request the next up to BATCH_SIZE NEW ids, skipping ids
+    -- already stored for this build (that skip costs no batch budget).
+    local function tick()
+        if InCombatLockdown() then return end
+        for id in pairs(pending) do tryCapture(id) end
+        local requestedThisTick = 0
+        while cursor <= #catalogIds and requestedThisTick < BATCH_SIZE do
+            local id = catalogIds[cursor]
+            cursor = cursor + 1
+            if not finished[id] then
+                if alreadyStored(id) then
+                    finish(id)
+                else
+                    C_Item.RequestLoadItemDataByID(id)
+                    requestedThisTick = requestedThisTick + 1
+                    pending[id] = true
+                    tryCapture(id)   -- may already be cached this same tick
+                end
+            end
+        end
+        if walkComplete() and ticker then
+            ticker:Cancel()
+            ticker = nil
+        end
+    end
+
+    -- R1: parse the catalog CSV once at walk start -- non-integer tokens
+    -- skipped, duplicates walked once, order preserved.
+    local function parseCatalog(csv)
+        local ids, seen = {}, {}
+        local start, len = 1, #csv
+        while start <= len + 1 do
+            local commaPos = string.find(csv, ",", start, true)
+            local token
+            if commaPos then
+                token = string.sub(csv, start, commaPos - 1)
+                start = commaPos + 1
+            else
+                token = string.sub(csv, start)
+                start = len + 2
+            end
+            local n = tonumber(token)
+            if n and n == math.floor(n) and not seen[n] then
+                seen[n] = true
+                ids[#ids + 1] = n
+            end
+        end
+        return ids
+    end
+
+    local function startItemTooltipWalk()
+        if walkStarted then return end
+        if not (C_TooltipInfo and C_TooltipInfo.GetItemByID
+                and C_Item and C_Item.RequestLoadItemDataByID
+                and C_Item.IsItemDataCachedByID) then
+            return
+        end
+        if type(CharacterTrackerItemCatalog) ~= "table" then return end
+        local version, build = GetBuildInfo()
+        if build == nil then return end
+        local csv = CharacterTrackerItemCatalog[version]
+        if type(csv) ~= "string" then return end
+        walkStarted = true
+        walkBuild = build
+        catalogIds = parseCatalog(csv)
+        if #catalogIds == 0 then return end
+        if C_Timer and C_Timer.NewTicker then
+            ticker = C_Timer.NewTicker(0.2, tick)
+        end
+    end
+
+    local originalPlayerLogin = handlers.PLAYER_LOGIN
+    handlers.PLAYER_LOGIN = function()
+        originalPlayerLogin()
+        guarded(startItemTooltipWalk)
+    end
+    handlers.ITEM_DATA_LOAD_RESULT = function(itemID, success)
+        if not pending[itemID] then return end
+        tryCapture(itemID)
+    end
+end
 
 -- ADR 0331 D4: an event whose handler depends on an accessor this client doesn't have is never
 -- registered at all -- registering it anyway just trades a swallowed Lua error (the pcall below)
