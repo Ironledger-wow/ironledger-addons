@@ -121,8 +121,15 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 61  -- ADR 0339: entry() captures the player's race token, so
-                            -- every character's profile row re-writes at its next login.
+local SCHEMA_VERSION = 62  -- ADR 0342: every name read is the client's full name (unitName),
+                            -- so a surnamed character re-keys at its next login.
+
+-- ADR 0342: a character's name is the client's FULL name (given name plus any surname),
+-- never UnitName's first return, which drops the surname. showServer=false keeps the
+-- realm suffix off, since the key is already realm-qualified. No fallback to UnitName.
+local function unitName(unit)
+    return GetUnitName(unit, false)
+end
 
 -- money history tuning (ADR 0046)
 local MONEY_BUFFER_CAP = 1000      -- ring-buffer rows kept per character (~16 KB; ingest before eviction)
@@ -857,7 +864,7 @@ local function entry()
     CharacterTrackerDB["chars"] = CharacterTrackerDB["chars"] or {}
 
     local realm = GetRealmName()
-    local name = UnitName("player")
+    local name = unitName("player")
     local key = realm .. "." .. name
 
     local c = CharacterTrackerDB["chars"][key] or {}
@@ -1243,7 +1250,7 @@ do
 
         local ok, roster = pcall(snapshotGuildRoster)
         if ok and type(roster) == "table" then
-            local playerName = UnitName("player")
+            local playerName = unitName("player")
             for _, m in ipairs(roster) do
                 if m["name"] == playerName then
                     rankName, rankIndex = m["rankName"], m["rankIndex"]
@@ -2396,7 +2403,7 @@ local function addRunMember(unit, isSelf)
     local guid = UnitGUID and UnitGUID(unit)
     if not guid then return end
     openRun.members[guid] = {
-        ["name"]  = UnitName(unit),
+        ["name"]  = unitName(unit),
         ["class"] = select(2, UnitClass(unit)),   -- class token (ADR 0054)
         ["level"] = UnitLevel(unit),
         ["self"]  = isSelf or nil,
@@ -2512,7 +2519,7 @@ local function addGroupMember(unit, isSelf)
     local guid = UnitGUID and UnitGUID(unit)
     if not guid then return end
     openGroupSession.members[guid] = {
-        ["name"]  = UnitName(unit),
+        ["name"]  = unitName(unit),
         ["class"] = select(2, UnitClass(unit)),   -- class token (ADR 0054)
         ["level"] = UnitLevel(unit),
         ["self"]  = isSelf or nil,
@@ -3885,7 +3892,7 @@ local handlers = {
         -- Self-heal a stale "UNKNOWN" recipes entry written by an earlier build
         -- before the not-ready guard existed (harmless one-time cleanup).
         local c = CharacterTrackerDB and CharacterTrackerDB["chars"]
-            and CharacterTrackerDB["chars"][GetRealmName() .. "." .. UnitName("player")]
+            and CharacterTrackerDB["chars"][GetRealmName() .. "." .. unitName("player")]
         if c and c["recipes"] then c["recipes"]["UNKNOWN"] = nil end
 
         -- v50 self-heal (ADR 0268): prune poisoned ["crafts"] entries — an old-shape

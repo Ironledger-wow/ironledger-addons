@@ -245,8 +245,12 @@ function MOCK_LEAVE() MOCK.instance = nil end
 -- folding/validation, exactly like `class`) and may be nil — every pre-0339 5-arg
 -- caller leaves it unset, so `MOCK.units[unit].race` reads nil for them exactly as
 -- it always has (there was no `race` field at all before this addition).
-function MOCK_ADD_UNIT(unit, guid, name, class, level, race)
-    MOCK.units[unit] = { guid = guid, name = name, class = class, level = level, race = race }
+-- `surname` / `realm` (ADR 0342 harness addition 1) are two further trailing optional
+-- fields, stored verbatim; nil for every pre-0342 caller. They model the 70009 name split
+-- (UnitName's first value is the first name only) and the Era cross-realm shape.
+function MOCK_ADD_UNIT(unit, guid, name, class, level, race, surname, realm)
+    MOCK.units[unit] = { guid = guid, name = name, class = class, level = level, race = race,
+                         surname = surname, realm = realm }
     if unit ~= "player" then MOCK.groupNum = MOCK.groupNum + 1 end
 end
 -- Mutate an existing unit's level in place (e.g. drop the player's UnitLevel to a stale
@@ -529,7 +533,23 @@ function IsInRaid() return MOCK.inRaid end
 function GetNumGroupMembers() return MOCK.groupNum end
 
 function UnitGUID(u) local x = MOCK.units[u]; return x and x.guid or nil end
-function UnitName(u) local x = MOCK.units[u]; return x and x.name or nil end
+-- ADR 0342 harness additions 2/3: UnitName returns the FIRST name only as value 1 (the
+-- 70009 split) with the surname (or, cross-realm, the realm) as value 2; GetUnitName
+-- returns the client's full name and records every call for the showRealm contract.
+function UnitName(u)
+    local x = MOCK.units[u]
+    if not x then return nil end
+    return x.name, (x.surname or x.realm)
+end
+MOCK.getUnitNameCalls = {}
+function GetUnitName(u, showRealm)
+    MOCK.getUnitNameCalls[#MOCK.getUnitNameCalls + 1] = { unit = u, showRealm = showRealm }
+    local x = MOCK.units[u]
+    if not x then return nil end
+    local full = x.name .. (x.surname and (" " .. x.surname) or "")
+    if showRealm and x.realm then full = full .. "-" .. x.realm end
+    return full
+end
 function UnitClass(u) local x = MOCK.units[u]; return nil, (x and x.class or nil) end  -- (localized, TOKEN)
 function UnitLevel(u) local x = MOCK.units[u]; return x and x.level or nil end
 function UnitFactionGroup(u) return MOCK.faction end
@@ -1821,7 +1841,7 @@ function GetBattlefieldScore(index)
     if not b then return nil end
     -- name, killingBlows, honorableKills, deaths, honorGained, faction, race, class,
     -- classToken, damageDone, healingDone (Classic order; kills mirrored into slots 2 & 3)
-    return UnitName("player"), b.kills, b.kills, b.deaths, b.honorEarned, 1,
+    return GetUnitName("player", false), b.kills, b.kills, b.deaths, b.honorEarned, 1,
            "Human", "Warrior", "WARRIOR", b.damageDone, b.healingDone
 end
 function GetNumBattlefieldStats() return MOCK.bg and 1 or 0 end
@@ -2692,11 +2712,21 @@ class Addon:
         self.g.MOCK_LEAVE()
 
     def add_unit(self, unit: str, guid: str, name: str, cls: str, level: int,
-                 race: str | None = None) -> None:
+                 race: str | None = None, surname: str | None = None,
+                 realm: str | None = None) -> None:
         """`race` (ADR 0339 harness addition 3): trailing optional arg forwarded to
         `MOCK_ADD_UNIT` verbatim (nil/None by default), so every existing 5-arg call
-        site is unaffected."""
-        self.g.MOCK_ADD_UNIT(unit, guid, name, cls, level, race)
+        site is unaffected. `surname` / `realm` (ADR 0342 harness addition 1) likewise."""
+        self.g.MOCK_ADD_UNIT(unit, guid, name, cls, level, race, surname, realm)
+
+    def get_unit_name_calls(self) -> list[tuple[str, object]]:
+        """Every `GetUnitName(unit, showRealm)` call so far as `(unit, showRealm)` in call
+        order (ADR 0342 harness addition 4); Lua false reads back as Python False."""
+        calls = self.g.MOCK.getUnitNameCalls
+        return [(calls[i].unit, calls[i].showRealm) for i in range(1, len(calls) + 1)]
+
+    def reset_unit_name_calls(self) -> None:
+        self.lua.execute("MOCK.getUnitNameCalls = {}")
 
     def clear_group(self) -> None:
         self.g.MOCK_CLEAR_GROUP()
@@ -4570,7 +4600,8 @@ class Addon:
 def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
                player_class: str = "DRUID", player_level: int = 21,
                realm: str = "Whitemane", client: str = "classic_era",
-               player_race: str | None = None) -> Addon:
+               player_race: str | None = None,
+               player_surname: str | None = None) -> Addon:
     """Boot the addon with a player unit already present (the minimum every capture path
     needs: `entry()` reads realm/name/class to key the SavedVariables row). Pass
     ``client="classic_era_no_timer"`` to model a client build lacking ``C_Timer``
@@ -4580,5 +4611,6 @@ def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
     existing spec keeps capturing no race at all."""
     a = Addon(client=client)
     a.g.MOCK_SET_REALM(realm)   # wire the advertised realm kwarg to GetRealmName()
-    a.add_unit("player", player_guid, player_name, player_class, player_level, player_race)
+    a.add_unit("player", player_guid, player_name, player_class, player_level, player_race,
+               player_surname)
     return a
