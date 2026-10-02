@@ -648,6 +648,25 @@ function GetBuildInfo()
 end
 function RequestTimePlayed() end
 
+-- ADR 0347: C_AddOns.GetAddOnInterfaceVersion(name), the client's own answer for the
+-- `## Interface:` an addon's toc declares. Records each name asked in
+-- MOCK.addOnInterfaceCalls. DEFAULT mode FOLLOWS the staged GetBuildInfo toc live (what a
+-- real client answers when the toc lists the client's own number), so every spec that never
+-- stages an answer sees a match and stays warning-free. MOCK_SET_ADDON_INTERFACE_VERSION
+-- switches to a literal staged answer (nil included). Deliberately NOT in _TOGGLABLE_API /
+-- the profile api lists: the nil toggles are Addon.remove_addon_interface_api().
+MOCK.addOnInterfaceCalls = {}
+MOCK.addOnInterface = { staged = false, value = nil }
+C_AddOns = {}
+function C_AddOns.GetAddOnInterfaceVersion(name)
+    MOCK.addOnInterfaceCalls[#MOCK.addOnInterfaceCalls + 1] = name
+    if MOCK.addOnInterface.staged then return MOCK.addOnInterface.value end
+    return MOCK.buildInfo and MOCK.buildInfo.toc or nil
+end
+function MOCK_SET_ADDON_INTERFACE_VERSION(v)
+    MOCK.addOnInterface = { staged = true, value = v }
+end
+
 -- Native chat-logging toggle (ADR 0193). The addon's PLAYER_LOGIN handler enables WoW's
 -- native chat logger — the /chatlog API — with a guarded `if LoggingChat then LoggingChat(true)
 -- end` (mirroring the sibling `if GuildRoster then GuildRoster() end`), so `WoWChatLog.txt` is
@@ -2682,6 +2701,30 @@ class Addon:
         `None` for a field to model a short/partial return — see `MOCK_SET_BUILD_INFO`
         in `_PRELUDE`)."""
         self.g.MOCK_SET_BUILD_INFO(version, build, date, toc)
+
+    # addon-interface check (ADR 0347) ---------------------------------------
+    def set_addon_interface_version(self, value) -> None:
+        """Stage what `C_AddOns.GetAddOnInterfaceVersion("CharacterTracker")` answers from
+        here on. Literal passthrough (int, str, or ``None`` = answers nil). Until this is
+        called the mock FOLLOWS the staged build toc (a matching, warning-free client)."""
+        self.g.MOCK_SET_ADDON_INTERFACE_VERSION(value)
+
+    def remove_addon_interface_api(self, level: str) -> None:
+        """``"function"``: nil `C_AddOns.GetAddOnInterfaceVersion`; ``"namespace"``: nil the
+        global `C_AddOns` itself."""
+        if level == "function":
+            self.g.C_AddOns.GetAddOnInterfaceVersion = None
+        elif level == "namespace":
+            self.g.C_AddOns = None
+        else:
+            raise ValueError(f"unknown level {level!r} (expected function/namespace)")
+
+    def addon_interface_version_calls(self) -> list[str]:
+        """Every addon name passed to `C_AddOns.GetAddOnInterfaceVersion` so far."""
+        raw = _to_py(self.g.MOCK.addOnInterfaceCalls)
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
 
     # sound / taskbar-flash spy readers (ADR 0319, harness addition 1) ------
     def play_sound_file_calls(self) -> list[dict]:

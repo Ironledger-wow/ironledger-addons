@@ -3888,6 +3888,23 @@ local function guarded(fn, ...)
     return ok
 end
 
+-- ADR 0347 D2: announce an out-of-date interface at PLAYER_LOGIN. The client answers
+-- GetAddOnInterfaceVersion with the toc entry it matched against its own interface
+-- number, so any answer other than GetBuildInfo's fourth return means no entry matched
+-- (the addon only loaded under the "load out of date addons" toggle). The toc stays the
+-- single home of the list. Existence-guarded per ADR 0321 D1; prints nothing when either
+-- number is unavailable. Writes nothing to CharacterTrackerDB.
+local function warnInterfaceMismatch()
+    if not (GetBuildInfo and C_AddOns and C_AddOns.GetAddOnInterfaceVersion) then return end
+    local client = tonumber(select(4, GetBuildInfo()))
+    local listed = tonumber(C_AddOns.GetAddOnInterfaceVersion("CharacterTracker"))
+    if client and listed and client ~= listed then
+        print("|cffff0000CharacterTracker: this client's interface (" .. client
+            .. ") is not in the addon's supported list. Capture is running, but a later "
+            .. "patch may stop the addon from loading.|r")
+    end
+end
+
 -- One frame, dispatch by event so each section recomputes only when its data
 -- changed. PLAYER_LOGIN seeds every currently-readable section.
 local handlers = {
@@ -3930,6 +3947,7 @@ local handlers = {
         -- capture (a missing accessor on an unmeasured client) costs only itself,
         -- never the rest of the sweep. Each step is independent of every other's
         -- locals/return values, so this changes nothing on the success path.
+        guarded(warnInterfaceMismatch)  -- ADR 0347 D2: red chat line when the client's interface is not in the toc list
         guarded(recoverOpenRun)    -- ADR 0136: recover (or drop) a leftover open-run slot first
 
         guarded(captureSkills)
