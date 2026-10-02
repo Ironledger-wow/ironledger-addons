@@ -1,4 +1,4 @@
-## Interface: 11509
+## Interface: 11509, 16001
 ## Title: CharacterTracker
 ## Notes: Records your professions, bag & bank contents, learned recipes, money, action-bar contents, and resolved UI geometry for each character.
 ## Version: 4.12.0
