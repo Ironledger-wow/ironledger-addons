@@ -641,10 +641,16 @@ function GetMaxPlayerLevel() return MOCK.maxLevel end
 -- exposes no project constant at all). GetBuildInfo() returns the profile's 4-tuple
 -- staged via MOCK_SET_BUILD_INFO above; togglable the same way via "GetBuildInfo" in
 -- the profile's `api` list.
+-- A full build (toc present) also carries the real client's TRAILING returns after the
+-- toc -- localizedVersion and buildType, both strings -- so `select(4, GetBuildInfo())`
+-- yields more than one value here exactly as in game. Without them the mock hid a
+-- multi-return bug: `tonumber(select(4, GetBuildInfo()))` passes the localized version
+-- as tonumber's BASE argument and raises on the real client only.
 function GetBuildInfo()
     if not MOCK.buildInfo then return nil end
     local b = MOCK.buildInfo
-    return b.version, b.build, b.date, b.toc
+    if b.toc == nil then return b.version, b.build, b.date, b.toc end
+    return b.version, b.build, b.date, b.toc, b.version, "Release x64"
 end
 function RequestTimePlayed() end
 

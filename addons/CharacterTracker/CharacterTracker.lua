@@ -3896,8 +3896,10 @@ end
 -- number is unavailable. Writes nothing to CharacterTrackerDB.
 local function warnInterfaceMismatch()
     if not (GetBuildInfo and C_AddOns and C_AddOns.GetAddOnInterfaceVersion) then return end
-    local client = tonumber(select(4, GetBuildInfo()))
-    local listed = tonumber(C_AddOns.GetAddOnInterfaceVersion("CharacterTracker"))
+    -- Parenthesised: select(4, ...) answers EVERY return from the 4th on, and the client's
+    -- trailing localizedVersion string would otherwise reach tonumber as its base argument.
+    local client = tonumber((select(4, GetBuildInfo())))
+    local listed = tonumber((C_AddOns.GetAddOnInterfaceVersion("CharacterTracker")))
     if client and listed and client ~= listed then
         print("|cffff0000CharacterTracker: this client's interface (" .. client
             .. ") is not in the addon's supported list. Capture is running, but a later "
