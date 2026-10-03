@@ -123,8 +123,10 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 63  -- ADR 0345: account-wide ["itemTooltips"] section (in-client
-                            -- captured item tooltips) + the ItemCatalog.lua toc load order.
+local SCHEMA_VERSION = 64  -- ADR 0348 D1: a recreated character (same Realm.Name, new guid)
+                            -- starts a fresh entry instead of inheriting the old one's sections.
+-- (63) ADR 0345: account-wide ["itemTooltips"] section (in-client captured item tooltips)
+-- + the ItemCatalog.lua toc load order.
 
 -- ADR 0342: a character's name is the client's FULL name (given name plus any surname),
 -- never UnitName's first return, which drops the surname. showServer=false keeps the
@@ -869,7 +871,14 @@ local function entry()
     local name = unitName("player")
     local key = realm .. "." .. name
 
-    local c = CharacterTrackerDB["chars"][key] or {}
+    local c = CharacterTrackerDB["chars"][key]
+    -- ADR 0348 D1: a name reused by a NEW character (different guid) must not inherit the
+    -- deleted one's sections or its monotonic level clamp; start from an empty entry.
+    -- An entry with no stored guid (pre-guid capture) is reused as before.
+    if type(c) == "table" and c["guid"] ~= nil and c["guid"] ~= UnitGUID("player") then
+        c = nil
+    end
+    c = c or {}
     c["realm"] = realm
     c["name"] = name
     c["faction"] = UnitFactionGroup("player") or "Neutral"
