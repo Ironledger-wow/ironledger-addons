@@ -37,7 +37,9 @@
     "C_Spell.GetSpellSubtext",
     "C_Item.GetItemInfo",
     "GetSpellInfo",
-    "GetSpellSubtext"
+    "GetSpellSubtext",
+    "GetNumQuestLogEntries",
+    "GetQuestLogTitle"
   ],
   "unknown_events": [
     "BANK_TABS_CHANGED"

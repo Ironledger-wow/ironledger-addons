@@ -57,7 +57,7 @@
 --   ["bgResults"]    — battleground result ledger (append-only)          (ADR 0124; UPDATE_BATTLEFIELD_SCORE at confirmed BG end (GetBattlefieldWinner() ~= nil); {ts, map, win, objectives, honorEarned, kills, deaths, healingDone, damageDone}, ring capped BG_RESULT_CAP, append-only)
 --   ["stats"]        — resolved stat-sheet snapshot (latest-wins)          (ADR 0126, corrected by ADR 0300; DEBOUNCED — a single shared one-shot ~0.5s timer collapses PLAYER_LOGIN/PLAYER_EQUIPMENT_CHANGED/UNIT_STATS/COMBAT_RATING_UPDATE bursts into one settled write; {ts, str, agi, sta, int, spi, ap, rap, meleeCritPct, rangedCritPct, meleeHitPct, spellHitPct, defense, dodgePct, parryPct, blockPct, armor, fireRes, frostRes, arcaneRes, shadowRes, natureRes, hpMax, manaMax, schools = { [1..7] = {sp=, critPct=} }, degraded = { accessor names that pcall-failed this capture }}, wholesale overwrite, no ring; reads through the real Classic Era 1.15.9 accessors — GetCritChance/GetRangedCritChance/GetHitModifier/GetSpellHitModifier/GetDodgeChance/GetParryChance/GetBlockChance/GetSpellBonusDamage(school)/GetSpellCritChance(school) — never the TBC+ combat-rating or pre-8.0 unit accessors)
 --   ["weapon_skills"] — weapon-proficiency training + ranks (latest-wins)   (ADR 0169; PLAYER_LOGIN + SKILL_LINES_CHANGED, same one-walk header expansion as ["skills"]; { [weaponType] = {rank=, max=} }, sibling facet — extends, not replaces, ["skills"])
---   ["questlog"]     — active quest log snapshot (latest-wins)               (ADR 0211; DEBOUNCED — a single shared one-shot ~1s timer collapses PLAYER_LOGIN/PLAYER_ENTERING_WORLD/QUEST_ACCEPTED/QUEST_REMOVED/QUEST_LOG_UPDATE/UNIT_QUEST_LOG_CHANGED(player) bursts into one settled write; { captured=bool, ts=, quests = { [questID] = {title=, level=, frequency=, complete=bool, failed=bool, objectives = { {text=, type=, fulfilled=, required=, finished=bool}, … }}, … } }, wholesale overwrite via C_QuestLog.GetNumQuestLogEntries/GetInfo/GetQuestObjectives/IsComplete/IsFailed, header rows skipped; sibling of ["quests"] — the lifetime completed SET — not nested under it)
+--   ["questlog"]     — active quest log snapshot (latest-wins)               (ADR 0211; DEBOUNCED — a single shared one-shot ~1s timer collapses PLAYER_LOGIN/PLAYER_ENTERING_WORLD/QUEST_ACCEPTED/QUEST_REMOVED/QUEST_LOG_UPDATE/UNIT_QUEST_LOG_CHANGED(player) bursts into one settled write; { captured=bool, ts=, quests = { [questID] = {title=, level=, frequency=, complete=bool, failed=bool, objectives = { {text=, type=, fulfilled=, required=, finished=bool}, … }}, … } }, wholesale overwrite; arm chosen by existence per capture (ADR 0350): C_QuestLog.GetNumQuestLogEntries/GetInfo/IsComplete/IsFailed/GetQuestObjectives on Forever, else the legacy GetNumQuestLogEntries/GetQuestLogTitle + C_QuestLog.GetQuestObjectives on Era; header rows set zone and are skipped; sibling of ["quests"] — the lifetime completed SET — not nested under it)
 --   ["actionbars"]   — action-bar slot contents (latest-wins)                  (ADR 0260, extended by ADR 0334 D1/D2; DEBOUNCED — shares ONE one-shot timer with ["uiframes"] (amendment A1), same `ts`; PLAYER_LOGIN/ACTIONBAR_SLOT_CHANGED/UPDATE_MACROS/UPDATE_BINDINGS; { ts=, bars = { [barName] = {first=, n=} }, slots = { [slot] = {t=, id=, name=, rank=, icon=, link=, body=, key=} } } — bars lists every WALKED bar frame (main bar + MultiBarBottomLeft/BottomRight/Right/Left/5/6/7, the main bar resolving to the FIRST of MainMenuBar/MainActionBar that exists — D1), slots carries OCCUPIED slots only over 1..120 PLUS every slot a walked button's `.action` names (D2, no second ceiling constant); bar->{first,n} DERIVED from real button frames (D3), never a hardcoded slot-range; name/rank/icon/link resolved through the shared spellInfoByID/itemInfoByID helpers, modern C_Spell/C_Item preferred over legacy — ADR 0334 D3)
 --   ["uiframes"]     — resolved action-bar/button geometry (latest-wins)       (ADR 0260; DEBOUNCED on the SAME shared timer as ["actionbars"] (amendment A1); PLAYER_LOGIN/PLAYER_LOGOUT/UI_SCALE_CHANGED/DISPLAY_SIZE_CHANGED (amendment A3, supersedes the original Edit-Mode-exit trigger); { ts=, screen={w=,h=,scale=}, bars = { [barName] = {shown=, scale=, rect={l,b,w,h}} }, buttons = { [slot] = {l,b,w,h} } } — every walked button gets a rect, occupied or not (D6/amendment A2))
 --   ["editmode"]     — Edit Mode layout metadata (latest-wins)                 (ADR 0260, re-read FLAT by ADR 0334 D4-D6; independent clock — PLAYER_LOGIN + EDIT_MODE_LAYOUTS_UPDATED ONLY, never polled (D8); every C_EditMode read pcall-guarded behind an existence check; { ts=, activeLayout=, presetCount= (KEY ABSENT when the preset manager is absent/errors), activePreset={name=,type=} (ONLY when activeLayout indexes a known preset), layouts = { [i] = {name=, type=, systems = { [j] = {system=, systemIndex=(nil for a single-instance system), systemName=(reverse Enum.EditModeSystem lookup, absent if unknown), isInDefaultPosition=} } } } — `anchorInfo`/`settings` are NEVER emitted; OMITTED ENTIRELY — never partial — when C_EditMode is absent, lacks a `layouts` key, or a read errors; an explicit EMPTY `layouts` still writes the section)
@@ -2143,8 +2143,9 @@ end
 -- ── active quest log (ADR 0211) ───────────────────────────────────────────────
 -- Latest-wins snapshot of the character's ACTIVE quest log — current, mutable state
 -- (in-progress quests + per-objective k/N progress), a sibling of ["quests"]'
--- lifetime completed-quest SET above, NOT nested under it. Walk
--- C_QuestLog.GetNumQuestLogEntries()/GetInfo(i), skip isHeader rows / an unreadable
+-- lifetime completed-quest SET above, NOT nested under it. Two arms chosen by existence
+-- (ADR 0350): the C_QuestLog namespace walk (GetNumQuestLogEntries/GetInfo(i), Forever) or
+-- the legacy GetQuestLogTitle walk (Era, ADR 0211 amendment). Skip isHeader rows / an unreadable
 -- (nil) slot, and for each real quest read IsComplete/IsFailed/GetQuestObjectives,
 -- renaming the API's numFulfilled/numRequired -> fulfilled/required. An empty active
 -- log is a LEGITIMATE state (gotcha 1): ["captured"]=true is written on EVERY
@@ -2219,16 +2220,68 @@ do
         return quests
     end
 
-    -- Settle-capture: the up-front guard skips the WHOLE capture (writing nothing, never
-    -- clobbering a prior snapshot) when this client build lacks the walk surface; the
-    -- outer pcall backstops a total failure of the walk itself. `ts` is stamped at settle
-    -- time (mirrors captureStats), not at whichever trigger armed the debounce.
+    -- Forever beta 1.60.1 namespace arm (ADR 0350): C_QuestLog.GetNumQuestLogEntries/GetInfo/
+    -- IsComplete/IsFailed exist there and the legacy globals do not. QuestInfo.frequency is
+    -- Enum.QuestFrequency, ZERO-based (Default 0 / Daily 1 / Weekly 2 / ResetByScheduler 3),
+    -- so this arm cannot share the Era table above. Anything else stores nil.
+    local QUESTLOG_NS_FREQ = { [0] = "default", [1] = "daily", [2] = "weekly", [3] = "resetbyscheduler" }
+
+    local function questStatus(fn, questID)
+        local ok, v = pcall(fn, questID)
+        return ok and v == true
+    end
+
+    local function snapshotQuestLogNamespace()
+        local quests = {}
+        local num = C_QuestLog.GetNumQuestLogEntries()   -- first return bounds the walk
+        if type(num) ~= "number" then error("quest log count unreadable") end
+        local zone = nil
+        for i = 1, num do
+            local info = C_QuestLog.GetInfo(i)
+            if type(info) == "table" then
+                if info.isHeader then
+                    zone = info.title
+                else
+                    local questID = info.questID
+                    if type(questID) == "number" and questID > 0 then
+                        local complete = questStatus(C_QuestLog.IsComplete, questID)
+                        -- the client's own QuestLogQuests_ShouldShowQuestButton predicate
+                        if not info.isTask and not info.isHidden
+                           and (not info.isBounty or complete) then
+                            quests[questID] = {
+                                ["title"]      = info.title,
+                                ["level"]      = info.level or 0,
+                                ["zone"]       = zone,
+                                ["frequency"]  = QUESTLOG_NS_FREQ[info.frequency],
+                                ["complete"]   = complete,
+                                ["failed"]     = questStatus(C_QuestLog.IsFailed, questID),
+                                ["objectives"] = questObjectives(questID),
+                            }
+                        end
+                    end
+                end
+            end
+        end
+        return quests
+    end
+
+    -- Settle-capture: arm chosen by EXISTENCE per capture (ADR 0350 D1): the namespace arm
+    -- when all five C_QuestLog accessors exist, else the Era legacy arm, else NO write (never
+    -- clobbering a prior snapshot). The outer pcall backstops a total failure of the walk.
+    -- `ts` is stamped at settle time (mirrors captureStats), not at the arming trigger.
     local function captureQuestLog()
-        if not (GetNumQuestLogEntries and GetQuestLogTitle
-                and C_QuestLog and C_QuestLog.GetQuestObjectives) then
+        local walk
+        local q = C_QuestLog
+        if q and q.GetNumQuestLogEntries and q.GetInfo and q.IsComplete
+           and q.IsFailed and q.GetQuestObjectives then
+            walk = snapshotQuestLogNamespace
+        elseif GetNumQuestLogEntries and GetQuestLogTitle
+               and q and q.GetQuestObjectives then
+            walk = snapshotQuestLog
+        else
             return
         end
-        local ok, quests = pcall(snapshotQuestLog)
+        local ok, quests = pcall(walk)
         if not ok or type(quests) ~= "table" then return end
         entry()["questlog"] = { ["captured"] = true, ["ts"] = time(), ["quests"] = quests }
     end

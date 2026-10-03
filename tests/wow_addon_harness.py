@@ -860,6 +860,20 @@ function GetQuestReward(choiceIndex) end   -- base fn so the addon's hooksecuref
 MOCK.questLog = {}
 MOCK.questLogObjErrors = {}
 MOCK.questLogApiAbsent = false
+-- ADR 0350 D5: ONE staged log serves BOTH arms. A header entry is {isHeader, title,
+-- isCollapsed}; a quest entry may also carry isTask/isHidden/isBounty/isCollapsed
+-- (namespace-only flags the legacy arm ignores), `infoOverrides` (merged into the
+-- namespace GetInfo table) and `infoDeletes` (keys removed from it). Status faults:
+-- questLogStatusErr[questID][which] makes C_QuestLog.IsComplete/IsFailed error;
+-- questLogStatusRaw[questID][complete|failed] = {v=<lua value>} overrides the answer.
+-- questLogCount overrides the namespace count read; questLogEnumErr is a GetInfo index
+-- (number) or the string "count" (the count read itself) that raises.
+MOCK.questLogStatusErr = {}
+MOCK.questLogStatusRaw = {}
+MOCK.questLogCount = nil
+MOCK.questLogEnumErr = nil
+MOCK.questLogSavedApi = nil
+MOCK.questHeaderToggleCalls = 0
 
 local function _QL_findQuest(questID)
     for _, e in ipairs(MOCK.questLog) do
@@ -867,8 +881,16 @@ local function _QL_findQuest(questID)
     end
     return nil
 end
--- Frequency string (test-author friendly) -> the INT the real GetQuestLogTitle returns.
+-- Frequency (test-author friendly name, or a raw int passed through) -> each arm's own
+-- numbering: Era's legacy GetQuestLogTitle is 1/2/3; the namespace Enum.QuestFrequency is
+-- 0-based (Default=0, Daily=1, Weekly=2, ResetByScheduler=3).
 local _QL_FREQ_TO_INT = { default = 1, daily = 2, weekly = 3 }
+local _QL_FREQ_NS_INT = { default = 0, daily = 1, weekly = 2, resetbyscheduler = 3 }
+local function _QL_freq(map, f)
+    if type(f) == "number" then return f end
+    if f == nil then return nil end
+    return map[f]
+end
 local function _QL_GetNumQuestLogEntries()
     -- Classic Era GLOBAL: (numEntries, numQuests). numEntries counts headers + unreadable
     -- slots (the whole array); numQuests counts real quests only.
@@ -887,8 +909,63 @@ local function _QL_GetQuestLogTitle(i)
     if e.isHeader then return e.title, nil, nil, true, false end
     local isComplete = (e.complete and 1) or (e.failed and -1) or nil
     return e.title, e.level, nil, false, false, isComplete,
-           _QL_FREQ_TO_INT[e.frequency], e.questID
+           _QL_freq(_QL_FREQ_TO_INT, e.frequency), e.questID
 end
+local function _QL_NS_GetNumQuestLogEntries()
+    if MOCK.questLogEnumErr == "count" then
+        error("C_QuestLog.GetNumQuestLogEntries unavailable")
+    end
+    local c = MOCK.questLogCount
+    if c then
+        if c.nilCount then return nil end
+        local second = c.second
+        if second == nil then
+            local _, nq = _QL_GetNumQuestLogEntries()
+            second = nq
+        end
+        return c.first, second
+    end
+    return _QL_GetNumQuestLogEntries()
+end
+local function _QL_NS_GetInfo(i)
+    if MOCK.questLogEnumErr == i then
+        error("C_QuestLog.GetInfo unavailable at " .. tostring(i))
+    end
+    local e = MOCK.questLog[i]
+    if e == nil or e == false then return nil end
+    local t
+    if e.isHeader then
+        -- measured header shape: questID 0, level 0, NO frequency key.
+        t = { isHeader = true, questID = 0, level = 0, title = e.title,
+              isCollapsed = e.isCollapsed or false,
+              isTask = false, isHidden = false, isBounty = false }
+    else
+        t = { isHeader = false, questID = e.questID, title = e.title, level = e.level,
+              frequency = _QL_freq(_QL_FREQ_NS_INT, e.frequency),
+              isTask = e.isTask or false, isHidden = e.isHidden or false,
+              isBounty = e.isBounty or false, isCollapsed = e.isCollapsed or false }
+    end
+    if e.infoOverrides then
+        for k, v in pairs(e.infoOverrides) do t[k] = v end
+    end
+    if e.infoDeletes then
+        for _, k in ipairs(e.infoDeletes) do t[k] = nil end
+    end
+    return t
+end
+local function _QL_NS_status(which, questID)
+    local errs = MOCK.questLogStatusErr[questID]
+    if errs and errs[which] then
+        error("C_QuestLog." .. which .. " unavailable for questID " .. tostring(questID))
+    end
+    local key = (which == "IsComplete") and "complete" or "failed"
+    local raw = MOCK.questLogStatusRaw[questID]
+    if raw and raw[key] then return raw[key].v end
+    local e = _QL_findQuest(questID)
+    return (e and e[key]) == true
+end
+local function _QL_NS_IsComplete(questID) return _QL_NS_status("IsComplete", questID) end
+local function _QL_NS_IsFailed(questID) return _QL_NS_status("IsFailed", questID) end
 local function _QL_GetQuestObjectives(questID)
     if MOCK.questLogObjErrors[questID] then
         error("GetQuestObjectives unavailable for questID " .. tostring(questID))
@@ -896,46 +973,106 @@ local function _QL_GetQuestObjectives(questID)
     local e = _QL_findQuest(questID)
     return (e and e.objectives) or {}
 end
--- Classic Era 1.15 surface (verified in-game): the ENUMERATION + title/status are LEGACY
--- GLOBALS; only GetQuestObjectives is modern (C_QuestLog). C_QuestLog.GetNumQuestLogEntries/
--- GetInfo/IsComplete/IsFailed are DELIBERATELY NOT defined — the real client lacks them, so
--- an addon that reaches for them (the original modern-core guess) captures nothing and reds.
+-- BOTH arms are defined here; MOCK_APPLY_API_PROFILE (ADR 0321 D6, ADR 0350 D5) nils
+-- whichever arm the booted client profile does not list. Era lists the two legacy globals,
+-- Forever lists the four C_QuestLog names; GetQuestObjectives is defined on both, always.
 GetNumQuestLogEntries = _QL_GetNumQuestLogEntries
 GetQuestLogTitle      = _QL_GetQuestLogTitle
+C_QuestLog.GetNumQuestLogEntries = _QL_NS_GetNumQuestLogEntries
+C_QuestLog.GetInfo       = _QL_NS_GetInfo
+C_QuestLog.IsComplete    = _QL_NS_IsComplete
+C_QuestLog.IsFailed      = _QL_NS_IsFailed
 C_QuestLog.GetQuestObjectives = _QL_GetQuestObjectives
+-- Spies: a capture must NEVER expand/collapse a header (it would change the player's UI).
+local function _QL_toggleSpy() MOCK.questHeaderToggleCalls = MOCK.questHeaderToggleCalls + 1 end
+ExpandQuestHeader = _QL_toggleSpy
+CollapseQuestHeader = _QL_toggleSpy
+C_QuestLog.ExpandQuestHeader = _QL_toggleSpy
+C_QuestLog.CollapseQuestHeader = _QL_toggleSpy
+
+local _QL_API_NAMES = {
+    { nil, "GetNumQuestLogEntries" }, { nil, "GetQuestLogTitle" },
+    { "C_QuestLog", "GetNumQuestLogEntries" }, { "C_QuestLog", "GetInfo" },
+    { "C_QuestLog", "IsComplete" }, { "C_QuestLog", "IsFailed" },
+    { "C_QuestLog", "GetQuestObjectives" },
+}
+local function _QL_apiGet(ns, field)
+    if ns then return _G[ns] and _G[ns][field] end
+    return _G[field]
+end
+local function _QL_apiSet(ns, field, v)
+    if ns then
+        if _G[ns] then _G[ns][field] = v end
+    else
+        _G[field] = v
+    end
+end
 
 function MOCK_CLEAR_QUEST_LOG() MOCK.questLog = {} end
-function MOCK_ADD_QUEST_HEADER(title)
-    MOCK.questLog[#MOCK.questLog + 1] = { isHeader = true, title = title }
+function MOCK_ADD_QUEST_HEADER(title, collapsed, overrides, deletes)
+    MOCK.questLog[#MOCK.questLog + 1] = {
+        isHeader = true, title = title, isCollapsed = collapsed and true or false,
+        infoOverrides = overrides, infoDeletes = deletes,
+    }
 end
-function MOCK_ADD_QUEST(id, title, level, freq, complete, failed)
+function MOCK_ADD_QUEST(id, title, level, freq, complete, failed,
+                        isTask, isHidden, isBounty, isCollapsed, overrides, deletes)
     MOCK.questLog[#MOCK.questLog + 1] = {
         isHeader = false, questID = id, title = title, level = level,
         frequency = freq, complete = complete, failed = failed, objectives = {},
+        isTask = isTask and true or false, isHidden = isHidden and true or false,
+        isBounty = isBounty and true or false, isCollapsed = isCollapsed and true or false,
+        infoOverrides = overrides, infoDeletes = deletes,
     }
 end
 function MOCK_ADD_UNREADABLE_ENTRY()
     MOCK.questLog[#MOCK.questLog + 1] = false
 end
-function MOCK_ADD_QUEST_OBJECTIVE(id, text, otype, numFulfilled, numRequired, finished)
+function MOCK_ADD_QUEST_OBJECTIVE(id, text, otype, numFulfilled, numRequired, finished, objectiveType)
     local e = _QL_findQuest(id)
     if not e then return end
     e.objectives[#e.objectives + 1] = {
         text = text, type = otype, numFulfilled = numFulfilled,
-        numRequired = numRequired, finished = finished,
+        numRequired = numRequired, finished = finished, objectiveType = objectiveType,
     }
 end
 function MOCK_SET_QUEST_OBJECTIVES_ERROR(id) MOCK.questLogObjErrors[id] = true end
+function MOCK_SET_QUEST_STATUS_ERROR(id, which)
+    MOCK.questLogStatusErr[id] = MOCK.questLogStatusErr[id] or {}
+    MOCK.questLogStatusErr[id][which] = true
+end
+function MOCK_SET_QUEST_STATUS_RAW(id, key, value)
+    MOCK.questLogStatusRaw[id] = MOCK.questLogStatusRaw[id] or {}
+    MOCK.questLogStatusRaw[id][key] = { v = value }
+end
+function MOCK_SET_QUEST_COUNT_OVERRIDE(first, second, nilCount)
+    MOCK.questLogCount = { first = first, second = second, nilCount = nilCount and true or false }
+end
+function MOCK_SET_QUEST_ENUM_ERROR(index)
+    if index == nil then MOCK.questLogEnumErr = "count" else MOCK.questLogEnumErr = index end
+end
+-- "Quest-log API absent" (ADR 0350 D5): removes BOTH arms' accessors plus GetQuestObjectives;
+-- restore puts back ONLY what the booted profile (and any later drop_api) left defined,
+-- recorded at the moment of removal, so a Forever boot never grows the Era globals.
 function MOCK_SET_QUESTLOG_API_ABSENT(b)
     MOCK.questLogApiAbsent = b and true or false
     if MOCK.questLogApiAbsent then
-        GetNumQuestLogEntries = nil
-        GetQuestLogTitle = nil
-        C_QuestLog.GetQuestObjectives = nil
+        if not MOCK.questLogSavedApi then
+            MOCK.questLogSavedApi = {}
+            for i, p in ipairs(_QL_API_NAMES) do
+                MOCK.questLogSavedApi[i] = _QL_apiGet(p[1], p[2])
+            end
+        end
+        for _, p in ipairs(_QL_API_NAMES) do _QL_apiSet(p[1], p[2], nil) end
     else
-        GetNumQuestLogEntries = _QL_GetNumQuestLogEntries
-        GetQuestLogTitle      = _QL_GetQuestLogTitle
-        C_QuestLog.GetQuestObjectives = _QL_GetQuestObjectives
+        if MOCK.questLogSavedApi then
+            for i, p in ipairs(_QL_API_NAMES) do
+                if MOCK.questLogSavedApi[i] ~= nil then
+                    _QL_apiSet(p[1], p[2], MOCK.questLogSavedApi[i])
+                end
+            end
+            MOCK.questLogSavedApi = nil
+        end
     end
 end
 
@@ -2526,6 +2663,12 @@ local _TOGGLABLE_API = {
     -- classic_era* profile (existence-gated, 0321 D1).
     "C_TooltipInfo.GetItemByID", "C_Item.RequestLoadItemDataByID",
     "C_Item.IsItemDataCachedByID",
+    -- ADR 0350 D5: the quest-log walk's two arms. Era lists the two legacy globals,
+    -- Forever lists the four C_QuestLog names (each measured; no profile defines an
+    -- accessor its client lacks). C_QuestLog.GetQuestObjectives stays UNCONDITIONAL.
+    "GetNumQuestLogEntries", "GetQuestLogTitle",
+    "C_QuestLog.GetNumQuestLogEntries", "C_QuestLog.GetInfo",
+    "C_QuestLog.IsComplete", "C_QuestLog.IsFailed",
 }
 local function _nilTogglableApi(name)
     local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
@@ -2542,6 +2685,21 @@ function MOCK_APPLY_API_PROFILE(apiSet)
             _nilTogglableApi(name)
         end
     end
+end
+-- ADR 0350 harness addition: drop ONE API name (dotted or bare) after boot, and ask
+-- whether one exists -- the per-arm "partial surface" and "re-evaluated each capture" specs.
+function MOCK_DROP_API(name)
+    local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
+    if ns then
+        if _G[ns] then _G[ns][field] = nil end
+    else
+        _G[name] = nil
+    end
+end
+function MOCK_API_EXISTS(name)
+    local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
+    if ns then return _G[ns] ~= nil and _G[ns][field] ~= nil end
+    return _G[name] ~= nil
 end
 """
 
@@ -2587,6 +2745,9 @@ def _to_py(obj, _seen=None):
             continue
         out[k] = _to_py(v, _seen)
     return out
+
+
+_UNSET = object()   # sentinel: "kwarg not supplied" (distinct from an explicit None/nil)
 
 
 class Addon:
@@ -3970,69 +4131,142 @@ class Addon:
         this before restaging; use directly to model turning in/abandoning down to zero."""
         self.g.MOCK_CLEAR_QUEST_LOG()
 
-    def add_quest_header(self, title: str) -> None:
-        """Stage a zone-group HEADER entry (no questID) — the walk must skip it."""
-        self.g.MOCK_ADD_QUEST_HEADER(title)
+    def add_quest_header(self, title: str | None, *, collapsed: bool = False,
+                         info_overrides: dict | None = None) -> None:
+        """Stage a zone-group HEADER entry (no questID) -- the walk must skip it. Namespace
+        arm: ``GetInfo`` answers the measured header table (``questID = 0``, ``level = 0``,
+        no ``frequency``, ``isCollapsed = collapsed``); ``info_overrides`` merges into it
+        (a ``None`` value DELETES the key). The legacy arm ignores both extras."""
+        ov, dl = self._split_overrides(info_overrides)
+        self.g.MOCK_ADD_QUEST_HEADER(title, collapsed, ov, dl)
+
+    def _split_overrides(self, info_overrides: dict | None):
+        if not info_overrides:
+            return None, None
+        keep = {k: v for k, v in info_overrides.items() if v is not None}
+        gone = [k for k, v in info_overrides.items() if v is None]
+        return (self.lua.table_from(keep) if keep else None,
+                self.lua.table_from(gone) if gone else None)
 
     def add_quest(self, quest_id: int, title: str | None = "Quest", level: int | None = 10,
-                 frequency: str | None = "default", complete: bool | None = False,
-                 failed: bool | None = False) -> None:
-        """Stage one real quest-log entry the walk reads via ``GetQuestLogTitle`` (ADR 0211;
-        the legacy global — complete/failed derive from its ``isComplete`` field, frequency
-        from its int). Any field left ``None`` models the live API's nil return for that slot
-        (an untitled/unleveled row, or a nil status) — exercising the addon's nil-coercion."""
-        self.g.MOCK_ADD_QUEST(quest_id, title, level, frequency, complete, failed)
+                 frequency: "str | int | None" = "default", complete: bool | None = False,
+                 failed: bool | None = False, *, task: bool = False, hidden: bool = False,
+                 bounty: bool = False, collapsed: bool = False,
+                 info_overrides: dict | None = None) -> None:
+        """Stage one real quest-log entry (ADR 0211/0350). Both arms serve it: the legacy
+        ``GetQuestLogTitle`` (1/2/3 frequency, ``isComplete`` 1/-1/nil) and the namespace
+        ``C_QuestLog.GetInfo`` (0-based frequency, ``isTask``/``isHidden``/``isBounty``/
+        ``isCollapsed`` booleans; ``IsComplete``/``IsFailed`` answer booleans from
+        ``complete``/``failed``). ``frequency`` is a name (``"default"``/``"daily"``/
+        ``"weekly"``/``"resetbyscheduler"``) or a raw int passed through on both arms;
+        ``"resetbyscheduler"`` has no legacy number, so staging it on a client without the
+        namespace arm raises ``ValueError``. ``info_overrides`` merges into the namespace
+        ``GetInfo`` table (``None`` deletes the key); the legacy arm ignores the flags and
+        the overrides. Any field left ``None`` models the live API's nil return."""
+        if frequency == "resetbyscheduler" and not self.api_exists("C_QuestLog.GetInfo"):
+            raise ValueError("'resetbyscheduler' has no legacy GetQuestLogTitle number")
+        ov, dl = self._split_overrides(info_overrides)
+        self.g.MOCK_ADD_QUEST(quest_id, title, level, frequency, complete, failed,
+                              task, hidden, bounty, collapsed, ov, dl)
 
     def add_quest_objective(self, quest_id: int, text: str | None = None,
                             obj_type: str | None = None, fulfilled: int | None = None,
                             required: int | None = None,
-                            finished: bool | None = None) -> None:
+                            finished: bool | None = None,
+                            objective_type: int | None = None) -> None:
         """Append one objective to ``quest_id`` (must already be staged via ``add_quest``).
         Field names mirror the RATIFIED output names (``fulfilled``/``required``); the mock
         stores them under the live API's own ``numFulfilled``/``numRequired`` slots, so the
-        addon's rename is exercised, not bypassed."""
-        self.g.MOCK_ADD_QUEST_OBJECTIVE(quest_id, text, obj_type, fulfilled, required, finished)
+        addon's rename is exercised, not bypassed. ``objective_type`` is the client's own
+        ``objectiveType`` int (measured; the section never stores it)."""
+        self.g.MOCK_ADD_QUEST_OBJECTIVE(quest_id, text, obj_type, fulfilled, required,
+                                        finished, objective_type)
 
     def add_unreadable_quest_slot(self) -> None:
-        """Stage an UNREADABLE log slot (``GetQuestLogTitle(i)`` returns nil for it) — the "nil
-        mid-walk" resilience case (ADR 0211): the walk must skip it and keep reading past it."""
+        """Stage an UNREADABLE log slot (``GetQuestLogTitle(i)`` / ``GetInfo(i)`` return nil
+        for it) -- the "nil mid-walk" resilience case (ADR 0211): the walk must skip it and
+        keep reading past it."""
         self.g.MOCK_ADD_UNREADABLE_ENTRY()
 
     def set_quest_objectives_error(self, quest_id: int) -> None:
-        """Make ``GetQuestObjectives(quest_id)`` ERROR — the inner-pcall-degrades-one-quest
-        case (ADR 0211): that quest's ``objectives`` must land ``[]`` and its
-        ``complete``/``failed`` must land ``False`` while its already-read GetQuestLogTitle
-        scalars and every OTHER quest are unaffected."""
+        """Make ``GetQuestObjectives(quest_id)`` ERROR -- the inner-pcall-degrades-one-quest
+        case (ADR 0211): that quest's ``objectives`` must land ``[]`` while every OTHER quest
+        is unaffected."""
         self.g.MOCK_SET_QUEST_OBJECTIVES_ERROR(quest_id)
 
+    def set_quest_status_error(self, quest_id: int, which: str) -> None:
+        """Make ``C_QuestLog.IsComplete(quest_id)`` (``which="IsComplete"``) or
+        ``C_QuestLog.IsFailed(quest_id)`` (``"IsFailed"``) ERROR (ADR 0350 D2)."""
+        if which not in ("IsComplete", "IsFailed"):
+            raise ValueError(which)
+        self.g.MOCK_SET_QUEST_STATUS_ERROR(quest_id, which)
+
+    def set_quest_status_raw(self, quest_id: int, complete=_UNSET, failed=_UNSET) -> None:
+        """Override what ``IsComplete``/``IsFailed`` return for ``quest_id`` with ANY Lua
+        value (``None`` = nil, ``1``, ``"yes"``...), independent of the staged flags.
+        A kwarg left unset keeps the staged answer."""
+        if complete is not _UNSET:
+            self.g.MOCK_SET_QUEST_STATUS_RAW(quest_id, "complete", complete)
+        if failed is not _UNSET:
+            self.g.MOCK_SET_QUEST_STATUS_RAW(quest_id, "failed", failed)
+
+    def set_quest_count_override(self, first, second=None, *, nil_count: bool = False) -> None:
+        """Override ``C_QuestLog.GetNumQuestLogEntries()``'s returns: ``first`` is the entry
+        count, ``second`` the quest count (defaults to the real one). ``nil_count=True``
+        makes it answer nil."""
+        self.g.MOCK_SET_QUEST_COUNT_OVERRIDE(first, second, nil_count)
+
+    def set_quest_enum_error(self, index: int | None = None) -> None:
+        """``C_QuestLog.GetInfo(index)`` errors; with ``index=None`` the count read
+        (``C_QuestLog.GetNumQuestLogEntries``) errors instead."""
+        self.g.MOCK_SET_QUEST_ENUM_ERROR(index)
+
+    def quest_header_toggle_calls(self) -> int:
+        """How many times ``ExpandQuestHeader``/``CollapseQuestHeader`` (global or
+        ``C_QuestLog``) were called -- a capture must leave this at 0 (ADR 0350 D3)."""
+        return int(self.g.MOCK.questHeaderToggleCalls)
+
+    def drop_api(self, dotted: str) -> None:
+        """Nil one API name (``"C_QuestLog.GetInfo"`` or a bare global) from here on."""
+        self.g.MOCK_DROP_API(dotted)
+
+    def api_exists(self, dotted: str) -> bool:
+        """Whether the dotted/bare API name is non-nil in the booted client."""
+        return bool(self.g.MOCK_API_EXISTS(dotted))
+
     def set_questlog_api_absent(self, absent: bool = True) -> None:
-        """Nil out the whole quest-log walk surface — the legacy globals
-        ``GetNumQuestLogEntries``/``GetQuestLogTitle`` plus ``C_QuestLog.GetQuestObjectives`` —
-        modelling a client build without it; the up-front guard (ADR 0211) must return WITHOUT
-        writing (never clobbering a prior snapshot). Mirrors ``set_pvp_api_absent``."""
+        """Nil out the whole quest-log walk surface -- BOTH arms (the legacy globals and the
+        ``C_QuestLog`` namespace names) plus ``C_QuestLog.GetQuestObjectives`` -- modelling a
+        client build without it; the up-front guard must return WITHOUT writing. Restoring
+        puts back only what the booted profile defined (ADR 0350 D5)."""
         self.g.MOCK_SET_QUESTLOG_API_ABSENT(absent)
 
     def set_quest_log(self, quests: list[dict]) -> None:
         """Convenience: clear the staged log, then stage each entry of ``quests`` in order.
-        Each entry is either ``{"header": <title>}`` or a full quest dict
-        ``{"id", "title"?, "level"?, "frequency"?, "complete"?, "failed"?, "objectives"?}``
-        where ``objectives`` is a list of ``{"text"?, "type"?, "fulfilled"?, "required"?,
-        "finished"?}`` (field names mirror the ratified output). Pass ``[]`` to model a fully
-        empty active log (the "just turned in the last quest" case)."""
+        Each entry is either ``{"header": <title>[, "collapsed": True]}`` or a full quest
+        dict ``{"id", "title"?, "level"?, "frequency"?, "complete"?, "failed"?, "task"?,
+        "hidden"?, "bounty"?, "collapsed"?, "info_overrides"?, "objectives"?}`` where
+        ``objectives`` is a list of ``{"text"?, "type"?, "fulfilled"?, "required"?,
+        "finished"?, "objective_type"?}``. Pass ``[]`` to model a fully empty active log."""
         self.clear_quest_log()
         for q in quests:
             if "header" in q:
-                self.add_quest_header(q["header"])
+                self.add_quest_header(q["header"], collapsed=q.get("collapsed", False),
+                                      info_overrides=q.get("info_overrides"))
                 continue
             self.add_quest(
                 q["id"], q.get("title", "Quest"), q.get("level", 10),
                 q.get("frequency", "default"), q.get("complete", False),
-                q.get("failed", False),
+                q.get("failed", False), task=q.get("task", False),
+                hidden=q.get("hidden", False), bounty=q.get("bounty", False),
+                collapsed=q.get("collapsed", False),
+                info_overrides=q.get("info_overrides"),
             )
             for obj in q.get("objectives", []):
                 self.add_quest_objective(
                     q["id"], obj.get("text"), obj.get("type"),
                     obj.get("fulfilled"), obj.get("required"), obj.get("finished"),
+                    obj.get("objective_type"),
                 )
 
     def quest_accepted(self, quest_id: int) -> None:

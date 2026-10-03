@@ -28,7 +28,11 @@
     "C_Item.GetItemInfo",
     "C_TooltipInfo.GetItemByID",
     "C_Item.RequestLoadItemDataByID",
-    "C_Item.IsItemDataCachedByID"
+    "C_Item.IsItemDataCachedByID",
+    "C_QuestLog.GetNumQuestLogEntries",
+    "C_QuestLog.GetInfo",
+    "C_QuestLog.IsComplete",
+    "C_QuestLog.IsFailed"
   ],
   "restricted_events": [
     "COMBAT_LOG_EVENT_UNFILTERED"
