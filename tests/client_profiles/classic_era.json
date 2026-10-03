@@ -40,7 +40,13 @@
     "GetSpellInfo",
     "GetSpellSubtext",
     "GetNumQuestLogEntries",
-    "GetQuestLogTitle"
+    "GetQuestLogTitle",
+    "GetCraftDisplaySkillLine",
+    "GetNumTalentTabs",
+    "GetTalentTabInfo",
+    "GetTalentInfo",
+    "UnitPVPRank",
+    "GetPVPRankInfo"
   ],
   "unknown_events": [
     "BANK_TABS_CHANGED"

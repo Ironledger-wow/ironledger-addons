@@ -42,7 +42,13 @@
     "GetNumQuestLogEntries",
     "GetQuestLogTitle",
     "C_QuestLog.GetNumQuestLogEntries",
-    "C_QuestLog.GetInfo"
+    "C_QuestLog.GetInfo",
+    "GetCraftDisplaySkillLine",
+    "GetNumTalentTabs",
+    "GetTalentTabInfo",
+    "GetTalentInfo",
+    "UnitPVPRank",
+    "GetPVPRankInfo"
   ],
   "unknown_events": [
     "BANK_TABS_CHANGED"

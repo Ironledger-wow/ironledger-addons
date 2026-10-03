@@ -1,0 +1,32 @@
+{
+  "measured": "harness-derived",
+  "project_id": 2,
+  "build": {
+    "version": "1.15.9",
+    "build": "69722",
+    "date": "",
+    "toc": 11509
+  },
+  "max_level": 60,
+  "faction": "Alliance",
+  "absent_all_but_api": true,
+  "api": [
+    "CreateFrame",
+    "GetRealmName",
+    "UnitName",
+    "UnitGUID",
+    "UnitLevel",
+    "UnitClass",
+    "UnitRace",
+    "GetMoney",
+    "GetUnitName",
+    "UnitFactionGroup",
+    "time",
+    "date",
+    "GetBuildInfo",
+    "WOW_PROJECT_ID"
+  ],
+  "unknown_events": [
+    "*"
+  ]
+}

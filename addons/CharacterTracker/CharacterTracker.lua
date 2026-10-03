@@ -22,6 +22,7 @@
 --   ["bids"]    — auctions I have an active BID on   (ADR 0175; only while the AH bidder list is loaded)
 --   ["auctionEndings"]— my auctions that VANISHED from the owner list, with the price
 --                 they last carried (ADR 0288; diffed against the prior owner snapshot)
+--   ["unavailable"] — facets this client cannot capture, {facetKey = {missing names}} (ADR 0353; every refresh, wholesale)
 --   ["gear"]    — what each character is wearing     (ADR 0049; PLAYER_LOGIN + PLAYER_EQUIPMENT_CHANGED)
 --   ["mail"]    — uncollected inbox mail            (ADR 0065; only while a mailbox is open)
 --   ["loot"]    — crafted items only (create rows)    (ADRs 0070/0160; CHAT_MSG_LOOT "You create:", append-only)
@@ -123,8 +124,9 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 64  -- ADR 0348 D1: a recreated character (same Realm.Name, new guid)
-                            -- starts a fresh entry instead of inheriting the old one's sections.
+local SCHEMA_VERSION = 65  -- ADR 0353 D3: the character entry reports each facet this client cannot capture
+-- (64) ADR 0348 D1: a recreated character (same Realm.Name, new guid)
+-- starts a fresh entry instead of inheriting the old one's sections.
 -- (63) ADR 0345: account-wide ["itemTooltips"] section (in-client captured item tooltips)
 -- + the ItemCatalog.lua toc load order.
 
@@ -133,6 +135,128 @@ local SCHEMA_VERSION = 64  -- ADR 0348 D1: a recreated character (same Realm.Nam
 -- realm suffix off, since the key is already realm-qualified. No fallback to UnitName.
 local function unitName(unit)
     return GetUnitName(unit, false)
+end
+
+-- ── capture requirements (ADR 0353 D1) ───────────────────────────────────────
+-- ONE table states what each facet needs from the client; every facet-level skip point asks
+-- it (capture.ok) instead of naming accessors itself, and entry() reports the facets it
+-- says are not capturable (capture.report), so a facet cannot be skipped without being
+-- reported. A facet key is the SavedVariables section name, or `section.field` where only
+-- part of a section depends on a missing source. `alts` is an ordered list of alternatives
+-- (modern before legacy); each alternative is a list of requirement names: a dotted `_G`
+-- path (satisfied when it resolves to a function or table) or `event:NAME` (satisfied when
+-- the static registration at load succeeded). A facet is capturable when at least one
+-- alternative is fully satisfied. `feeds` names the shared event whose handler serves the
+-- facet: the event registers iff at least one facet it feeds is capturable on its global
+-- requirements (this replaces ADR 0331 D4's separate event->accessor list). One local keeps
+-- the main chunk under Lua's 200-local cap (ADR 0331).
+local capture = { events = {} }
+do
+    local COMBAT_LOG = "COMBAT_LOG_EVENT_UNFILTERED"
+    local clog = { "CombatLogGetCurrentEventInfo" }
+    local FACETS = {
+        ["questlog"] = { alts = {
+            { "C_QuestLog.GetNumQuestLogEntries", "C_QuestLog.GetInfo", "C_QuestLog.IsComplete",
+              "C_QuestLog.IsFailed", "C_QuestLog.GetQuestObjectives" },
+            { "GetNumQuestLogEntries", "GetQuestLogTitle", "C_QuestLog.GetQuestObjectives" },
+        } },
+        ["skills"] = { alts = {
+            { "C_SkillInfo.GetNumSkillLines", "C_SkillInfo.GetSkillLineInfo" },
+            { "GetNumSkillLines", "GetSkillLineInfo" },
+        } },
+        ["questsCompleted"] = { alts = {
+            { "C_QuestLog.GetAllCompletedQuestIDs" },
+            { "GetQuestsCompleted" },
+        } },
+        ["consumables"] = { feeds = COMBAT_LOG, alts = {
+            { "C_Container.GetContainerNumSlots", "C_Container.GetContainerItemInfo",
+              "GetItemSpell", "GetItemInfo", "CombatLogGetCurrentEventInfo" },
+        } },
+        ["crafts"] = { alts = {
+            { "GetTradeSkillLine" },
+            { "GetCraftDisplaySkillLine" },
+        } },
+        ["talents"] = { alts = {
+            { "GetNumTalentTabs", "GetTalentTabInfo", "GetTalentInfo" },
+        } },
+        ["pvpStanding"] = { alts = {
+            { "UnitPVPRank", "GetPVPRankInfo" },
+        } },
+        ["spellLearns"] = { alts = {
+            { "event:LEARNED_SPELL_IN_TAB" },
+        } },
+        ["xp_gains.mobLevel"] = { feeds = COMBAT_LOG, alts = { clog } },
+        ["dungeons.kills"]    = { feeds = COMBAT_LOG, alts = { clog } },
+        ["deaths.killer"]     = { feeds = COMBAT_LOG, alts = { clog } },
+    }
+
+    -- Resolve a dotted path through _G one segment at a time; a missing namespace, a missing
+    -- field, or a value that is neither function nor table is simply unsatisfied.
+    local function satisfied(name, ignoreEvents)
+        local event = name:match("^event:(.+)$")
+        if event then
+            return ignoreEvents or capture.events[event] == true
+        end
+        local v = _G
+        for segment in name:gmatch("[^%.]+") do
+            if type(v) ~= "table" then return false end
+            v = v[segment]
+        end
+        local t = type(v)
+        return t == "function" or t == "table"
+    end
+
+    local function facetOk(facet, ignoreEvents)
+        for _, alt in ipairs(facet.alts) do
+            local all = true
+            for _, name in ipairs(alt) do
+                if not satisfied(name, ignoreEvents) then all = false; break end
+            end
+            if all then return true end
+        end
+        return false
+    end
+
+    -- Is facet `key` capturable on this client right now? (globals live, events as judged at load)
+    function capture.ok(key)
+        local facet = FACETS[key]
+        return facet ~= nil and facetOk(facet)
+    end
+
+    -- Should `event` be registered? Only a shared event has a say: it registers iff at least
+    -- one facet it feeds is capturable on its global requirements.
+    function capture.wants(event)
+        local fed = false
+        for _, facet in pairs(FACETS) do
+            if facet.feeds == event then
+                fed = true
+                if facetOk(facet, true) then return true end
+            end
+        end
+        return not fed
+    end
+
+    -- {facetKey = {sorted, de-duplicated names unsatisfied across ALL alternatives}} for every
+    -- facet that is not capturable; {} when everything is.
+    function capture.report()
+        local out = {}
+        for key, facet in pairs(FACETS) do
+            if not facetOk(facet) then
+                local seen, names = {}, {}
+                for _, alt in ipairs(facet.alts) do
+                    for _, name in ipairs(alt) do
+                        if not seen[name] and not satisfied(name) then
+                            seen[name] = true
+                            names[#names + 1] = name
+                        end
+                    end
+                end
+                table.sort(names)
+                out[key] = names
+            end
+        end
+        return out
+    end
 end
 
 -- money history tuning (ADR 0046)
@@ -291,6 +415,8 @@ do
         local function skillRow(rank, max)
             return { ["rank"] = rank or 0, ["max"] = max or 0 }
         end
+
+        if not capture.ok("skills") then return nil, nil end
 
         if C_SkillInfo and C_SkillInfo.GetNumSkillLines and C_SkillInfo.GetSkillLineInfo then
             for i = C_SkillInfo.GetNumSkillLines(), 1, -1 do
@@ -905,6 +1031,9 @@ local function entry()
     -- never merged, so a stale field from a previous client build can't survive a
     -- later one that no longer publishes it.
     c["client"] = clientStamp()
+    -- Facets this client cannot capture (ADR 0353 D3): replaced wholesale on every refresh, in
+    -- the same pass as the stamp, so it always describes the client the stamp names.
+    c["unavailable"] = capture.report()
     c["realmId"] = realmIdFromGUID()
     c["ts"] = time()
     CharacterTrackerDB["chars"][key] = c
@@ -2124,6 +2253,7 @@ end
 --      RegisterEvent-ing that dead event throws and bricks the whole addon, so it is gone.
 --      Backfilled (set-only) quests are dated host-side with a stable per-character anchor.
 local function captureQuestsCompleted()
+    if not capture.ok("questsCompleted") then return end   -- ADR 0353: neither arm exists
     local ids = {}
     if C_QuestLog and C_QuestLog.GetAllCompletedQuestIDs then
         local arr = C_QuestLog.GetAllCompletedQuestIDs()   -- modern core: array of quest ids
@@ -2270,6 +2400,7 @@ do
     -- clobbering a prior snapshot). The outer pcall backstops a total failure of the walk.
     -- `ts` is stamped at settle time (mirrors captureStats), not at the arming trigger.
     local function captureQuestLog()
+        if not capture.ok("questlog") then return end   -- ADR 0353: neither arm's accessors exist
         local walk
         local q = C_QuestLog
         if q and q.GetNumQuestLogEntries and q.GetInfo and q.IsComplete
@@ -2332,7 +2463,7 @@ local captureTalents
 local dominantSpec
 do
     local function snapshotTalents()
-        if not (GetNumTalentTabs and GetTalentTabInfo and GetTalentInfo) then return nil end
+        if not capture.ok("talents") then return nil end
         local nTabs = GetNumTalentTabs() or 0
         if nTabs == 0 then return nil end
         local tabs = {}
@@ -2696,8 +2827,7 @@ local consumableCache = {}   -- spellId (number) -> { itemId, itemName }
 -- D4) — so an absent accessor is a quiet no-op, not an error: leave
 -- consumableCache empty and let the caller's login/bag-update sweep move on.
 local function buildConsumableCache()
-    if not (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemInfo
-        and GetItemSpell and GetItemInfo) then
+    if not capture.ok("consumables") then
         consumableCache = {}
         return
     end
@@ -2739,7 +2869,9 @@ end
 --   3. Run-gated kill census: 0108's UNIT_DIED kill dedup, self-gated on an open run.
 -- Called for EVERY COMBAT_LOG_EVENT_UNFILTERED (now registered statically, not dynamically).
 local function onCombatLogEvent()
-    if not CombatLogGetCurrentEventInfo then return end
+    -- ADR 0353: read from the requirements table, never restated here. Every facet the
+    -- combat log feeds names CombatLogGetCurrentEventInfo, so a wanted event has the accessor.
+    if not capture.wants("COMBAT_LOG_EVENT_UNFILTERED") then return end
     local ts, subevent, _, srcGUID, srcName, _, _, destGUID, destName, _, _,
           arg12, arg13 = CombatLogGetCurrentEventInfo()
     if not subevent then return end   -- nil when MOCK.clog is nil (no event set)
@@ -3107,6 +3239,7 @@ end
 -- written and any prior snapshot is left exactly as it was. Every subsequent stat read is
 -- pcall-guarded on its own so one absent stat API doesn't lose the whole row.
 captureStanding = function()
+    if not capture.ok("pvpStanding") then return end   -- ADR 0353: the rank accessors are absent
     local okRank, rank = pcall(UnitPVPRank, "player")
     if not okRank or rank == nil then return end
     local okName, rankName = pcall(GetPVPRankInfo, rank, "player")
@@ -3789,6 +3922,7 @@ end
 -- 0026/0034 backtest purity) — attribution/analysis only.
 local function onCraftSpellcastSucceeded(unit, castGUID, spellID)
     if unit ~= "player" then return end
+    if not capture.ok("crafts") then return end   -- ADR 0353: no profession read exists
 
     local profession = GetTradeSkillLine and GetTradeSkillLine()
     if unknownProfession(profession) then
@@ -4219,7 +4353,7 @@ local handlers = {
     -- GROUP_ROSTER_UPDATE refreshes the member set. Talents (login seed above) also refresh
     -- on each point spent / talent update.
     -- COMBAT_LOG_EVENT_UNFILTERED is now STATIC (always-on, ADR 0114) — no longer in DYNAMIC_EVENTS.
-    -- Registered only where its payload accessor exists (ADR 0331 D4, EVENT_REQUIRES_GLOBAL below).
+    -- Registered only where its payload accessor exists (ADR 0331 D4; ADR 0353: the requirements table).
     PLAYER_ENTERING_WORLD = onEnteringWorld,
     COMBAT_LOG_EVENT_UNFILTERED = onCombatLogEvent,   -- STATIC: always-on (ADR 0114); fans out to ring + kill census
     -- GROUP_ROSTER_UPDATE is now STATIC (ADR 0128, previously the sole DYNAMIC_EVENTS member):
@@ -4522,19 +4656,6 @@ do
     end
 end
 
--- ADR 0331 D4: an event whose handler depends on an accessor this client doesn't have is never
--- registered at all -- registering it anyway just trades a swallowed Lua error (the pcall below)
--- for a live "blocked from an action only available to the Blizzard UI" popup, on a client that
--- flags the event restricted rather than unknown. Expressed as data, keyed by event name, so the
--- next such event is a table row here, not another condition in the loop; looked up by name
--- (_G[name]) the same way the file already reads other globals by name (e.g. the action-bar
--- frame lookups above). COMBAT_LOG_EVENT_UNFILTERED names CombatLogGetCurrentEventInfo, the
--- payload accessor its handler (onCombatLogEvent) reads; no other registered event names one
--- today.
-local EVENT_REQUIRES_GLOBAL = {
-    COMBAT_LOG_EVENT_UNFILTERED = "CombatLogGetCurrentEventInfo",
-}
-
 -- `frame` is forward-declared in the dungeon section (the run state machine registers the
 -- dynamic events on it); assign it here.
 frame = CreateFrame("Frame")
@@ -4544,11 +4665,14 @@ for event in pairs(handlers) do
     -- registration silently bricked the addon (kept it at the prior schema) before this guard.
     -- DYNAMIC_EVENTS (roster, ADR 0108) are NOT registered here — the run state machine
     -- registers/unregisters them per run. COMBAT_LOG_EVENT_UNFILTERED is now STATIC (ADR 0114):
-    -- it is NOT in DYNAMIC_EVENTS, so it registers here at load, world-wide -- PROVIDED its
-    -- required accessor (EVENT_REQUIRES_GLOBAL above) is present on this client.
-    local requiredGlobal = EVENT_REQUIRES_GLOBAL[event]
-    if not DYNAMIC_EVENTS[event] and not (requiredGlobal and not _G[requiredGlobal]) then
-        pcall(frame.RegisterEvent, frame, event)
+    -- it is NOT in DYNAMIC_EVENTS, so it registers here at load, world-wide -- PROVIDED at least one
+    -- facet it feeds is capturable (ADR 0331 D4, now read from the requirements table:
+    -- a client flagging the event restricted would otherwise show a blocked-action popup).
+    -- Whether each static registration took is recorded for the `event:` requirements.
+    if not DYNAMIC_EVENTS[event] and capture.wants(event) then
+        local ok = pcall(frame.RegisterEvent, frame, event)
+        local okRegistered, registered = pcall(frame.IsEventRegistered, frame, event)
+        capture.events[event] = ok and okRegistered and registered == true or false
     end
 end
 -- Forward the event payload (…) to handlers. Most sections ignore it (their data is

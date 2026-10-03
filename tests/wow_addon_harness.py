@@ -1691,7 +1691,7 @@ function CreateFrame(kind, name, parent, template)
         -- MOCK.forbiddenRegistrations and never actually registered (mirrors the real
         -- client's forbidden-action popup — the call itself does not error).
         RegisterEvent   = function(self, e)
-            if MOCK.unknownEvents[e] then
+            if MOCK.unknownEvents[e] or MOCK.unknownEvents["*"] then
                 error('Unknown event "' .. tostring(e) .. '"', 2)
             end
             if MOCK.restrictedEvents[e] then
@@ -2669,6 +2669,12 @@ local _TOGGLABLE_API = {
     "GetNumQuestLogEntries", "GetQuestLogTitle",
     "C_QuestLog.GetNumQuestLogEntries", "C_QuestLog.GetInfo",
     "C_QuestLog.IsComplete", "C_QuestLog.IsFailed",
+    -- ADR 0353 harness addition: the accessors a facet's requirement row names that the
+    -- Forever beta lacks (measured: forever_beta_1.60.1.69913.json's `exists` map) and the
+    -- Era client has. Every classic_era* profile lists them present, forever.json omits
+    -- them (so Forever reports the facets and Era reports {}).
+    "GetCraftDisplaySkillLine", "GetNumTalentTabs", "GetTalentTabInfo", "GetTalentInfo",
+    "UnitPVPRank", "GetPVPRankInfo",
 }
 local function _nilTogglableApi(name)
     local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
@@ -2756,8 +2762,17 @@ class Addon:
 
     def __init__(self, client: str = "classic_era", addon_path: Path | None = None,
                  saved_vars: dict | None = None, cvars: dict | None = None,
-                 item_catalog: dict[str, "list[int] | str"] | None = None):
-        """`client` (ADR 0321 D6, replacing the retired `c_timer=` flag): the NAMED
+                 item_catalog: dict[str, "list[int] | str"] | None = None,
+                 absent_api: tuple = (), absent_events: tuple = (),
+                 restricted_events: tuple = ()):
+        """`absent_api` / `absent_events` (ADR 0353 harness addition): extra API names
+        (dotted or bare; a dotted name whose namespace is already absent is a no-op) nilled
+        AFTER the profile's own api pass and BEFORE the addon chunk runs, and extra event
+        names the client refuses (appended to the profile's `unknown_events`); `restricted_events`
+        likewise appends to the profile's `restricted_events` (accepted-but-blocked). Both default
+        to nothing, so every earlier caller is byte-for-byte unaffected.
+
+        `client` (ADR 0321 D6, replacing the retired `c_timer=` flag): the NAMED
         client profile (`tests/client_profiles/<client>.json`, loaded via
         `load_client_profile`) this boot models. Applied AFTER `_PRELUDE` and BEFORE
         the addon chunk executes: `WOW_PROJECT_ID`, the `GetBuildInfo()` tuple,
@@ -2828,13 +2843,24 @@ class Addon:
         g.MOCK_SET_NUM_EQUIPPED_BAG_SLOTS(profile["num_total_equipped_bag_slots"])
         # ADR 0331 D5: stage the profile's restricted/unknown event sets AFTER the
         # API-existence pass (mirrors every other profile-driven MOCK_SET_* call above).
-        g.MOCK_SET_RESTRICTED_EVENTS(self.lua.table_from(profile["restricted_events"]))
-        g.MOCK_SET_UNKNOWN_EVENTS(self.lua.table_from(profile["unknown_events"]))
+        g.MOCK_SET_RESTRICTED_EVENTS(self.lua.table_from(
+            list(profile["restricted_events"]) + list(restricted_events)))
+        g.MOCK_SET_UNKNOWN_EVENTS(self.lua.table_from(
+            list(profile["unknown_events"]) + list(absent_events)))
         # ADR 0334 harness additions 2/3: the Edit Mode preset-name roster and
         # Enum.EditModeSystem, staged the SAME way as Enum.BagIndex above — a real
         # client-wide namespace/manager, only its entries/roster vary per profile.
         g.MOCK_SET_EDITMODE_PRESETS(self.lua.table_from(profile["edit_mode_presets"]))
         g.MOCK_SET_EDITMODE_SYSTEM_ENUM(self.lua.table_from(profile["enum_edit_mode_system"]))
+        # After every MOCK_SET_* stage above (they read tables this pass would nil).
+        if profile.get("absent_all_but_api"):
+            # ADR 0353 D6: a profile that nils EVERY harness-defined global except its own
+            # `api` list (the identity essentials) -- the "client that exposes nothing" boot.
+            for name in Addon.api_universe():
+                if name not in api_set:
+                    g.MOCK_DROP_API(name)
+        for name in absent_api:
+            g.MOCK_DROP_API(name)
         if saved_vars:
             for name, value in saved_vars.items():
                 self.lua.globals()[name] = self._py_to_lua(value)
@@ -2852,6 +2878,79 @@ class Addon:
         self._addon_path = addon_path or _ADDON
         self.lua.execute(self._addon_path.read_text())
         self.g = self.lua.globals()
+
+    # ADR 0353 harness additions ---------------------------------------------
+    @staticmethod
+    def api_universe() -> list[str]:
+        """Every function/table GLOBAL the mock client defines (a fresh `_PRELUDE` boot,
+        minus the Lua standard library and the harness's own control surface), sorted --
+        the snapshot the `all_absent` profile nils everything outside its essentials from."""
+        stock = LuaRuntime()
+        stdlib = {k for k in stock.globals().keys()}
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute(_PRELUDE)
+        out = []
+        for k in lua.globals().keys():
+            if not isinstance(k, str) or k in stdlib or k.startswith("_"):
+                continue
+            if k.startswith(("MOCK", "FIRE", "IS_REGISTERED")) or k == "SlashCmdList":
+                continue
+            kind = lupa.lua_type(lua.globals()[k])
+            if kind == "function" and k.upper() == k:
+                continue   # harness control helper (ACTIVE_TICKER_COUNT, ...), not client API
+            if kind in ("function", "table"):
+                out.append(k)
+        return sorted(out)
+
+    def deliver(self, event: str, *args) -> None:
+        """Dispatch `event` to every frame's OnEvent handler REGARDLESS of registration --
+        for a client that refused every registration (the `all_absent` boot), where `fire()`
+        would reach nothing, but a capture path (e.g. `entry()`) still has to run once."""
+        for i in range(1, len(self.g._MOCK_FRAMES) + 1):
+            f = self.g._MOCK_FRAMES[i]
+            if f._onevent:
+                f._onevent(f, event, *args)
+
+    def unavailable(self, realm: str | None = None, name: str | None = None):
+        """The character entry's `["unavailable"]` report as `{facet: [names]}` (arrays
+        flattened to lists in key order), or `None` when the entry has no such key."""
+        raw = self.char(realm or "Whitemane", name or "Bob").get("unavailable")
+        if not isinstance(raw, dict):
+            return None
+        return {k: ([v[i] for i in sorted(v)] if isinstance(v, dict) else v)
+                for k, v in raw.items()}
+
+    def saved_variables_text(self) -> str:
+        """The booted `CharacterTrackerDB` serialized the way the client writes
+        SavedVariables (one entry per line, an empty table as `{` / `}`), so the REAL addon
+        output can be written to a file and fed to `parse_file` / `ingest_skills.main`."""
+        def esc(v: str) -> str:
+            return v.replace("\\", "\\\\").replace('"', '\\"')
+
+        def scalar(v) -> str:
+            if isinstance(v, bool):
+                return "true" if v else "false"
+            if isinstance(v, str):
+                return '"%s"' % esc(v)
+            if isinstance(v, float) and v == int(v) and abs(v) < 1e15:
+                return str(int(v))
+            return repr(v)
+
+        def emit(tbl: dict, indent: int, out: list) -> None:
+            pad = "    " * indent
+            for k, v in tbl.items():
+                key = '["%s"]' % esc(k) if isinstance(k, str) else "[%d]" % int(k)
+                if isinstance(v, dict):
+                    out.append(f"{pad}{key} = {{")
+                    emit(v, indent + 1, out)
+                    out.append(f"{pad}}},")
+                else:
+                    out.append(f"{pad}{key} = {scalar(v)},")
+
+        out = ["CharacterTrackerDB = {"]
+        emit(self.db(), 1, out)
+        out.append("}")
+        return "\n".join(out) + "\n"
 
     # state setters ---------------------------------------------------------
     def set_time(self, t: int) -> None:
@@ -5001,7 +5100,9 @@ def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
                player_race: str | None = None,
                player_surname: str | None = None,
                item_catalog: dict[str, "list[int] | str"] | None = None,
-               saved_vars: dict | None = None) -> Addon:
+               saved_vars: dict | None = None,
+               absent_api: tuple = (), absent_events: tuple = (),
+               restricted_events: tuple = ()) -> Addon:
     """Boot the addon with a player unit already present (the minimum every capture path
     needs: `entry()` reads realm/name/class to key the SavedVariables row). Pass
     ``client="classic_era_no_timer"`` to model a client build lacking ``C_Timer``
@@ -5014,7 +5115,9 @@ def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
     a test that needs one gets a player unit set up for free (login() otherwise fires
     unrelated captures — e.g. the periodic money ticker — that need `player` to
     resolve, independent of whatever this ADR's own facet is doing)."""
-    a = Addon(client=client, item_catalog=item_catalog, saved_vars=saved_vars)
+    a = Addon(client=client, item_catalog=item_catalog, saved_vars=saved_vars,
+              absent_api=absent_api, absent_events=absent_events,
+              restricted_events=restricted_events)
     a.g.MOCK_SET_REALM(realm)   # wire the advertised realm kwarg to GetRealmName()
     a.add_unit("player", player_guid, player_name, player_class, player_level, player_race,
                player_surname)
