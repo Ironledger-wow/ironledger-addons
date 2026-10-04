@@ -1,0 +1,909 @@
+{
+ "_about": "Fifth in-game measurement of the Forever beta client (1.60.1.70205), 2026-10-03/04, six sessions across Cabbage Supreme (shaman 13), Tittee Supreme (mage 11) and Heeling Supreme (warlock 8). Taken by the throwaway CaptureProbe addon (read-only getters under pcall, hooksecurefunc post-hooks) for the in-game checks ADRs 0349, 0351 and 0352 required before acceptance. Distilled from CaptureProbeDB: profession lookups by recipe id, crafts, every delete confirmation and commit, and every item-use cast with the bag change that followed. Item GUIDs and cast GUIDs dropped.",
+ "product": "wow_classic_beta",
+ "build": "1.60.1.70205",
+ "recipe_id_sweep": {
+  "673": {
+   "name": "Elixir of Minor Defense",
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": false,
+    "expansionName": "",
+    "professionID": 0,
+    "professionName": "",
+    "maxSkillLevel": 0,
+    "sourceCounter": 0,
+    "skillModifier": 0,
+    "skillLevel": 0
+   }
+  },
+  "6603": {
+   "name": "Attack",
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": false,
+    "expansionName": "",
+    "professionID": 0,
+    "professionName": "",
+    "maxSkillLevel": 0,
+    "sourceCounter": 0,
+    "skillModifier": 0,
+    "skillLevel": 0
+   }
+  },
+  "99999999": {
+   "name": null,
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": false,
+    "expansionName": "",
+    "professionID": 0,
+    "professionName": "",
+    "maxSkillLevel": 0,
+    "sourceCounter": 0,
+    "skillModifier": 0,
+    "skillLevel": 0
+   }
+  },
+  "2330": {
+   "name": null,
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": true,
+    "expansionName": "Alchemy",
+    "professionID": 2937,
+    "parentProfessionID": 171,
+    "skillLevel": 0,
+    "maxSkillLevel": 0,
+    "professionName": "Alchemy",
+    "skillModifier": 0,
+    "sourceCounter": 0,
+    "parentProfessionName": "Alchemy",
+    "profession": 3
+   }
+  },
+  "8690": {
+   "name": "Hearthstone",
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": false,
+    "expansionName": "",
+    "professionID": 0,
+    "professionName": "",
+    "maxSkillLevel": 0,
+    "sourceCounter": 0,
+    "skillModifier": 0,
+    "skillLevel": 0
+   }
+  },
+  "7183": {
+   "name": "Elixir of Minor Defense",
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": true,
+    "expansionName": "Alchemy",
+    "professionID": 2937,
+    "parentProfessionID": 171,
+    "skillLevel": 0,
+    "maxSkillLevel": 0,
+    "professionName": "Alchemy",
+    "skillModifier": 0,
+    "sourceCounter": 0,
+    "parentProfessionName": "Alchemy",
+    "profession": 3
+   }
+  },
+  "439": {
+   "name": "Healing Potion",
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": false,
+    "expansionName": "",
+    "professionID": 0,
+    "professionName": "",
+    "maxSkillLevel": 0,
+    "sourceCounter": 0,
+    "skillModifier": 0,
+    "skillLevel": 0
+   }
+  },
+  "133": {
+   "name": "Fireball",
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": false,
+    "expansionName": "",
+    "professionID": 0,
+    "professionName": "",
+    "maxSkillLevel": 0,
+    "sourceCounter": 0,
+    "skillModifier": 0,
+    "skillLevel": 0
+   }
+  },
+  "433": {
+   "name": "Food",
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": false,
+    "expansionName": "",
+    "professionID": 0,
+    "professionName": "",
+    "maxSkillLevel": 0,
+    "sourceCounter": 0,
+    "skillModifier": 0,
+    "skillLevel": 0
+   }
+  },
+  "8604": {
+   "name": "Herb Baked Egg",
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": false,
+    "expansionName": "Cooking",
+    "professionID": 2939,
+    "parentProfessionID": 185,
+    "skillLevel": 0,
+    "maxSkillLevel": 0,
+    "professionName": "Cooking",
+    "skillModifier": 0,
+    "sourceCounter": 0,
+    "parentProfessionName": "Cooking",
+    "profession": 5
+   }
+  },
+  "0": {
+   "name": null,
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": false,
+    "expansionName": "",
+    "professionID": 0,
+    "professionName": "",
+    "maxSkillLevel": 0,
+    "sourceCounter": 0,
+    "skillModifier": 0,
+    "skillLevel": 0
+   }
+  },
+  "5505": {
+   "name": "Conjure Water",
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": false,
+    "expansionName": "",
+    "professionID": 0,
+    "professionName": "",
+    "maxSkillLevel": 0,
+    "sourceCounter": 0,
+    "skillModifier": 0,
+    "skillLevel": 0
+   }
+  },
+  "5504": {
+   "name": "Conjure Water",
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": false,
+    "expansionName": "",
+    "professionID": 0,
+    "professionName": "",
+    "maxSkillLevel": 0,
+    "sourceCounter": 0,
+    "skillModifier": 0,
+    "skillLevel": 0
+   }
+  },
+  "587": {
+   "name": "Conjure Food",
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": false,
+    "expansionName": "",
+    "professionID": 0,
+    "professionName": "",
+    "maxSkillLevel": 0,
+    "sourceCounter": 0,
+    "skillModifier": 0,
+    "skillLevel": 0
+   }
+  },
+  "597": {
+   "name": "Conjure Food",
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": false,
+    "expansionName": "",
+    "professionID": 0,
+    "professionName": "",
+    "maxSkillLevel": 0,
+    "sourceCounter": 0,
+    "skillModifier": 0,
+    "skillLevel": 0
+   }
+  },
+  "746": {
+   "name": "First Aid",
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": false,
+    "expansionName": "",
+    "professionID": 0,
+    "professionName": "",
+    "maxSkillLevel": 0,
+    "sourceCounter": 0,
+    "skillModifier": 0,
+    "skillLevel": 0
+   }
+  },
+  "3275": {
+   "name": "Linen Bandage",
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": false,
+    "expansionName": "First Aid",
+    "professionID": 2942,
+    "parentProfessionID": 129,
+    "skillLevel": 0,
+    "maxSkillLevel": 0,
+    "professionName": "First Aid",
+    "skillModifier": 0,
+    "sourceCounter": 0,
+    "parentProfessionName": "First Aid",
+    "profession": 0
+   }
+  },
+  "2538": {
+   "name": "Charred Wolf Meat",
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": false,
+    "expansionName": "Cooking",
+    "professionID": 2939,
+    "parentProfessionID": 185,
+    "skillLevel": 0,
+    "maxSkillLevel": 0,
+    "professionName": "Cooking",
+    "skillModifier": 0,
+    "sourceCounter": 0,
+    "parentProfessionName": "Cooking",
+    "profession": 5
+   }
+  },
+  "430": {
+   "name": "Drink",
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": false,
+    "expansionName": "",
+    "professionID": 0,
+    "professionName": "",
+    "maxSkillLevel": 0,
+    "sourceCounter": 0,
+    "skillModifier": 0,
+    "skillLevel": 0
+   }
+  }
+ },
+ "profession_window_spells": {
+  "3104": {
+   "name": "Leatherworking",
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": true,
+    "expansionName": "Unknown",
+    "professionID": 165,
+    "skillLevel": 59,
+    "professionName": "Leatherworking",
+    "maxSkillLevel": 150,
+    "sourceCounter": 0,
+    "skillModifier": 0,
+    "profession": 2
+   }
+  },
+  "2656": {
+   "name": "Smelting",
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": true,
+    "expansionName": "Unknown",
+    "professionID": 186,
+    "skillLevel": 28,
+    "professionName": "Mining",
+    "skillModifier": 0,
+    "sourceCounter": 1,
+    "profession": 6,
+    "maxSkillLevel": 75
+   }
+  },
+  "2550": {
+   "name": "Cooking",
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": false,
+    "expansionName": "Unknown",
+    "professionID": 185,
+    "skillLevel": 4,
+    "professionName": "Cooking",
+    "skillModifier": 0,
+    "sourceCounter": 2,
+    "profession": 5,
+    "maxSkillLevel": 75
+   }
+  },
+  "20577": {
+   "name": "Cannibalize",
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": false,
+    "expansionName": "Unknown",
+    "professionID": 220,
+    "professionName": "Racial - Undead",
+    "maxSkillLevel": 0,
+    "sourceCounter": 6,
+    "skillModifier": 0,
+    "skillLevel": 0
+   }
+  },
+  "7744": {
+   "name": "Will of the Forsaken",
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": false,
+    "expansionName": "Unknown",
+    "professionID": 220,
+    "professionName": "Racial - Undead",
+    "maxSkillLevel": 0,
+    "sourceCounter": 5,
+    "skillModifier": 0,
+    "skillLevel": 0
+   }
+  },
+  "3273": {
+   "name": "First Aid",
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": false,
+    "expansionName": "Unknown",
+    "professionID": 129,
+    "skillLevel": 2,
+    "professionName": "First Aid",
+    "skillModifier": 0,
+    "sourceCounter": 0,
+    "profession": 0,
+    "maxSkillLevel": 75
+   }
+  },
+  "3908": {
+   "name": "Tailoring",
+   "GetProfessionInfoByRecipeID": {
+    "isPrimaryProfession": true,
+    "expansionName": "Unknown",
+    "professionID": 197,
+    "skillLevel": 42,
+    "professionName": "Tailoring",
+    "maxSkillLevel": 75,
+    "sourceCounter": 6,
+    "skillModifier": 0,
+    "profession": 7
+   }
+  }
+ },
+ "crafts": [
+  {
+   "character": "Cabbage",
+   "cast_spell_id": 2881,
+   "recipeID": 2881,
+   "recipe": "Light Leather",
+   "castMatchesRecipe": "match",
+   "via": "C_TradeSkillUI.CraftRecipe"
+  },
+  {
+   "character": "Cabbage",
+   "cast_spell_id": 2881,
+   "recipeID": 2881,
+   "recipe": "Light Leather",
+   "castMatchesRecipe": "match",
+   "via": "C_TradeSkillUI.CraftRecipe"
+  },
+  {
+   "character": "Cabbage",
+   "cast_spell_id": 2881,
+   "recipeID": 2881,
+   "recipe": "Light Leather",
+   "castMatchesRecipe": "match",
+   "via": "C_TradeSkillUI.CraftRecipe"
+  },
+  {
+   "character": "Cabbage",
+   "cast_spell_id": 2152,
+   "recipeID": 2152,
+   "recipe": "Light Armor Kit",
+   "castMatchesRecipe": "match",
+   "via": "C_TradeSkillUI.CraftRecipe"
+  },
+  {
+   "character": "Tittee",
+   "cast_spell_id": 2657,
+   "recipeID": 2657,
+   "recipe": "Smelt Copper",
+   "castMatchesRecipe": "match",
+   "via": "C_TradeSkillUI.CraftRecipe"
+  },
+  {
+   "character": "Tittee",
+   "cast_spell_id": 3275,
+   "recipeID": 3275,
+   "recipe": "Linen Bandage",
+   "castMatchesRecipe": "match",
+   "via": "C_TradeSkillUI.CraftRecipe"
+  }
+ ],
+ "destroys": [
+  {
+   "character": "Tittee",
+   "inferredKind": "whole",
+   "split_amount": null,
+   "GetCursorInfo": [
+    "item",
+    5350,
+    "|cnIQ1:|Hitem:5350::::::::11:1482:::::::::|h[Conjured Water]|h|r"
+   ],
+   "GetCursorInfo_return_count": 3,
+   "C_Item.GetStackCount(C_Cursor.GetCursorItem())": 20,
+   "bag_count_at_confirm": 32,
+   "committed_via": "DeleteCursorItem",
+   "bag_count_after_commit": 32,
+   "popup_data": {}
+  },
+  {
+   "character": "Tittee",
+   "inferredKind": "whole",
+   "split_amount": null,
+   "GetCursorInfo": [
+    "item",
+    5350,
+    "|cnIQ1:|Hitem:5350::::::::11:1482:::::::::|h[Conjured Water]|h|r"
+   ],
+   "GetCursorInfo_return_count": 3,
+   "C_Item.GetStackCount(C_Cursor.GetCursorItem())": 3,
+   "bag_count_at_confirm": 12,
+   "committed_via": "DeleteCursorItem",
+   "bag_count_after_commit": 12,
+   "popup_data": {}
+  },
+  {
+   "character": "Tittee",
+   "inferredKind": "whole",
+   "split_amount": null,
+   "GetCursorInfo": [
+    "item",
+    5349,
+    "|cnIQ1:|Hitem:5349::::::::11:1482:::::::::|h[Conjured Muffin]|h|r"
+   ],
+   "GetCursorInfo_return_count": 3,
+   "C_Item.GetStackCount(C_Cursor.GetCursorItem())": 12,
+   "bag_count_at_confirm": 24,
+   "committed_via": null,
+   "bag_count_after_commit": null,
+   "popup_data": {}
+  },
+  {
+   "character": "Tittee",
+   "inferredKind": "whole",
+   "split_amount": null,
+   "GetCursorInfo": [
+    "item",
+    5349,
+    "|cnIQ1:|Hitem:5349::::::::11:1482:::::::::|h[Conjured Muffin]|h|r"
+   ],
+   "GetCursorInfo_return_count": 3,
+   "C_Item.GetStackCount(C_Cursor.GetCursorItem())": 9,
+   "bag_count_at_confirm": 24,
+   "committed_via": "DeleteCursorItem",
+   "bag_count_after_commit": 24,
+   "popup_data": {}
+  },
+  {
+   "character": "Tittee",
+   "inferredKind": "whole",
+   "split_amount": null,
+   "GetCursorInfo": [
+    "item",
+    5349,
+    "|cnIQ1:|Hitem:5349::::::::11:1482:::::::::|h[Conjured Muffin]|h|r"
+   ],
+   "GetCursorInfo_return_count": 3,
+   "C_Item.GetStackCount(C_Cursor.GetCursorItem())": 11,
+   "bag_count_at_confirm": 15,
+   "committed_via": "DeleteCursorItem",
+   "bag_count_after_commit": 15,
+   "popup_data": {}
+  },
+  {
+   "character": "Tittee",
+   "inferredKind": "whole",
+   "split_amount": null,
+   "GetCursorInfo": [
+    "item",
+    5349,
+    "|cnIQ1:|Hitem:5349::::::::11:1482:::::::::|h[Conjured Muffin]|h|r"
+   ],
+   "GetCursorInfo_return_count": 3,
+   "C_Item.GetStackCount(C_Cursor.GetCursorItem())": 4,
+   "bag_count_at_confirm": 4,
+   "committed_via": "DeleteCursorItem",
+   "bag_count_after_commit": 4,
+   "popup_data": {}
+  },
+  {
+   "character": "Tittee",
+   "inferredKind": "split",
+   "split_amount": 10,
+   "GetCursorInfo": [
+    "item",
+    5350,
+    "|cnIQ1:|Hitem:5350::::::::11:1482:::::::::|h[Conjured Water]|h|r"
+   ],
+   "GetCursorInfo_return_count": 3,
+   "C_Item.GetStackCount(C_Cursor.GetCursorItem())": 20,
+   "bag_count_at_confirm": 31,
+   "committed_via": "DeleteCursorItem",
+   "bag_count_after_commit": 31,
+   "popup_data": {}
+  }
+ ],
+ "destroy_cancels": [
+  {
+   "character": "Tittee",
+   "sawPopup": true
+  }
+ ],
+ "item_use_casts": [
+  {
+   "character": "Tittee",
+   "spellID": 5004,
+   "in_combat": false,
+   "seconds_cast_to_bag_update": 0.106,
+   "deltas": [
+    {
+     "itemID": 11584,
+     "delta": -1,
+     "after": 6,
+     "before": 7
+    }
+   ]
+  },
+  {
+   "character": "Tittee",
+   "spellID": 430,
+   "in_combat": false,
+   "seconds_cast_to_bag_update": 0.236,
+   "deltas": [
+    {
+     "itemID": 5350,
+     "delta": -1,
+     "after": 8,
+     "before": 9
+    }
+   ]
+  },
+  {
+   "character": "Tittee",
+   "spellID": 1295720,
+   "in_combat": false,
+   "seconds_cast_to_bag_update": 0.151,
+   "deltas": [
+    {
+     "itemID": 274947,
+     "delta": -1,
+     "after": 1,
+     "before": 2
+    }
+   ]
+  },
+  {
+   "character": "Heeling",
+   "spellID": 3219,
+   "in_combat": true,
+   "seconds_cast_to_bag_update": 0.092,
+   "deltas": [
+    {
+     "after": 2,
+     "delta": -1,
+     "itemID": 3382,
+     "before": 3
+    }
+   ]
+  },
+  {
+   "character": "Heeling",
+   "spellID": 8690,
+   "in_combat": false,
+   "seconds_cast_to_bag_update": 13.307,
+   "deltas": [
+    {
+     "after": 0,
+     "delta": -1,
+     "itemID": 6948,
+     "before": 1
+    }
+   ]
+  },
+  {
+   "character": "Tittee",
+   "spellID": 430,
+   "in_combat": false,
+   "seconds_cast_to_bag_update": 0.389,
+   "deltas": [
+    {
+     "after": 31,
+     "delta": -1,
+     "itemID": 5350,
+     "before": 32
+    },
+    {
+     "after": 5,
+     "delta": 0,
+     "itemID": 159,
+     "before": 5
+    }
+   ]
+  },
+  {
+   "character": "Tittee",
+   "spellID": 430,
+   "in_combat": false,
+   "seconds_cast_to_bag_update": 0.327,
+   "deltas": [
+    {
+     "after": 21,
+     "delta": 0,
+     "itemID": 5350,
+     "before": 21
+    },
+    {
+     "after": 4,
+     "delta": -1,
+     "itemID": 159,
+     "before": 5
+    }
+   ]
+  },
+  {
+   "character": "Tittee",
+   "spellID": 439,
+   "in_combat": true,
+   "seconds_cast_to_bag_update": 0,
+   "deltas": [
+    {
+     "after": 5,
+     "delta": -1,
+     "itemID": 118,
+     "before": 6
+    }
+   ]
+  },
+  {
+   "character": "Heeling",
+   "spellID": 1249503,
+   "in_combat": false,
+   "seconds_cast_to_bag_update": 0.3,
+   "deltas": [
+    {
+     "itemID": 787,
+     "delta": -1,
+     "after": 3,
+     "before": 4
+    }
+   ]
+  },
+  {
+   "character": "Heeling",
+   "spellID": 8690,
+   "in_combat": false,
+   "seconds_cast_to_bag_update": 22.598,
+   "deltas": [
+    {
+     "itemID": 6948,
+     "delta": 0,
+     "after": 1,
+     "before": 1
+    }
+   ]
+  },
+  {
+   "character": "Heeling",
+   "spellID": 402265,
+   "in_combat": false,
+   "seconds_cast_to_bag_update": 0.363,
+   "deltas": [
+    {
+     "itemID": 253665,
+     "delta": -1,
+     "after": 0,
+     "before": 1
+    }
+   ]
+  },
+  {
+   "character": "Tittee",
+   "spellID": 746,
+   "in_combat": false,
+   "seconds_cast_to_bag_update": 0,
+   "deltas": [
+    {
+     "after": 0,
+     "delta": -1,
+     "itemID": 1251,
+     "before": 1
+    }
+   ]
+  }
+ ],
+ "item_spells": {
+  "2304": {
+   "name": "Light Armor Kit",
+   "C_Item.GetItemSpell": [
+    "Armor +8, Stamina +1",
+    2831
+   ],
+   "GetItemSpell": "ABSENT"
+  },
+  "787": {
+   "name": "Slitherskin Mackerel",
+   "C_Item.GetItemSpell": [
+    "Nutritious Food",
+    1249503
+   ],
+   "GetItemSpell": "ABSENT"
+  },
+  "6948": {
+   "name": "Hearthstone",
+   "C_Item.GetItemSpell": [
+    "Hearthstone",
+    8690
+   ],
+   "GetItemSpell": "ABSENT"
+  },
+  "279978": {
+   "name": "Camp Tent",
+   "C_Item.GetItemSpell": [
+    "Camp Tent",
+    1307230
+   ],
+   "GetItemSpell": "ABSENT"
+  },
+  "159": {
+   "name": "Refreshing Spring Water",
+   "C_Item.GetItemSpell": [
+    "Drink",
+    430
+   ],
+   "GetItemSpell": "ABSENT"
+  },
+  "11584": {
+   "name": "Cactus Apple Surprise",
+   "C_Item.GetItemSpell": [
+    "Food",
+    5004
+   ],
+   "GetItemSpell": "ABSENT"
+  },
+  "118": {
+   "name": "Minor Healing Potion",
+   "C_Item.GetItemSpell": [
+    "Healing Potion",
+    439
+   ],
+   "GetItemSpell": "ABSENT"
+  },
+  "213564": {
+   "name": "Scroll of Minor Evocation",
+   "C_Item.GetItemSpell": [
+    "Minor Evocation",
+    434851
+   ],
+   "GetItemSpell": "ABSENT"
+  },
+  "5349": {
+   "name": "Conjured Muffin",
+   "C_Item.GetItemSpell": [
+    "Food",
+    433
+   ],
+   "GetItemSpell": "ABSENT"
+  },
+  "274947": {
+   "name": "Scroll of Imbue Lesser Flame",
+   "C_Item.GetItemSpell": [
+    "Imbue Lesser Flame",
+    1295720
+   ],
+   "GetItemSpell": "ABSENT"
+  },
+  "279981": {
+   "name": "Basic Campfire Kit",
+   "C_Item.GetItemSpell": [
+    "Basic Campfire",
+    1307227
+   ],
+   "GetItemSpell": "ABSENT"
+  },
+  "4941": {
+   "name": "Really Sticky Glue",
+   "C_Item.GetItemSpell": [
+    "Trap",
+    8312
+   ],
+   "GetItemSpell": "ABSENT"
+  },
+  "5350": {
+   "name": "Conjured Water",
+   "C_Item.GetItemSpell": [
+    "Drink",
+    430
+   ],
+   "GetItemSpell": "ABSENT"
+  },
+  "6303": {
+   "name": "Raw Slitherskin Mackerel",
+   "C_Item.GetItemSpell": [
+    "Food",
+    7737
+   ],
+   "GetItemSpell": "ABSENT"
+  },
+  "3382": {
+   "name": "Minor Troll's Blood Elixir",
+   "C_Item.GetItemSpell": [
+    "Minor Troll's Blood Elixir",
+    3219
+   ],
+   "GetItemSpell": "ABSENT"
+  },
+  "4604": {
+   "name": "Forest Mushroom Cap",
+   "C_Item.GetItemSpell": [
+    "Food",
+    433
+   ],
+   "GetItemSpell": "ABSENT"
+  },
+  "3013": {
+   "name": "Scroll of Protection",
+   "C_Item.GetItemSpell": [
+    "Armor",
+    8091
+   ],
+   "GetItemSpell": "ABSENT"
+  },
+  "1251": {
+   "name": "Linen Bandage",
+   "C_Item.GetItemSpell": [
+    "First Aid",
+    746
+   ],
+   "GetItemSpell": "ABSENT"
+  },
+  "3434": {
+   "name": "Slumber Sand",
+   "C_Item.GetItemSpell": [
+    "Sleep",
+    700
+   ],
+   "GetItemSpell": "ABSENT"
+  },
+  "253665": {
+   "name": "Pattern: Linen Reagent Bag",
+   "C_Item.GetItemSpell": [
+    "Learning",
+    402265
+   ],
+   "GetItemSpell": "ABSENT"
+  }
+ },
+ "shared_spells": [
+  {
+   "character": "Tittee",
+   "spellID": 430,
+   "items": [
+    {
+     "itemID": 5350,
+     "name": "Conjured Water",
+     "C_Item.GetItemSpell": [
+      "Drink",
+      430
+     ],
+     "GetItemSpell": "ABSENT",
+     "count": 16
+    },
+    {
+     "itemID": 159,
+     "name": "Refreshing Spring Water",
+     "C_Item.GetItemSpell": [
+      "Drink",
+      430
+     ],
+     "GetItemSpell": "ABSENT",
+     "count": 5
+    }
+   ]
+  }
+ ]
+}
