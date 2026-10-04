@@ -1,5 +1,5 @@
 {
- "_about": "Fifth in-game measurement of the Forever beta client (1.60.1.70205), 2026-10-03/04, six sessions across Cabbage Supreme (shaman 13), Tittee Supreme (mage 11) and Heeling Supreme (warlock 8). Taken by the throwaway CaptureProbe addon (read-only getters under pcall, hooksecurefunc post-hooks) for the in-game checks ADRs 0349, 0351 and 0352 required before acceptance. Distilled from CaptureProbeDB: profession lookups by recipe id, crafts, every delete confirmation and commit, and every item-use cast with the bag change that followed. Item GUIDs and cast GUIDs dropped.",
+ "_about": "Fifth in-game measurement of the Forever beta client (1.60.1.70205), 2026-10-03/04, six sessions across Cabbage Supreme (shaman 13), Tittee Supreme (mage 11) and Heeling Supreme (warlock 8). Taken by the throwaway CaptureProbe addon (read-only getters under pcall, hooksecurefunc post-hooks) for the in-game checks ADRs 0349, 0351 and 0352 required before acceptance. Distilled from CaptureProbeDB: profession lookups by recipe id, crafts, every delete confirmation and commit, and every item-use cast with the bag change that followed. Item GUIDs and cast GUIDs dropped. The cursor_event_order section keeps, around every delete confirmation, the ordered cursor events and pickup/split/delete post-hook calls with GetTime() frame stamps, for ADR 0351's cursor-load record. Legacy globals PickupContainerItem and SplitContainerItem are absent on this client.",
  "product": "wow_classic_beta",
  "build": "1.60.1.70205",
  "recipe_id_sweep": {
@@ -902,6 +902,771 @@
      ],
      "GetItemSpell": "ABSENT",
      "count": 5
+    }
+   ]
+  }
+ ],
+ "cursor_event_order": [
+  {
+   "character": "Tittee",
+   "events": [
+    {
+     "seq": 188,
+     "gt": 882443.831,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      false,
+      1,
+      0,
+      0
+     ]
+    },
+    {
+     "seq": 190,
+     "gt": 882443.831,
+     "name": "C_Container.PickupContainerItem",
+     "args": [
+      1,
+      8,
+      null
+     ],
+     "cursor_item_after": [
+      5350
+     ],
+     "GetStackCount_cursor_after": 16,
+     "source_slot_stack_after": 16
+    },
+    {
+     "seq": 192,
+     "gt": 882444.446,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      true,
+      0,
+      1,
+      0
+     ]
+    },
+    {
+     "seq": 193,
+     "gt": 882444.446,
+     "name": "C_Container.PickupContainerItem",
+     "args": [
+      0,
+      4,
+      null
+     ],
+     "cursor_item_after": [
+      null
+     ],
+     "GetStackCount_cursor_after": null,
+     "source_slot_stack_after": 16
+    },
+    {
+     "seq": 201,
+     "gt": 882445.603,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      false,
+      1,
+      0,
+      0
+     ]
+    },
+    {
+     "seq": 203,
+     "gt": 882445.603,
+     "name": "C_Container.PickupContainerItem",
+     "args": [
+      0,
+      4,
+      null
+     ],
+     "cursor_item_after": [
+      5350
+     ],
+     "GetStackCount_cursor_after": 20,
+     "source_slot_stack_after": 20
+    },
+    {
+     "seq": 204,
+     "gt": 882446.079,
+     "name": "StaticPopup_Show",
+     "which": "DELETE_ITEM"
+    },
+    {
+     "seq": 205,
+     "gt": 882446.079,
+     "name": "DELETE_ITEM_CONFIRM",
+     "cursor_bag_slot": [
+      0,
+      4
+     ],
+     "GetStackCount_cursor": 20,
+     "bag_count": 32
+    },
+    {
+     "seq": 207,
+     "gt": 882447.3740000001,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      true,
+      0,
+      1,
+      0
+     ]
+    },
+    {
+     "seq": 209,
+     "gt": 882447.3740000001,
+     "name": "DeleteCursorItem",
+     "bag_count_in_hook": 32
+    },
+    {
+     "seq": 217,
+     "gt": 882461.393,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      false,
+      1,
+      0,
+      0
+     ]
+    },
+    {
+     "seq": 219,
+     "gt": 882461.393,
+     "name": "C_Container.SplitContainerItem",
+     "args": [
+      1,
+      8,
+      3
+     ],
+     "cursor_item_after": [
+      5350
+     ],
+     "GetStackCount_cursor_after": 12,
+     "source_slot_stack_after": 12
+    },
+    {
+     "seq": 220,
+     "gt": 882462.179,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      true,
+      0,
+      1,
+      0
+     ]
+    },
+    {
+     "seq": 221,
+     "gt": 882462.179,
+     "name": "C_Container.PickupContainerItem",
+     "args": [
+      2,
+      2,
+      null
+     ],
+     "cursor_item_after": [
+      null
+     ],
+     "GetStackCount_cursor_after": null,
+     "source_slot_stack_after": "ERROR: bad argument #1 to '?' (Usage: local stackCount = C_Item.GetStackCount(itemLocation))"
+    },
+    {
+     "seq": 232,
+     "gt": 882467.1460000001,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      false,
+      1,
+      0,
+      0
+     ]
+    },
+    {
+     "seq": 234,
+     "gt": 882467.1460000001,
+     "name": "C_Container.PickupContainerItem",
+     "args": [
+      2,
+      2,
+      null
+     ],
+     "cursor_item_after": [
+      5350
+     ],
+     "GetStackCount_cursor_after": 3,
+     "source_slot_stack_after": 3
+    },
+    {
+     "seq": 235,
+     "gt": 882467.797,
+     "name": "StaticPopup_Show",
+     "which": "DELETE_ITEM"
+    },
+    {
+     "seq": 236,
+     "gt": 882467.797,
+     "name": "DELETE_ITEM_CONFIRM",
+     "cursor_bag_slot": [
+      2,
+      2
+     ],
+     "GetStackCount_cursor": 3,
+     "bag_count": 12
+    },
+    {
+     "seq": 238,
+     "gt": 882468.7170000001,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      true,
+      0,
+      1,
+      0
+     ]
+    },
+    {
+     "seq": 240,
+     "gt": 882468.7170000001,
+     "name": "DeleteCursorItem",
+     "bag_count_in_hook": 12
+    },
+    {
+     "seq": 245,
+     "gt": 882470.661,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      false,
+      1,
+      0,
+      0
+     ]
+    },
+    {
+     "seq": 247,
+     "gt": 882470.661,
+     "name": "C_Container.PickupContainerItem",
+     "args": [
+      2,
+      1,
+      null
+     ],
+     "cursor_item_after": [
+      5349
+     ],
+     "GetStackCount_cursor_after": 12,
+     "source_slot_stack_after": 12
+    },
+    {
+     "seq": 248,
+     "gt": 882471.511,
+     "name": "StaticPopup_Show",
+     "which": "DELETE_ITEM"
+    },
+    {
+     "seq": 249,
+     "gt": 882471.511,
+     "name": "DELETE_ITEM_CONFIRM",
+     "cursor_bag_slot": [
+      2,
+      1
+     ],
+     "GetStackCount_cursor": 12,
+     "bag_count": 24
+    },
+    {
+     "seq": 251,
+     "gt": 882472.5310000001,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      true,
+      0,
+      1,
+      0
+     ]
+    },
+    {
+     "seq": 252,
+     "gt": 882472.5310000001,
+     "name": "ClearCursor"
+    },
+    {
+     "seq": 254,
+     "gt": 882480.801,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      false,
+      1,
+      0,
+      0
+     ]
+    },
+    {
+     "seq": 256,
+     "gt": 882480.801,
+     "name": "C_Container.PickupContainerItem",
+     "args": [
+      2,
+      1,
+      null
+     ],
+     "cursor_item_after": [
+      5349
+     ],
+     "GetStackCount_cursor_after": 12,
+     "source_slot_stack_after": 12
+    },
+    {
+     "seq": 258,
+     "gt": 882481.547,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      true,
+      0,
+      1,
+      0
+     ]
+    },
+    {
+     "seq": 259,
+     "gt": 882481.547,
+     "name": "C_Container.PickupContainerItem",
+     "args": [
+      0,
+      5,
+      null
+     ],
+     "cursor_item_after": [
+      null
+     ],
+     "GetStackCount_cursor_after": null,
+     "source_slot_stack_after": 12
+    },
+    {
+     "seq": 267,
+     "gt": 882488.006,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      false,
+      1,
+      0,
+      0
+     ]
+    },
+    {
+     "seq": 269,
+     "gt": 882488.006,
+     "name": "C_Container.SplitContainerItem",
+     "args": [
+      0,
+      5,
+      9
+     ],
+     "cursor_item_after": [
+      5349
+     ],
+     "GetStackCount_cursor_after": 20,
+     "source_slot_stack_after": 20
+    },
+    {
+     "seq": 270,
+     "gt": 882488.586,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      true,
+      0,
+      1,
+      0
+     ]
+    },
+    {
+     "seq": 271,
+     "gt": 882488.586,
+     "name": "C_Container.PickupContainerItem",
+     "args": [
+      0,
+      4,
+      null
+     ],
+     "cursor_item_after": [
+      null
+     ],
+     "GetStackCount_cursor_after": null,
+     "source_slot_stack_after": "ERROR: bad argument #1 to '?' (Usage: local stackCount = C_Item.GetStackCount(itemLocation))"
+    },
+    {
+     "seq": 283,
+     "gt": 882490.2540000001,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      false,
+      1,
+      0,
+      0
+     ]
+    },
+    {
+     "seq": 285,
+     "gt": 882490.2540000001,
+     "name": "C_Container.PickupContainerItem",
+     "args": [
+      0,
+      4,
+      null
+     ],
+     "cursor_item_after": [
+      5349
+     ],
+     "GetStackCount_cursor_after": 9,
+     "source_slot_stack_after": 9
+    },
+    {
+     "seq": 286,
+     "gt": 882490.6290000001,
+     "name": "StaticPopup_Show",
+     "which": "DELETE_ITEM"
+    },
+    {
+     "seq": 287,
+     "gt": 882490.6290000001,
+     "name": "DELETE_ITEM_CONFIRM",
+     "cursor_bag_slot": [
+      0,
+      4
+     ],
+     "GetStackCount_cursor": 9,
+     "bag_count": 24
+    },
+    {
+     "seq": 289,
+     "gt": 882491.311,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      true,
+      0,
+      1,
+      0
+     ]
+    },
+    {
+     "seq": 291,
+     "gt": 882491.311,
+     "name": "DeleteCursorItem",
+     "bag_count_in_hook": 24
+    },
+    {
+     "seq": 297,
+     "gt": 882492.703,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      false,
+      1,
+      0,
+      0
+     ]
+    },
+    {
+     "seq": 299,
+     "gt": 882492.703,
+     "name": "C_Container.PickupContainerItem",
+     "args": [
+      0,
+      5,
+      null
+     ],
+     "cursor_item_after": [
+      5349
+     ],
+     "GetStackCount_cursor_after": 11,
+     "source_slot_stack_after": 11
+    },
+    {
+     "seq": 300,
+     "gt": 882493.074,
+     "name": "StaticPopup_Show",
+     "which": "DELETE_ITEM"
+    },
+    {
+     "seq": 301,
+     "gt": 882493.074,
+     "name": "DELETE_ITEM_CONFIRM",
+     "cursor_bag_slot": [
+      0,
+      5
+     ],
+     "GetStackCount_cursor": 11,
+     "bag_count": 15
+    },
+    {
+     "seq": 303,
+     "gt": 882494.0310000001,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      true,
+      0,
+      1,
+      0
+     ]
+    },
+    {
+     "seq": 305,
+     "gt": 882494.0310000001,
+     "name": "DeleteCursorItem",
+     "bag_count_in_hook": 15
+    },
+    {
+     "seq": 311,
+     "gt": 882495.295,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      false,
+      1,
+      0,
+      0
+     ]
+    },
+    {
+     "seq": 313,
+     "gt": 882495.295,
+     "name": "C_Container.PickupContainerItem",
+     "args": [
+      2,
+      1,
+      null
+     ],
+     "cursor_item_after": [
+      5349
+     ],
+     "GetStackCount_cursor_after": 4,
+     "source_slot_stack_after": 4
+    },
+    {
+     "seq": 314,
+     "gt": 882495.636,
+     "name": "StaticPopup_Show",
+     "which": "DELETE_ITEM"
+    },
+    {
+     "seq": 315,
+     "gt": 882495.636,
+     "name": "DELETE_ITEM_CONFIRM",
+     "cursor_bag_slot": [
+      2,
+      1
+     ],
+     "GetStackCount_cursor": 4,
+     "bag_count": 4
+    },
+    {
+     "seq": 317,
+     "gt": 882496.524,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      true,
+      0,
+      1,
+      0
+     ]
+    },
+    {
+     "seq": 319,
+     "gt": 882496.524,
+     "name": "DeleteCursorItem",
+     "bag_count_in_hook": 4
+    }
+   ]
+  },
+  {
+   "character": "Tittee",
+   "events": [
+    {
+     "seq": 137,
+     "gt": 888623.069,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      false,
+      1,
+      0,
+      0
+     ]
+    },
+    {
+     "seq": 139,
+     "gt": 888623.069,
+     "name": "C_Container.PickupContainerItem",
+     "args": [
+      1,
+      8,
+      null
+     ],
+     "cursor_item_after": [
+      5350
+     ],
+     "GetStackCount_cursor_after": 16,
+     "source_slot_stack_after": 16
+    },
+    {
+     "seq": 141,
+     "gt": 888623.9670000001,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      true,
+      0,
+      1,
+      0
+     ]
+    },
+    {
+     "seq": 142,
+     "gt": 888623.9670000001,
+     "name": "C_Container.PickupContainerItem",
+     "args": [
+      0,
+      5,
+      null
+     ],
+     "cursor_item_after": [
+      null
+     ],
+     "GetStackCount_cursor_after": null,
+     "source_slot_stack_after": 16
+    },
+    {
+     "seq": 149,
+     "gt": 888625.263,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      true,
+      0,
+      0,
+      0
+     ]
+    },
+    {
+     "seq": 150,
+     "gt": 888625.331,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      true,
+      0,
+      0,
+      0
+     ]
+    },
+    {
+     "seq": 158,
+     "gt": 888631.339,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      false,
+      1,
+      0,
+      0
+     ]
+    },
+    {
+     "seq": 160,
+     "gt": 888631.339,
+     "name": "C_Container.PickupContainerItem",
+     "args": [
+      1,
+      8,
+      null
+     ],
+     "cursor_item_after": [
+      5350
+     ],
+     "GetStackCount_cursor_after": 12,
+     "source_slot_stack_after": 12
+    },
+    {
+     "seq": 162,
+     "gt": 888632.327,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      true,
+      0,
+      1,
+      0
+     ]
+    },
+    {
+     "seq": 163,
+     "gt": 888632.327,
+     "name": "C_Container.PickupContainerItem",
+     "args": [
+      0,
+      5,
+      null
+     ],
+     "cursor_item_after": [
+      null
+     ],
+     "GetStackCount_cursor_after": null,
+     "source_slot_stack_after": 19
+    },
+    {
+     "seq": 170,
+     "gt": 888639.094,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      false,
+      1,
+      0,
+      0
+     ]
+    },
+    {
+     "seq": 172,
+     "gt": 888639.094,
+     "name": "C_Container.SplitContainerItem",
+     "args": [
+      0,
+      5,
+      10
+     ],
+     "cursor_item_after": [
+      5350
+     ],
+     "GetStackCount_cursor_after": 20,
+     "source_slot_stack_after": 20
+    },
+    {
+     "seq": 173,
+     "gt": 888639.708,
+     "name": "StaticPopup_Show",
+     "which": "DELETE_ITEM"
+    },
+    {
+     "seq": 174,
+     "gt": 888639.708,
+     "name": "DELETE_ITEM_CONFIRM",
+     "cursor_bag_slot": [
+      0,
+      5
+     ],
+     "GetStackCount_cursor": 20,
+     "bag_count": 31
+    },
+    {
+     "seq": 176,
+     "gt": 888640.92,
+     "name": "CURSOR_CHANGED",
+     "args": [
+      true,
+      0,
+      1,
+      0
+     ]
+    },
+    {
+     "seq": 178,
+     "gt": 888640.92,
+     "name": "DeleteCursorItem",
+     "bag_count_in_hook": 31
     }
    ]
   }
