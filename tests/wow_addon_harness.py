@@ -1486,7 +1486,33 @@ function MOCK_SET_BASE_PROFESSION_INFO(struct) MOCK.baseProfessionInfo = struct 
 -- amendment measured it false for every recipe and "not used"; a guard spec proves the
 -- fixed capture never even consults it.
 MOCK.isRecipeInBaseSkillLineCalls = 0
+-- ADR 0349 H1: `C_TradeSkillUI.GetProfessionInfoByRecipeID(recipeID)`. Answers the staged
+-- value for that id (MOCK.recipeProfessions; MOCK_NIL_ANSWER = answer nil outright), raises
+-- when the id is in MOCK.recipeProfessionErrors, and otherwise answers the MEASURED
+-- non-recipe struct (forever_beta_1.60.1.70205_capture_probe.json `recipe_id_sweep`: every
+-- field zeroed, professionName "", NO parentProfessionName). Every call is recorded.
+MOCK_NIL_ANSWER = {}
+MOCK.recipeProfessions = {}
+MOCK.recipeProfessionErrors = {}
+MOCK.recipeProfessionCalls = {}
+local function _nonRecipeProfessionInfo()
+    return {
+        isPrimaryProfession = false, expansionName = "", professionID = 0,
+        professionName = "", maxSkillLevel = 0, sourceCounter = 0,
+        skillModifier = 0, skillLevel = 0,
+    }
+end
 C_TradeSkillUI = {
+    GetProfessionInfoByRecipeID = function(recipeID)
+        MOCK.recipeProfessionCalls[#MOCK.recipeProfessionCalls + 1] = { id = recipeID }
+        if recipeID ~= nil and MOCK.recipeProfessionErrors[recipeID] then
+            error("GetProfessionInfoByRecipeID failed")
+        end
+        local staged = recipeID ~= nil and MOCK.recipeProfessions[recipeID] or nil
+        if staged == MOCK_NIL_ANSWER then return nil end
+        if staged ~= nil then return staged end
+        return _nonRecipeProfessionInfo()
+    end,
     GetTradeSkillLine = function()
         local t = MOCK.tradeSkillUI
         if not t then return nil, nil end
@@ -2675,6 +2701,9 @@ local _TOGGLABLE_API = {
     -- them (so Forever reports the facets and Era reports {}).
     "GetCraftDisplaySkillLine", "GetNumTalentTabs", "GetTalentTabInfo", "GetTalentInfo",
     "UnitPVPRank", "GetPVPRankInfo",
+    -- ADR 0349 H1: measured PRESENT on the Forever beta (forever_beta_1.60.1.70205_capture_probe.json
+    -- `recipe_id_sweep`), absent on Era (ADR 0269): the id-keyed profession read.
+    "C_TradeSkillUI.GetProfessionInfoByRecipeID",
 }
 local function _nilTogglableApi(name)
     local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
@@ -4133,6 +4162,56 @@ class Addon:
             self.g.MOCK_SET_BASE_PROFESSION_INFO(None)
         else:
             self.g.MOCK_SET_BASE_PROFESSION_INFO(self._py_to_lua(struct))
+
+    # id-keyed profession read: C_TradeSkillUI.GetProfessionInfoByRecipeID (ADR 0349) -----
+    def stage_recipe_profession(self, spell_id: int, parent: str, *,
+                                profession_id: int = 0, parent_id: int = 0,
+                                profession_name: str | None = None) -> None:
+        """Stage the MEASURED answer for a learned RECIPE (``recipe_id_sweep``: 2330, 7183,
+        8604): ``professionName`` and ``parentProfessionName`` both set (``profession_name``
+        defaults to ``parent``, as measured), ``isPrimaryProfession`` true."""
+        self.g.MOCK.recipeProfessions[spell_id] = self._py_to_lua({
+            "isPrimaryProfession": True, "expansionName": parent,
+            "professionID": profession_id, "parentProfessionID": parent_id,
+            "skillLevel": 0, "maxSkillLevel": 0,
+            "professionName": parent if profession_name is None else profession_name,
+            "skillModifier": 0, "sourceCounter": 0, "parentProfessionName": parent,
+        })
+
+    def stage_window_open_spell(self, spell_id: int, profession: str) -> None:
+        """Stage the MEASURED answer for a profession-window-open spell
+        (``profession_window_spells``: 3104, 2550, 2656, 3273): ``professionName`` set,
+        ``parentProfessionName`` ABSENT."""
+        self.g.MOCK.recipeProfessions[spell_id] = self._py_to_lua({
+            "isPrimaryProfession": True, "expansionName": "Unknown",
+            "professionID": 165, "skillLevel": 59, "professionName": profession,
+            "maxSkillLevel": 150, "sourceCounter": 0, "skillModifier": 0,
+        })
+
+    def set_recipe_profession_raw(self, spell_id: int, value) -> None:
+        """Stage ``GetProfessionInfoByRecipeID(spell_id)``'s return VERBATIM: ``None`` makes it
+        answer nil outright; a str/int answers that bare scalar; a dict answers that struct
+        (a ``None`` field is dropped, i.e. absent)."""
+        if value is None:
+            self.g.MOCK.recipeProfessions[spell_id] = self.g.MOCK_NIL_ANSWER
+        else:
+            self.g.MOCK.recipeProfessions[spell_id] = self._py_to_lua(value)
+
+    def set_recipe_profession_error(self, spell_id: int) -> None:
+        """Make ``GetProfessionInfoByRecipeID(spell_id)`` raise."""
+        self.g.MOCK.recipeProfessionErrors[spell_id] = True
+
+    def recipe_profession_calls(self) -> list:
+        """Every ``GetProfessionInfoByRecipeID`` call's argument, in order (``None`` for a
+        call made with nil)."""
+        calls = self.g.MOCK.recipeProfessionCalls
+        return [calls[i]["id"] for i in range(1, len(calls) + 1)]
+
+    def define_global_function(self, name: str, returns) -> None:
+        """Define (or restore) the bare global ``name`` as a function that answers
+        ``returns`` -- e.g. ``define_global_function("GetTradeSkillLine", "Tailoring")`` on a
+        Forever boot, which measured the legacy accessor absent."""
+        self.g[name] = self.lua.eval("function(v) return function() return v end end")(returns)
 
     # reading ----------------------------------------------------------------
     def db(self) -> dict:

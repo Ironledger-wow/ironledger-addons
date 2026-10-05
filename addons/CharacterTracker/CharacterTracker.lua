@@ -124,7 +124,8 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 65  -- ADR 0353 D3: the character entry reports each facet this client cannot capture
+local SCHEMA_VERSION = 66  -- ADR 0349 D1: a craft's profession is read from its own spell id
+-- (65) ADR 0353 D3: the character entry reports each facet this client cannot capture.
 -- (64) ADR 0348 D1: a recreated character (same Realm.Name, new guid)
 -- starts a fresh entry instead of inheriting the old one's sections.
 -- (63) ADR 0345: account-wide ["itemTooltips"] section (in-client captured item tooltips)
@@ -173,6 +174,7 @@ do
               "GetItemSpell", "GetItemInfo", "CombatLogGetCurrentEventInfo" },
         } },
         ["crafts"] = { alts = {
+            { "C_TradeSkillUI.GetProfessionInfoByRecipeID" },   -- ADR 0349 D1
             { "GetTradeSkillLine" },
             { "GetCraftDisplaySkillLine" },
         } },
@@ -3924,9 +3926,22 @@ local function onCraftSpellcastSucceeded(unit, castGUID, spellID)
     if unit ~= "player" then return end
     if not capture.ok("crafts") then return end   -- ADR 0353: no profession read exists
 
-    local profession = GetTradeSkillLine and GetTradeSkillLine()
-    if unknownProfession(profession) then
-        profession = GetCraftDisplaySkillLine and GetCraftDisplaySkillLine()
+    local profession
+    local byRecipe = C_TradeSkillUI and C_TradeSkillUI.GetProfessionInfoByRecipeID
+    if type(byRecipe) == "function" then
+        -- ADR 0349 D1: the cast spell id names its own profession; the answer is final
+        -- (no open-window fallback), and a non-recipe id answers a struct without a
+        -- parentProfessionName.
+        if not spellID then return end
+        local ok, info = pcall(byRecipe, spellID)
+        if not ok or type(info) ~= "table" then return end
+        profession = info.parentProfessionName
+        if type(profession) ~= "string" then return end
+    else
+        profession = GetTradeSkillLine and GetTradeSkillLine()
+        if unknownProfession(profession) then
+            profession = GetCraftDisplaySkillLine and GetCraftDisplaySkillLine()
+        end
     end
     if unknownProfession(profession) then return end
 

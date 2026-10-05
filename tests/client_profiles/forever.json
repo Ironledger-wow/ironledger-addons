@@ -20,6 +20,7 @@
     "C_TradeSkillUI",
     "C_TradeSkillUI.GetBaseProfessionInfo",
     "C_TradeSkillUI.IsRecipeInSkillLine",
+    "C_TradeSkillUI.GetProfessionInfoByRecipeID",
     "C_SkillInfo",
     "WOW_PROJECT_ID",
     "GetBuildInfo",
