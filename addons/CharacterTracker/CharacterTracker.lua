@@ -124,7 +124,8 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 66  -- ADR 0349 D1: a craft's profession is read from its own spell id
+local SCHEMA_VERSION = 67  -- ADR 0351: a destroy's quantity comes from the call that loaded the cursor
+-- (66) ADR 0349 D1: a craft's profession is read from its own spell id
 -- (65) ADR 0353 D3: the character entry reports each facet this client cannot capture.
 -- (64) ADR 0348 D1: a recreated character (same Realm.Name, new guid)
 -- starts a fresh entry instead of inheriting the old one's sections.
@@ -3832,77 +3833,130 @@ do
     end
 end
 
--- ── item-destroy capture (ADR 0125, split confirm/commit by ADR 0268 D2) ────
--- DELETE_ITEM_CONFIRM fires when the confirmation popup APPEARS, not when the item is
--- actually destroyed — writing the row there (the old behaviour) recorded a destroy even
--- when the player clicked Cancel. D2 splits the capture in two:
---   * DELETE_ITEM_CONFIRM reads GetCursorInfo() FIRST (gotcha 2: the cursor clears
---     immediately after confirm) and the confirmed quantity by SCANNING StaticPopup1..N
---     for the SHOWN popup that HAS an edit box (never hardcoding a slot — the dialog-
---     template `.which` string is unverified against the real client), falling back to
---     the cursor's own stack count — then STASHES {itemId, name, qty} in a file-local
---     single-slot pending var. Nothing is written yet.
---   * A new hooksecurefunc("DeleteCursorItem", …) post-hook — the call that actually
---     destroys the item — commits the stash as one ["destroyed"] entry
---     {ts=time() [at commit], itemId, name, qty} and clears the stash.
--- Cancelling (the hook never fires) leaves the stash unconsumed: nothing is ever written.
--- A second DELETE_ITEM_CONFIRM before any commit OVERWRITES the single-slot stash. The
--- hook firing with no pending stash is a defensive no-op. FIFO ring capped at
--- DESTROY_BUFFER_CAP. Never an engine input (ADRs 0026/0034 backtest purity).
--- `onDestroyItem` is the ONE handler export; the popup scanner and the pending-destroy
--- stash are private to it (ADR 0331: a `do...end` block costs no upvalues, so its
--- locals stop counting once `end` is reached).
-local onDestroyItem
+-- ── item-destroy capture (ADR 0125/0268 D2, quantity source rebuilt by ADR 0351) ──
+-- The quantity of a destroy comes from the call that LOADED the cursor, never from the
+-- confirmation popup or a fourth GetCursorInfo return (both structurally empty on the
+-- measured client). Four pieces, all private to this block (ADR 0331: a `do...end` block
+-- costs no upvalues once `end` is reached; only the one `destroyCapture` export remains):
+--   * post-hooks on C_Container.PickupContainerItem / SplitContainerItem write a cursor-load
+--     RECORD {itemId, bag, slot, qty} -- but only when a CURSOR_CHANGED(false, 1, 0, 0) (an item
+--     loaded onto an EMPTY cursor) fired in the SAME frame (identical GetTime) just before it.
+--     A split's qty is the call's amount (an integer 1..source stack); a pickup's is the
+--     source slot's live stack (C_Item.GetStackCount, under pcall: it raises on a nil location).
+--   * every CURSOR_CHANGED clears the record. One that EMPTIES the cursor stamps the pending
+--     destroy with its frame; one that loads the cursor discards the pending destroy.
+--   * DELETE_ITEM_CONFIRM promotes the record to the pending destroy only when the cursor's
+--     item id and GetCursorItem():GetBagAndSlot() match it; otherwise it discards any pending.
+--   * a DeleteCursorItem post-hook commits iff the pending destroy was stamped in this same
+--     frame, and clears it either way. The row is {ts=time() at commit, itemId, name, qty}.
+-- Each hook is installed only if its function exists at load. Cancelling never commits.
+-- FIFO ring capped at DESTROY_BUFFER_CAP. Never an engine input (ADRs 0026/0034).
+local destroyCapture = {}
 do
-    local pendingDestroy = nil
+    local record = nil        -- cursor-load record {itemId, bag, slot, qty}
+    local pending = nil       -- promoted destroy {itemId, name, qty, stamp}
+    local loadEvent = nil     -- {gt} of the last CURSOR_CHANGED that loaded an item onto an empty cursor
 
-    -- Locate the SHOWN StaticPopup that has an edit box (the confirmed-quantity input),
-    -- scanning StaticPopup1..STATICPOPUP_NUMDIALOGS — never hardcoding a slot. Identified by
-    -- IsShown() + edit-box presence only; never keyed off an unverified `.which` dialog
-    -- template string.
-    local function findShownDestroyPopupQty()
-        local numDialogs = STATICPOPUP_NUMDIALOGS or 4
-        for i = 1, numDialogs do
-            local popup = _G["StaticPopup" .. i]
-            if popup and popup:IsShown() then
-                local editBox = _G["StaticPopup" .. i .. "EditBox"]
-                if editBox then
-                    local qty = tonumber(editBox:GetText())
-                    if qty then return qty end
-                end
-            end
-        end
+    local function frameNow()
+        if GetTime then return GetTime() end
         return nil
     end
 
-    onDestroyItem = function()
-        -- Read cursor FIRST — it clears immediately after the event fires (gotcha 2).
-        local infoType, itemId, itemLink, count = GetCursorInfo()
-        if infoType ~= "item" or not itemId then return end
-        -- Extract the item name from the link (|h[Name]|h).
-        local name = itemLink and itemLink:match("|h%[(.-)%]|h") or nil
-        -- Confirmed quantity: the shown popup's edit box wins (partial-stack destroy);
-        -- fall back to the cursor item's stack count when no matching popup is found.
-        local qty = findShownDestroyPopupQty() or count
-        if not qty then return end
-        -- Stash only — the actual destroy hasn't happened yet; DeleteCursorItem commits it.
-        pendingDestroy = { ["itemId"] = itemId, ["name"] = name, ["qty"] = qty }
+    -- Source bag/slot of the cursor's item, or nil.
+    local function cursorSource()
+        if not (C_Cursor and C_Cursor.GetCursorItem) then return nil end
+        local ok, loc = pcall(C_Cursor.GetCursorItem)
+        if not ok or type(loc) ~= "table" or not loc.GetBagAndSlot then return nil end
+        local ok2, bag, slot = pcall(loc.GetBagAndSlot, loc)
+        if not ok2 or type(bag) ~= "number" or type(slot) ~= "number" then return nil end
+        return bag, slot, loc
     end
 
-    -- Commit the stashed destroy on the call that actually destroys the cursor item.
-    -- Guarded exactly like the BuyTrainerService hook (only installs if both exist).
-    if DeleteCursorItem and hooksecurefunc then
-        hooksecurefunc("DeleteCursorItem", function()
-            if not pendingDestroy then return end
-            local d = pendingDestroy
-            pendingDestroy = nil
-            local c = entry()
-            local log = c["destroyed"]
-            if type(log) ~= "table" then log = {}; c["destroyed"] = log end
-            log[#log + 1] = { ["ts"] = time(), ["itemId"] = d.itemId, ["name"] = d.name, ["qty"] = d.qty }
-            -- FIFO ring: evict the oldest entry past the cap.
-            while #log > DESTROY_BUFFER_CAP do table.remove(log, 1) end
-        end)
+    local function stackOf(loc)
+        if not (C_Item and C_Item.GetStackCount) then return nil end
+        local ok, n = pcall(C_Item.GetStackCount, loc)
+        if ok and type(n) == "number" and n >= 1 and n % 1 == 0 then return n end
+        return nil
+    end
+
+    -- Write the record after a hooked pickup/split. `amount` is the split amount, or nil.
+    local function writeRecord(isSplit, amount)
+        record = nil
+        local ev = loadEvent
+        loadEvent = nil
+        if not ev then return end
+        local now = frameNow()
+        if now == nil or ev.gt ~= now then return end
+        local infoType, itemId = GetCursorInfo()
+        if infoType ~= "item" or type(itemId) ~= "number" then return end
+        local bag, slot, loc = cursorSource()
+        if not bag then return end
+        local stack = stackOf(loc)
+        if not stack then return end
+        local qty = stack
+        if isSplit then
+            if type(amount) ~= "number" or amount < 1 or amount % 1 ~= 0 or amount > stack then
+                return
+            end
+            qty = amount
+        end
+        record = { ["itemId"] = itemId, ["bag"] = bag, ["slot"] = slot, ["qty"] = qty }
+    end
+
+    function destroyCapture.onCursorChanged(_, newType, oldType)
+        record = nil
+        loadEvent = nil
+        local empty
+        if type(newType) == "number" then
+            empty = (newType == 0)
+        else
+            empty = (GetCursorInfo() == nil)
+        end
+        if empty then
+            if pending then pending.stamp = frameNow() end
+        else
+            pending = nil
+            if newType == 1 and oldType == 0 then loadEvent = { ["gt"] = frameNow() } end
+        end
+    end
+
+    function destroyCapture.onConfirm()
+        local infoType, itemId, itemLink = GetCursorInfo()
+        local r = record
+        pending = nil
+        if infoType ~= "item" or not itemId or not r then return end
+        local bag, slot = cursorSource()
+        if itemId ~= r.itemId or bag ~= r.bag or slot ~= r.slot then return end
+        local name = itemLink and itemLink:match("|h%[(.-)%]|h") or nil
+        pending = { ["itemId"] = itemId, ["name"] = name, ["qty"] = r.qty }
+    end
+
+    if hooksecurefunc then
+        if type(C_Container) == "table" then
+            if C_Container.PickupContainerItem then
+                hooksecurefunc(C_Container, "PickupContainerItem", function()
+                    writeRecord(false)
+                end)
+            end
+            if C_Container.SplitContainerItem then
+                hooksecurefunc(C_Container, "SplitContainerItem", function(_, _, amount)
+                    writeRecord(true, amount)
+                end)
+            end
+        end
+        if DeleteCursorItem then
+            hooksecurefunc("DeleteCursorItem", function()
+                local d = pending
+                pending = nil
+                if not d or d.stamp == nil or d.stamp ~= frameNow() then return end
+                local c = entry()
+                local log = c["destroyed"]
+                if type(log) ~= "table" then log = {}; c["destroyed"] = log end
+                log[#log + 1] = { ["ts"] = time(), ["itemId"] = d.itemId, ["name"] = d.name, ["qty"] = d.qty }
+                -- FIFO ring: evict the oldest entry past the cap.
+                while #log > DESTROY_BUFFER_CAP do table.remove(log, 1) end
+            end)
+        end
     end
 end
 
@@ -4384,7 +4438,9 @@ local handlers = {
     PLAYER_TALENT_UPDATE = captureTalents,   -- modern-core event; pcall-guarded registration if absent
     -- Item-destroy capture (ADR 0125): DELETE_ITEM_CONFIRM fires when the player
     -- confirms the destroy popup. The handler reads the cursor FIRST (gotcha 2).
-    DELETE_ITEM_CONFIRM = onDestroyItem,
+    DELETE_ITEM_CONFIRM = destroyCapture.onConfirm,
+    -- ADR 0351: every cursor change scopes the cursor-load record / pending destroy.
+    CURSOR_CHANGED = destroyCapture.onCursorChanged,
     -- Craft reagent-consumption capture (ADR 0121): UNIT_SPELLCAST_SUCCEEDED fires for
     -- the player when any spell (including a tradeskill craft) finishes; the handler
     -- reads the open TradeSkill/Craft frame's SELECTED recipe at that instant.

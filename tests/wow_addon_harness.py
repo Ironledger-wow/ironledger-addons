@@ -502,7 +502,13 @@ end
 
 -- ── mocked WoW API the addon reads ─────────────────────────────────────────
 function time() return MOCK.now end
-function GetTime() return MOCK.now end
+-- ADR 0351 R1/H2: `GetTime()` is the client's FRAME clock (a float), separate from time().
+-- Until a spec calls MOCK_SET_GETTIME it reads MOCK.now (every pre-0351 spec unaffected);
+-- afterwards it only moves when the spec advances it BETWEEN mocked calls, never inside one.
+MOCK.gt = nil
+function GetTime() if MOCK.gt ~= nil then return MOCK.gt end return MOCK.now end
+function MOCK_SET_GETTIME(x) MOCK.gt = x end
+function MOCK_ADVANCE_FRAME(dt) MOCK.gt = (MOCK.gt or MOCK.now) + dt end
 -- AHDB stamps `entry.ts = GetServerTime()` (`MoLibAH.lua:728`); tied to the same
 -- settable MOCK.now clock as time()/GetTime() above, so ADR 0291's D15 age math
 -- (`GetServerTime() - ts`) is drivable by `Addon.set_time` with no new Python setter.
@@ -807,12 +813,27 @@ function BuyTrainerService(index) end
 -- hooksecurefunc(name, post): wrap the global function so `post` runs after it with the
 -- same args (the real client's secure post-hook). Used by the trainer-spend service hook
 -- (and already by the quest-reward choice hook — additive, both share this one impl).
-function hooksecurefunc(name, post)
-    local orig = _G[name]
-    _G[name] = function(...)
+MOCK.hookOrig = {}   -- {tbl, name, orig} per hooked slot, restored on a modelled /reload
+function hooksecurefunc(a, b, c)
+    -- string form hooksecurefunc("Name", post) wraps a global; table form
+    -- hooksecurefunc(tbl, "Name", post) wraps a field (ADR 0351 H1).
+    local tbl, name, post
+    if type(a) == "table" then tbl, name, post = a, b, c else tbl, name, post = _G, a, b end
+    local orig = tbl[name]
+    local seen = false
+    for _, h in ipairs(MOCK.hookOrig) do
+        if h.tbl == tbl and h.name == name then seen = true end
+    end
+    if not seen then MOCK.hookOrig[#MOCK.hookOrig + 1] = { tbl = tbl, name = name, orig = orig } end
+    tbl[name] = function(...)
         if orig then orig(...) end
         post(...)
     end
+end
+-- A real /reload rebuilds the Lua state, so every hook the old chunk installed is gone.
+function MOCK_RESET_HOOKS()
+    for _, h in ipairs(MOCK.hookOrig) do h.tbl[h.name] = h.orig end
+    MOCK.hookOrig = {}
 end
 
 -- Loot self-format globals the loot ledger reads (ADR 0070). At file-load time the addon's
@@ -1559,57 +1580,173 @@ C_TradeSkillUI = {
     end,
 }
 
--- Cursor object (ADR 0125/0268 D2 destroy capture). `GetCursorInfo()` returns
--- (infoType, id, link, count) while an object is on the cursor, nil once cleared —
--- `ClearCursor()` models the LIVE client's own behaviour (the cursor clears immediately
--- on DELETE_ITEM_CONFIRM, ADR 0125 gotcha 2), and a spec can also call it directly to
--- prove a value the handler already STASHED survives the clear. `infoType` other than
--- "item" (e.g. "money") models a non-item cursor object the handler must ignore.
-MOCK.cursorItem = nil
-function GetCursorInfo()
-    local c = MOCK.cursorItem
-    if not c then return nil end
-    return c.infoType, c.id, c.link, c.count
+-- Cursor (ADR 0125/0268 D2, rebuilt by ADR 0351 D4 from the Forever 70205 measurement,
+-- tests/client_profiles/measurements/forever_beta_1.60.1.70205_capture_probe.json).
+-- The mock answers ONLY what the client answers:
+--   * GetCursorInfo() -> ("item", id, link) for an item: exactly THREE values, never a count.
+--   * C_Container.PickupContainerItem / SplitContainerItem load the cursor from a bag slot.
+--     Each fires CURSOR_CHANGED(false,1,0,0) BEFORE the cursor is loaded and before any
+--     post-hook runs, all inside one GetTime() frame. The cursor's ItemLocation
+--     (C_Cursor.GetCursorItem) points at the SOURCE slot, which keeps its full stack, so
+--     C_Item.GetStackCount on it reads the source stack (20 for a split of 10 off 20).
+--   * a pickup that puts down what the cursor holds fires CURSOR_CHANGED(true,0,1,0); a swap
+--     fires (false,1,1,0) (CONSTRUCTED: no swap payload was measured, ADR 0351 R3).
+--   * DeleteCursorItem()/ClearCursor() empty the cursor and fire CURSOR_CHANGED(true,0,1,0)
+--     BEFORE their post-hooks. The destroyed items leave the source slot only at the next
+--     cursor call or frame (the client moves bag counts at the BAG_UPDATE that follows).
+--   * the cursor holds the item for the whole life of the delete dialog: DELETE_ITEM_CONFIRM
+--     (fired by a spec via Addon.confirm_delete) does NOT touch the cursor.
+-- Specs never advance GetTime() inside a mocked call (R1).
+MOCK.cursor = nil           -- {infoType, id, link, count, loc={bag,slot}|nil, locMode}
+MOCK.cursorLog = {}         -- ordered {kind, gt, args} entries, for ordering specs
+MOCK.pendingBagRemoval = nil
+local function _slotAt(bag, slot)
+    local b = MOCK.bags[bag]
+    return b and b.slots[slot] or nil
 end
-function ClearCursor() MOCK.cursorItem = nil end
-function MOCK_SET_CURSOR(infoType, id, link, count)
-    MOCK.cursorItem = { infoType = infoType, id = id, link = link, count = count }
+MOCK.muteCursor = false     -- a spec can silence the mock's own CURSOR_CHANGED (escape hatch)
+local function _emitCursorChanged(...)
+    if MOCK.muteCursor then return end
+    MOCK.cursorLog[#MOCK.cursorLog + 1] = { kind = "CURSOR_CHANGED", gt = GetTime(),
+                                            args = { ... }, n = select("#", ...) }
+    FIRE("CURSOR_CHANGED", ...)
 end
-function MOCK_CLEAR_CURSOR() MOCK.cursorItem = nil end
-
--- A no-op base global so the addon's `hooksecurefunc("DeleteCursorItem", …)` (ADR 0268
--- D2) has something to wrap — mirrors the existing base `BuyTrainerService`/
--- `GetQuestReward` no-ops. A spec calls it directly (`delete_cursor_item()`) to fire the
--- addon's post-hook, exactly like `buy_trainer_service`.
-function DeleteCursorItem() end
-
--- StaticPopup1..N pool (ADR 0268 D2). Each seeded slot is a DATA-ONLY table exposing
--- `:IsShown()` and, when text is given, a SIBLING `StaticPopup<N>EditBox` global exposing
--- `:GetText()` — mirroring the real client's naming (`StaticPopup1`, `StaticPopup1EditBox`,
--- …) so a spec can prove the handler SCANS the pool for the shown popup that HAS an edit
--- box, rather than hardcoding slot 1. Deliberately carries NO `.which`/dialog-key field —
--- that string is unverified against the real client (ADR 0268 D2 flag), so identifying the
--- active delete popup by IsShown()+editBox-presence is the only signal this mock offers.
-MOCK.staticPopups = {}   -- index -> frame name, tracked for MOCK_CLEAR_STATIC_POPUPS
-function MOCK_SEED_STATIC_POPUP(index, shown, text)
-    local name = "StaticPopup" .. index
-    _G[name] = {
-        _shown = shown and true or false,
-        IsShown = function(self) return self._shown end,
-    }
-    if text ~= nil then
-        _G[name .. "EditBox"] = { _t = text, GetText = function(self) return self._t end }
+local function _flushBagRemoval()
+    local p = MOCK.pendingBagRemoval
+    MOCK.pendingBagRemoval = nil
+    if not p or type(p.n) ~= "number" then return end
+    local s = _slotAt(p.bag, p.slot)
+    if s then
+        s.stackCount = s.stackCount - p.n
+        if s.stackCount <= 0 then MOCK.bags[p.bag].slots[p.slot] = nil end
+    end
+end
+local function _linkOf(id, link) return link or ("|Hitem:%d:0|h[Item]|h"):format(id) end
+local function _loadFromSlot(bag, slot, s, count)
+    _emitCursorChanged(false, 1, 0, 0)
+    MOCK.cursor = { infoType = "item", id = s.itemID, link = _linkOf(s.itemID, s.hyperlink),
+                    count = count, loc = { bag = bag, slot = slot }, locMode = "bag" }
+end
+local function _leaveSource(c)
+    if c.loc and type(c.count) == "number" then
+        local s = _slotAt(c.loc.bag, c.loc.slot)
+        if s then
+            s.stackCount = s.stackCount - c.count
+            if s.stackCount <= 0 then MOCK.bags[c.loc.bag].slots[c.loc.slot] = nil end
+        end
+    end
+end
+local function _putDown(bag, slot)
+    local c = MOCK.cursor
+    if c.loc and c.loc.bag == bag and c.loc.slot == slot then
+        MOCK.cursor = nil; _emitCursorChanged(true, 0, 1, 0); return
+    end
+    local d = _slotAt(bag, slot)
+    if d == nil then
+        _leaveSource(c); MOCK.cursor = nil
+        MOCK_SET_BAG_ITEM(bag, slot, c.id, c.count, c.link)
+        _emitCursorChanged(true, 0, 1, 0)
+    elseif d.itemID == c.id then
+        _leaveSource(c); MOCK.cursor = nil
+        d.stackCount = d.stackCount + c.count
+        _emitCursorChanged(true, 0, 1, 0)
     else
-        _G[name .. "EditBox"] = nil
+        _leaveSource(c)
+        local old = { id = d.itemID, link = d.hyperlink, n = d.stackCount }
+        MOCK.bags[bag].slots[slot] = { itemID = c.id, stackCount = c.count, hyperlink = c.link }
+        MOCK.cursor = { infoType = "item", id = old.id, link = _linkOf(old.id, old.link),
+                        count = old.n, loc = { bag = bag, slot = slot }, locMode = "bag" }
+        _emitCursorChanged(false, 1, 1, 0)
     end
-    MOCK.staticPopups[index] = name
 end
-function MOCK_CLEAR_STATIC_POPUPS()
-    for _, name in pairs(MOCK.staticPopups) do
-        _G[name] = nil
-        _G[name .. "EditBox"] = nil
+
+function GetCursorInfo()
+    local c = MOCK.cursor
+    if not c then return nil end
+    return c.infoType, c.id, c.link
+end
+function MOCK_SET_CURSOR(infoType, id, link)
+    MOCK.cursor = { infoType = infoType, id = id, link = link, locMode = "none" }
+end
+function MOCK_CLEAR_CURSOR() MOCK.cursor = nil end
+-- A cursor loaded WITHOUT a hooked call: with or without the CURSOR_CHANGED event, with or
+-- without a source slot (nil bag: no ItemLocation at all).
+function MOCK_RAW_LOAD_CURSOR(id, link, count, bag, slot, event, oldType)
+    if event then _emitCursorChanged(false, 1, oldType or 0, 0) end
+    if bag then MOCK_SET_BAG_ITEM(bag, slot, id, count, link) end
+    MOCK.cursor = { infoType = "item", id = id, link = _linkOf(id, link), count = count,
+                    loc = bag and { bag = bag, slot = slot } or nil,
+                    locMode = bag and "bag" or "none" }
+end
+function MOCK_SET_CURSOR_LOCATION(bag, slot, mode)
+    local c = MOCK.cursor
+    c.loc = bag and { bag = bag, slot = slot } or nil
+    c.locMode = mode or "bag"
+end
+function MOCK_SET_CURSOR_IDENTITY(id, link)
+    MOCK.cursor.id = id
+    MOCK.cursor.link = _linkOf(id, link)
+end
+function MOCK_FIRE_CURSOR_CHANGED(...) _emitCursorChanged(...) end
+
+function ClearCursor()
+    _flushBagRemoval()
+    if MOCK.cursor == nil then return end
+    MOCK.cursor = nil
+    _emitCursorChanged(true, 0, 1, 0)
+end
+function DeleteCursorItem()
+    _flushBagRemoval()
+    local c = MOCK.cursor
+    if c == nil then return end
+    MOCK.cursor = nil
+    if c.loc then MOCK.pendingBagRemoval = { bag = c.loc.bag, slot = c.loc.slot, n = c.count } end
+    _emitCursorChanged(true, 0, 1, 0)
+end
+C_Container.PickupContainerItem = function(bag, slot)
+    _flushBagRemoval()
+    if MOCK.cursor == nil then
+        local s = _slotAt(bag, slot)
+        if not s then return end
+        _loadFromSlot(bag, slot, s, s.stackCount)
+    elseif MOCK.cursor.infoType == "item" then
+        _putDown(bag, slot)
     end
-    MOCK.staticPopups = {}
+end
+-- Deliberately NO amount validation: the real call's argument checking is unmeasured, so a
+-- spec can hand the addon any amount and the addon must not trust it.
+C_Container.SplitContainerItem = function(bag, slot, amount)
+    _flushBagRemoval()
+    if MOCK.cursor ~= nil then return end
+    local s = _slotAt(bag, slot)
+    if not s then return end
+    _loadFromSlot(bag, slot, s, amount)
+end
+function MOCK_ADVANCE_FRAME_FLUSH() _flushBagRemoval() end
+
+C_Cursor = {
+    GetCursorItem = function()
+        local c = MOCK.cursor
+        if not c or c.infoType ~= "item" or c.locMode == "none" then return nil end
+        if c.locMode == "equip" or not c.loc then
+            return { _bag = nil, _slot = nil, GetBagAndSlot = function() return nil end,
+                     IsValid = function() return true end }
+        end
+        local bag, slot = c.loc.bag, c.loc.slot
+        return { _bag = bag, _slot = slot,
+                 GetBagAndSlot = function() return bag, slot end,
+                 IsValid = function() return true end }
+    end,
+}
+-- Measured (forever_beta_1.60.1.70205_capture_probe.json): the real client RAISES
+-- "bad argument #1 ... Usage: local stackCount = C_Item.GetStackCount(itemLocation)" for a
+-- missing location and for a location naming an empty slot; it never answers nil.
+C_Item.GetStackCount = function(loc)
+    local s = type(loc) == "table" and loc._bag ~= nil and _slotAt(loc._bag, loc._slot)
+    if not s then
+        error("bad argument #1 to '?' (Usage: local stackCount = C_Item.GetStackCount(itemLocation))")
+    end
+    return s.stackCount
 end
 
 -- ── error-isolation guard spies (ADR 0331 D1) ────────────────────────────────
@@ -2752,6 +2889,13 @@ def _to_py(obj, _seen=None):
     strings to `UIParent` with hardcoded screen offsets purely to keep the graph acyclic,
     which silently detaches them if the panel ever moves. A test harness must never
     dictate the shape of the thing it tests, so the cycle is handled here instead.
+    -- ADR 0351 H11: the cursor-load surface, measured PRESENT on the Forever beta
+    -- (forever_beta_1.60.1.70205_capture_probe.json `cursor_event_order`); the legacy
+    -- globals PickupContainerItem/SplitContainerItem are measured ABSENT there. Era
+    -- profiles do not list them (unmeasured and out of scope, ADR 0351 D6).
+    "C_Cursor", "C_Cursor.GetCursorItem", "C_Item.GetStackCount",
+    "C_Container.PickupContainerItem", "C_Container.SplitContainerItem",
+    "DeleteCursorItem",
 
     Identity is `str(obj)` (lupa renders a table's address) because lupa hands back a
     FRESH wrapper object on every access: `is`, `id()` and `==` are all unusable, and
@@ -3746,49 +3890,116 @@ class Addon:
         self.fire("CRAFT_SHOW")
 
     # item-destroy capture (ADR 0125, split confirm/commit by ADR 0268 D2) ---
-    def set_cursor(self, info_type: str, item_id: int | None = None, name: str = "Item",
-                  count: int = 1) -> None:
-        """Stage ``GetCursorInfo()`` (ADR 0268 D2). ``info_type`` mirrors the real API's
-        first return (``"item"``, ``"money"``, ``"spell"``, …); ``item_id``/``name`` build
-        a parseable ``|Hitem:<id>|h[<name>]|h`` link when ``info_type == "item"``. Pass an
-        ``info_type`` other than ``"item"`` to model a non-item cursor object (the D2
-        guard: no stash, no row)."""
-        link = None
-        if item_id is not None:
-            link = "|Hitem:%d:0|h[%s]|h" % (item_id, name)
-        self.g.MOCK_SET_CURSOR(info_type, item_id, link, count)
-
-    def set_cursor_item(self, item_id: int, name: str, count: int) -> None:
-        """Stage an ITEM on the cursor (``GetCursorInfo()`` -> ``"item"``, item_id, link,
-        count) — the common D2 stash-read case."""
-        self.set_cursor("item", item_id, name, count)
+    def set_cursor(self, info_type: str, item_id: int | None = None, name: str = "Item") -> None:
+        """Stage a NON-item cursor object (``"money"``, ``"spell"``, ...) with no source slot
+        (ADR 0351 H8). ``GetCursorInfo()`` answers at most three values; there is no count
+        argument, so a spec cannot supply a fourth return."""
+        link = None if item_id is None else "|Hitem:%d:0|h[%s]|h" % (item_id, name)
+        self.g.MOCK_SET_CURSOR(info_type, item_id, link)
 
     def clear_cursor(self) -> None:
-        """Clear the cursor (``ClearCursor()``) — ``GetCursorInfo()`` -> nil afterward.
-        Models gotcha 2: the cursor clears immediately after ``DELETE_ITEM_CONFIRM``, so a
-        spec can prove the D2 stash (not a fresh cursor read) is what the commit hook
-        uses."""
+        """Empty the mock cursor silently (no event, no hook): test setup only."""
         self.g.MOCK_CLEAR_CURSOR()
 
     def delete_cursor_item(self) -> None:
-        """Call the global ``DeleteCursorItem()`` directly so the addon's post-hook fires
-        (ADR 0268 D2) — a FUNCTION-CALL hook, not an event, mirroring
-        ``buy_trainer_service``/``take_inbox_item``."""
+        """Alias of ``accept_delete`` (the call the addon's post-hook wraps)."""
         self.g.DeleteCursorItem()
 
-    def seed_static_popup(self, index: int, text: str | None = None,
-                          shown: bool = False) -> None:
-        """Seed one ``StaticPopup<index>`` frame (ADR 0268 D2): ``:IsShown()`` returns
-        ``shown``; when ``text`` is given, ``StaticPopup<index>EditBox:GetText()`` returns
-        it (models the confirmed-quantity edit box). ``text=None`` models a popup with NO
-        edit box (e.g. an unrelated shown dialog). The handler must SCAN the pool for the
-        shown popup that HAS an edit box — never hardcode slot 1, and never key off an
-        unverified ``.which`` dialog-template string (this mock deliberately carries none)."""
-        self.g.MOCK_SEED_STATIC_POPUP(index, shown, text)
+    def cancel_delete(self) -> None:
+        """The dialog's OnCancel: ``ClearCursor()``."""
+        self.g.ClearCursor()
 
-    def clear_static_popups(self) -> None:
-        """Remove every frame seeded via ``seed_static_popup`` (mirrors ``clear_frames``)."""
-        self.g.MOCK_CLEAR_STATIC_POPUPS()
+    def cursor_info(self):
+        """Exactly what ``GetCursorInfo()`` answers: a tuple, or None for an empty cursor."""
+        r = self.g.GetCursorInfo()
+        if r is None:
+            return None
+        return tuple(r) if isinstance(r, tuple) else (r,)
+
+    def raw_load_cursor(self, item_id: int, count: int, source=None, event: bool = True,
+                        name: str = "Item", old_cursor_type: int = 0) -> None:
+        """Load the cursor WITHOUT a hooked call (ADR 0351 H10): with or without the
+        ``CURSOR_CHANGED(false, 1, old_cursor_type, 0)`` event, and with a ``(bag, slot)``
+        source (which is stocked with ``count``) or none (no ItemLocation)."""
+        bag, slot = source if source else (None, None)
+        self.g.MOCK_RAW_LOAD_CURSOR(item_id, "|Hitem:%d:0|h[%s]|h" % (item_id, name), count,
+                                    bag, slot, event, old_cursor_type)
+
+    def set_cursor_location(self, bag, slot, mode: str = "bag") -> None:
+        """Re-point the cursor's ItemLocation. ``mode`` ``"equip"``: GetBagAndSlot answers
+        nothing; ``"none"``: ``C_Cursor.GetCursorItem()`` answers nil."""
+        self.g.MOCK_SET_CURSOR_LOCATION(bag, slot, mode)
+
+    def set_cursor_identity(self, item_id: int, name: str = "Item") -> None:
+        self.g.MOCK_SET_CURSOR_IDENTITY(item_id, "|Hitem:%d:0|h[%s]|h" % (item_id, name))
+
+    def mute_cursor_events(self, muted: bool = True) -> None:
+        """Silence (or restore) the CURSOR_CHANGED events the mocked cursor calls fire
+        themselves, so a spec can run a hooked call or a DeleteCursorItem with NO event of its
+        own (an escape hatch for "hook ran with no same-frame event" shapes)."""
+        self.g.MOCK.muteCursor = bool(muted)
+
+    def fire_cursor_changed(self, *payload) -> None:
+        """Fire ``CURSOR_CHANGED`` with exactly this payload (none at all is allowed)."""
+        self.g.MOCK_FIRE_CURSOR_CHANGED(*payload)
+
+    def cursor_log(self) -> list[tuple]:
+        """Ordered ``(kind, gt)`` log of every mocked ``CURSOR_CHANGED`` plus whatever a
+        spec's own spy hooks append to ``MOCK.cursorLog``."""
+        log = self.g.MOCK.cursorLog
+        return [(log[i]["kind"], log[i]["gt"]) for i in range(1, len(log) + 1)]
+
+    def cursor_events(self) -> list[tuple]:
+        """Every ``CURSOR_CHANGED`` the mock fired, as its payload tuple."""
+        log = self.g.MOCK.cursorLog
+        out = []
+        for i in range(1, len(log) + 1):
+            e = log[i]
+            if e["kind"] == "CURSOR_CHANGED":
+                out.append(tuple(e["args"][k] for k in range(1, int(e["n"]) + 1)))
+        return out
+
+    # frame clock (ADR 0351 R1/H2) -----------------------------------------
+    def set_gettime(self, x: float) -> None:
+        self.g.MOCK_SET_GETTIME(x)
+
+    def advance_frame(self, dt: float = 0.5) -> None:
+        self.g.MOCK_ADVANCE_FRAME(dt)
+        self.g.MOCK_ADVANCE_FRAME_FLUSH()
+
+    def replay_cursor_events(self, events: list[dict], item_names: dict[int, str]) -> None:
+        """Drive one measured ``cursor_event_order`` sequence onto the mocks (ADR 0351 H12).
+        Every row sets ``GetTime()`` to its recorded ``gt`` exactly. A ``CURSOR_CHANGED``
+        row immediately followed, in the same frame, by a call row is skipped (the mock
+        fires that event itself); a standalone one is fired verbatim."""
+        calls = {"C_Container.PickupContainerItem", "C_Container.SplitContainerItem",
+                 "DeleteCursorItem", "ClearCursor"}
+        for i, e in enumerate(events):
+            nxt = events[i + 1] if i + 1 < len(events) else None
+            name = e["name"]
+            self.set_gettime(e["gt"])
+            if name == "CURSOR_CHANGED":
+                if not (nxt and nxt["gt"] == e["gt"] and nxt["name"] in calls):
+                    self.fire_cursor_changed(*e["args"])
+            elif name == "DELETE_ITEM_CONFIRM":
+                self.confirm_delete()
+            elif name == "DeleteCursorItem":
+                self.accept_delete()
+            elif name == "ClearCursor":
+                self.cancel_delete()
+            elif name in ("C_Container.PickupContainerItem", "C_Container.SplitContainerItem"):
+                bag, slot = e["args"][0], e["args"][1]
+                loaded = e["cursor_item_after"][0]
+                if loaded is None:
+                    self.clear_bag_slot(bag, slot)       # a put-down into an empty slot
+                else:
+                    self.put_in_bag(bag, slot, loaded, item_names[loaded],
+                                    e["source_slot_stack_after"])
+                if name.endswith("PickupContainerItem"):
+                    self.pickup(bag, slot)
+                else:
+                    self.split(bag, slot, e["args"][2])
+            # StaticPopup_Show rows carry nothing the addon may read: ignored
 
     def destroyed(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
         """The character's ``["destroyed"]`` append-only destroy-event ring as a Python
@@ -3861,6 +4072,42 @@ class Addon:
         the global ``SignPetition()`` itself, and the addon's ``hooksecurefunc``
         post-hook is the mechanism under test."""
         self.g.SignPetition()
+    def put_in_bag(self, bag: int, slot: int, item_id: int, name: str, count: int) -> None:
+        """Stock one bag slot (ADR 0351 H3)."""
+        self.g.MOCK_SET_BAG_ITEM(bag, slot, item_id, count,
+                                 "|Hitem:%d:0|h[%s]|h" % (item_id, name))
+
+    def clear_bag_slot(self, bag: int, slot: int) -> None:
+        b = self.g.MOCK.bags[bag]
+        if b is not None:
+            b.slots[slot] = None
+
+    def bag_stack(self, bag: int, slot: int):
+        """The live stack count in a bag slot, or None when empty (the client raises there)."""
+        ok, n = self.lua.eval(
+            "function(b,s) return pcall(C_Item.GetStackCount, {_bag=b,_slot=s}) end")(bag, slot)
+        return n if ok else None
+
+    def pickup(self, bag: int, slot: int) -> None:
+        """``C_Container.PickupContainerItem(bag, slot)``: loads an empty cursor, or puts
+        down / merges / swaps what the cursor holds (ADR 0351 H5)."""
+        self.g.C_Container.PickupContainerItem(bag, slot)
+
+    place = pickup
+
+    def split(self, bag: int, slot: int, amount) -> None:
+        """``C_Container.SplitContainerItem(bag, slot, amount)`` (ADR 0351 H6). No amount
+        validation, by design."""
+        self.g.C_Container.SplitContainerItem(bag, slot, amount)
+
+    def confirm_delete(self) -> None:
+        """Fire ``DELETE_ITEM_CONFIRM`` only: the cursor stays loaded (the dialog is open)."""
+        self.fire("DELETE_ITEM_CONFIRM")
+
+    def accept_delete(self) -> None:
+        """The dialog's OnAccept for a mouse destroy: ``DeleteCursorItem()``."""
+        self.g.DeleteCursorItem()
+
 
     def petition_closed(self) -> None:
         """Fire ``PETITION_CLOSED`` -- the charter-solicitation frame closing, signed or
@@ -4075,6 +4322,7 @@ class Addon:
         ``RegisterEvent`` call so far (ADR 0331 D5): the client's own "blocked from an
         action only available to the Blizzard UI" popup, modelled as "recorded, never
         actually registered" rather than a raised error. Empty for a client build with
+        self.g.MOCK_RESET_HOOKS()    # a real reload drops every hook the old chunk installed
         no `restricted_events` at all (every pre-0331 profile)."""
         raw = _to_py(self.g.MOCK.forbiddenRegistrations)
         if not isinstance(raw, dict):
