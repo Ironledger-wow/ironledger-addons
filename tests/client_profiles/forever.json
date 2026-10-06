@@ -33,6 +33,7 @@
     "issecretvalue",
     "C_Spell.GetSpellSubtext",
     "C_Item.GetItemInfo",
+    "C_Item.GetItemSpell",
     "C_TooltipInfo.GetItemByID",
     "C_Item.RequestLoadItemDataByID",
     "C_Item.IsItemDataCachedByID",

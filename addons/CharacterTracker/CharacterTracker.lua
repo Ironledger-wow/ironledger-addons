@@ -41,7 +41,7 @@
 --   ["deaths"]    — death-event ledger                   (ADR 0114; PLAYER_DEAD open + PLAYER_ALIVE/PLAYER_UNGHOST close + PLAYER_LOGOUT flush; always-on self-damage ring; ts/level/zone/subzone/x/y/mapid/killerGuid/killerName/spellId/spellName/rezTs, append-only)
 --   ["world_kills"]— open-world mob-kill census (flat dict keyed by "npcID:zoneID") (ADR 0119; PARTY_KILL outside a dungeon run, player/pet source only; {npc,name,zone,n,firstTs,lastTs}, cap-bounded; uses PARTY_KILL not UNIT_DIED because Era UNIT_DIED carries no source)
 --   ["lootCoords"] — loot coordinate-context stream (ADR 0118; CHAT_MSG_LOOT self "loot" lines, open-world only; {ts, x, y, mapid}, coalesced ≤1/sec, append-only)
---   ["consumables"]— consumable-use ledger                   (ADR 0122; COMBAT_LOG_EVENT_UNFILTERED SPELL_CAST_SUCCESS from player, spellId→itemId cache-hit; {ts, itemId, itemName, spellId}, ring capped CONSUMABLE_BUFFER_CAP, append-only)
+--   ["consumables"]— consumable-use ledger                   (ADR 0122, trigger rewritten by ADR 0352; UNIT_SPELLCAST_SUCCEEDED from player, spellId→candidate-list cache-hit, a shared spell resolved by which candidate's bag count fell at the next BAG_UPDATE_DELAYED; {ts, itemId, itemName, spellId}, ring capped CONSUMABLE_BUFFER_CAP, append-only)
 --   ["destroyed"] — item-destroy event ledger                (ADR 0125/0268 D2; stashed on DELETE_ITEM_CONFIRM, committed on the DeleteCursorItem hook; {ts, itemId, name, qty}, ring capped DESTROY_BUFFER_CAP, append-only)
 --   ["crafts"]    — craft-cast ledger, spell id keyed          (ADR 0121/0268 D1; UNIT_SPELLCAST_SUCCEEDED from player; {ts, spellId, profession} — profession read live, spellId resolved against the seeded craft_spell map by INGEST, not the addon; ring capped CRAFT_BUFFER_CAP, append-only; v50 PLAYER_LOGIN prunes pre-0268 poisoned entries)
 --   ["groupSessions"]— world group-formation episode ledger    (ADR 0128; always-on GROUP_ROSTER_UPDATE, open-world only (not in any instance); {startTs, endTs, zone, members=[{guid,name,class,level,self}]}, ring capped GROUP_SESSION_CAP, append-only)
@@ -124,7 +124,8 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 67  -- ADR 0351: a destroy's quantity comes from the call that loaded the cursor
+local SCHEMA_VERSION = 68  -- ADR 0352: a consumable use is read from the player's own cast
+-- (67) ADR 0351: a destroy's quantity comes from the call that loaded the cursor
 -- (66) ADR 0349 D1: a craft's profession is read from its own spell id
 -- (65) ADR 0353 D3: the character entry reports each facet this client cannot capture.
 -- (64) ADR 0348 D1: a recreated character (same Realm.Name, new guid)
@@ -170,9 +171,11 @@ do
             { "C_QuestLog.GetAllCompletedQuestIDs" },
             { "GetQuestsCompleted" },
         } },
-        ["consumables"] = { feeds = COMBAT_LOG, alts = {
+        ["consumables"] = { alts = {   -- ADR 0352 R6: no item-info, no combat-log accessor
             { "C_Container.GetContainerNumSlots", "C_Container.GetContainerItemInfo",
-              "GetItemSpell", "GetItemInfo", "CombatLogGetCurrentEventInfo" },
+              "C_Item.GetItemSpell" },
+            { "C_Container.GetContainerNumSlots", "C_Container.GetContainerItemInfo",
+              "GetItemSpell" },
         } },
         ["crafts"] = { alts = {
             { "C_TradeSkillUI.GetProfessionInfoByRecipeID" },   -- ADR 0349 D1
@@ -2810,47 +2813,94 @@ local DEATH_DAMAGE_SUBEVENTS = {
 local selfDmgRing = {}
 local selfDmgIdx  = 0
 
--- ── consumable-use ledger (ADR 0122) ─────────────────────────────────────────
--- spellId → {itemId, itemName} lookup cache built by scanning the player's bags
--- on PLAYER_LOGIN and BAG_UPDATE_DELAYED (the same scan snapshotContainers uses).
--- An item with no use-spell (GetItemSpell nil) is NOT cached — a combat-log cast
--- whose spellId is not in this table is a regular spell cast and is skipped
--- conservatively (ADR 0122 gotcha 2). In-memory ONLY: the cache is rebuilt on
--- every login/bag-update event and is never written to SavedVariables.
-local consumableCache = {}   -- spellId (number) -> { itemId, itemName }
+-- ── consumable-use ledger (ADR 0122, trigger and lookup rewritten by ADR 0352) ──
+-- consumableCache[spellId] = a LIST of candidates { itemId, itemName, count }, one per
+-- item id, `count` summed over every carried slot at the last rebuild (ADR 0352 D3). A
+-- cast whose spell id has no candidate writes nothing: that is the whole non-item filter.
+-- In-memory ONLY: rebuilt on PLAYER_LOGIN and BAG_UPDATE_DELAYED, never saved.
+-- `consumableUse` (one top-level local, ADR 0331's local cap) carries the rest:
+--   .pending   uses of a spell shared by several candidates, awaiting the next bag update
+--   .spellOf   the item -> use-spell resolver (modern C_Item arm, then legacy; R5)
+--   .settle    BAG_UPDATE_DELAYED step 1: resolve + clear every pending use (D4, R2)
+--   .onCast    UNIT_SPELLCAST_SUCCEEDED step (defined beside the craft handler)
+local consumableCache = {}
+local consumableUse = { pending = {} }
 
--- Rebuild the spellId→itemId cache by scanning bags 0–4. Called on PLAYER_LOGIN
--- and BAG_UPDATE_DELAYED. Uses GetItemSpell(itemId) → (spellName, spellId) for
--- the reverse lookup and GetItemInfo(itemId) → itemName for the display name.
---
--- ADR 0331 D2: every accessor this needs is checked here, before any of them is
--- called. GetItemSpell/GetItemInfo are measured absent on the Forever client, and
--- with them gone this cache can only ever feed the consumable-use ledger (ADR
--- 0122), which itself has no data source on a client with no combat log (ADR 0331
--- D4) — so an absent accessor is a quiet no-op, not an error: leave
--- consumableCache empty and let the caller's login/bag-update sweep move on.
-local function buildConsumableCache()
-    if not capture.ok("consumables") then
-        consumableCache = {}
-        return
-    end
-    consumableCache = {}
+-- Total count per item id across the carried containers, or nil when this client lacks
+-- the container accessors. `visit(itemId, count)` is called once per occupied slot.
+local function walkCarried(visit)
     for _, bag in ipairs(carriedContainers()) do
         local size = C_Container.GetContainerNumSlots(bag)
         if size and size > 0 then
             for slot = 1, size do
                 local info = C_Container.GetContainerItemInfo(bag, slot)
-                if info and info.itemID then
-                    local iid = info.itemID
-                    -- GetItemSpell(itemID) -> (spellName, spellID) for a usable item, nil for non-usable.
-                    local spellName, spellID = GetItemSpell(iid)
-                    if spellID then
-                        local itemName = GetItemInfo(iid)
-                        consumableCache[spellID] = { itemId = iid, itemName = itemName }
-                    end
-                end
+                if info and info.itemID then visit(info.itemID, info.stackCount or 1) end
             end
         end
+    end
+end
+
+-- ADR 0352 D2/R5: modern arm first, each arm under pcall; an error or no answer moves to
+-- the next arm; no arm answering means the item is not a candidate.
+function consumableUse.spellOf(itemId)
+    if C_Item and C_Item.GetItemSpell then
+        local ok, _, spellID = pcall(C_Item.GetItemSpell, itemId)
+        if ok and spellID then return spellID end
+    end
+    if GetItemSpell then
+        local ok, _, spellID = pcall(GetItemSpell, itemId)
+        if ok and spellID then return spellID end
+    end
+    return nil
+end
+
+-- Rebuild the spell -> candidates cache from the carried bags (ADR 0352 D2/D3). ADR 0331
+-- D2: the accessors it walks with are checked first via the requirements table; absent,
+-- the cache stays empty and the caller's sweep moves on.
+local function buildConsumableCache()
+    consumableCache = {}
+    if not capture.ok("consumables") then return end
+    local counts, order = {}, {}
+    walkCarried(function(iid, n)
+        if counts[iid] == nil then counts[iid] = 0; order[#order + 1] = iid end
+        counts[iid] = counts[iid] + n
+    end)
+    for _, iid in ipairs(order) do
+        local spellID = consumableUse.spellOf(iid)
+        if spellID then
+            local itemName = itemInfoByID(iid)
+            local list = consumableCache[spellID]
+            if not list then list = {}; consumableCache[spellID] = list end
+            list[#list + 1] = { itemId = iid, itemName = itemName, count = counts[iid] }
+        end
+    end
+end
+
+-- Append one use to the ring (FIFO, capped). R4: a nil name omits itemName.
+function consumableUse.append(ts, cand, spellId)
+    local c = entry()
+    local log = c["consumables"]
+    if type(log) ~= "table" then log = {}; c["consumables"] = log end
+    log[#log + 1] = { ["ts"] = ts, ["itemId"] = cand.itemId,
+                      ["itemName"] = cand.itemName, ["spellId"] = spellId }
+    while #log > CONSUMABLE_BUFFER_CAP do table.remove(log, 1) end
+end
+
+-- ADR 0352 D4/R2/R3: runs on BAG_UPDATE_DELAYED BEFORE the cache is rebuilt. Every
+-- pending use is settled and cleared whatever is found; exactly one candidate whose
+-- count fell (a missing candidate is 0; a rise is not a fall) claims the use.
+function consumableUse.settle()
+    local pending = consumableUse.pending
+    consumableUse.pending = {}
+    if #pending == 0 then return end
+    local live = {}
+    walkCarried(function(iid, n) live[iid] = (live[iid] or 0) + n end)
+    for _, p in ipairs(pending) do
+        local faller, falls = nil, 0
+        for _, cand in ipairs(p.cands) do
+            if (live[cand.itemId] or 0) < cand.count then faller = cand; falls = falls + 1 end
+        end
+        if falls == 1 then consumableUse.append(p.ts, faller, p.spellId) end
     end
 end
 
@@ -2864,11 +2914,8 @@ end
 --         ["world_kills"] by (npc,zone).
 --      b. Mob-level kill context (ADR 0143): always-on; stashes lastKill so the
 --         next matching CHAT_MSG_COMBAT_XP_GAIN line can stamp mobLevel.
---   4. Consumable-use ledger (ADR 0122): SPELL_CAST_SUCCESS from the player whose
---      spellId is in the consumableCache → append {ts, itemId, itemName, spellId} to
---      ["consumables"] (FIFO ring capped at CONSUMABLE_BUFFER_CAP). Appears before
---      branch 3 in code because branch 3's run-gate (if not openRun then return end)
---      would otherwise prevent it from firing outside a dungeon run.
+--   (The consumable-use ledger left this handler in ADR 0352: it rides
+--      UNIT_SPELLCAST_SUCCEEDED, which every client delivers.)
 --   3. Run-gated kill census: 0108's UNIT_DIED kill dedup, self-gated on an open run.
 -- Called for EVERY COMBAT_LOG_EVENT_UNFILTERED (now registered statically, not dynamically).
 local function onCombatLogEvent()
@@ -2948,27 +2995,6 @@ local function onCombatLogEvent()
                 mobLvl = UnitLevel("target")
             end
             lastKill = { name = destName, level = mobLvl, t = time() }
-        end
-    end
-
-    -- ── 4. Consumable-use ledger (ADR 0122) — always-on, player-source + cache-hit filtered ──
-    -- A SPELL_CAST_SUCCESS from the player whose spellId maps to a bagged item (cache hit)
-    -- appends one {ts, itemId, itemName, spellId} entry to ["consumables"]. A cache miss
-    -- (regular spell / no bagged item) is skipped conservatively (ADR 0122 gotcha 2).
-    if subevent == "SPELL_CAST_SUCCESS" and srcGUID == UnitGUID("player") then
-        local spellId = arg12   -- SPELL_CAST_SUCCESS: spellId at variadic position 12
-        local cached = spellId and consumableCache[spellId]
-        if cached then
-            local c = entry()
-            local log = c["consumables"]
-            if type(log) ~= "table" then log = {}; c["consumables"] = log end
-            log[#log + 1] = {
-                ["ts"]       = time(),
-                ["itemId"]   = cached.itemId,
-                ["itemName"] = cached.itemName,
-                ["spellId"]  = spellId,
-            }
-            while #log > CONSUMABLE_BUFFER_CAP do table.remove(log, 1) end
         end
     end
 
@@ -4009,6 +4035,24 @@ local function onCraftSpellcastSucceeded(unit, castGUID, spellID)
     while #log > CRAFT_BUFFER_CAP do table.remove(log, 1) end
 end
 
+-- ── consumable-use step (ADR 0352 D1/D4/D5) ─────────────────────────────────
+-- The second guarded step of UNIT_SPELLCAST_SUCCEEDED. Player casts only; a secret spell
+-- id identifies nothing. One candidate for the spell: written now. Several: held as a
+-- pending use (cast ts + the cache's candidates, whose counts are the baseline, R1) and
+-- settled on the next BAG_UPDATE_DELAYED. Pending is never saved: logout drops it.
+function consumableUse.onCast(unit, castGUID, spellID)
+    if unit ~= "player" then return end
+    if spellID == nil or isSecretValue(spellID) then return end
+    local cands = consumableCache[spellID]
+    if not cands or #cands == 0 then return end
+    if #cands == 1 then
+        consumableUse.append(time(), cands[1], spellID)
+    else
+        local p = consumableUse.pending
+        p[#p + 1] = { ts = time(), spellId = spellID, cands = cands }
+    end
+end
+
 -- ── guild/arena charter petition capture (ADR 0312) ──────────────────────────
 -- Append-only ledger: one entry per PETITION_SHOW..close cycle, signed or not. The
 -- operator buys signatures on the market (leaving a guild, signing, taking payment),
@@ -4265,6 +4309,7 @@ local handlers = {
     -- ADR 0331 D1: same isolation as the login sweep -- each teardown step runs through
     -- the guard, so one throwing facet doesn't cost the rest of the flush.
     PLAYER_LOGOUT = function()
+        consumableUse.pending = {}   -- ADR 0352 D4: a pending use is never written at logout
         guarded(closeDeathWith, nil)
         guarded(commitRun)
         guarded(closeGroupSession)
@@ -4293,7 +4338,12 @@ local handlers = {
     -- captureBank no-ops unless the bank frame is open, so pairing it with the bag
     -- refresh harmlessly catches bank-bag contents settling after a bank visit.
     -- ADR 0331 D1: three independent capture steps, each guarded.
-    BAG_UPDATE_DELAYED = function() guarded(captureBags); guarded(captureBank); guarded(buildConsumableCache) end,
+    BAG_UPDATE_DELAYED = function()
+        guarded(captureBags)
+        guarded(captureBank)
+        guarded(consumableUse.settle)   -- ADR 0352 D4: settle + clear pending BEFORE the rebuild
+        guarded(buildConsumableCache)
+    end,
     BANKFRAME_OPENED = function()
         bankOpen = true
         guarded(captureBank)
@@ -4444,7 +4494,11 @@ local handlers = {
     -- Craft reagent-consumption capture (ADR 0121): UNIT_SPELLCAST_SUCCEEDED fires for
     -- the player when any spell (including a tradeskill craft) finishes; the handler
     -- reads the open TradeSkill/Craft frame's SELECTED recipe at that instant.
-    UNIT_SPELLCAST_SUCCEEDED = onCraftSpellcastSucceeded,
+    -- ADR 0352 D1: two independent guarded steps (the craft step and the consumable step).
+    UNIT_SPELLCAST_SUCCEEDED = function(...)
+        guarded(onCraftSpellcastSucceeded, ...)
+        guarded(consumableUse.onCast, ...)
+    end,
     -- Known flight points (ADR 0127): merge-accumulate the visible taxi nodes by name on
     -- every map open. Taxi SPEND is NOT captured here (canonical in Journalator journal_taxi,
     -- ADR 0158).

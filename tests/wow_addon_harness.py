@@ -1324,10 +1324,55 @@ end
 -- usable item to its cast spell — (spellName, spellID) for a registered item, nil for a
 -- non-usable one (a cache miss). GetItemInfo(itemID) returns the item's display name as its
 -- first value (the itemName stamped on each use entry). Both nil/empty by default.
+-- ADR 0352 H1: per-arm failure staging (itemID -> true makes that arm RAISE) and the MODERN arm
+-- `C_Item.GetItemSpell(itemID)` -> (spellName, spellID), the same order as the legacy global.
+-- Backed by its own table so a spec can stage the two arms to DIFFERENT spells.
+MOCK.itemSpellsModern = {}   -- itemID -> { id = spellID, name = spellName }
+MOCK.itemSpellFail = { modern = {}, legacy = {} }
 function GetItemSpell(itemID)
+    if MOCK.itemSpellFail.legacy[itemID] then error("GetItemSpell failed") end
     local s = MOCK.itemSpells[itemID]
     if not s then return nil end
     return s.name, s.id   -- (spellName, spellID) — Classic return order
+end
+C_Item.GetItemSpell = function(itemID)
+    if MOCK.itemSpellFail.modern[itemID] then error("C_Item.GetItemSpell failed") end
+    local s = MOCK.itemSpellsModern[itemID]
+    if not s then return nil end
+    return s.name, s.id
+end
+function MOCK_SET_ITEM_SPELL_MODERN(itemID, spellID, spellName)
+    MOCK.itemSpellsModern[itemID] = { id = spellID, name = spellName }
+end
+-- ADR 0352 H2: make one arm ("modern" | "legacy") answer NOTHING for an item, or RAISE for it.
+function MOCK_CLEAR_ITEM_SPELL(itemID, arm)
+    if arm == "modern" then MOCK.itemSpellsModern[itemID] = nil else MOCK.itemSpells[itemID] = nil end
+end
+function MOCK_SET_ITEM_SPELL_FAIL(itemID, arm)
+    MOCK.itemSpellFail[arm][itemID] = true
+end
+-- ADR 0352 H4: pure bag-state mutators (NO event fired; the spec fires BAG_UPDATE_DELAYED).
+function MOCK_SET_BAG_COUNT(bag, slot, count) MOCK.bags[bag].slots[slot].stackCount = count end
+function MOCK_CLEAR_BAG_SLOT(bag, slot) MOCK.bags[bag].slots[slot] = nil end   -- size kept
+function MOCK_CONSUME(itemID, n)
+    local bags = {}
+    for bag in pairs(MOCK.bags) do bags[#bags + 1] = bag end
+    table.sort(bags)
+    for _, bag in ipairs(bags) do
+        local slots = MOCK.bags[bag].slots
+        local idx = {}
+        for sl in pairs(slots) do idx[#idx + 1] = sl end
+        table.sort(idx)
+        for _, sl in ipairs(idx) do
+            local it = slots[sl]
+            if n > 0 and it.itemID == itemID then
+                local take = math.min(n, it.stackCount)
+                n = n - take
+                it.stackCount = it.stackCount - take
+                if it.stackCount <= 0 then slots[sl] = nil end
+            end
+        end
+    end
 end
 -- ADR 0260: 2nd return is the item's full link (nil while uncached — R7 no-fabrication).
 function GetItemInfo(itemID) return MOCK.itemNames[itemID], MOCK.itemLinks[itemID] end
@@ -2826,6 +2871,9 @@ local _TOGGLABLE_API = {
     -- classic_era* profile (existence-gated, 0321 D1).
     "C_TooltipInfo.GetItemByID", "C_Item.RequestLoadItemDataByID",
     "C_Item.IsItemDataCachedByID",
+    -- ADR 0352 H1: measured PRESENT on the Forever beta (forever_beta_1.60.1.70205_capture_probe.json
+    -- `item_spells`), absent on Era (unmeasured, out of scope): the item -> use-spell modern arm.
+    "C_Item.GetItemSpell",
     -- ADR 0350 D5: the quest-log walk's two arms. Era lists the two legacy globals,
     -- Forever lists the four C_QuestLog names (each measured; no profile defines an
     -- accessor its client lacks). C_QuestLog.GetQuestObjectives stays UNCONDITIONAL.
@@ -2841,6 +2889,13 @@ local _TOGGLABLE_API = {
     -- ADR 0349 H1: measured PRESENT on the Forever beta (forever_beta_1.60.1.70205_capture_probe.json
     -- `recipe_id_sweep`), absent on Era (ADR 0269): the id-keyed profession read.
     "C_TradeSkillUI.GetProfessionInfoByRecipeID",
+    -- ADR 0351 H11: the cursor-load surface, measured PRESENT on the Forever beta
+    -- (forever_beta_1.60.1.70205_capture_probe.json `cursor_event_order`); the legacy
+    -- globals PickupContainerItem/SplitContainerItem are measured ABSENT there. Era
+    -- profiles do not list them (unmeasured and out of scope, ADR 0351 D6).
+    "C_Cursor", "C_Cursor.GetCursorItem", "C_Item.GetStackCount",
+    "C_Container.PickupContainerItem", "C_Container.SplitContainerItem",
+    "DeleteCursorItem",
 }
 local function _nilTogglableApi(name)
     local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
@@ -2889,13 +2944,6 @@ def _to_py(obj, _seen=None):
     strings to `UIParent` with hardcoded screen offsets purely to keep the graph acyclic,
     which silently detaches them if the panel ever moves. A test harness must never
     dictate the shape of the thing it tests, so the cycle is handled here instead.
-    -- ADR 0351 H11: the cursor-load surface, measured PRESENT on the Forever beta
-    -- (forever_beta_1.60.1.70205_capture_probe.json `cursor_event_order`); the legacy
-    -- globals PickupContainerItem/SplitContainerItem are measured ABSENT there. Era
-    -- profiles do not list them (unmeasured and out of scope, ADR 0351 D6).
-    "C_Cursor", "C_Cursor.GetCursorItem", "C_Item.GetStackCount",
-    "C_Container.PickupContainerItem", "C_Container.SplitContainerItem",
-    "DeleteCursorItem",
 
     Identity is `str(obj)` (lupa renders a table's address) because lupa hands back a
     FRESH wrapper object on every access: `is`, `id()` and `==` are all unusable, and
@@ -2937,8 +2985,12 @@ class Addon:
                  saved_vars: dict | None = None, cvars: dict | None = None,
                  item_catalog: dict[str, "list[int] | str"] | None = None,
                  absent_api: tuple = (), absent_events: tuple = (),
-                 restricted_events: tuple = ()):
-        """`absent_api` / `absent_events` (ADR 0353 harness addition): extra API names
+                 restricted_events: tuple = (), present_api: tuple = ()):
+        """`present_api` (ADR 0352 H5): extra API names (dotted or bare) added to the profile's
+        own `api` list, so the existence pass leaves them in place (mirror of `absent_api`;
+        e.g. `C_Item.GetItemSpell` on an Era boot to stage both resolver arms). Default nothing.
+
+        `absent_api` / `absent_events` (ADR 0353 harness addition): extra API names
         (dotted or bare; a dotted name whose namespace is already absent is a no-op) nilled
         AFTER the profile's own api pass and BEFORE the addon chunk runs, and extra event
         names the client refuses (appended to the profile's `unknown_events`); `restricted_events`
@@ -3007,7 +3059,8 @@ class Addon:
         # real client publishes it), set BEFORE the api-existence pass below so a profile
         # that omits "WOW_PROJECT_ID" from `api` correctly nils it right back out.
         g.WOW_PROJECT_ID = profile["project_id"]
-        api_set = self.lua.table_from({name: True for name in profile["api"]})
+        api_set = self.lua.table_from({name: True for name in
+                                         list(profile["api"]) + list(present_api)})
         g.MOCK_APPLY_API_PROFILE(api_set)
         # ADR 0333 D6: the modern container-numbering surface, staged right after the
         # API-existence pass (Enum.BagIndex is a REAL client-wide namespace, not one of
@@ -3661,14 +3714,31 @@ class Addon:
     # consumable-use ledger (ADR 0122) --------------------------------------
     def stock_consumable(self, item_id: int, spell_id: int, *, item_name: str,
                          spell_name: str | None = None, bag: int = 0, slot: int = 1,
-                         stack: int = 1) -> None:
+                         stack: int = 1, arm: str = "both") -> None:
         """Put a usable consumable in a bag slot and register its use-spell + display name,
         so a cache rebuild (`bag_update()` / `login()`) maps `spell_id -> item_id` (ADR
-        0122). Register the item BEFORE firing the rebuild."""
+        0122). Register the item BEFORE firing the rebuild. `arm` (ADR 0352 H2): "both"
+        (default) registers the legacy `GetItemSpell`/`GetItemInfo` AND the modern
+        `C_Item.GetItemSpell`/`C_Item.GetItemInfo` answers (the name is identical on both);
+        "legacy" or "modern" registers one arm only."""
         link = "|Hitem:%d:0|h[%s]|h" % (item_id, item_name)
         self.g.MOCK_SET_BAG_ITEM(bag, slot, item_id, stack, link)
-        self.g.MOCK_SET_ITEM_SPELL(item_id, spell_id, spell_name or item_name)
-        self.g.MOCK_SET_ITEM_NAME(item_id, item_name)
+        if arm in ("both", "legacy"):
+            self.g.MOCK_SET_ITEM_SPELL(item_id, spell_id, spell_name or item_name)
+            self.g.MOCK_SET_ITEM_NAME(item_id, item_name)
+        if arm in ("both", "modern"):
+            self.g.MOCK_SET_ITEM_SPELL_MODERN(item_id, spell_id, spell_name or item_name)
+            self.g.MOCK_SET_ITEM_INFO_MODERN(item_id, item_name, None)
+
+    def set_item_spell_nothing(self, item_id: int, arm: str = "both") -> None:
+        """ADR 0352 H2: make `arm` ("modern" | "legacy" | "both") answer NOTHING for the item's
+        use-spell (the lookup's `MayReturnNothing` case)."""
+        for a in (("modern", "legacy") if arm == "both" else (arm,)):
+            self.g.MOCK_CLEAR_ITEM_SPELL(item_id, a)
+
+    def set_item_spell_error(self, item_id: int, arm: str) -> None:
+        """ADR 0352 H2: make `arm` ("modern" | "legacy") RAISE when asked for the item's use-spell."""
+        self.g.MOCK_SET_ITEM_SPELL_FAIL(item_id, arm)
 
     def register_non_usable_item(self, item_id: int, *, item_name: str, bag: int = 0,
                                  slot: int = 1, stack: int = 1) -> None:
@@ -3682,12 +3752,29 @@ class Addon:
         """Fire BAG_UPDATE_DELAYED — the spellId→itemId cache-refresh trigger (ADR 0122)."""
         self.fire("BAG_UPDATE_DELAYED")
 
-    def use_item(self, spell_id: int, *, src_guid: str | None = None,
-                 spell_name: str | None = None) -> None:
-        """Fire one COMBAT_LOG_EVENT_UNFILTERED SPELL_CAST_SUCCESS (ADR 0122). `src_guid`
-        defaults to the player's own GUID (the self-source filter); pass another unit's GUID
-        for a groupmate's cast (must be skipped). Register the item first via
-        `stock_consumable()` + a cache rebuild, else the spellId is a cache miss (skipped)."""
+    # ADR 0352 H4: pure bag-state mutators — NO event fires; follow with `bag_update()`.
+    def set_bag_count(self, bag: int, slot: int, count: int) -> None:
+        """Set the stack count of the item already in `(bag, slot)`."""
+        self.g.MOCK_SET_BAG_COUNT(bag, slot, count)
+
+    def consume(self, item_id: int, n: int = 1) -> None:
+        """Take `n` units of `item_id` from the carried stacks (lowest bag/slot first),
+        clearing a slot that reaches 0. No event."""
+        self.g.MOCK_CONSUME(item_id, n)
+
+    def use_item(self, spell_id, *, unit: str = "player",
+                 cast_guid: str = "Cast-3-0-0-0-0-0000000000", cast_bar_id=None) -> None:
+        """Fire one UNIT_SPELLCAST_SUCCEEDED(unit, castGUID, spellID, castBarID) — the
+        player's own cast (ADR 0352 H3; replaces the combat-log SPELL_CAST_SUCCESS this
+        helper fired under ADR 0122, now `combat_log_cast`). Stock the item and rebuild the
+        cache first, else the spell id has no candidate."""
+        self.fire("UNIT_SPELLCAST_SUCCEEDED", unit, cast_guid, spell_id, cast_bar_id)
+
+    def combat_log_cast(self, spell_id: int, src_guid: str | None = None,
+                        spell_name: str | None = None) -> None:
+        """Fire one COMBAT_LOG_EVENT_UNFILTERED SPELL_CAST_SUCCESS (ADR 0122's retired
+        trigger, kept for specs proving the combat log no longer feeds the consumable
+        ledger). `src_guid` defaults to the player's own GUID."""
         if src_guid is None:
             src_guid = self.g.UnitGUID("player")
         self.g.MOCK_CAST_SUCCESS(src_guid, spell_id, spell_name)
@@ -3901,6 +3988,42 @@ class Addon:
         """Empty the mock cursor silently (no event, no hook): test setup only."""
         self.g.MOCK_CLEAR_CURSOR()
 
+    def put_in_bag(self, bag: int, slot: int, item_id: int, name: str, count: int) -> None:
+        """Stock one bag slot (ADR 0351 H3)."""
+        self.g.MOCK_SET_BAG_ITEM(bag, slot, item_id, count,
+                                 "|Hitem:%d:0|h[%s]|h" % (item_id, name))
+
+    def clear_bag_slot(self, bag: int, slot: int) -> None:
+        b = self.g.MOCK.bags[bag]
+        if b is not None:
+            b.slots[slot] = None
+
+    def bag_stack(self, bag: int, slot: int):
+        """The live stack count in a bag slot, or None when empty (the client raises there)."""
+        ok, n = self.lua.eval(
+            "function(b,s) return pcall(C_Item.GetStackCount, {_bag=b,_slot=s}) end")(bag, slot)
+        return n if ok else None
+
+    def pickup(self, bag: int, slot: int) -> None:
+        """``C_Container.PickupContainerItem(bag, slot)``: loads an empty cursor, or puts
+        down / merges / swaps what the cursor holds (ADR 0351 H5)."""
+        self.g.C_Container.PickupContainerItem(bag, slot)
+
+    place = pickup
+
+    def split(self, bag: int, slot: int, amount) -> None:
+        """``C_Container.SplitContainerItem(bag, slot, amount)`` (ADR 0351 H6). No amount
+        validation, by design."""
+        self.g.C_Container.SplitContainerItem(bag, slot, amount)
+
+    def confirm_delete(self) -> None:
+        """Fire ``DELETE_ITEM_CONFIRM`` only: the cursor stays loaded (the dialog is open)."""
+        self.fire("DELETE_ITEM_CONFIRM")
+
+    def accept_delete(self) -> None:
+        """The dialog's OnAccept for a mouse destroy: ``DeleteCursorItem()``."""
+        self.g.DeleteCursorItem()
+
     def delete_cursor_item(self) -> None:
         """Alias of ``accept_delete`` (the call the addon's post-hook wraps)."""
         self.g.DeleteCursorItem()
@@ -4072,42 +4195,6 @@ class Addon:
         the global ``SignPetition()`` itself, and the addon's ``hooksecurefunc``
         post-hook is the mechanism under test."""
         self.g.SignPetition()
-    def put_in_bag(self, bag: int, slot: int, item_id: int, name: str, count: int) -> None:
-        """Stock one bag slot (ADR 0351 H3)."""
-        self.g.MOCK_SET_BAG_ITEM(bag, slot, item_id, count,
-                                 "|Hitem:%d:0|h[%s]|h" % (item_id, name))
-
-    def clear_bag_slot(self, bag: int, slot: int) -> None:
-        b = self.g.MOCK.bags[bag]
-        if b is not None:
-            b.slots[slot] = None
-
-    def bag_stack(self, bag: int, slot: int):
-        """The live stack count in a bag slot, or None when empty (the client raises there)."""
-        ok, n = self.lua.eval(
-            "function(b,s) return pcall(C_Item.GetStackCount, {_bag=b,_slot=s}) end")(bag, slot)
-        return n if ok else None
-
-    def pickup(self, bag: int, slot: int) -> None:
-        """``C_Container.PickupContainerItem(bag, slot)``: loads an empty cursor, or puts
-        down / merges / swaps what the cursor holds (ADR 0351 H5)."""
-        self.g.C_Container.PickupContainerItem(bag, slot)
-
-    place = pickup
-
-    def split(self, bag: int, slot: int, amount) -> None:
-        """``C_Container.SplitContainerItem(bag, slot, amount)`` (ADR 0351 H6). No amount
-        validation, by design."""
-        self.g.C_Container.SplitContainerItem(bag, slot, amount)
-
-    def confirm_delete(self) -> None:
-        """Fire ``DELETE_ITEM_CONFIRM`` only: the cursor stays loaded (the dialog is open)."""
-        self.fire("DELETE_ITEM_CONFIRM")
-
-    def accept_delete(self) -> None:
-        """The dialog's OnAccept for a mouse destroy: ``DeleteCursorItem()``."""
-        self.g.DeleteCursorItem()
-
 
     def petition_closed(self) -> None:
         """Fire ``PETITION_CLOSED`` -- the charter-solicitation frame closing, signed or
@@ -4231,6 +4318,7 @@ class Addon:
         Re-executes whichever addon file THIS instance was booted with (`self._addon_path`,
         ADR 0291) — CharacterTracker for every pre-0291 caller, unaffected."""
         self.g.MOCK_RESET_FRAMES()   # the pre-reload frame must stop receiving events
+        self.g.MOCK_RESET_HOOKS()    # a real reload drops every hook the old chunk installed
         self.lua.execute(self._addon_path.read_text())
         self.g = self.lua.globals()
         self.g._PENDING_TIMERS = self.lua.table()    # drop pre-reload timer closures
@@ -4322,7 +4410,6 @@ class Addon:
         ``RegisterEvent`` call so far (ADR 0331 D5): the client's own "blocked from an
         action only available to the Blizzard UI" popup, modelled as "recorded, never
         actually registered" rather than a raised error. Empty for a client build with
-        self.g.MOCK_RESET_HOOKS()    # a real reload drops every hook the old chunk installed
         no `restricted_events` at all (every pre-0331 profile)."""
         raw = _to_py(self.g.MOCK.forbiddenRegistrations)
         if not isinstance(raw, dict):
@@ -5429,7 +5516,7 @@ def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
                item_catalog: dict[str, "list[int] | str"] | None = None,
                saved_vars: dict | None = None,
                absent_api: tuple = (), absent_events: tuple = (),
-               restricted_events: tuple = ()) -> Addon:
+               restricted_events: tuple = (), present_api: tuple = ()) -> Addon:
     """Boot the addon with a player unit already present (the minimum every capture path
     needs: `entry()` reads realm/name/class to key the SavedVariables row). Pass
     ``client="classic_era_no_timer"`` to model a client build lacking ``C_Timer``
@@ -5444,7 +5531,7 @@ def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
     resolve, independent of whatever this ADR's own facet is doing)."""
     a = Addon(client=client, item_catalog=item_catalog, saved_vars=saved_vars,
               absent_api=absent_api, absent_events=absent_events,
-              restricted_events=restricted_events)
+              restricted_events=restricted_events, present_api=present_api)
     a.g.MOCK_SET_REALM(realm)   # wire the advertised realm kwarg to GetRealmName()
     a.add_unit("player", player_guid, player_name, player_class, player_level, player_race,
                player_surname)
