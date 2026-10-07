@@ -1,17 +1,20 @@
--- AuctionFlipper -- a first-party WoW Classic Era addon.
+-- AuctionFlipper -- the first feature module of the MarketScanner addon (ADR 0323 D1,
+-- moved here from its own retired addon).
 --
--- One job: turn AHDB's live in-memory scan into a shortlist of vendor-flip buyouts
--- (buy on the AH below the item's vendor sell price, sell to a vendor) and let the
--- operator buy the top one with a single keypress. CharacterTracker stays a passive
--- recorder -- this is a separate addon precisely so the recorder never gains a code
--- path that can spend the operator's gold.
+-- One job: turn the foundation's latest market scan into a shortlist of vendor-flip
+-- buyouts (buy on the AH below the item's vendor sell price, sell to a vendor) and let
+-- the operator buy the top one with a single keypress. The foundation stays a passive
+-- recorder -- the spend path is confined to THIS module (ADR 0323 D2, amending ADR
+-- 0291 D1's addon-level split to module granularity) -- this file reads only
+-- `MarketScanner.*` (D5/D1.7), never the foundation's SavedVariables or AHDB's globals
+-- directly, on either client.
 --
 -- Three-beat flow, each beat with a distinct job. ADR 0305 D1 deleted the old
 -- Verify() beat outright (see the note above findBuyableIndex() for the incident that
 -- forced that); ADR 0306 D1/D2 then added the row-click beat, which is the ONLY thing
--- in this addon that may ever issue a query:
---   Stage()      -- pure over AHDB's in-memory scan (AuctionDBSaved.ah / the itemDB /
---                   AuctionDB:AHGetAuctionInfoByLink). Issues NO query. Builds
+-- in this file that may ever issue a query:
+--   Stage()      -- pure over the foundation's latest scan (`MarketScanner.GetItemIds`/
+--                   `GetItemLink`/`GetVendorPrice`/`GetListings`). Issues NO query. Builds
 --                   AuctionFlipper.candidates (qualifying, sorted by descending
 --                   listingMargin) and AuctionFlipper.rejected (staging-time
 --                   exclusions, with a reason), then computes buyableIndex/ready from
@@ -545,16 +548,18 @@ local function refreshWindow()
     end
 end
 
--- RepaintScanAge (ADR 0291 D15) -- reads the CAPTURED staging state (never re-reads
--- AuctionDBSaved.ah live) but the cadence LIVE off AuctionDB.tickerInterval, every
--- time, since the ADR scopes "captured at staging time" to the timestamp only and
--- treats the cadence as an ongoing property of AHDB's own configuration. Public so a
--- spec (or the ticker below) can force a repaint without touching event plumbing.
--- No-ops before the window/FontString exists.
+-- RepaintScanAge (ADR 0291 D15, re-plumbed onto the foundation by ADR 0323) -- reads
+-- the CAPTURED staging state (never re-reads the foundation live) but the cadence LIVE
+-- off `MarketScanner.GetIntervalSeconds()`, every time, since the ADR scopes "captured
+-- at staging time" to the timestamp only and treats the cadence as an ongoing property
+-- of the scanner's own configuration (D6: on Era this already reads straight through
+-- to AHDB's own `tickerInterval`, unchanged). Public so a spec (or the ticker below)
+-- can force a repaint without touching event plumbing. No-ops before the window/
+-- FontString exists.
 function AuctionFlipper.RepaintScanAge()
     if not window or not window.scanAgeText then return end
     local now = GetServerTime()
-    local tickerInterval = AuctionDB and AuctionDB.tickerInterval
+    local tickerInterval = MarketScanner.GetIntervalSeconds()
     local text, color = AuctionFlipper.FormatScanAge(
         AuctionFlipper.stagedScanState, AuctionFlipper.stagedScanTs, now, tickerInterval)
     window.scanAgeText:SetText(color .. text .. "|r")
@@ -614,77 +619,55 @@ local function retireListing(c)
     consumed[key] = (consumed[key] or 0) + 1
 end
 
--- itemDB (`AuctionDBSaved["itemDB_" .. WOW_PROJECT_ID]`) is keyed by AHDB's v4key
--- (never a numeric item id) and its value is EITHER the resolved CSV+link AHDB's
--- `AddToItemDB` writes once `GetItemInfo` has cached the item --
--- "<sellPrice>,<stackCount>,<classID>,<subClassID>,<rarity>,<minLevel><itemLink>", no
--- separator before the link -- OR, when uncached, a BARE link (always starts with "|",
--- AHDB's own `HasItemInfo` discriminator). Returns (vendorPrice, itemLink) for a
--- resolved entry, or (nil, itemLink) for an uncached one (D7 "no vendor price" refusal
--- -- never coerced to 0), or (nil, nil) if `raw` doesn't match either real shape.
-local function parseItemDBEntry(raw)
-    if type(raw) ~= "string" or #raw == 0 then return nil, nil end
-    if raw:sub(1, 1) == "|" then return nil, raw end
-    local vendorPriceText, itemLink = raw:match("^(%d+),%d+,%d+,%d+,%d+,%d+(|.+)$")
-    if not vendorPriceText or not itemLink then return nil, nil end
-    return tonumber(vendorPriceText), itemLink
-end
-
--- Evaluate every LISTING in `AuctionDB:AHGetAuctionInfoByLink(itemLink)`'s rawData
--- ladder against the D6 predicate + D7 affordability, and keep the qualifying listing
--- with the greatest `listingMargin` (one press buys one listing, so this maximizes
--- gold per press). Returns (candidateRow, nil) on success, (nil, reason) for a rail
--- this addon can name a reason for, or (nil, nil) to exclude the item silently (AHDB
--- itself erroring on it, reporting no live listings, or an empty/malformed ladder --
--- none of those is one of the pinned rejected reasons).
+-- Evaluate every listing `MarketScanner.GetListings(itemId)` (D5) answers against the
+-- D6 predicate + D7 affordability, and keep the qualifying listing with the greatest
+-- `listingMargin` (one press buys one listing, so this maximizes gold per press).
+-- Returns (candidateRow, nil) on success, (nil, reason) for a rail this addon can name
+-- a reason for, or (nil, nil) to exclude the item silently (no live listings, or an
+-- empty/malformed set -- none of those is one of the pinned rejected reasons). Reads
+-- ONLY the foundation's public API (ADR 0323 D5/D1.7) -- never AHDB or MarketScannerDB
+-- directly.
 local function evaluateItemListings(itemId, itemLink, vendorPrice, money, budget)
-    local res = AuctionDB:AHGetAuctionInfoByLink(itemLink)
-    if type(res) ~= "table" then return nil, nil end
-    if res.error then return nil, nil end          -- AHDB errored on this item
-    if res.found ~= true then return nil, nil end   -- not currently listed
-    if type(res.rawData) ~= "table" then return nil, nil end
+    local listings = MarketScanner.GetListings(itemId)
+    if type(listings) ~= "table" then return nil, nil end
 
     local rows, reason = {}, nil
-    for _seller, auctionsBySeller in pairs(res.rawData) do
-        if type(auctionsBySeller) == "table" then
-            for _, auctionStr in ipairs(auctionsBySeller) do
-                local _timeLeft, itemCount, _minBid, buyoutPrice, _bidAmount =
-                    AuctionDB:extractAuctionData(auctionStr)
-                local key = listingKey(itemId, itemCount, buyoutPrice)
-                if key and budget and (budget[key] or 0) > 0 then
-                    -- Bought since AHDB last swept (the only thing that retires a
-                    -- listing, ADR 0305 D4). Spend one unit of the retirement budget so
-                    -- identical duplicates still come through.
-                    budget[key] = budget[key] - 1
-                elseif itemCount and itemCount > 0 then
-                    if not buyoutPrice or buyoutPrice <= 0 then
-                        reason = reason or "no buyout"
-                    else
-                        local totalMargin = vendorPrice * itemCount - buyoutPrice
-                        if totalMargin <= 0 or totalMargin < MIN_UNIT_MARGIN * itemCount then
-                            reason = reason or "below margin"
-                        elseif (money or 0) < buyoutPrice then
-                            reason = reason or "unaffordable"
-                        else
-                            local unitMargin = math.floor(totalMargin / itemCount)
-                            -- The LISTING's margin is the exact integer, not the
-                            -- per-unit figure multiplied back up: flooring first loses
-                            -- the remainder, so a 67c stack of 2 displayed as 66c and
-                            -- sorted a copper light.
-                            local listingMargin = totalMargin
-                            rows[#rows + 1] = {
-                                    itemId = itemId,
-                                    name = itemNameFromLink(itemLink) or "",
-                                    link = itemLink,
-                                    quantity = itemCount,
-                                    buyoutTotal = buyoutPrice,
-                                    buyoutPerUnit = math.floor(buyoutPrice / itemCount),
-                                    vendorPrice = vendorPrice,
-                                    unitMargin = unitMargin,
-                                    listingMargin = listingMargin,
-                                }
-                        end
-                    end
+    for _, listing in ipairs(listings) do
+        local itemCount = listing.quantity
+        local buyoutPrice = listing.buyoutTotal
+        local key = listingKey(itemId, itemCount, buyoutPrice)
+        if key and budget and (budget[key] or 0) > 0 then
+            -- Bought since the foundation's last landed scan (the only thing that
+            -- retires a listing, ADR 0305 D4). Spend one unit of the retirement
+            -- budget so identical duplicates still come through.
+            budget[key] = budget[key] - 1
+        elseif itemCount and itemCount > 0 then
+            if not buyoutPrice or buyoutPrice <= 0 then
+                reason = reason or "no buyout"
+            else
+                local totalMargin = vendorPrice * itemCount - buyoutPrice
+                if totalMargin <= 0 or totalMargin < MIN_UNIT_MARGIN * itemCount then
+                    reason = reason or "below margin"
+                elseif (money or 0) < buyoutPrice then
+                    reason = reason or "unaffordable"
+                else
+                    local unitMargin = math.floor(totalMargin / itemCount)
+                    -- The LISTING's margin is the exact integer, not the
+                    -- per-unit figure multiplied back up: flooring first loses
+                    -- the remainder, so a 67c stack of 2 displayed as 66c and
+                    -- sorted a copper light.
+                    local listingMargin = totalMargin
+                    rows[#rows + 1] = {
+                            itemId = itemId,
+                            name = itemNameFromLink(itemLink) or "",
+                            link = itemLink,
+                            quantity = itemCount,
+                            buyoutTotal = buyoutPrice,
+                            buyoutPerUnit = math.floor(buyoutPrice / itemCount),
+                            vendorPrice = vendorPrice,
+                            unitMargin = unitMargin,
+                            listingMargin = listingMargin,
+                        }
                 end
             end
         end
@@ -802,14 +785,16 @@ end
 --
 -- THE GUARD (ADR 0306 D3, correcting 0305's Context, now joined by ADR 0318 D7).
 -- Two INDEPENDENT gate families, both of which must pass:
---   * `waitingForAH`/`AHinDump` -- AHDB's OWN published in-flight flags (set at
---     `MoLibAH.lua:327`, cleared in `AHrestoreNormal`). The danger this guards
---     against is NOT throttle contention: it is a query racing AHDB's `getAll`. AHDB
---     adopts the FIRST `AUCTION_ITEM_LIST_UPDATE` to arrive after starting a sweep as
---     ground truth (`self.expectedCount = count`, `MoLibAH.lua:573`), so a search
---     answer landing inside that window gets scanned as if it were the realm's
---     entire listing set -- this is precisely how 0304's 0.5s retry loop turned a
---     rare race into the incident that produced a corrupted 1-item AHDB scan.
+--   * `MarketScanner.IsScanInFlight()` (ADR 0323: re-plumbed onto the foundation,
+--     which on Era reads AHDB's OWN published in-flight flags, set at
+--     `MoLibAH.lua:327`, cleared in `AHrestoreNormal` -- this file never reads
+--     `AuctionDB` directly, D1.7). The danger this guards against is NOT throttle
+--     contention: it is a query racing AHDB's `getAll`. AHDB adopts the FIRST
+--     `AUCTION_ITEM_LIST_UPDATE` to arrive after starting a sweep as ground truth
+--     (`self.expectedCount = count`, `MoLibAH.lua:573`), so a search answer landing
+--     inside that window gets scanned as if it were the realm's entire listing set
+--     -- this is precisely how 0304's 0.5s retry loop turned a rare race into the
+--     incident that produced a corrupted 1-item AHDB scan.
 --   * `CanSendAuctionQuery()`'s FIRST return, `normalQueryOk` (ADR 0318 D7,
 --     correcting 0306's own over-generalization: 0306 was right that gating on this
 --     function would be "exactly the wrong lesson from 0304's incident" for the
@@ -827,8 +812,14 @@ end
 -- final until the operator clicks again. The self-rescheduling retry that turned
 -- this exact race into a certainty must never return in any form.
 local function sendSearchQuery(c, i, page)
+    -- ADR 0323 D7 capability guard: the legacy search arm (`QueryAuctionItems`,
+    -- `CanSendAuctionQuery`, `SortAuctionSetSort`) is simply absent on the modern
+    -- client -- the modern search/buy arm is 0322's, not this file's. Arm nothing,
+    -- never error reaching for a nil global.
+    if type(QueryAuctionItems) ~= "function" then return end
+
     local normalQueryOk = CanSendAuctionQuery()   -- dumpOk (2nd return) unused: D7
-    local scanning = type(AuctionDB) == "table" and (AuctionDB.waitingForAH or AuctionDB.AHinDump)
+    local scanning = MarketScanner.IsScanInFlight()
     if not normalQueryOk or scanning then
         AuctionFlipper.searchRefused = true
         addMessage("AuctionFlipper: cannot search while AHDB is scanning. Click again "
@@ -952,14 +943,16 @@ function AuctionFlipper.SelectionState()
     return "searching"
 end
 
--- Stage() -- pure over AHDB's in-memory scan, issues NO query (D3).
+-- Stage() -- pure over the foundation's in-memory scan (D5), issues NO query (D3).
+-- Reads ONLY `MarketScanner.*` (ADR 0323 D1.7) -- never AHDB or MarketScannerDB
+-- directly, on either client.
 --
 -- `quiet` (D10): when Stage() is driven by an AUTOMATIC trigger (AUCTION_HOUSE_SHOW
--- itself, or a restage from the wrapped AHendOfScanCB below) having no scan yet is an
--- ordinary startup state, not something to report, so the "no AHDB scan available"
--- message is suppressed. The manual /flip entry point always calls Stage() with no
--- argument (quiet is nil, i.e. vocal): the operator asked and deserves to know why
--- nothing happened.
+-- itself, or a restage from the foundation's after-scan callback) having no scan yet
+-- is an ordinary startup state, not something to report, so the "no AHDB scan
+-- available" message is suppressed. The manual /flip entry point always calls Stage()
+-- with no argument (quiet is nil, i.e. vocal): the operator asked and deserves to know
+-- why nothing happened.
 function AuctionFlipper.Stage(quiet)
     AuctionFlipper.candidates = {}
     AuctionFlipper.rejected = {}
@@ -973,52 +966,32 @@ function AuctionFlipper.Stage(quiet)
     -- selection outliving the board it indexes into is a stale pointer, full stop.
     clearSelection()
 
-    if type(AuctionDB) ~= "table" then
-        addMessage("AuctionFlipper: AHDB (AuctionDB) is not loaded, nothing to stage.")
-        AuctionFlipper.stagedScanState, AuctionFlipper.stagedScanTs = "no_scan", nil
-        return
-    end
-    if type(AuctionDB.AHGetAuctionInfoByLink) ~= "function" then
-        addMessage("AuctionFlipper: AHDB's item lookup is unavailable, nothing to stage.")
-        AuctionFlipper.stagedScanState, AuctionFlipper.stagedScanTs = "no_scan", nil
-        return
-    end
+    -- D5's scan state covers both the "AHDB/its accessor is missing entirely" and the
+    -- "no scan has landed yet" cases alike (the foundation's own D2/D6 fail-loud rail)
+    -- -- there is nothing further for this file to distinguish, since it never reads
+    -- AuctionDB itself.
+    local scanState = MarketScanner.GetScanState()
+    local realmMismatch = scanState.state == "other_realm"
 
-    -- A scan entry (`AuctionDBSaved.ah[i]`) carries scalar CONTEXT ONLY (realm/
-    -- faction/ts) -- the item UNIVERSE lives in itemDB, walked below. No scan yet
-    -- means nothing to stage from at all (the scan entry still supplies the strict
-    -- realm gate no item can be judged without).
-    local scans = AuctionDBSaved and AuctionDBSaved.ah
-    local scan = scans and scans[#scans]
-    if not scan then
+    -- ADR 0291 D15 -- the age is the SCAN's, captured HERE (never re-read live at
+    -- render time): if a newer sweep lands before the next restage, the board's rows
+    -- are still the older sweep's, and reporting the newer timestamp would understate
+    -- how stale they actually are. stagedScanTs stays nil for every state but "ok" --
+    -- a populated-but-never-rendered timestamp is a trap.
+    AuctionFlipper.stagedScanState = scanState.state
+    AuctionFlipper.stagedScanTs = (scanState.state == "ok") and scanState.ts or nil
+
+    if scanState.state == "no_scan" then
         if not quiet then
             addMessage("AuctionFlipper: no AHDB scan available to stage from.")
         end
-        AuctionFlipper.stagedScanState, AuctionFlipper.stagedScanTs = "no_scan", nil
         return
-    end
-
-    -- D7: the scan's own realm must match the active character's -- closes the
-    -- AHRestoreData "last scan entry regardless of realm" gap. Faction is
-    -- deliberately NOT checked: AHDB's own faction field degrades to "Neutral"
-    -- whenever the auctioneer isn't targeted, which is the common case.
-    local realmMismatch = scan.realm ~= nil and GetRealmName and scan.realm ~= GetRealmName()
-
-    -- ADR 0291 D15 -- the age is the SCAN's, captured HERE (never re-read live from
-    -- AuctionDBSaved.ah[#ah] at render time): if a newer sweep lands before the next
-    -- restage, the board's rows are still the older sweep's, and reporting the newer
-    -- timestamp would understate how stale they actually are. stagedScanTs stays nil
-    -- for every state but "ok" -- a populated-but-never-rendered timestamp is a trap.
-    if realmMismatch then
-        AuctionFlipper.stagedScanState, AuctionFlipper.stagedScanTs = "other_realm", nil
-    else
-        AuctionFlipper.stagedScanState, AuctionFlipper.stagedScanTs = "ok", scan.ts
     end
 
     -- A fresh sweep is ground truth: it already reflects whatever was bought, so the
     -- retirement records go with the stale data they were compensating for.
-    if scan.ts ~= consumedScanTs then
-        consumed, consumedScanTs = {}, scan.ts
+    if scanState.ts ~= consumedScanTs then
+        consumed, consumedScanTs = {}, scanState.ts
     end
     local budget = {}
     for k, v in pairs(consumed) do budget[k] = v end
@@ -1026,32 +999,29 @@ function AuctionFlipper.Stage(quiet)
     local money = GetMoney and GetMoney() or 0
     local staged = {}
 
-    -- The item UNIVERSE comes from itemDB, never the scan entry (which carries no
-    -- `items` field at all). Keyed by AHDB's v4key, not a numeric item id -- walk
-    -- VALUES, skipping AHDB's own `_count_`/`_infoCount_` housekeeping meta keys
-    -- (any key starting with "_").
-    local itemDB = AuctionDBSaved and AuctionDBSaved["itemDB_" .. tostring(WOW_PROJECT_ID)]
-    if type(itemDB) == "table" then
-        for v4key, raw in pairs(itemDB) do
-            if type(v4key) == "string" and v4key:sub(1, 1) ~= "_" then
-                local vendorPrice, itemLink = parseItemDBEntry(raw)
-                local itemId = itemLink and itemIdFromLink(itemLink) or nil
-                if itemId then
-                    if realmMismatch then
+    -- The item UNIVERSE comes from the foundation's own catalog (D5), never a scan
+    -- entry's `items` field (no such concept exists any more) -- identity is always
+    -- the numeric item id, never AHDB's v4key.
+    local itemIds = MarketScanner.GetItemIds()
+    for _, itemId in ipairs(itemIds) do
+        local itemLink = MarketScanner.GetItemLink(itemId)
+        if itemLink then
+            if realmMismatch then
+                AuctionFlipper.rejected[#AuctionFlipper.rejected + 1] =
+                    { itemId = itemId, reason = "scan realm mismatch" }
+            else
+                local vendorPrice = MarketScanner.GetVendorPrice(itemId)
+                if not vendorPrice then
+                    AuctionFlipper.rejected[#AuctionFlipper.rejected + 1] =
+                        { itemId = itemId, reason = "no vendor price" }
+                else
+                    local itemRows, reason =
+                        evaluateItemListings(itemId, itemLink, vendorPrice, money, budget)
+                    if itemRows then
+                        for _, row in ipairs(itemRows) do staged[#staged + 1] = row end
+                    elseif reason then
                         AuctionFlipper.rejected[#AuctionFlipper.rejected + 1] =
-                            { itemId = itemId, reason = "scan realm mismatch" }
-                    elseif not vendorPrice then
-                        AuctionFlipper.rejected[#AuctionFlipper.rejected + 1] =
-                            { itemId = itemId, reason = "no vendor price" }
-                    else
-                        local itemRows, reason =
-                            evaluateItemListings(itemId, itemLink, vendorPrice, money, budget)
-                        if itemRows then
-                            for _, row in ipairs(itemRows) do staged[#staged + 1] = row end
-                        elseif reason then
-                            AuctionFlipper.rejected[#AuctionFlipper.rejected + 1] =
-                                { itemId = itemId, reason = reason }
-                        end
+                            { itemId = itemId, reason = reason }
                     end
                 end
             end
@@ -1131,6 +1101,15 @@ end
 -- working exactly as it did under 0305, which is what F1 in the selection spec
 -- guards.
 function AuctionFlipper.Execute()
+    -- ADR 0323 D7 capability guard: on the modern client, buying from the legacy
+    -- browse list is 0322's arm, not this file's -- `PlaceAuctionBid` is simply absent
+    -- there. Refuse up front with a distinct reason, never reaching for it.
+    if type(PlaceAuctionBid) ~= "function" then
+        AuctionFlipper.lastAction = { ok = false, reason = "buying unavailable on this client" }
+        addMessage("AuctionFlipper: buying from the list is not available on this client.")
+        return
+    end
+
     -- `c` is resolved exactly once per branch below (never re-indexed afterward): both
     -- branches already hold the row they just decided on, so the shared tail (from the
     -- affordability check on) reads it straight off this local rather than re-fetching
@@ -1213,27 +1192,14 @@ function AuctionFlipper.Execute()
     refreshWindow()
 end
 
--- D10: AHDB publishes its own end-of-sweep extension point, `AuctionDB.AHendOfScanCB`
--- (MoLib's no-op override point, already overridden by AHDB itself) -- invoked once a
--- scan's entry has been written, which is exactly the instant staging becomes
--- possible. Installed on first AUCTION_HOUSE_SHOW, WRAPPING the pre-existing
--- implementation (call through to it first, then restage) rather than replacing it,
--- and guarded so it never stacks on repeated AH opens and never errors when AHDB (or
--- its accessor) is absent.
-local ahEndOfScanWrapped = false
-
-local function installAHendOfScanWrap()
-    if ahEndOfScanWrapped then return end
-    if type(AuctionDB) ~= "table" then return end
-    if type(AuctionDB.AHendOfScanCB) ~= "function" then return end
-
-    local original = AuctionDB.AHendOfScanCB
-    AuctionDB.AHendOfScanCB = function(self, ...)
-        original(self, ...)
-        AuctionFlipper.Stage(true)
-    end
-    ahEndOfScanWrapped = true
-end
+-- D10 (ADR 0291), re-plumbed onto the foundation by ADR 0323 D1.7: AHDB's own
+-- end-of-sweep extension point, `AuctionDB.AHendOfScanCB`, used to be wrapped HERE.
+-- The foundation now owns that wrap on Era (D6) and the equivalent
+-- `REPLICATE_ITEM_LIST_UPDATE` plumbing on the modern client (D3/D4), and runs every
+-- registered callback once per landed scan on EITHER client (D5). Registering here,
+-- once, at file load, is this file's whole half of D7's "restages after each scan on
+-- both clients" -- never a direct reference to AuctionDB/MarketScannerDB.
+MarketScanner.RegisterScanCallback(function() AuctionFlipper.Stage(true) end)
 
 -- The event frame doubles as the D4 hardware-event target, so a key bound to
 -- AuctionFlipperExecuteButton and a click on the window's Buy button both land on the
@@ -1256,7 +1222,6 @@ button:RegisterEvent("AUCTION_HOUSE_CLOSED")
 button:RegisterEvent("AUCTION_ITEM_LIST_UPDATE")
 button:SetScript("OnEvent", function(self, event, ...)
     if event == "AUCTION_HOUSE_SHOW" then
-        installAHendOfScanWrap()
         AuctionFlipper.Stage(true)
         AuctionFlipper.ShowWindow()
     elseif event == "AUCTION_HOUSE_CLOSED" then

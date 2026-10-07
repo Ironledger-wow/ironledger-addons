@@ -105,8 +105,14 @@ import lupa
 
 from tests.wow_addon_harness import Addon, _to_py, load_client_profile
 
-FLIPPER_ADDON = (Path(__file__).resolve().parent.parent / "addons"
-                  / "AuctionFlipper" / "AuctionFlipper.lua")
+_ADDONS_ROOT = Path(__file__).resolve().parent.parent / "addons"
+# ADR 0323 D1: AuctionFlipper moves under the MarketScanner foundation's `Features/`
+# directory; `addons/AuctionFlipper/` is retired (green phase). Booting these two
+# paths together (via `Addon`'s new list-form `addon_path`, ADR 0323 harness addition
+# 1) is `boot_flipper()`'s job below — every test in this module still calls that one
+# function, so re-pointing it here is the whole migration for this file.
+FOUNDATION_ADDON = _ADDONS_ROOT / "MarketScanner" / "MarketScanner.lua"
+FLIPPER_ADDON = _ADDONS_ROOT / "MarketScanner" / "Features" / "AuctionFlipper.lua"
 
 # Templated from the named client profile's `project_id` (ADR 0321 D6) — only needs to
 # match between the `AuctionDBSaved["itemDB_" .. WOW_PROJECT_ID]` key the mock builds
@@ -115,6 +121,36 @@ FLIPPER_ADDON = (Path(__file__).resolve().parent.parent / "addons"
 # still 2 today via the default "classic_era" profile) is kept for backward
 # compatibility — `tests/test_auctionflipper_mock_fidelity.py` imports it directly.
 WOW_PROJECT_ID = load_client_profile("classic_era")["project_id"]
+
+# The row-click drivers, kept apart from the AHDB surface so a modern-client boot
+# (ADR 0323: no AHDB there) can still drive the flipper's real row widgets.
+ROW_CLICK_LUA = r"""
+-- ADR 0306 D1: drive the REAL registered OnClick on the row widget named
+-- "AuctionFlipperRow"..i, via the SAME Click() a real mouse click would invoke --
+-- never calling AuctionFlipper.OnRowClick directly, so a spec through this accessor
+-- proves the widget is genuinely wired, not bypassed. Returns false (a safe no-op)
+-- when that row frame doesn't exist at all -- either the row slot index is out of the
+-- window's own range, or (today, RED) the addon hasn't built clickable row widgets
+-- yet.
+function MOCK_FLIPPER_CLICK_ROW(i)
+    local f = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. i)
+    if not f then return false end
+    f:Click()
+    return true
+end
+
+-- ADR 0318 D2: the mirror-image right-click drive -- SAME lookup/return-false-on-missing
+-- idiom as MOCK_FLIPPER_CLICK_ROW above, but via the REAL "RightButton" gesture the
+-- harness's now button-aware Click() accepts (tests/wow_addon_harness.py), never a
+-- direct call to AuctionFlipper.OnRowClick.
+function MOCK_FLIPPER_RIGHT_CLICK_ROW(i)
+    local f = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. i)
+    if not f then return false end
+    f:Click("RightButton")
+    return true
+end
+
+"""
 
 _FLIPPER_MOCK_TEMPLATE = r"""
 WOW_PROJECT_ID = __WOW_PROJECT_ID__
@@ -373,32 +409,7 @@ end
 function MOCK_FLIPPER_SET_WAITING_FOR_AH(b) AuctionDB.waitingForAH = b and true or false end
 function MOCK_FLIPPER_SET_AH_IN_DUMP(b) AuctionDB.AHinDump = b and true or false end
 
--- ADR 0306 D1: drive the REAL registered OnClick on the row widget named
--- "AuctionFlipperRow"..i, via the SAME Click() a real mouse click would invoke --
--- never calling AuctionFlipper.OnRowClick directly, so a spec through this accessor
--- proves the widget is genuinely wired, not bypassed. Returns false (a safe no-op)
--- when that row frame doesn't exist at all -- either the row slot index is out of the
--- window's own range, or (today, RED) the addon hasn't built clickable row widgets
--- yet.
-function MOCK_FLIPPER_CLICK_ROW(i)
-    local f = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. i)
-    if not f then return false end
-    f:Click()
-    return true
-end
-
--- ADR 0318 D2: the mirror-image right-click drive -- SAME lookup/return-false-on-missing
--- idiom as MOCK_FLIPPER_CLICK_ROW above, but via the REAL "RightButton" gesture the
--- harness's now button-aware Click() accepts (tests/wow_addon_harness.py), never a
--- direct call to AuctionFlipper.OnRowClick.
-function MOCK_FLIPPER_RIGHT_CLICK_ROW(i)
-    local f = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. i)
-    if not f then return false end
-    f:Click("RightButton")
-    return true
-end
-
--- ADR 0306 A6: proves a row is driven through a REAL clickable widget -- a
+__ROW_CLICK_LUA__-- ADR 0306 A6: proves a row is driven through a REAL clickable widget -- a
 -- `CreateFrame("Button", ...)` with a registered OnClick script -- never a FontString
 -- (which cannot take a click at all) and never a bypassed direct call to
 -- `AuctionFlipper.OnRowClick`. False when the row frame is missing, is any OTHER
@@ -616,30 +627,18 @@ end
 function PlaceAuctionBid(btype, index, amount)
     FLIPPER_BID_CALLS[#FLIPPER_BID_CALLS + 1] = { type = btype, index = index, amount = amount }
 end
-
--- Generic "type a slash command" dispatcher (not CharacterTracker-specific — it scans
--- EVERY registered SLASH_<KEY><n> global for the typed command, exactly like the real
--- client resolving `/flip` to whichever addon registered it, under whatever internal
--- key name it chose) so a spec can drive the `/flip` entry point without presupposing
--- the addon's own SlashCmdList key.
-function MOCK_RUN_SLASH(cmd)
-    for k, v in pairs(_G) do
-        if type(k) == "string" and v == cmd then
-            local base = k:match("^SLASH_(.+)%d+$")
-            if base and SlashCmdList and SlashCmdList[base] then
-                SlashCmdList[base]("", nil)
-                return true
-            end
-        end
-    end
-    return false
-end
+-- MOCK_RUN_SLASH used to be defined here; ADR 0323 harness addition 6 promoted it into
+-- the shared `_PRELUDE` (tests/wow_addon_harness.py) since MarketScanner needs the
+-- identical capability for its own on-request command -- this module's own
+-- `run_slash_flip()` below keeps working unchanged against the promoted copy.
 """
+_FLIPPER_MOCK_TEMPLATE = _FLIPPER_MOCK_TEMPLATE.replace("__ROW_CLICK_LUA__", ROW_CLICK_LUA)
 
 
 def _flipper_mock_lua(project_id: int) -> str:
     """The AHDB/AuctionFlipper mock Lua, templated for `project_id` (ADR 0321 D6)."""
     return _FLIPPER_MOCK_TEMPLATE.replace("__WOW_PROJECT_ID__", str(project_id))
+
 
 
 # Byte-identical to the pre-0321 module-level constant (still project id 2, via the
@@ -649,17 +648,23 @@ _FLIPPER_MOCK = _flipper_mock_lua(WOW_PROJECT_ID)
 
 def boot_flipper(realm: str = "Whitemane", money: int = 10_000_000,
                   client: str = "classic_era") -> Addon:
-    """Boot the real AuctionFlipper addon (FileNotFoundError today: the addon doesn't
-    exist yet) with the AHDB + live-list + PlaceAuctionBid mock injected. `money`
-    defaults generously high (a spec testing D7 affordability overrides it explicitly)
-    so a spec unrelated to affordability never accidentally trips the "unaffordable"
-    rail. `client` (ADR 0321 D6, replacing the retired `c_timer=` flag) threads to
-    `Addon(client=...)` AND templates the injected mock's own `WOW_PROJECT_ID` from the
-    SAME named profile, so `AuctionDBSaved["itemDB_" .. WOW_PROJECT_ID]` always matches
-    whatever the addon itself reads. `UnitFactionGroup` is inherited from the shared
-    `_PRELUDE` and reads the profile's faction (the PLAYER's own faction, not AHDB's
-    per-scan `faction` field — F1/D7 deliberately never gates on it)."""
-    a = Addon(client=client, addon_path=FLIPPER_ADDON)
+    """Boot the real AuctionFlipper addon (FileNotFoundError today: `addons/MarketScanner/`
+    doesn't exist yet — ADR 0323 D1 moved it under the MarketScanner foundation's
+    `Features/` directory) with the AHDB + live-list + PlaceAuctionBid mock injected.
+    `money` defaults generously high (a spec testing D7 affordability overrides it
+    explicitly) so a spec unrelated to affordability never accidentally trips the
+    "unaffordable" rail. `client` (ADR 0321 D6, replacing the retired `c_timer=` flag)
+    threads to `Addon(client=...)` AND templates the injected mock's own `WOW_PROJECT_ID`
+    from the SAME named profile, so `AuctionDBSaved["itemDB_" .. WOW_PROJECT_ID]` always
+    matches whatever the addon itself reads. `UnitFactionGroup` is inherited from the
+    shared `_PRELUDE` and reads the profile's faction (the PLAYER's own faction, not
+    AHDB's per-scan `faction` field — F1/D7 deliberately never gates on it).
+
+    ADR 0323 D1/D7: boots the FOUNDATION (`MarketScanner.lua`) and the moved feature
+    (`Features/AuctionFlipper.lua`) together, in toc order, via `Addon`'s list-form
+    `addon_path` (harness addition 1) — every existing call site in this module is
+    unaffected by the move; only this one function threads the new path."""
+    a = Addon(client=client, addon_path=[FOUNDATION_ADDON, FLIPPER_ADDON])
     a.lua.execute(_flipper_mock_lua(load_client_profile(client)["project_id"]))
     a.g.MOCK_SET_REALM(realm)
     a.g.MOCK_SET_MONEY(money)

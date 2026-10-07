@@ -1,0 +1,638 @@
+-- MarketScanner -- a first-party WoW addon: the market-data foundation.
+--
+-- ADR 0323 D1: one job, scan the auction house (or, on a client that has no modern
+-- scan API, read AHDB's own scan) and expose the result through one small lookup API
+-- (D5 below). Feature modules -- AuctionFlipper is the first, moved in from its own
+-- retired addon -- read ONLY that API, never the recorded SavedVariables or AHDB's
+-- globals directly. A spend path never lives in this file (D2): only a `Features/`
+-- module may call a purchase API.
+--
+-- Client selection mirrors the sibling AuctionFlipper's own history: the existence of
+-- `C_AuctionHouse` picks the arm, exactly as the modern-client ADRs this one amends
+-- already do.
+--   MODERN arm (C_AuctionHouse present) -- D3/D4: this file itself scans, via
+--   `C_AuctionHouse.ReplicateItems()`/`REPLICATE_ITEM_LIST_UPDATE`, on a schedule and
+--   on request, and records the result in its own SavedVariables, `MarketScannerDB`,
+--   in AHDB's own record shape (D4) so the existing ingest reads it unchanged.
+--   LEGACY arm (no `C_AuctionHouse`) -- D6: this file never scans and writes nothing;
+--   it serves the SAME lookup API by reading straight through AHDB's own public
+--   accessors (`AuctionDBSaved`, `AuctionDB:AHGetAuctionInfoByLink`), and it installs
+--   the same non-stacking, call-through wrap over `AuctionDB.AHendOfScanCB` the old
+--   AuctionFlipper used to (moved here, 0291 D10's contract), so every registered
+--   `RegisterScanCallback` still runs once per AHDB sweep.
+
+local PROJECT_ID = tostring(WOW_PROJECT_ID)
+local ITEMDB_KEY = "itemDB_" .. PROJECT_ID
+local DEFAULT_INTERVAL_MINUTES = 5
+
+local isModern = C_AuctionHouse ~= nil
+
+MarketScanner = MarketScanner or {}
+
+-- ── shared state ────────────────────────────────────────────────────────────────
+local scanCallbacks = {}          -- D5: RegisterScanCallback registrants, in order.
+local latestScan = nil            -- modern arm only: { ts, realm, listingsByItemId }.
+local ahOpen = false              -- modern arm only: is the auction house open now.
+local hasOpenedOnce = false       -- modern arm only: has AUCTION_HOUSE_SHOW fired yet
+                                   -- this addon load -- gates the one-time immediate
+                                   -- request D3's "requests a snapshot when it opens"
+                                   -- describes; a later reopen relies on the ticker
+                                   -- (already running again) and on-request instead.
+local scanTicker = nil            -- modern arm only: the running C_Timer.NewTicker.
+
+-- D5's "the item universe", in FIRST-DISCOVERED order (never re-sorted): the order a
+-- v4key's item id was first seen across every scan this addon load has processed,
+-- deduplicated -- several v4keys sharing one item id (random-property suffixes) note
+-- the SAME id only once.
+local itemIdOrder, itemIdSeen = {}, {}
+
+local function noteItemId(itemId)
+    if itemId and not itemIdSeen[itemId] then
+        itemIdSeen[itemId] = true
+        itemIdOrder[#itemIdOrder + 1] = itemId
+    end
+end
+
+local function say(msg)
+    if print then print(msg) end
+end
+
+-- ── identity helpers (shared by both arms) ───────────────────────────────────────
+-- Identity is always the numeric item id parsed from a hyperlink -- never the
+-- display name, which collides.
+local function itemIdFromLink(link)
+    if type(link) ~= "string" then return nil end
+    local id = link:match("|Hitem:(%d+)")
+    return id and tonumber(id) or nil
+end
+
+-- GetListings' row shape (D5), built identically by all three producers below: the
+-- legacy arm's eraListingsForItem, the modern arm's handleReplicateUpdate, and the
+-- modern arm's post-/reload decodeDataBlobToListings. A missing field defaults to 0
+-- rather than nil, matching AHDB's own zero-to-empty encoding (`ze`/`parse_auction`
+-- elsewhere in this pipeline treat an absent field as zero, never nil).
+local function listingRow(quantity, buyoutTotal, minBid, curBid, timeLeft)
+    return {
+        quantity = quantity or 0,
+        buyoutTotal = buyoutTotal or 0,
+        minBid = minBid or 0,
+        curBid = curBid or 0,
+        timeLeft = timeLeft or 0,
+    }
+end
+
+-- itemDB (`<itemDB_<project>>["<v4key>"]`) is keyed by AHDB's v4key (never a numeric
+-- item id) and its value is EITHER the resolved CSV+link AHDB's `AddToItemDB` writes
+-- once the item is cached -- "<sellPrice>,<stackCount>,<classID>,<subClassID>,
+-- <rarity>,<minLevel><itemLink>", no separator before the link -- OR, uncached, a
+-- BARE link (always starts with "|", AHDB's own `HasItemInfo` discriminator).
+-- Returns (vendorPrice, itemLink) for a resolved entry, (nil, itemLink) for an
+-- uncached one (never coerced to 0, ADR 0289), or (nil, nil) for anything else.
+local function parseItemDBEntry(raw)
+    if type(raw) ~= "string" or #raw == 0 then return nil, nil end
+    if raw:sub(1, 1) == "|" then return nil, raw end
+    local vendorPriceText, itemLink = raw:match("^(%d+),%d+,%d+,%d+,%d+,%d+(|.+)$")
+    if not vendorPriceText or not itemLink then return nil, nil end
+    return tonumber(vendorPriceText), itemLink
+end
+
+-- The itemDB table for THIS client's arm -- modern reads/writes its own
+-- `MarketScannerDB[ITEMDB_KEY]`; legacy only ever reads AHDB's own
+-- `AuctionDBSaved[ITEMDB_KEY]` (D6: never written here).
+local function currentItemDB()
+    if isModern then
+        return MarketScannerDB and MarketScannerDB[ITEMDB_KEY]
+    end
+    return AuctionDBSaved and AuctionDBSaved[ITEMDB_KEY]
+end
+
+-- ── AHDB's own v4key algorithm, reproduced exactly (ADR 0323 D4) ─────────────────
+-- `ItemLinkToId` (MoLibAH.lua:24): compress a hyperlink down to a short catalog key.
+-- Several random-property variants of the same base item collapse to v4keys that
+-- differ only past the base id, but a link with NO link at all never reaches this at
+-- all -- the caller falls back to `"i" .. itemID`.
+local LEGACY_TIMELEFT_POSITION = { Short = 1, Medium = 2, Long = 3, VeryLong = 4 }
+
+local function itemLinkToV4Key(itemLink)
+    if type(itemLink) ~= "string" then return nil end
+    local short = itemLink:match("^|[^|]+|H([^|]+)|")
+    if not short then return nil end
+    short = short:gsub("^(.)[^:]+:", "%1", 1)
+    short = short:gsub(
+        "^(i[%-%d]+:[%-%d]*:[%-%d]*:[%-%d]*:[%-%d]*:[%-%d]*:[%-%d]*):"
+        .. "[%-%d]*:[%-%d]*:[%-%d]*:[%-%d]*:[%-%d]*(.*)$",
+        "%1%2", 1)
+    short = short:gsub(":[:0]*$", "", 1)
+    short = short:gsub("::+", function(run) return string.char(57 + #run) end)
+    return short
+end
+
+-- Map the modern client's `Enum.AuctionHouseTimeLeftBand` raw answer onto AHDB's own
+-- legacy 1-4 encoding BY NAME -- never arithmetic on the raw value, which the client
+-- is free to renumber at any time. Absent enum, or a raw value matching no named
+-- band, encodes as 0 (an empty data-blob field).
+local function replicateTimeLeftToLegacy(raw)
+    if raw == nil then return 0 end
+    local enum = Enum and Enum.AuctionHouseTimeLeftBand
+    if type(enum) ~= "table" then return 0 end
+    for name, position in pairs(LEGACY_TIMELEFT_POSITION) do
+        if enum[name] == raw then return position end
+    end
+    return 0
+end
+
+-- AHDB's own zero-to-empty encoding rule: a 0 or nil field packs as the empty
+-- string, never a literal "0" -- the parser on the other end turns an empty field
+-- back into 0, never a fabricated non-zero value.
+local function ze(v)
+    if v == nil or v == 0 then return "" end
+    return tostring(v)
+end
+
+-- Resolve an item's CSV catalog line through `C_Item.GetItemInfo` (the global
+-- `GetItemInfo` is measured nil on the modern client; fall back to it only where
+-- `C_Item` itself is absent). `nil` means uncached (rarity, slot 3, answers nil).
+local function resolveItemInfo(link)
+    if not link then return nil end
+    local name, _link, rarity, _level, minLevel, _itemType, _subType, stackCount,
+          _equipLoc, _icon, sellPrice, classID, subClassID
+    if C_Item and C_Item.GetItemInfo then
+        name, _link, rarity, _level, minLevel, _itemType, _subType, stackCount,
+            _equipLoc, _icon, sellPrice, classID, subClassID = C_Item.GetItemInfo(link)
+    elseif GetItemInfo then
+        name, _link, rarity, _level, minLevel, _itemType, _subType, stackCount,
+            _equipLoc, _icon, sellPrice, classID, subClassID = GetItemInfo(link)
+    end
+    if rarity == nil then return nil end
+    return string.format("%d,%d,%d,%d,%d,%d%s",
+        sellPrice or 0, stackCount or 0, classID or 0, subClassID or 0, rarity or 0,
+        minLevel or 0, link)
+end
+
+-- AHDB's own `AddToItemDB` (MoLibAH.lua:68-92), reproduced verbatim: `_count_` is
+-- every distinct v4key ever seen; `_infoCount_` is however many of those are
+-- currently resolved. A resolved (CSV) entry is NEVER downgraded back to a bare
+-- link, even if the live accessor stops answering it on a later scan (a client cache
+-- quirk) -- it is upgraded exactly once, the first time it resolves.
+local function updateItemDBEntry(v4key, link)
+    if not link then return end
+    MarketScannerDB = MarketScannerDB or {}
+    MarketScannerDB[ITEMDB_KEY] = MarketScannerDB[ITEMDB_KEY] or { _count_ = 0, _infoCount_ = 0 }
+    local db = MarketScannerDB[ITEMDB_KEY]
+    local existing = db[v4key]
+    if type(existing) == "string" and existing:sub(1, 1) ~= "|" then
+        return   -- already resolved -- never downgraded.
+    end
+
+    local resolved = resolveItemInfo(link)
+    local isNewKey = existing == nil
+    if isNewKey then
+        db._count_ = (db._count_ or 0) + 1
+    end
+
+    if resolved then
+        db[v4key] = resolved
+        db._infoCount_ = (db._infoCount_ or 0) + 1
+    elseif isNewKey then
+        db[v4key] = link
+    end
+end
+
+-- ── D5: the foundation's lookup API -- the ONLY thing a feature reads ───────────
+-- Modern arm: `itemIdOrder` (first-discovered order, the pinned behaviour) -- Era
+-- never runs `handleReplicateUpdate`, so that list stays empty there; Era instead
+-- walks AHDB's own persistent itemDB catalog fresh every call (no pinned order).
+function MarketScanner.GetItemIds()
+    if isModern then
+        local out = {}
+        for i = 1, #itemIdOrder do out[i] = itemIdOrder[i] end
+        return out
+    end
+    local itemDB = currentItemDB()
+    local out, seen = {}, {}
+    if type(itemDB) == "table" then
+        for v4key, raw in pairs(itemDB) do
+            if type(v4key) == "string" and v4key:sub(1, 1) ~= "_" then
+                local _vendorPrice, itemLink = parseItemDBEntry(raw)
+                local id = itemLink and itemIdFromLink(itemLink) or nil
+                if id and not seen[id] then
+                    seen[id] = true
+                    out[#out + 1] = id
+                end
+            end
+        end
+    end
+    return out
+end
+
+-- Shared by GetItemLink/GetVendorPrice below: walk itemDB for every v4key resolving
+-- to `itemId`, keeping the (vendorPrice, itemLink) pair at the SMALLEST such v4key
+-- (an arbitrary but stable tie-break across several random-property variants sharing
+-- one item id). `requireVendorPrice` narrows the walk to entries with a KNOWN vendor
+-- price -- GetVendorPrice has nothing to answer for an uncached entry, while
+-- GetItemLink can still name its link.
+local function bestItemDBEntry(itemId, requireVendorPrice)
+    local itemDB = currentItemDB()
+    if type(itemDB) ~= "table" then return nil, nil end
+    local bestKey, bestPrice, bestLink = nil, nil, nil
+    for v4key, raw in pairs(itemDB) do
+        if type(v4key) == "string" and v4key:sub(1, 1) ~= "_" then
+            local vendorPrice, itemLink = parseItemDBEntry(raw)
+            local matches = itemLink and itemIdFromLink(itemLink) == itemId
+            if matches and (not requireVendorPrice or vendorPrice) then
+                if not bestKey or v4key < bestKey then
+                    bestKey, bestPrice, bestLink = v4key, vendorPrice, itemLink
+                end
+            end
+        end
+    end
+    return bestPrice, bestLink
+end
+
+function MarketScanner.GetItemLink(itemId)
+    local _price, link = bestItemDBEntry(itemId, false)
+    return link
+end
+
+function MarketScanner.GetVendorPrice(itemId)
+    local price, _link = bestItemDBEntry(itemId, true)
+    return price
+end
+
+local function eraListingsForItem(itemId)
+    local out = {}
+    if type(AuctionDB) ~= "table" or type(AuctionDB.AHGetAuctionInfoByLink) ~= "function" then
+        return out
+    end
+    local itemDB = AuctionDBSaved and AuctionDBSaved[ITEMDB_KEY]
+    if type(itemDB) ~= "table" then return out end
+    for v4key, raw in pairs(itemDB) do
+        if type(v4key) == "string" and v4key:sub(1, 1) ~= "_" then
+            local _vendorPrice, itemLink = parseItemDBEntry(raw)
+            if itemLink and itemIdFromLink(itemLink) == itemId then
+                local res = AuctionDB:AHGetAuctionInfoByLink(itemLink)
+                if type(res) == "table" and not res.error and res.found == true
+                        and type(res.rawData) == "table" then
+                    for _seller, auctionsBySeller in pairs(res.rawData) do
+                        if type(auctionsBySeller) == "table" then
+                            for _, auctionStr in ipairs(auctionsBySeller) do
+                                local timeLeft, itemCount, minBid, buyoutPrice, bidAmount =
+                                    AuctionDB:extractAuctionData(auctionStr)
+                                if itemCount and itemCount > 0 then
+                                    out[#out + 1] = listingRow(
+                                        itemCount, buyoutPrice, minBid, bidAmount, timeLeft)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return out
+end
+
+function MarketScanner.GetListings(itemId)
+    if isModern then
+        return (latestScan and latestScan.listingsByItemId[itemId]) or {}
+    end
+    return eraListingsForItem(itemId)
+end
+
+-- Not part of the ratified §1.2 surface -- a narrow, necessary addition so
+-- `Features/AuctionFlipper.lua` can keep ADR 0306 D3's search-query guard (never race
+-- AHDB's own `getAll` sweep) without referencing `AuctionDB` directly, which D5/D1.7
+-- forbid outright. The modern client's own `ReplicateItems` throttle is silent and
+-- unobservable (this ADR's own Context), so there is no equivalent "in flight" fact to
+-- report there -- always false.
+function MarketScanner.IsScanInFlight()
+    if isModern then return false end
+    return type(AuctionDB) == "table"
+        and (AuctionDB.waitingForAH == true or AuctionDB.AHinDump == true)
+end
+
+function MarketScanner.GetIntervalMinutes()
+    return (MarketScannerDB and MarketScannerDB.intervalMinutes) or DEFAULT_INTERVAL_MINUTES
+end
+
+local function requestReplicateScan()
+    if C_AuctionHouse and C_AuctionHouse.ReplicateItems then
+        C_AuctionHouse.ReplicateItems()
+    end
+end
+
+local function stopScanTicker()
+    if scanTicker then
+        scanTicker:Cancel()
+        scanTicker = nil
+    end
+end
+
+-- Idempotent install: cancels whatever ticker is already running (never stacks a
+-- second one) and starts a fresh one at the CURRENT interval setting.
+local function startScanTicker()
+    stopScanTicker()
+    if C_Timer and C_Timer.NewTicker then
+        scanTicker = C_Timer.NewTicker(MarketScanner.GetIntervalMinutes() * 60,
+                                        requestReplicateScan)
+    end
+end
+
+function MarketScanner.SetIntervalMinutes(n)
+    if type(n) ~= "number" then return false end
+    if n % 1 ~= 0 then return false end
+    if n <= 0 then return false end
+    MarketScannerDB = MarketScannerDB or {}
+    MarketScannerDB.intervalMinutes = n
+    if isModern and ahOpen then
+        startScanTicker()   -- D3: a mid-session change restarts the ticker NOW.
+    end
+    return true
+end
+
+function MarketScanner.GetIntervalSeconds()
+    if isModern then
+        return MarketScanner.GetIntervalMinutes() * 60
+    end
+    local t = AuctionDB and AuctionDB.tickerInterval
+    if type(t) == "number" then return t end
+    return nil
+end
+
+function MarketScanner.RegisterScanCallback(fn)
+    if type(fn) ~= "function" then return end
+    for i = 1, #scanCallbacks do
+        if scanCallbacks[i] == fn then return end   -- idempotent by identity.
+    end
+    scanCallbacks[#scanCallbacks + 1] = fn
+end
+
+local function runScanCallbacks()
+    for i = 1, #scanCallbacks do
+        scanCallbacks[i]()
+    end
+end
+
+local function formatAgeSeconds(age)
+    if age < 60 then return age .. "s" end
+    if age < 3600 then return math.floor(age / 60) .. "m" end
+    if age < 86400 then return math.floor(age / 3600) .. "h" end
+    return math.floor(age / 86400) .. "d"
+end
+
+function MarketScanner.RequestScan()
+    if not isModern then
+        say("MarketScanner: this client scans through AHDB. Open the auction house "
+            .. "and let AHDB sweep as usual.")
+        return
+    end
+    if not ahOpen then
+        say("MarketScanner: open the auction house to request a scan.")
+        return
+    end
+    requestReplicateScan()
+    local state = MarketScanner.GetScanState()
+    if state.state == "ok" and state.ts then
+        local now = GetServerTime and GetServerTime() or state.ts
+        local age = now - state.ts
+        if age < 0 then age = 0 end
+        say("MarketScanner: scan requested. The last answer landed "
+            .. formatAgeSeconds(age) .. " ago.")
+    else
+        say("MarketScanner: scan requested. No answer has landed yet.")
+    end
+end
+
+local function eraScanState()
+    if type(AuctionDB) ~= "table" or type(AuctionDB.AHGetAuctionInfoByLink) ~= "function" then
+        return { state = "no_scan", ts = nil }
+    end
+    local scans = AuctionDBSaved and AuctionDBSaved.ah
+    local scan = scans and scans[#scans]
+    if not scan then
+        return { state = "no_scan", ts = nil }
+    end
+    if scan.realm ~= nil and GetRealmName and scan.realm ~= GetRealmName() then
+        return { state = "other_realm", ts = nil }
+    end
+    return { state = "ok", ts = scan.ts }
+end
+
+function MarketScanner.GetScanState()
+    if isModern then
+        if not latestScan then return { state = "no_scan", ts = nil } end
+        if latestScan.realm ~= nil and GetRealmName
+                and latestScan.realm ~= GetRealmName() then
+            return { state = "other_realm", ts = nil }
+        end
+        return { state = "ok", ts = latestScan.ts }
+    end
+    return eraScanState()
+end
+
+-- ── decode a recorded data blob back into GetListings' row shape ────────────────
+-- Needed only to restore `latestScan` after `/reload` (D4): the in-memory state is
+-- gone, but the just-recorded `MarketScannerDB.ah` entry carries everything needed
+-- to rebuild it without a new scan.
+local function decodeDataBlobToListings(blob)
+    local out = {}
+    if type(blob) ~= "string" or blob == "" then return out end
+    local function num(s)
+        if s == nil or s == "" then return 0 end
+        return tonumber(s) or 0
+    end
+    for token in blob:gmatch("%S+") do
+        local v4key, rest = token:match("^(.-)!(.*)$")
+        if v4key and rest then
+            local itemId = tonumber(v4key:match("^i(%d+)"))
+            if itemId then
+                for sellerGroup in rest:gmatch("[^!]+") do
+                    local _seller, aucs = sellerGroup:match("^(.-)/(.*)$")
+                    if aucs then
+                        for auc in aucs:gmatch("[^&]+") do
+                            local tl, cnt, mb, bo, ba = auc:match("^(.*),(.*),(.*),(.*),(.*)$")
+                            out[itemId] = out[itemId] or {}
+                            out[itemId][#out[itemId] + 1] =
+                                listingRow(num(cnt), num(bo), num(mb), num(ba), num(tl))
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return out
+end
+
+-- ── MODERN arm: the scan itself (D3/D4) ──────────────────────────────────────────
+local DATA_FORMAT_INFO = "v4key!seller1/timeleft,itemCount,minBid,buyoutPrice,curBid"
+    .. "&auction2&auction3!seller2/a1&a2 ...\\n(grouped by itemKey, seller) with "
+    .. "auction units being timeleft,itemCount,minBid,buyoutPrice,curBid"
+
+local function handleReplicateUpdate()
+    local n = C_AuctionHouse.GetNumReplicateItems and C_AuctionHouse.GetNumReplicateItems() or 0
+    local groupOrder, groupAuctions, groupLink = {}, {}, {}
+    local listingsByItemId = {}
+
+    for i = 1, n do
+        local _name, _texture, count, _qualityID, _usable, _level, _levelType, minBid,
+              _minIncrement, buyoutPrice, bidAmount, _highBidder, _bidderFullName,
+              _owner, _ownerFullName, _saleStatus, itemID, _hasAllInfo =
+            C_AuctionHouse.GetReplicateItemInfo(i)
+        local link = C_AuctionHouse.GetReplicateItemLink and C_AuctionHouse.GetReplicateItemLink(i) or nil
+        local rawTimeLeft = C_AuctionHouse.GetReplicateItemTimeLeft and C_AuctionHouse.GetReplicateItemTimeLeft(i) or nil
+        local v4key = (link and itemLinkToV4Key(link)) or ("i" .. tostring(itemID))
+
+        if not groupAuctions[v4key] then
+            groupAuctions[v4key] = {}
+            groupOrder[#groupOrder + 1] = v4key
+            groupLink[v4key] = link
+        end
+
+        local legacyTimeLeft = replicateTimeLeftToLegacy(rawTimeLeft)
+        groupAuctions[v4key][#groupAuctions[v4key] + 1] = table.concat({
+            ze(legacyTimeLeft), ze(count), ze(minBid), ze(buyoutPrice), ze(bidAmount),
+        }, ",")
+
+        listingsByItemId[itemID] = listingsByItemId[itemID] or {}
+        listingsByItemId[itemID][#listingsByItemId[itemID] + 1] =
+            listingRow(count, buyoutPrice, minBid, bidAmount, legacyTimeLeft)
+
+        noteItemId(itemID)
+    end
+
+    local tokens = {}
+    for i = 1, #groupOrder do
+        local v4key = groupOrder[i]
+        tokens[#tokens + 1] = v4key .. "!/" .. table.concat(groupAuctions[v4key], "&")
+    end
+    local dataBlob = table.concat(tokens, " ")
+
+    MarketScannerDB = MarketScannerDB or {}
+    MarketScannerDB.ah = MarketScannerDB.ah or {}
+    local ah = MarketScannerDB.ah
+    local lastRecorded = ah[#ah]
+    if lastRecorded and lastRecorded.data == dataBlob then
+        return   -- D3: the same snapshot re-announced -- not a new scan.
+    end
+
+    for i = 1, #groupOrder do
+        local v4key = groupOrder[i]
+        updateItemDBEntry(v4key, groupLink[v4key])
+    end
+
+    local realm = GetRealmName and GetRealmName() or nil
+    local faction = UnitFactionGroup and UnitFactionGroup("player") or nil
+    local charName = UnitName and UnitName("player") or nil
+    local record = {
+        ts = GetServerTime and GetServerTime() or 0,
+        realm = realm,
+        faction = faction,
+        region = tostring(GetCurrentRegion and GetCurrentRegion() or ""),
+        char = (charName and realm) and (charName .. "-" .. realm) or charName,
+        shortChar = charName,
+        count = n,
+        itemsCount = #groupOrder,
+        dataFormatVersion = 6,
+        dataFormatInfo = DATA_FORMAT_INFO,
+        data = dataBlob,
+    }
+    ah[#ah + 1] = record
+
+    latestScan = {
+        ts = record.ts,
+        realm = record.realm,
+        listingsByItemId = listingsByItemId,
+    }
+
+    runScanCallbacks()
+end
+
+-- ── LEGACY arm: AHDB's own end-of-scan hook, wrapped (moved from AuctionFlipper,
+-- ADR 0291 D10's contract) ────────────────────────────────────────────────────────
+local ahEndOfScanWrapped = false
+
+local function installAHendOfScanWrap()
+    if ahEndOfScanWrapped then return end
+    if type(AuctionDB) ~= "table" then return end
+    if type(AuctionDB.AHendOfScanCB) ~= "function" then return end
+
+    local original = AuctionDB.AHendOfScanCB
+    AuctionDB.AHendOfScanCB = function(self, ...)
+        original(self, ...)
+        runScanCallbacks()
+    end
+    ahEndOfScanWrapped = true
+end
+
+-- ── restore the latest scan after /reload (D4, modern arm only) ─────────────────
+if isModern and MarketScannerDB and type(MarketScannerDB.ah) == "table" then
+    local ah = MarketScannerDB.ah
+    local last = ah[#ah]
+    if last then
+        latestScan = {
+            ts = last.ts,
+            realm = last.realm,
+            listingsByItemId = decodeDataBlobToListings(last.data),
+        }
+    end
+end
+
+-- ── events ────────────────────────────────────────────────────────────────────
+local foundationFrame = CreateFrame("Frame")
+foundationFrame:RegisterEvent("AUCTION_HOUSE_SHOW")
+foundationFrame:RegisterEvent("AUCTION_HOUSE_CLOSED")
+if isModern then
+    foundationFrame:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
+end
+
+foundationFrame:SetScript("OnEvent", function(self, event, ...)
+    if event == "AUCTION_HOUSE_SHOW" then
+        if isModern then
+            ahOpen = true
+            if not hasOpenedOnce then
+                hasOpenedOnce = true
+                requestReplicateScan()
+            end
+            startScanTicker()
+        else
+            installAHendOfScanWrap()
+        end
+    elseif event == "AUCTION_HOUSE_CLOSED" then
+        if isModern then
+            ahOpen = false
+            stopScanTicker()
+        end
+    elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
+        handleReplicateUpdate()
+    end
+end)
+
+-- ── the on-request entry points (D1.4): a slash command and a published key
+-- binding, both landing on MarketScanner.RequestScan() ──────────────────────────
+SLASH_MARKETSCANNER1 = "/marketscanner"
+SlashCmdList["MARKETSCANNER"] = function(msg)
+    msg = msg or ""
+    local sub, rest = msg:match("^(%S*)%s*(.*)$")
+    sub = sub or ""
+    if sub == "scan" then
+        MarketScanner.RequestScan()
+    elseif sub == "interval" then
+        local n = tonumber(rest)
+        if n and MarketScanner.SetIntervalMinutes(n) then
+            say("MarketScanner: scan interval set to " .. tostring(n) .. " minutes.")
+        else
+            say("MarketScanner: that is not a valid interval. The scan interval is "
+                .. "unchanged.")
+        end
+    else
+        say("MarketScanner: usage - /marketscanner scan, /marketscanner interval <minutes>.")
+    end
+end
+
+-- A plain button, deliberately: this reaches no purchase API at all, but it matches
+-- the sibling AuctionFlipperExecuteButton's own reasoning -- a hardware-event target
+-- the operator binds a key to, never a secure template with nothing protected to
+-- gate.
+local scanButton = CreateFrame("Button", "MarketScannerScanButton", UIParent)
+_G["MarketScannerScanButton"] = scanButton
+scanButton:SetScript("OnClick", function() MarketScanner.RequestScan() end)

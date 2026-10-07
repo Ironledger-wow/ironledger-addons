@@ -514,6 +514,12 @@ function MOCK_ADVANCE_FRAME(dt) MOCK.gt = (MOCK.gt or MOCK.now) + dt end
 -- (`GetServerTime() - ts`) is drivable by `Addon.set_time` with no new Python setter.
 function GetServerTime() return MOCK.now end
 function GetRealmName() return MOCK.realm end
+-- GetCurrentRegion (ADR 0323 harness addition 5): measured 90 on the Forever beta --
+-- an id, not a name. Unconditional (every client answers it), defaulting to the
+-- measured value so a spec that never calls MOCK_SET_REGION models the common case.
+MOCK.region = 90
+function GetCurrentRegion() return MOCK.region end
+function MOCK_SET_REGION(n) MOCK.region = n end
 
 -- Client CVar read/write (ADR 0319 D15, harness addition 5). `GetCVar` was NOT
 -- previously stubbed at all -- an addon calling it before this addition would hit an
@@ -758,14 +764,70 @@ function MOCK_SET_SPELL_SUBTEXT_MODERN(id, rank) MOCK.spellSubtextModern[id] = r
 -- `C_Item.GetItemInfo(id)` answers the SAME positional shape (name, link, ...) the
 -- legacy global does, from a namespace, per D3 — only the first two are modelled
 -- (nothing downstream of D3's `itemInfoByID` reads a third).
+-- ADR 0323 harness addition 4: the FULL legacy positional shape (name, link, rarity,
+-- level, minLevel, type, subType, stackCount, equipLoc, icon, sellPrice, classID,
+-- subClassID), keyed by whatever `C_Item.GetItemInfo` was actually called with (an
+-- item id OR a link string -- MarketScanner calls it by link). Checked FIRST so a
+-- staged full row answers every slot a capture-side reader needs (D4's itemDB CSV:
+-- sellPrice=11, stackCount=8, classID=12, subClassID=13, rarity=3, minLevel=5); an
+-- uncached item (never staged here) falls through to the existing two-value
+-- `itemModern` table, or nil -- rarity (slot 3) reads nil either way, matching the
+-- real client's "not yet cached" answer.
+MOCK.itemInfoFull = {}
 C_Item = {
     GetItemInfo = function(id)
+        local full = MOCK.itemInfoFull[id]
+        if full then
+            return full.name, full.link, full.rarity, full.level, full.minLevel,
+                   full.itemType, full.subType, full.stackCount, full.equipLoc,
+                   full.icon, full.sellPrice, full.classID, full.subClassID
+        end
         local it = MOCK.itemModern[id]
         if not it then return nil end
         return it.name, it.link
     end,
 }
 function MOCK_SET_ITEM_INFO_MODERN(id, name, link) MOCK.itemModern[id] = { name = name, link = link } end
+function MOCK_SET_ITEM_INFO_FULL(key, row) MOCK.itemInfoFull[key] = row end
+-- ADR 0323 harness addition (itemDB never-downgrades coverage): make a previously
+-- RESOLVED link answer uncached again (nil, every return) -- models a client cache
+-- quirk/eviction, the only way to exercise "a CSV catalog entry is never downgraded"
+-- even though the live accessor stops answering it.
+function MOCK_CLEAR_ITEM_INFO_FULL(key) MOCK.itemInfoFull[key] = nil end
+
+-- ── C_AuctionHouse replicate-mode surface (ADR 0323 harness addition 2) ──────────
+-- Measured on the Forever beta (tests/client_profiles/measurements/
+-- forever_beta_1.60.1.69913_ledger_pass.json `replicate`): `GetReplicateItemInfo`'s 18
+-- positional returns, in the measured order; a refusal (the server throttle) produces
+-- NO event of any kind, so this models only the REQUEST half as a call-recording
+-- counter -- a spec drives the "was it answered" half itself by choosing whether to
+-- `FIRE("REPLICATE_ITEM_LIST_UPDATE")` afterward. Absent on every `classic_era*`
+-- profile (via `_TOGGLABLE_API` below, mirroring every other togglable namespace),
+-- present on `forever.json`.
+MOCK.replicateCalls = 0
+MOCK.replicateRows = {}   -- 1-indexed array of row tables (18 fields + link + timeLeftBand)
+C_AuctionHouse = {
+    ReplicateItems = function() MOCK.replicateCalls = MOCK.replicateCalls + 1 end,
+    GetNumReplicateItems = function() return #MOCK.replicateRows end,
+    GetReplicateItemInfo = function(i)
+        local r = MOCK.replicateRows[i]
+        if not r then return end
+        return r.name, r.texture, r.count, r.qualityID, r.usable, r.level, r.levelType,
+               r.minBid, r.minIncrement, r.buyoutPrice, r.bidAmount, r.highBidder,
+               r.bidderFullName, r.owner, r.ownerFullName, r.saleStatus, r.itemID,
+               r.hasAllInfo
+    end,
+    GetReplicateItemLink = function(i)
+        local r = MOCK.replicateRows[i]
+        return r and r.link or nil
+    end,
+    GetReplicateItemTimeLeft = function(i)
+        local r = MOCK.replicateRows[i]
+        return r and r.timeLeftBand or nil
+    end,
+}
+function MOCK_SET_REPLICATE_ROWS(rows) MOCK.replicateRows = rows end
+function MOCK_REPLICATE_CALL_COUNT() return MOCK.replicateCalls end
 
 -- ── Item tooltip capture (ADR 0345 harness addition) ─────────────────────────
 -- C_Item.RequestLoadItemDataByID / C_Item.IsItemDataCachedByID / C_TooltipInfo.GetItemByID
@@ -1292,6 +1354,18 @@ function GetInventoryItemLink() return nil end
 -- from whichever profile is loaded, AFTER the API-existence pass.
 Enum = { BagIndex = {}, EditModeSystem = {} }
 NUM_TOTAL_EQUIPPED_BAG_SLOTS = nil
+-- `Enum.AuctionHouseTimeLeftBand` (ADR 0323 harness addition 3) is deliberately NOT
+-- staged per client profile -- unlike BagIndex/EditModeSystem above, no in-game
+-- measurement of its real band names exists anywhere in this repo. `nil` by default
+-- (the client has no such enum -- D4's "enum absent" case); a spec stages real-or-
+-- synthetic band names per test via MOCK_SET_TIMELEFT_BAND_ENUM, never through
+-- Addon.__init__'s profile pass.
+function MOCK_SET_TIMELEFT_BAND_ENUM(t)
+    Enum.AuctionHouseTimeLeftBand = {}
+    for k, v in pairs(t) do
+        Enum.AuctionHouseTimeLeftBand[k] = v
+    end
+end
 -- Replace Enum.BagIndex's entries WHOLESALE from a profile's measured `enum_bag_index`
 -- dict -- a full replace, never a merge, so a profile that omits a name genuinely lacks
 -- it (mirrors MOCK_SET_UNKNOWN_EVENTS/MOCK_SET_RESTRICTED_EVENTS above).
@@ -2097,6 +2171,18 @@ function ACTIVE_TICKER_COUNT()
     end
     return n
 end
+-- Every non-cancelled ticker's interval (seconds), in registration order (ADR 0323
+-- harness addition 7) -- ACTIVE_TICKER_COUNT only counts; this also pins the EXACT
+-- seconds argument a ticker was armed with (e.g. proving a minutes-to-seconds
+-- conversion, or that an interval change re-arms at the new value).
+function TICKER_INTERVALS()
+    local out = {}
+    for i = 1, #_PENDING_TICKERS do
+        local t = _PENDING_TICKERS[i]
+        if not t.cancelled then out[#out + 1] = t.interval end
+    end
+    return out
+end
 
 -- dispatch an event through the addon's OnEvent, but only if registered (like the client)
 function FIRE(event, ...)
@@ -2108,6 +2194,35 @@ end
 function IS_REGISTERED(event)
     for i = 1, #_MOCK_FRAMES do
         if _MOCK_FRAMES[i]._events[event] == true then return true end
+    end
+    return false
+end
+-- Generic "type a slash command" dispatcher (ADR 0323 harness addition 6, promoted out
+-- of `tests/auctionflipper_mock.py`'s former private copy -- addon-agnostic: it scans
+-- EVERY registered `SLASH_<KEY><n>` global for the typed command, exactly like the
+-- real client resolving `/flip` or `/marketscanner` to whichever addon registered it,
+-- under whatever internal key name it chose) so a spec can drive a slash entry point
+-- without presupposing the addon's own SlashCmdList key. Returns false when nothing
+-- claimed the command.
+--
+-- Splits `cmd` on the FIRST run of whitespace and delivers the tail as the real
+-- client's own `msg` argument (ADR 0323 harness addition, folded into this promotion:
+-- the pre-0323 copy hardcoded `SlashCmdList[base]("", nil)`, which could never
+-- deliver an argument -- `/marketscanner interval 10` needs "interval 10" reaching
+-- the handler). A zero-argument command (every pre-0323 caller, e.g. "/flip") still
+-- resolves `rest` to "" exactly as before -- byte-identical for that case.
+function MOCK_RUN_SLASH(cmd)
+    local command, rest = cmd:match("^(%S+)%s*(.*)$")
+    command = command or cmd
+    rest = rest or ""
+    for k, v in pairs(_G) do
+        if type(k) == "string" and v == command then
+            local base = k:match("^SLASH_(.+)%d+$")
+            if base and SlashCmdList and SlashCmdList[base] then
+                SlashCmdList[base](rest, nil)
+                return true
+            end
+        end
     end
     return false
 end
@@ -2896,6 +3011,10 @@ local _TOGGLABLE_API = {
     "C_Cursor", "C_Cursor.GetCursorItem", "C_Item.GetStackCount",
     "C_Container.PickupContainerItem", "C_Container.SplitContainerItem",
     "DeleteCursorItem",
+    -- ADR 0323 D3/D6 (harness addition 2): the modern replicate-scan surface, measured
+    -- PRESENT on the Forever beta (issue #32) and absent from every `classic_era*`
+    -- profile (unmeasured there; the legacy client has no such namespace at all).
+    "C_AuctionHouse",
 }
 local function _nilTogglableApi(name)
     local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
@@ -2981,7 +3100,8 @@ class Addon:
     """A booted CharacterTracker instance over a mock WoW client. Set state with the
     `mock_*` helpers, `fire()` events, and read `db()`."""
 
-    def __init__(self, client: str = "classic_era", addon_path: Path | None = None,
+    def __init__(self, client: str = "classic_era",
+                 addon_path: Path | list[Path] | None = None,
                  saved_vars: dict | None = None, cvars: dict | None = None,
                  item_catalog: dict[str, "list[int] | str"] | None = None,
                  absent_api: tuple = (), absent_events: tuple = (),
@@ -3020,6 +3140,13 @@ class Addon:
         so a second addon boots into a FRESH `LuaRuntime` (each `Addon()` already gets
         its own) with the same mock surface plus whatever feature-specific mock a spec
         injects afterward (see `tests/auctionflipper_mock.py`).
+
+        `addon_path` MAY ALSO be a `list[Path]` (ADR 0323 harness addition 1): each file
+        is executed IN ORDER into the SAME Lua runtime, mirroring a toc's file list —
+        e.g. `addon_path=[MarketScanner.lua, Features/AuctionFlipper.lua]` boots the
+        foundation first (so its globals exist) then the feature module that reads them
+        at file-load time. A bare `Path` (every pre-0323 caller) stays a single-file
+        boot, byte-identical to before.
 
         `saved_vars` (ADR 0319, harness addition 3): a `{globalName: value}` dict staged
         as Lua globals AFTER `_PRELUDE` and BEFORE the addon chunk executes — modelling
@@ -3102,8 +3229,19 @@ class Addon:
                 "CharacterTrackerItemCatalog = {%s}" % ", ".join(entries)
             )
         self._addon_path = addon_path or _ADDON
-        self.lua.execute(self._addon_path.read_text())
+        for p in self._addon_files():
+            self.lua.execute(p.read_text())
         self.g = self.lua.globals()
+
+    def _addon_files(self) -> list[Path]:
+        """`self._addon_path` normalized to a list (ADR 0323 harness addition 1): a bare
+        `Path` (every pre-0323 caller) becomes a single-element list, executed exactly as
+        before -- byte-identical. A `list`/`tuple` of paths is executed IN ORDER into the
+        SAME Lua runtime, modelling a toc's file list (e.g. the MarketScanner foundation
+        must install its globals before a `Features/*.lua` module that reads them at
+        file-load time runs)."""
+        p = self._addon_path
+        return list(p) if isinstance(p, (list, tuple)) else [p]
 
     # ADR 0353 harness additions ---------------------------------------------
     @staticmethod
@@ -4315,11 +4453,13 @@ class Addon:
         cascade (and, once ADR 0136's feature exists, its orphan-recovery step). The in-memory
         ``openRun`` is gone after this, so a run only survives across it via the SV slot.
 
-        Re-executes whichever addon file THIS instance was booted with (`self._addon_path`,
-        ADR 0291) — CharacterTracker for every pre-0291 caller, unaffected."""
+        Re-executes whichever addon file(s) THIS instance was booted with
+        (`self._addon_path`, ADR 0291; a list re-executes each in order, ADR 0323
+        harness addition 1) — CharacterTracker for every pre-0291 caller, unaffected."""
         self.g.MOCK_RESET_FRAMES()   # the pre-reload frame must stop receiving events
         self.g.MOCK_RESET_HOOKS()    # a real reload drops every hook the old chunk installed
-        self.lua.execute(self._addon_path.read_text())
+        for p in self._addon_files():
+            self.lua.execute(p.read_text())
         self.g = self.lua.globals()
         self.g._PENDING_TIMERS = self.lua.table()    # drop pre-reload timer closures
         self.g._PENDING_TICKERS = self.lua.table()   # drop pre-reload ticker entries too
@@ -5119,6 +5259,26 @@ class Addon:
         calling this again delivers the SAME entries again (call ``set_time`` between
         flushes to model the clock actually advancing a tick)."""
         self.g.FLUSH_TICKERS()
+
+    def ticker_intervals(self) -> list[float]:
+        """Every non-cancelled ``C_Timer.NewTicker`` interval (seconds), in registration
+        order (ADR 0323 harness addition 7) — ``ACTIVE_TICKER_COUNT()`` only counts; this
+        also pins the EXACT seconds argument each running ticker was armed with (e.g.
+        proving a minutes-to-seconds conversion, or that changing a setting re-arms the
+        ticker at the new value rather than leaving the old one running)."""
+        raw = _to_py(self.g.TICKER_INTERVALS())
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
+
+    def run_slash(self, cmd: str) -> bool:
+        """Type a slash command through the client's generic resolution (ADR 0323
+        harness addition 6, promoted out of ``tests/auctionflipper_mock.py``'s former
+        private ``MOCK_RUN_SLASH`` copy): scans every registered ``SLASH_<KEY><n>``
+        global for ``cmd``, exactly like the real client resolving ``/flip`` or
+        ``/marketscanner`` to whichever addon registered it. Returns ``False`` if
+        nothing claimed the command."""
+        return bool(self.g.MOCK_RUN_SLASH(cmd))
 
     def stats(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
         """The character's ``["stats"]`` latest-wins stat-sheet snapshot (ADR 0126/0300) as a

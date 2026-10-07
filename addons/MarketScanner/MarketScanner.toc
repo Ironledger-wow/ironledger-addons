@@ -1,11 +1,13 @@
-## Interface: 11509
-## Title: AuctionFlipper
-## Notes: Stages AH vendor-flip candidates from AHDB's live scan and buys the top one, one keypress at a time.
+## Interface: 11509, 16001
+## Title: MarketScanner
+## Notes: Scans the auction house (full snapshot, on a schedule and on request), holds the latest scan in memory, and powers market features -- AuctionFlipper is the first.
 ## Version: 1.0.0
+## SavedVariables: MarketScannerDB
 
 # Bindings.xml is deliberately NOT listed here. The client loads that file
 # automatically; listing it makes the client ALSO parse it under the UI XML
 # schema, where <Binding> is not a valid element, producing "Unrecognized XML:
 # Binding" on every login. No installed addon that ships one lists it.
 
-AuctionFlipper.lua
+MarketScanner.lua
+Features/AuctionFlipper.lua
