@@ -48,6 +48,7 @@
   ],
   "unknown_events": [
     "AUCTION_BIDDER_LIST_UPDATE",
+    "AUCTION_ITEM_LIST_UPDATE",
     "AUCTION_OWNED_LIST_UPDATE",
     "CRAFT_SHOW",
     "CRAFT_UPDATE",

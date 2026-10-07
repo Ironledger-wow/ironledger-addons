@@ -1219,7 +1219,16 @@ local button = CreateFrame("Button", "AuctionFlipperExecuteButton", UIParent)
 _G["AuctionFlipperExecuteButton"] = button
 button:RegisterEvent("AUCTION_HOUSE_SHOW")
 button:RegisterEvent("AUCTION_HOUSE_CLOSED")
-button:RegisterEvent("AUCTION_ITEM_LIST_UPDATE")
+-- ADR 0323 D3/D7 arm selection, same test as the foundation's own (existence of
+-- `C_AuctionHouse`, ADR 0322 D1): AUCTION_ITEM_LIST_UPDATE is the legacy "list"
+-- browse refreshing, an event the modern client simply does not have (measured on
+-- the Forever beta, 2026-10-07: "Attempt to register unknown event"). Registering
+-- it unconditionally crashed every Forever boot; this file's modern-arm work (a
+-- replicate-driven restage, D7) is already fully served by the foundation's own
+-- scan callback above, so there is nothing to lose by never registering it there.
+if not C_AuctionHouse then
+    button:RegisterEvent("AUCTION_ITEM_LIST_UPDATE")
+end
 button:SetScript("OnEvent", function(self, event, ...)
     if event == "AUCTION_HOUSE_SHOW" then
         AuctionFlipper.Stage(true)

@@ -198,11 +198,77 @@ local function updateItemDBEntry(v4key, link)
     end
 end
 
+-- ── the catalog index: one pass over itemDB per restage, never one per item ─────
+-- Bugfix, measured on the Forever beta (2026-10-07): GetItemLink/GetVendorPrice
+-- (via bestItemDBEntry) and eraListingsForItem each used to walk the WHOLE itemDB
+-- table independently for EVERY item id Stage() asked about, so one restage over a
+-- realm's catalog was quadratic in item count (181 catalog walks for 60 items) --
+-- the client killed it ("script ran too long" inside GetItemLink) and the addon
+-- became unresponsive.
+--
+-- This index is built in exactly ONE pass over itemDB, preserving
+-- bestItemDBEntry's own smallest-v4key tie-break rule exactly -- for both the link
+-- and the vendor-price answers, which can land on different v4keys when the
+-- smallest-keyed variant of an item has no resolved price yet -- plus, for Era, the
+-- full list of links sharing that item id (several random-property v4keys can share
+-- one item id), which eraListingsForItem needs to query every one of them, not just
+-- the smallest.
+--
+-- Cached across lookups within one restage, and invalidated (never eagerly
+-- rebuilt -- the next lookup rebuilds it lazily) at the three points the catalog can
+-- actually change: GetItemIds() (the start of every restage, both arms) and
+-- runScanCallbacks() (a modern scan landing, or Era's AHDB end-of-scan, both of
+-- which update the catalog just before running the registered restage) -- so no
+-- lookup inside the restage that follows either one can ever see a stale table.
+local catalogIndex = nil
+
+local function invalidateCatalogIndex()
+    catalogIndex = nil
+end
+
+local function buildCatalogIndex()
+    local itemDB = currentItemDB()
+    local index = {}
+    if type(itemDB) == "table" then
+        for v4key, raw in pairs(itemDB) do
+            if type(v4key) == "string" and v4key:sub(1, 1) ~= "_" then
+                local vendorPrice, itemLink = parseItemDBEntry(raw)
+                local itemId = itemLink and itemIdFromLink(itemLink) or nil
+                if itemId then
+                    local entry = index[itemId]
+                    if not entry then
+                        entry = { links = {} }
+                        index[itemId] = entry
+                    end
+                    if not entry.linkKey or v4key < entry.linkKey then
+                        entry.linkKey = v4key
+                        entry.link = itemLink
+                    end
+                    if vendorPrice and (not entry.priceKey or v4key < entry.priceKey) then
+                        entry.priceKey = v4key
+                        entry.vendorPrice = vendorPrice
+                    end
+                    entry.links[#entry.links + 1] = itemLink
+                end
+            end
+        end
+    end
+    return index
+end
+
+local function catalogIndexEntry(itemId)
+    if not catalogIndex then
+        catalogIndex = buildCatalogIndex()
+    end
+    return catalogIndex[itemId]
+end
+
 -- ── D5: the foundation's lookup API -- the ONLY thing a feature reads ───────────
 -- Modern arm: `itemIdOrder` (first-discovered order, the pinned behaviour) -- Era
 -- never runs `handleReplicateUpdate`, so that list stays empty there; Era instead
 -- walks AHDB's own persistent itemDB catalog fresh every call (no pinned order).
 function MarketScanner.GetItemIds()
+    invalidateCatalogIndex()
     if isModern then
         local out = {}
         for i = 1, #itemIdOrder do out[i] = itemIdOrder[i] end
@@ -225,38 +291,14 @@ function MarketScanner.GetItemIds()
     return out
 end
 
--- Shared by GetItemLink/GetVendorPrice below: walk itemDB for every v4key resolving
--- to `itemId`, keeping the (vendorPrice, itemLink) pair at the SMALLEST such v4key
--- (an arbitrary but stable tie-break across several random-property variants sharing
--- one item id). `requireVendorPrice` narrows the walk to entries with a KNOWN vendor
--- price -- GetVendorPrice has nothing to answer for an uncached entry, while
--- GetItemLink can still name its link.
-local function bestItemDBEntry(itemId, requireVendorPrice)
-    local itemDB = currentItemDB()
-    if type(itemDB) ~= "table" then return nil, nil end
-    local bestKey, bestPrice, bestLink = nil, nil, nil
-    for v4key, raw in pairs(itemDB) do
-        if type(v4key) == "string" and v4key:sub(1, 1) ~= "_" then
-            local vendorPrice, itemLink = parseItemDBEntry(raw)
-            local matches = itemLink and itemIdFromLink(itemLink) == itemId
-            if matches and (not requireVendorPrice or vendorPrice) then
-                if not bestKey or v4key < bestKey then
-                    bestKey, bestPrice, bestLink = v4key, vendorPrice, itemLink
-                end
-            end
-        end
-    end
-    return bestPrice, bestLink
-end
-
 function MarketScanner.GetItemLink(itemId)
-    local _price, link = bestItemDBEntry(itemId, false)
-    return link
+    local entry = catalogIndexEntry(itemId)
+    return entry and entry.link or nil
 end
 
 function MarketScanner.GetVendorPrice(itemId)
-    local price, _link = bestItemDBEntry(itemId, true)
-    return price
+    local entry = catalogIndexEntry(itemId)
+    return entry and entry.vendorPrice or nil
 end
 
 local function eraListingsForItem(itemId)
@@ -264,25 +306,20 @@ local function eraListingsForItem(itemId)
     if type(AuctionDB) ~= "table" or type(AuctionDB.AHGetAuctionInfoByLink) ~= "function" then
         return out
     end
-    local itemDB = AuctionDBSaved and AuctionDBSaved[ITEMDB_KEY]
-    if type(itemDB) ~= "table" then return out end
-    for v4key, raw in pairs(itemDB) do
-        if type(v4key) == "string" and v4key:sub(1, 1) ~= "_" then
-            local _vendorPrice, itemLink = parseItemDBEntry(raw)
-            if itemLink and itemIdFromLink(itemLink) == itemId then
-                local res = AuctionDB:AHGetAuctionInfoByLink(itemLink)
-                if type(res) == "table" and not res.error and res.found == true
-                        and type(res.rawData) == "table" then
-                    for _seller, auctionsBySeller in pairs(res.rawData) do
-                        if type(auctionsBySeller) == "table" then
-                            for _, auctionStr in ipairs(auctionsBySeller) do
-                                local timeLeft, itemCount, minBid, buyoutPrice, bidAmount =
-                                    AuctionDB:extractAuctionData(auctionStr)
-                                if itemCount and itemCount > 0 then
-                                    out[#out + 1] = listingRow(
-                                        itemCount, buyoutPrice, minBid, bidAmount, timeLeft)
-                                end
-                            end
+    local entry = catalogIndexEntry(itemId)
+    if not entry then return out end
+    for _, itemLink in ipairs(entry.links) do
+        local res = AuctionDB:AHGetAuctionInfoByLink(itemLink)
+        if type(res) == "table" and not res.error and res.found == true
+                and type(res.rawData) == "table" then
+            for _seller, auctionsBySeller in pairs(res.rawData) do
+                if type(auctionsBySeller) == "table" then
+                    for _, auctionStr in ipairs(auctionsBySeller) do
+                        local timeLeft, itemCount, minBid, buyoutPrice, bidAmount =
+                            AuctionDB:extractAuctionData(auctionStr)
+                        if itemCount and itemCount > 0 then
+                            out[#out + 1] = listingRow(
+                                itemCount, buyoutPrice, minBid, bidAmount, timeLeft)
                         end
                     end
                 end
@@ -368,6 +405,11 @@ function MarketScanner.RegisterScanCallback(fn)
 end
 
 local function runScanCallbacks()
+    -- ADR 0323 D5 bugfix: a landed scan (modern replicate update, or Era's AHDB
+    -- end-of-scan -- both call this right after the catalog is updated) is one of
+    -- the three points the catalog index above must drop, so the restage this
+    -- triggers never reads a stale table.
+    invalidateCatalogIndex()
     for i = 1, #scanCallbacks do
         scanCallbacks[i]()
     end

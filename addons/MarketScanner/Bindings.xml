@@ -10,7 +10,7 @@
 		description="Buy the top staged AuctionFlipper candidate"
 		click="AuctionFlipperExecuteButton:LeftButton" />
 	<!--
-		ADR 0323 D1.4 -- the foundation's own on-request scan binding. A plain button,
+		ADR 0323 D1.4: the foundation's own on-request scan binding. A plain button,
 		same reasoning as AuctionFlipperExecuteButton above: the operator binds whatever
 		key they want in the standard Key Bindings panel, and a click works too.
 	-->
