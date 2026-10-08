@@ -10,10 +10,15 @@
 -- Client selection mirrors the sibling AuctionFlipper's own history: the existence of
 -- `C_AuctionHouse` picks the arm, exactly as the modern-client ADRs this one amends
 -- already do.
---   MODERN arm (C_AuctionHouse present) -- D3/D4: this file itself scans, via
---   `C_AuctionHouse.ReplicateItems()`/`REPLICATE_ITEM_LIST_UPDATE`, on a schedule and
---   on request, and records the result in its own SavedVariables, `MarketScannerDB`,
---   in AHDB's own record shape (D4) so the existing ingest reads it unchanged.
+--   MODERN arm (C_AuctionHouse present) -- D3/D4, as amended by the operator's
+--   "Rulings at implementation" (R1/R2/R3): this file itself scans, via
+--   `C_AuctionHouse.ReplicateItems()`/`REPLICATE_ITEM_LIST_UPDATE`, ONLY on request
+--   (never automatically -- no on-open request, no periodic timer), reads and records
+--   only the first answer to its own outstanding request (every further firing is
+--   ignored until the next request, and an answer nobody here asked for is never
+--   read), and announces the request's start and its answer's finish in chat. It
+--   records the result in its own SavedVariables, `MarketScannerDB`, in AHDB's own
+--   record shape (D4) so the existing ingest reads it unchanged.
 --   LEGACY arm (no `C_AuctionHouse`) -- D6: this file never scans and writes nothing;
 --   it serves the SAME lookup API by reading straight through AHDB's own public
 --   accessors (`AuctionDBSaved`, `AuctionDB:AHGetAuctionInfoByLink`), and it installs
@@ -23,7 +28,6 @@
 
 local PROJECT_ID = tostring(WOW_PROJECT_ID)
 local ITEMDB_KEY = "itemDB_" .. PROJECT_ID
-local DEFAULT_INTERVAL_MINUTES = 5
 
 local isModern = C_AuctionHouse ~= nil
 
@@ -33,12 +37,11 @@ MarketScanner = MarketScanner or {}
 local scanCallbacks = {}          -- D5: RegisterScanCallback registrants, in order.
 local latestScan = nil            -- modern arm only: { ts, realm, listingsByItemId }.
 local ahOpen = false              -- modern arm only: is the auction house open now.
-local hasOpenedOnce = false       -- modern arm only: has AUCTION_HOUSE_SHOW fired yet
-                                   -- this addon load -- gates the one-time immediate
-                                   -- request D3's "requests a snapshot when it opens"
-                                   -- describes; a later reopen relies on the ticker
-                                   -- (already running again) and on-request instead.
-local scanTicker = nil            -- modern arm only: the running C_Timer.NewTicker.
+local requestOutstanding = false  -- modern arm only (ADR 0323 R2): set by RequestScan
+                                   -- when it actually calls ReplicateItems; cleared by
+                                   -- the first REPLICATE_ITEM_LIST_UPDATE that follows.
+                                   -- An answer that lands with nothing outstanding --
+                                   -- another addon's own request -- is never read.
 
 -- D5's "the item universe", in FIRST-DISCOVERED order (never re-sorted): the order a
 -- v4key's item id was first seen across every scan this addon load has processed,
@@ -348,48 +351,20 @@ function MarketScanner.IsScanInFlight()
         and (AuctionDB.waitingForAH == true or AuctionDB.AHinDump == true)
 end
 
-function MarketScanner.GetIntervalMinutes()
-    return (MarketScannerDB and MarketScannerDB.intervalMinutes) or DEFAULT_INTERVAL_MINUTES
-end
-
 local function requestReplicateScan()
     if C_AuctionHouse and C_AuctionHouse.ReplicateItems then
         C_AuctionHouse.ReplicateItems()
     end
 end
 
-local function stopScanTicker()
-    if scanTicker then
-        scanTicker:Cancel()
-        scanTicker = nil
-    end
-end
-
--- Idempotent install: cancels whatever ticker is already running (never stacks a
--- second one) and starts a fresh one at the CURRENT interval setting.
-local function startScanTicker()
-    stopScanTicker()
-    if C_Timer and C_Timer.NewTicker then
-        scanTicker = C_Timer.NewTicker(MarketScanner.GetIntervalMinutes() * 60,
-                                        requestReplicateScan)
-    end
-end
-
-function MarketScanner.SetIntervalMinutes(n)
-    if type(n) ~= "number" then return false end
-    if n % 1 ~= 0 then return false end
-    if n <= 0 then return false end
-    MarketScannerDB = MarketScannerDB or {}
-    MarketScannerDB.intervalMinutes = n
-    if isModern and ahOpen then
-        startScanTicker()   -- D3: a mid-session change restarts the ticker NOW.
-    end
-    return true
-end
-
+-- ADR 0323 R1: the `interval` setting (and its ticker) is removed entirely -- a scan
+-- happens only on request, never on a timer. `GetIntervalSeconds` keeps its name (D5's
+-- surface) but on the modern arm there is simply no cadence left to age against, so it
+-- answers nil; on Era it still passes AHDB's own `AuctionDB.tickerInterval` through
+-- unchanged (preserving 0291 D15's age colouring exactly).
 function MarketScanner.GetIntervalSeconds()
     if isModern then
-        return MarketScanner.GetIntervalMinutes() * 60
+        return nil
     end
     local t = AuctionDB and AuctionDB.tickerInterval
     if type(t) == "number" then return t end
@@ -422,6 +397,10 @@ local function formatAgeSeconds(age)
     return math.floor(age / 86400) .. "d"
 end
 
+-- ADR 0323 R3: a request announces its start in chat, naming the scan and the
+-- existing last-answer age (D1.4's wording); R2: this is also the ONLY place that
+-- sets `requestOutstanding`, so `handleReplicateUpdate` below can tell its own
+-- request's answer apart from one nobody here asked for.
 function MarketScanner.RequestScan()
     if not isModern then
         say("MarketScanner: this client scans through AHDB. Open the auction house "
@@ -433,15 +412,16 @@ function MarketScanner.RequestScan()
         return
     end
     requestReplicateScan()
+    requestOutstanding = true
     local state = MarketScanner.GetScanState()
     if state.state == "ok" and state.ts then
         local now = GetServerTime and GetServerTime() or state.ts
         local age = now - state.ts
         if age < 0 then age = 0 end
-        say("MarketScanner: scan requested. The last answer landed "
+        say("MarketScanner: scan began. Last answer landed "
             .. formatAgeSeconds(age) .. " ago.")
     else
-        say("MarketScanner: scan requested. No answer has landed yet.")
+        say("MarketScanner: scan began. No answer has landed yet.")
     end
 end
 
@@ -510,7 +490,17 @@ local DATA_FORMAT_INFO = "v4key!seller1/timeleft,itemCount,minBid,buyoutPrice,cu
     .. "&auction2&auction3!seller2/a1&a2 ...\\n(grouped by itemKey, seller) with "
     .. "auction units being timeleft,itemCount,minBid,buyoutPrice,curBid"
 
+-- ADR 0323 R2: `REPLICATE_ITEM_LIST_UPDATE` carries no requester, and the game fires it
+-- MANY times per snapshot (measured on the Forever beta). Only the answer to THIS
+-- addon's own outstanding request is read at all -- an update with nothing outstanding
+-- returns before even calling `GetNumReplicateItems`, and the flag is cleared here so
+-- every further firing is ignored until the next `RequestScan()`.
 local function handleReplicateUpdate()
+    if not requestOutstanding then
+        return
+    end
+    requestOutstanding = false
+
     local n = C_AuctionHouse.GetNumReplicateItems and C_AuctionHouse.GetNumReplicateItems() or 0
     local groupOrder, groupAuctions, groupLink = {}, {}, {}
     local listingsByItemId = {}
@@ -552,10 +542,6 @@ local function handleReplicateUpdate()
     MarketScannerDB = MarketScannerDB or {}
     MarketScannerDB.ah = MarketScannerDB.ah or {}
     local ah = MarketScannerDB.ah
-    local lastRecorded = ah[#ah]
-    if lastRecorded and lastRecorded.data == dataBlob then
-        return   -- D3: the same snapshot re-announced -- not a new scan.
-    end
 
     for i = 1, #groupOrder do
         local v4key = groupOrder[i]
@@ -587,6 +573,12 @@ local function handleReplicateUpdate()
     }
 
     runScanCallbacks()
+
+    -- ADR 0323 R3: the finish line, naming the listing count and the distinct item
+    -- (v4key) count -- the absence of this line (a silent refusal, or an ignored
+    -- further firing) is itself the report that no answer came/was recorded.
+    say("MarketScanner: scan finished. " .. tostring(n) .. " listings, "
+        .. tostring(#groupOrder) .. " items.")
 end
 
 -- ── LEGACY arm: AHDB's own end-of-scan hook, wrapped (moved from AuctionFlipper,
@@ -627,22 +619,19 @@ if isModern then
     foundationFrame:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
 end
 
+-- ADR 0323 R1: AUCTION_HOUSE_SHOW only tracks whether the AH is open (so RequestScan's
+-- guard and Era's AHDB wrap keep working) -- it never requests a snapshot itself, and
+-- no ticker of any kind is ever started.
 foundationFrame:SetScript("OnEvent", function(self, event, ...)
     if event == "AUCTION_HOUSE_SHOW" then
         if isModern then
             ahOpen = true
-            if not hasOpenedOnce then
-                hasOpenedOnce = true
-                requestReplicateScan()
-            end
-            startScanTicker()
         else
             installAHendOfScanWrap()
         end
     elseif event == "AUCTION_HOUSE_CLOSED" then
         if isModern then
             ahOpen = false
-            stopScanTicker()
         end
     elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
         handleReplicateUpdate()
@@ -650,24 +639,18 @@ foundationFrame:SetScript("OnEvent", function(self, event, ...)
 end)
 
 -- ── the on-request entry points (D1.4): a slash command and a published key
--- binding, both landing on MarketScanner.RequestScan() ──────────────────────────
+-- binding, both landing on MarketScanner.RequestScan() -- the ONLY way a scan ever
+-- happens (R1). The `interval` subcommand is removed outright (R1): an unrecognized
+-- subcommand (including the old "interval") falls through to the usage line, which
+-- names `scan` only.
 SLASH_MARKETSCANNER1 = "/marketscanner"
 SlashCmdList["MARKETSCANNER"] = function(msg)
     msg = msg or ""
-    local sub, rest = msg:match("^(%S*)%s*(.*)$")
-    sub = sub or ""
+    local sub = msg:match("^(%S*)") or ""
     if sub == "scan" then
         MarketScanner.RequestScan()
-    elseif sub == "interval" then
-        local n = tonumber(rest)
-        if n and MarketScanner.SetIntervalMinutes(n) then
-            say("MarketScanner: scan interval set to " .. tostring(n) .. " minutes.")
-        else
-            say("MarketScanner: that is not a valid interval. The scan interval is "
-                .. "unchanged.")
-        end
     else
-        say("MarketScanner: usage - /marketscanner scan, /marketscanner interval <minutes>.")
+        say("MarketScanner: usage - /marketscanner scan.")
     end
 end
 

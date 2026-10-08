@@ -805,10 +805,15 @@ function MOCK_CLEAR_ITEM_INFO_FULL(key) MOCK.itemInfoFull[key] = nil end
 -- profile (via `_TOGGLABLE_API` below, mirroring every other togglable namespace),
 -- present on `forever.json`.
 MOCK.replicateCalls = 0
+MOCK.getNumReplicateItemsCalls = 0   -- ADR 0323 R2: proves an unrequested answer is
+                                      -- never even READ (no GetNumReplicateItems call)
 MOCK.replicateRows = {}   -- 1-indexed array of row tables (18 fields + link + timeLeftBand)
 C_AuctionHouse = {
     ReplicateItems = function() MOCK.replicateCalls = MOCK.replicateCalls + 1 end,
-    GetNumReplicateItems = function() return #MOCK.replicateRows end,
+    GetNumReplicateItems = function()
+        MOCK.getNumReplicateItemsCalls = MOCK.getNumReplicateItemsCalls + 1
+        return #MOCK.replicateRows
+    end,
     GetReplicateItemInfo = function(i)
         local r = MOCK.replicateRows[i]
         if not r then return end
@@ -828,6 +833,10 @@ C_AuctionHouse = {
 }
 function MOCK_SET_REPLICATE_ROWS(rows) MOCK.replicateRows = rows end
 function MOCK_REPLICATE_CALL_COUNT() return MOCK.replicateCalls end
+-- ADR 0323 R2 (additive): how many times GetNumReplicateItems() has been called --
+-- an unrequested REPLICATE_ITEM_LIST_UPDATE must leave this at its pre-fire value,
+-- proving the answer was never read at all, not merely "read but not recorded".
+function MOCK_GET_NUM_REPLICATE_ITEMS_CALL_COUNT() return MOCK.getNumReplicateItemsCalls end
 
 -- ── Item tooltip capture (ADR 0345 harness addition) ─────────────────────────
 -- C_Item.RequestLoadItemDataByID / C_Item.IsItemDataCachedByID / C_TooltipInfo.GetItemByID
