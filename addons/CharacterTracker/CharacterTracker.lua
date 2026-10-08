@@ -1,5 +1,11 @@
 -- CharacterTracker — a first-party WoW Classic Era addon (ADRs 0031/0036/0038).
 --
+-- `ns` is the addon's private namespace (ADR 0336 D10): the second vararg the client passes
+-- every toc file. This file publishes the core helpers a ledger file (QuestLedger.lua, listed
+-- after this file in the toc) needs: ns.entry, ns.guarded, ns.snapshotReputation,
+-- ns.questTitle, ns.isSecret and ns.on.
+local _, ns = ...
+--
 -- One job: snapshot THIS character's persistent state into an account-wide
 -- SavedVariables table (`CharacterTrackerDB`), refreshed just by playing. It
 -- started life as SkillsTracker (skills only, ADR 0031) and was generalized into a
@@ -64,10 +70,12 @@
 --   ["editmode"]     — Edit Mode layout metadata (latest-wins)                 (ADR 0260, re-read FLAT by ADR 0334 D4-D6; independent clock — PLAYER_LOGIN + EDIT_MODE_LAYOUTS_UPDATED ONLY, never polled (D8); every C_EditMode read pcall-guarded behind an existence check; { ts=, activeLayout=, presetCount= (KEY ABSENT when the preset manager is absent/errors), activePreset={name=,type=} (ONLY when activeLayout indexes a known preset), layouts = { [i] = {name=, type=, systems = { [j] = {system=, systemIndex=(nil for a single-instance system), systemName=(reverse Enum.EditModeSystem lookup, absent if unknown), isInDefaultPosition=} } } } — `anchorInfo`/`settings` are NEVER emitted; OMITTED ENTIRELY — never partial — when C_EditMode is absent, lacks a `layouts` key, or a read errors; an explicit EMPTY `layouts` still writes the section)
 --   ["charters"]     — guild/arena charter petition encounters (append-only)        (ADR 0312; PETITION_SHOW opens an in-memory pending record from GetPetitionInfo(), a SignPetition hooksecurefunc stamps signedTs (first stamp wins), PETITION_CLOSED/PLAYER_LOGOUT commits; identity-keyed re-show refreshes in place; {shownTs, signedTs, petitionType, title, originator, isOriginator, minSigs, maxSigs}, ring capped CHARTER_BUFFER_CAP, append-only; NO persisted scratch slot -- a hard disconnect loses the pending record, unlike ["openRun"])
 --
+--   ["questTurnIns"] — quest turn-in ledger (append-only)                (ADR 0336; written by QuestLedger.lua, ONLY while the global `Journalator` is nil; QUEST_TURNED_IN opens a record, QUEST_LOOT_RECEIVED rewards join it by questID, a QUEST_COMPLETE reputation baseline is diffed at a ~1s settle; {ts, questId, questName, xp, money, mapId, rewards={{itemId, qty}}, rep={{factionId, change}} | ABSENT = unknown}, ring capped QUEST_TURNIN_CAP, append-only)
+--
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
 -- ["spellLearns"], ["xp_gains"], ["deaths"], ["consumables"], ["destroyed"],
 -- ["crafts"], ["groupSessions"], ["skill_events"], ["mailReceived"], ["mailMoney"], ["respecs"],
--- ["auctionEndings"], ["charters"],
+-- ["auctionEndings"], ["charters"], ["questTurnIns"],
 -- ["zone_visits"], ["pvpKills"], and ["bgResults"] are the append-only sections: an ARRAY of samples/events, not a
 -- latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
 -- where a time series is the point (net-worth-over-time; a coarse cross-check on
@@ -114,6 +122,7 @@
 -- app/ingest_weapon_skills.py (["weapon_skills"] -> character_weapon_skill).
 -- app/ingest_actionbars.py (["actionbars"]/["uiframes"]/["editmode"] -> character_action_slot/
 --   character_action_bar/character_ui_viewport/character_editmode_system, ADR 0260).
+-- app/ingest_quest_turnins.py (["questTurnIns"] -> journal_quest/journal_quest_reward, ADR 0336).
 -- app/ingest_item_tooltips.py (["itemTooltips"] -> item_tooltip, ADR 0345 -- ACCOUNT-WIDE,
 --   a sibling of ["chars"], not nested under any one character).
 -- We own this schema, so it is shaped for a clean line-oriented parse (mirrors how we
@@ -124,7 +133,8 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 69  -- ADR 0365: a profession row carries its skill-line id (modern arm)
+local SCHEMA_VERSION = 70  -- ADR 0336: the ["questTurnIns"] quest turn-in ledger (QuestLedger.lua)
+-- (69) ADR 0365: a profession row carries its skill-line id (modern arm)
 -- (68) ADR 0352: a consumable use is read from the player's own cast
 -- (67) ADR 0351: a destroy's quantity comes from the call that loaded the cursor
 -- (66) ADR 0349 D1: a craft's profession is read from its own spell id
@@ -191,6 +201,11 @@ do
         } },
         ["spellLearns"] = { alts = {
             { "event:LEARNED_SPELL_IN_TAB" },
+        } },
+        -- ADR 0336: reputation, map and title accessors degrade to absent and are not
+        -- requirements; the Journalator gate is not a capability gap either.
+        ["questTurnIns"] = { alts = {
+            { "event:QUEST_TURNED_IN" },
         } },
         ["xp_gains.mobLevel"] = { feeds = COMBAT_LOG, alts = { clog } },
         ["dungeons.kills"]    = { feeds = COMBAT_LOG, alts = { clog } },
@@ -2404,19 +2419,63 @@ do
         return quests
     end
 
+    -- The arm both the snapshot and the title lookup walk, chosen by EXISTENCE (ADR 0350 D1):
+    -- the namespace arm when all five C_QuestLog accessors exist, else the Era legacy arm,
+    -- else nil.
+    local function questLogArm()
+        local q = C_QuestLog
+        if q and q.GetNumQuestLogEntries and q.GetInfo and q.IsComplete
+           and q.IsFailed and q.GetQuestObjectives then
+            return "namespace"
+        elseif GetNumQuestLogEntries and GetQuestLogTitle
+               and q and q.GetQuestObjectives then
+            return "legacy"
+        end
+        return nil
+    end
+
+    -- ADR 0336: the title of a quest currently in the log, read through the same arm the
+    -- snapshot uses. nil when the quest is not in the log, the log cannot be read, or the
+    -- title is secret/empty (the ledger stores nothing rather than an invented name).
+    ns.questTitle = function(questID)
+        if type(questID) ~= "number" then return nil end
+        local arm = questLogArm()
+        if not arm then return nil end
+        local ok, title = pcall(function()
+            if arm == "namespace" then
+                local num = C_QuestLog.GetNumQuestLogEntries()
+                if type(num) ~= "number" then return nil end
+                for i = 1, num do
+                    local info = C_QuestLog.GetInfo(i)
+                    if type(info) == "table" and not info.isHeader and info.questID == questID then
+                        return info.title
+                    end
+                end
+            else
+                for i = 1, GetNumQuestLogEntries() do
+                    local title, _, _, isHeader, _, _, _, id = GetQuestLogTitle(i)
+                    if not isHeader and id == questID then return title end
+                end
+            end
+            return nil
+        end)
+        if not ok or type(title) ~= "string" or title == "" or ns.isSecret(title) then
+            return nil
+        end
+        return title
+    end
+
     -- Settle-capture: arm chosen by EXISTENCE per capture (ADR 0350 D1): the namespace arm
     -- when all five C_QuestLog accessors exist, else the Era legacy arm, else NO write (never
     -- clobbering a prior snapshot). The outer pcall backstops a total failure of the walk.
     -- `ts` is stamped at settle time (mirrors captureStats), not at the arming trigger.
     local function captureQuestLog()
         if not capture.ok("questlog") then return end   -- ADR 0353: neither arm's accessors exist
+        local arm = questLogArm()
         local walk
-        local q = C_QuestLog
-        if q and q.GetNumQuestLogEntries and q.GetInfo and q.IsComplete
-           and q.IsFailed and q.GetQuestObjectives then
+        if arm == "namespace" then
             walk = snapshotQuestLogNamespace
-        elseif GetNumQuestLogEntries and GetQuestLogTitle
-               and q and q.GetQuestObjectives then
+        elseif arm == "legacy" then
             walk = snapshotQuestLog
         else
             return
@@ -4808,10 +4867,37 @@ end
 -- ADR 0331 D1: every handler runs through the SAME guard the multi-step handlers above use
 -- their steps through, so an unguarded single-step handler still can't unwind the dispatcher
 -- or corrupt a LATER event's dispatch in the same session.
-frame:SetScript("OnEvent", function(_, event, ...)
-    local h = handlers[event]
-    if h then guarded(h, ...) end
-end)
+--
+-- ADR 0336 D10: a ledger file registers through `ns.on`. Its listeners run AFTER the core
+-- handler for the event (if any), each through `guarded`, so a throwing listener fails
+-- alone and never displaces or breaks the core handler (ADR 0281's QUEST_TURNED_IN
+-- suppression stays where it is). An event no core handler registered is registered here,
+-- recording `capture.events` exactly as the load-time loop does.
+do
+    local listeners = {}
+    ns.entry = entry
+    ns.guarded = guarded
+    ns.snapshotReputation = snapshotReputation
+    ns.isSecret = isSecretValue
+    ns.on = function(event, fn)
+        local list = listeners[event]
+        if not list then list = {}; listeners[event] = list end
+        list[#list + 1] = fn
+        if capture.events[event] == nil and capture.wants(event) then
+            local ok = pcall(frame.RegisterEvent, frame, event)
+            local okRegistered, registered = pcall(frame.IsEventRegistered, frame, event)
+            capture.events[event] = ok and okRegistered and registered == true or false
+        end
+    end
+    frame:SetScript("OnEvent", function(_, event, ...)
+        local h = handlers[event]
+        if h then guarded(h, ...) end
+        local list = listeners[event]
+        if list then
+            for _, fn in ipairs(list) do guarded(fn, ...) end
+        end
+    end)
+end
 
 -- Money liveness heartbeat (ADR 0046): append the current balance on a ~15-min tick
 -- even when unchanged, so a quiet session still leaves anchors (the net-worth series

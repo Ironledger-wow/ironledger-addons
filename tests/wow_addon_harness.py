@@ -35,6 +35,26 @@ import lupa
 from lupa import LuaRuntime
 
 _ADDON = Path(__file__).resolve().parent.parent / "addons" / "CharacterTracker" / "CharacterTracker.lua"
+_TOC = _ADDON.parent / "CharacterTracker.toc"
+
+
+def addon_files_from_toc() -> list[Path]:
+    """The CharacterTracker `.lua` files the toc lists, in toc order (ADR 0336 D10), as paths.
+    Comment (`#`) and blank lines are skipped, and so is `ItemCatalog.lua`: the harness stages
+    that global itself through `item_catalog=` (ADR 0345), so executing the real generated
+    file would shadow it."""
+    out = []
+    for line in _TOC.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or not line.endswith(".lua"):
+            continue
+        if line == "ItemCatalog.lua":
+            continue
+        out.append(_ADDON.parent / line)
+    return out
+
+
+_toc_addon_files = addon_files_from_toc
 
 # Single source of truth for the addon schema version. The addon's `SCHEMA_VERSION`
 # (bumped once per new facet) is the ONLY place this number lives; specs derive the
@@ -220,6 +240,8 @@ MOCK = {
 
 -- ── test setters (called from Python) ──────────────────────────────────────
 function MOCK_SET_TIME(t) MOCK.now = t end
+function MOCK_SET_MAPID(m) MOCK.mapid = m end
+function MOCK_SET_MAP_SECRET(b) MOCK.mapSecret = b and true or false end
 function MOCK_SET_REALM(r) MOCK.realm = r end
 -- Client-profile setters (ADR 0321 D6). Literal passthrough (no validation/coercion) --
 -- MOCK_SET_FACTION("Scourge") stores "Scourge" verbatim, exactly as a real (if unusual)
@@ -1467,7 +1489,10 @@ function MOCK_SET_ITEM_LINK(itemID, link) MOCK.itemLinks[itemID] = link end
 function GetRealZoneText() return MOCK.zone end
 function GetSubZoneText() return MOCK.subzone end
 C_Map = {
-    GetBestMapForUnit = function(unit) return MOCK.mapid end,
+    GetBestMapForUnit = function(unit)
+        if MOCK.mapSecret then return MOCK.SECRET_VALUE end   -- ADR 0336: secret map toggle
+        return MOCK.mapid
+    end,
     GetPlayerMapPosition = function(mapid, unit)
         -- Return nil (no position object) when coords are unset, so currentLocation()
         -- yields nil coords — the in-instance / teardown case.
@@ -2140,6 +2165,7 @@ end
 -- never runs, exactly as before. Each Addon boots a fresh Lua state, so the queue is
 -- per-instance.
 _PENDING_TIMERS = {}
+_PENDING_TIMER_DELAYS = {}   -- parallel to _PENDING_TIMERS: the `sec` each After was armed with
 -- C_Timer.NewTicker is a REPEATING timer (unlike After's one-shot) -- ADR 0291's D15
 -- ticker lifecycle needs it real, not the pre-0291 discarding stub, so a spec can drive a
 -- repaint and prove a cancel. Mirrors the After/_PENDING_TIMERS/FLUSH_TIMERS idiom: the
@@ -2147,7 +2173,10 @@ _PENDING_TIMERS = {}
 -- table (never a copy) so flipping its `cancelled` flag is visible to FLUSH_TICKERS.
 _PENDING_TICKERS = {}
 C_Timer = {
-    After = function(sec, fn) _PENDING_TIMERS[#_PENDING_TIMERS + 1] = fn end,
+    After = function(sec, fn)
+        _PENDING_TIMERS[#_PENDING_TIMERS + 1] = fn
+        _PENDING_TIMER_DELAYS[#_PENDING_TIMERS] = sec   -- ADR 0336: the armed delay, for specs
+    end,
     NewTicker = function(sec, fn)
         local entry = { fn = fn, interval = sec, cancelled = false }
         _PENDING_TICKERS[#_PENDING_TICKERS + 1] = entry
@@ -2160,6 +2189,7 @@ C_Timer = {
 function FLUSH_TIMERS()
     local pending = _PENDING_TIMERS
     _PENDING_TIMERS = {}
+    _PENDING_TIMER_DELAYS = {}
     for i = 1, #pending do pending[i]() end
 end
 -- Deliver every non-cancelled ticker's callback ONCE -- the stand-in for the client
@@ -2918,11 +2948,36 @@ function GetNumFactions()
     return #MOCK.factions
 end
 function GetFactionInfo(i)
+    if MOCK.repError then error("MOCK_REP_ERROR: GetFactionInfo") end
     local f = MOCK.factions[i]
     if not f then return nil end
     return f.name, f.description or "", f.standing, f.min or 0, f.max or 0,
-           f.cur or 0, false, false, f.isHeader or false, false, true, true,
+           f.cur or f.currentStanding or 0, false, false, f.isHeader or false, false, true, true,
            false, f.factionID
+end
+
+-- ADR 0336 harness addition: the modern faction row (`C_Reputation.GetFactionDataByIndex`,
+-- measured present on the Forever client) answers from the SAME staged `MOCK.factions`,
+-- with `currentStanding` = the row's `currentStanding` (else its `cur`). `MOCK.repError`
+-- makes every faction read raise (the "reputation walk failed" input).
+MOCK.repError = false
+function MOCK_SET_REP_ERROR(b) MOCK.repError = b and true or false end
+-- Mutate ONE staged faction's standing mid-sequence WITHOUT firing UPDATE_FACTION (the
+-- caller fires it, or not, to order the change against the quest events).
+function MOCK_SET_FACTION_STANDING(factionID, v)
+    for i = 1, #MOCK.factions do
+        local f = MOCK.factions[i]
+        if f.factionID == factionID then f.cur = v; f.currentStanding = v end
+    end
+end
+C_Reputation = C_Reputation or {}
+C_Reputation.GetFactionDataByIndex = function(i)
+    if MOCK.repError then error("MOCK_REP_ERROR: GetFactionDataByIndex") end
+    local f = MOCK.factions[i]
+    if not f then return nil end
+    return { name = f.name, factionID = f.factionID, reaction = f.standing,
+             currentReactionThreshold = f.min or 0, nextReactionThreshold = f.max or 0,
+             currentStanding = f.currentStanding or f.cur or 0, isHeader = f.isHeader or false }
 end
 
 local function _applyRepApi()
@@ -3237,9 +3292,13 @@ class Addon:
             self.lua.execute(
                 "CharacterTrackerItemCatalog = {%s}" % ", ".join(entries)
             )
-        self._addon_path = addon_path or _ADDON
-        for p in self._addon_files():
-            self.lua.execute(p.read_text())
+        # ADR 0336 D10 harness addition: Journalator is a third-party addon whose presence the
+        # quest ledger gates on. Default: loaded on the Era profiles (where the operator runs
+        # it), not on the Forever client (measured absent). Staged BEFORE the addon chunk
+        # runs; `set_journalator_loaded()` flips it afterwards for a load-order spec.
+        self.set_journalator_loaded(client.startswith("classic_era"))
+        self._addon_path = addon_path if addon_path is not None else _toc_addon_files()
+        self._exec_addon_files()
         self.g = self.lua.globals()
 
     def _addon_files(self) -> list[Path]:
@@ -3251,6 +3310,18 @@ class Addon:
         file-load time runs)."""
         p = self._addon_path
         return list(p) if isinstance(p, (list, tuple)) else [p]
+
+    def _exec_addon_files(self) -> None:
+        """Run every addon file, in order, as a chunk CALLED with the client's varargs
+        `("CharacterTracker", ns)` (ADR 0336 D10), one shared `ns` table per boot (a fresh one
+        per `reload()`, like the real client's per-load addon table). A file that never reads
+        its varargs (every pre-0336 file) behaves exactly as under `execute`."""
+        run = self.lua.eval(
+            "function(src, ns) local f = assert((loadstring or load)(src, '=addon')) "
+            "return f('CharacterTracker', ns) end")
+        self._ns = self.lua.table()
+        for p in self._addon_files():
+            run(p.read_text(), self._ns)
 
     # ADR 0353 harness additions ---------------------------------------------
     @staticmethod
@@ -4467,10 +4538,10 @@ class Addon:
         harness addition 1) — CharacterTracker for every pre-0291 caller, unaffected."""
         self.g.MOCK_RESET_FRAMES()   # the pre-reload frame must stop receiving events
         self.g.MOCK_RESET_HOOKS()    # a real reload drops every hook the old chunk installed
-        for p in self._addon_files():
-            self.lua.execute(p.read_text())
+        self._exec_addon_files()
         self.g = self.lua.globals()
         self.g._PENDING_TIMERS = self.lua.table()    # drop pre-reload timer closures
+        self.g._PENDING_TIMER_DELAYS = self.lua.table()
         self.g._PENDING_TICKERS = self.lua.table()   # drop pre-reload ticker entries too
 
     def _py_to_lua(self, obj):
@@ -5322,6 +5393,44 @@ class Addon:
         (or passes them as ``None``, which ``_py_to_lua`` drops as an absent field), matching
         the real client. Replaces any previously staged list wholesale."""
         self.g.MOCK_SET_FACTIONS(self._py_to_lua(factions))
+
+    def set_faction_standing(self, faction_id: int, standing) -> None:
+        """Mutate ONE staged faction's standing (`cur` / `currentStanding`) mid-sequence WITHOUT
+        firing `UPDATE_FACTION` (ADR 0336) -- the caller fires it, or not, to order the change
+        against the quest events. Pass `a.g.MOCK.SECRET_VALUE` to stage a secret standing."""
+        self.g.MOCK_SET_FACTION_STANDING(faction_id, standing)
+
+    def set_reputation_error(self, b: bool = True) -> None:
+        """Make every faction read (`GetFactionInfo` and `C_Reputation.GetFactionDataByIndex`)
+        raise (ADR 0336: the "reputation walk failed" input)."""
+        self.g.MOCK_SET_REP_ERROR(b)
+
+    def set_map_id(self, map_id) -> None:
+        """Set what `C_Map.GetBestMapForUnit("player")` answers, without touching the
+        zone/coordinate state `set_location` also stages (ADR 0336). `None` answers nil."""
+        self.g.MOCK_SET_MAPID(map_id)
+
+    def set_map_secret(self, flag: bool = True) -> None:
+        """Make `C_Map.GetBestMapForUnit` answer `MOCK.SECRET_VALUE` (ADR 0332 idiom,
+        reused for the ADR 0336 map read)."""
+        self.g.MOCK_SET_MAP_SECRET(flag)
+
+    def set_journalator_loaded(self, loaded: bool) -> None:
+        """Define (`True`) or nil (`False`) the global `Journalator` table (ADR 0336 D6):
+        Journalator's own `Source/Objects.lua` defines `Journalator = {...}`, which is the
+        existence test the quest ledger gates on. Default at boot: loaded on the
+        `classic_era*` profiles, not on `forever`. Callable after boot (the gate is read at
+        event time)."""
+        g = self.lua.globals()
+        g.Journalator = self.lua.table() if loaded else None
+
+    def pending_timer_delays(self) -> list:
+        """The `sec` argument of every queued `C_Timer.After`, in arming order (ADR 0336) --
+        `flush_timers()` hides the delay value; this pins the settle window itself."""
+        raw = _to_py(self.g._PENDING_TIMER_DELAYS)
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
 
     def set_reputation_api(self, which: str) -> None:
         """Select which header-expansion surface is exposed: ``"c_reputation"`` (default —

@@ -41,7 +41,8 @@
     "C_QuestLog.GetInfo",
     "C_QuestLog.IsComplete",
     "C_QuestLog.IsFailed",
-    "C_AuctionHouse"
+    "C_AuctionHouse",
+    "C_Map.GetBestMapForUnit"
   ],
   "restricted_events": [
     "COMBAT_LOG_EVENT_UNFILTERED"
