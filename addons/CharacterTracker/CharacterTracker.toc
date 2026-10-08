@@ -7,3 +7,4 @@
 ItemCatalog.lua
 CharacterTracker.lua
 QuestLedger.lua
+LootLedger.lua

@@ -71,11 +71,12 @@ local _, ns = ...
 --   ["charters"]     — guild/arena charter petition encounters (append-only)        (ADR 0312; PETITION_SHOW opens an in-memory pending record from GetPetitionInfo(), a SignPetition hooksecurefunc stamps signedTs (first stamp wins), PETITION_CLOSED/PLAYER_LOGOUT commits; identity-keyed re-show refreshes in place; {shownTs, signedTs, petitionType, title, originator, isOriginator, minSigs, maxSigs}, ring capped CHARTER_BUFFER_CAP, append-only; NO persisted scratch slot -- a hard disconnect loses the pending record, unlike ["openRun"])
 --
 --   ["questTurnIns"] — quest turn-in ledger (append-only)                (ADR 0336; written by QuestLedger.lua, ONLY while the global `Journalator` is nil; QUEST_TURNED_IN opens a record, QUEST_LOOT_RECEIVED rewards join it by questID, a QUEST_COMPLETE reputation baseline is diffed at a ~1s settle; {ts, questId, questName, xp, money, mapId, rewards={{itemId, qty}}, rep={{factionId, change}} | ABSENT = unknown}, ring capped QUEST_TURNIN_CAP, append-only)
+--   ["lootLedger"]   — loot ledger (append-only)                         (ADR 0336; written by LootLedger.lua, ONLY while the global `Journalator` is nil; a window runs LOOT_OPENED..first LOOT_CLOSED, slots snapshotted at open and marked taken by LOOT_SLOT_CLEARED; one row per source GUID with a taken item or coin: {ts, sourceType = "npc"|"world"|"item" | ABSENT, npcId?, objectId?, mapId?, money?, items={{itemId?, qty}}}, ring capped LOOT_LEDGER_CAP, never a sourceName)
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
 -- ["spellLearns"], ["xp_gains"], ["deaths"], ["consumables"], ["destroyed"],
 -- ["crafts"], ["groupSessions"], ["skill_events"], ["mailReceived"], ["mailMoney"], ["respecs"],
--- ["auctionEndings"], ["charters"], ["questTurnIns"],
+-- ["auctionEndings"], ["charters"], ["questTurnIns"], ["lootLedger"],
 -- ["zone_visits"], ["pvpKills"], and ["bgResults"] are the append-only sections: an ARRAY of samples/events, not a
 -- latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
 -- where a time series is the point (net-worth-over-time; a coarse cross-check on
@@ -133,7 +134,8 @@ local _, ns = ...
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 70  -- ADR 0336: the ["questTurnIns"] quest turn-in ledger (QuestLedger.lua)
+local SCHEMA_VERSION = 71  -- ADR 0336: the ["lootLedger"] loot ledger (LootLedger.lua)
+-- (70) ADR 0336: the ["questTurnIns"] quest turn-in ledger (QuestLedger.lua)
 -- (69) ADR 0365: a profession row carries its skill-line id (modern arm)
 -- (68) ADR 0352: a consumable use is read from the player's own cast
 -- (67) ADR 0351: a destroy's quantity comes from the call that loaded the cursor
@@ -206,6 +208,12 @@ do
         -- requirements; the Journalator gate is not a capability gap either.
         ["questTurnIns"] = { alts = {
             { "event:QUEST_TURNED_IN" },
+        } },
+        -- ADR 0336 (loot): the window events and the three slot/source accessors are required;
+        -- the link, map, LOOT_READY and CHAT_MSG_MONEY degrade to absent and are not.
+        ["lootLedger"] = { alts = {
+            { "event:LOOT_OPENED", "event:LOOT_SLOT_CLEARED", "event:LOOT_CLOSED",
+              "GetLootSlotInfo", "GetLootSlotType", "GetLootSourceInfo" },
         } },
         ["xp_gains.mobLevel"] = { feeds = COMBAT_LOG, alts = { clog } },
         ["dungeons.kills"]    = { feeds = COMBAT_LOG, alts = { clog } },
@@ -4879,6 +4887,41 @@ do
     ns.guarded = guarded
     ns.snapshotReputation = snapshotReputation
     ns.isSecret = isSecretValue
+    -- ADR 0336 LR10: the helpers every first-party ledger file shares (one definition each).
+    -- A number that is not secret, else nil.
+    ns.cleanNumber = function(v)
+        if isSecretValue(v) then return nil end
+        if type(v) == "number" then return v end
+        return nil
+    end
+    -- A stack quantity: the clean number when it is positive, else 1.
+    ns.positiveQty = function(v)
+        local qty = ns.cleanNumber(v)
+        if not qty or qty <= 0 then return 1 end
+        return qty
+    end
+    -- The player's current map id, or nil when the accessor is absent, raises, or answers
+    -- something unreadable.
+    ns.currentMapId = function()
+        if not (C_Map and C_Map.GetBestMapForUnit) then return nil end
+        local ok, m = pcall(C_Map.GetBestMapForUnit, "player")
+        if not ok then return nil end
+        return ns.cleanNumber(m)
+    end
+    -- Append `row` to the character's ring section `sectionName`, evicting the oldest rows
+    -- (FIFO) beyond `cap`.
+    ns.ringAppend = function(sectionName, row, cap)
+        local c = entry()
+        local log = c[sectionName]
+        if type(log) ~= "table" then log = {}; c[sectionName] = log end
+        log[#log + 1] = row
+        local excess = #log - cap
+        if excess > 0 then
+            local n = #log
+            for i = 1, n - excess do log[i] = log[i + excess] end
+            for i = n, n - excess + 1, -1 do log[i] = nil end
+        end
+    end
     ns.on = function(event, fn)
         local list = listeners[event]
         if not list then list = {}; listeners[event] = list end
@@ -4888,6 +4931,14 @@ do
             local okRegistered, registered = pcall(frame.IsEventRegistered, frame, event)
             capture.events[event] = ok and okRegistered and registered == true or false
         end
+    end
+    -- ADR 0336 D4: a ledger listener that does nothing while the global `Journalator` exists,
+    -- tested at event time because addon load order is not guaranteed.
+    ns.onLedgerEvent = function(event, fn)
+        ns.on(event, function(...)
+            if Journalator ~= nil then return end
+            fn(...)
+        end)
     end
     frame:SetScript("OnEvent", function(_, event, ...)
         local h = handlers[event]

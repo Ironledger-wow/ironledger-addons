@@ -1502,6 +1502,72 @@ C_Map = {
     end,
 }
 
+-- ── Loot window (ADR 0336 loot ledger) ───────────────────────────────────────
+-- The five loot accessors, measured on the Forever beta (forever_beta_1.60.1.69913_ledger_pass.json
+-- `loot`): GetLootSlotInfo -> icon, name, quantity, currencyID, quality, locked, isQuestItem,
+-- questID, isActive, isCoin; GetLootSourceInfo -> FLATTENED guid, qty pairs. A CLEARED slot answers
+-- nothing from every accessor (that is why the addon must snapshot at LOOT_OPENED), and nothing
+-- answers outside an open window. All five are togglable API (forever.json lists them).
+MOCK.loot = nil             -- the open window: { slots = {...}, cleared = { [i] = true } }
+MOCK.lootSecret = {}        -- field -> true: that value comes back as MOCK.SECRET_VALUE
+MOCK.lootErr = {}           -- accessor name -> true: that accessor raises
+MOCK.lootApiReads = 0       -- every loot accessor call, counted (the "inert means no reads" spec)
+local function _lootEnter(name)
+    MOCK.lootApiReads = MOCK.lootApiReads + 1
+    if MOCK.lootErr[name] then error(name .. " (mock loot error)", 0) end
+end
+local function _lootLive(i)
+    local w = MOCK.loot
+    if not w or type(i) ~= "number" or w.cleared[i] then return nil end
+    return w.slots[i]
+end
+function GetNumLootItems()
+    _lootEnter("GetNumLootItems")
+    local w = MOCK.loot
+    return w and #w.slots or 0
+end
+function GetLootSlotType(i)
+    _lootEnter("GetLootSlotType")
+    local s = _lootLive(i)
+    if not s then return end
+    if MOCK.lootSecret.slot_type then return MOCK.SECRET_VALUE end
+    return s.type
+end
+function GetLootSlotInfo(i)
+    _lootEnter("GetLootSlotInfo")
+    local s = _lootLive(i)
+    if not s then return end
+    local qty = s.quantity
+    if MOCK.lootSecret.slot_qty then qty = MOCK.SECRET_VALUE end
+    return s.icon, s.name, qty, s.currencyID, s.quality, s.locked, s.isQuestItem,
+           s.questID, s.isActive, s.isCoin
+end
+function GetLootSlotLink(i)
+    _lootEnter("GetLootSlotLink")
+    local s = _lootLive(i)
+    if not s then return end
+    if MOCK.lootSecret.link and s.link ~= nil then return MOCK.SECRET_VALUE end
+    return s.link
+end
+function GetLootSourceInfo(i)
+    _lootEnter("GetLootSourceInfo")
+    local s = _lootLive(i)
+    if not s or not s.sources then return end
+    local flat = {}
+    for _, p in ipairs(s.sources) do
+        flat[#flat + 1] = MOCK.lootSecret.source_guid and MOCK.SECRET_VALUE or p.guid
+        flat[#flat + 1] = MOCK.lootSecret.source_qty and MOCK.SECRET_VALUE or p.qty
+    end
+    return (unpack or table.unpack)(flat, 1, #s.sources * 2)
+end
+function MOCK_LOOT_STAGE(slots) MOCK.loot = { slots = slots, cleared = {} } end
+function MOCK_LOOT_CLEAR(i)
+    if MOCK.loot and type(i) == "number" then MOCK.loot.cleared[i] = true end
+end
+function MOCK_LOOT_TEARDOWN() MOCK.loot = nil end
+function MOCK_LOOT_SECRET(field, flag) MOCK.lootSecret[field] = flag and true or nil end
+function MOCK_LOOT_ERR(name, flag) MOCK.lootErr[name] = flag and true or nil end
+
 -- Crafting-frame reads the UNIT_SPELLCAST_SUCCEEDED craft handler queries (ADR 0121).
 -- All return nil while the corresponding frame is closed (MOCK.tradeskill / MOCK.craft
 -- nil), so a cast with no craft frame open reads no product → the handler skips. The
@@ -3079,6 +3145,10 @@ local _TOGGLABLE_API = {
     -- PRESENT on the Forever beta (issue #32) and absent from every `classic_era*`
     -- profile (unmeasured there; the legacy client has no such namespace at all).
     "C_AuctionHouse",
+    -- ADR 0336 (loot ledger): the loot-window accessors, measured PRESENT on the Forever beta
+    -- (forever_beta_1.60.1.69913_ledger_pass.json `loot`), unmeasured on Era (out of scope).
+    "GetNumLootItems", "GetLootSlotType", "GetLootSlotInfo", "GetLootSlotLink",
+    "GetLootSourceInfo",
 }
 local function _nilTogglableApi(name)
     local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
@@ -3784,6 +3854,93 @@ class Addon:
         OnEvent — for the negative cases (a groupmate's loot line, a currency/no-link
         message) where `loot_self`'s well-formed construction would get in the way."""
         self.fire("CHAT_MSG_LOOT", msg)
+
+    # loot window (ADR 0336 loot ledger) -------------------------------------
+    def _loot_slot(self, s: dict) -> dict:
+        """One `open_loot` slot spec -> the mock's slot table fields. Keys: `type` (1 item / 2
+        money, default 1), `name`, `qty` (default 1; a present-but-None `qty` answers nil),
+        `item_id` (builds the measured link), `link` (verbatim, None allowed), `quality`,
+        `quest`, `sources` (list of `(guid, qty)`), and `coin=N` (type 2, name 'N Copper',
+        quantity 0, isCoin, no link). Raw values (e.g. `a.g.MOCK.SECRET_VALUE`) pass through."""
+        coin = s.get("coin")
+        is_coin = coin is not None or s.get("type") == 2
+        item_id = s.get("item_id")
+        if "link" in s:
+            link = s["link"]
+        elif item_id is not None and not is_coin:
+            link = ("|cnIQ1:|Hitem:%d::::::::10:1484:::::::::|h[%s]|h|r"
+                    % (item_id, s.get("name", "Item %d" % item_id)))
+        else:
+            link = None
+        if "qty" in s:
+            qty = s["qty"]
+        else:
+            qty = 0 if is_coin else 1
+        default_name = ("%d Copper" % coin) if coin is not None else (
+            "Item %d" % item_id if item_id is not None else "Item")
+        return {
+            "type": s.get("type", 2 if is_coin else 1),
+            "icon": s.get("icon", 133939),
+            "name": s.get("name", default_name),
+            "quantity": qty,
+            "quality": s.get("quality", 1),
+            "locked": s.get("locked", False),
+            "isQuestItem": bool(s.get("quest", False)),
+            "isActive": True,
+            "isCoin": is_coin,
+            "link": link,
+            "sources": [{"guid": g, "qty": q} for g, q in s.get("sources", [])],
+        }
+
+    def open_loot(self, slots: list[dict], *, auto: bool = True, from_item: bool = False) -> None:
+        """Stage a loot window and fire the measured opening sequence: LOOT_READY(auto),
+        LOOT_OPENED(auto, from_item), LOOT_READY(auto). Staging REPLACES any window still
+        staged (a lost LOOT_CLOSED). See `_loot_slot` for the slot spec."""
+        self.g.MOCK_LOOT_STAGE(self._py_to_lua([self._loot_slot(s) for s in slots]))
+        self.fire("LOOT_READY", auto)
+        self.fire("LOOT_OPENED", auto, from_item)
+        self.fire("LOOT_READY", auto)
+
+    def clear_loot_slot(self, slot) -> None:
+        """Fire LOOT_SLOT_CLEARED(slot) and blank that slot's accessors (what the real client
+        does once an item or coin is taken). Any value may be passed, valid or not."""
+        self.g.MOCK_LOOT_CLEAR(slot)
+        self.fire("LOOT_SLOT_CLEARED", slot)
+
+    def close_loot(self, times: int = 2) -> None:
+        """Fire LOOT_CLOSED `times` times (measured: 2 under auto-loot, 1 for a hand loot) and
+        tear the staged window down after the first (every accessor answers nothing)."""
+        for i in range(times):
+            self.fire("LOOT_CLOSED")
+            if i == 0:
+                self.g.MOCK_LOOT_TEARDOWN()
+        if times == 0:
+            return
+
+    def loot_window(self, slots: list[dict], *, take=None, closes: int = 2, auto: bool = True,
+                    from_item: bool = False) -> None:
+        """A whole loot: `open_loot`, `clear_loot_slot` for each 1-based index in `take`
+        (default every slot, ascending; `[]` models everything left behind), `close_loot`."""
+        self.open_loot(slots, auto=auto, from_item=from_item)
+        for i in (range(1, len(slots) + 1) if take is None else take):
+            self.clear_loot_slot(i)
+        if closes:
+            self.close_loot(closes)
+
+    def set_loot_secret(self, field: str, flag: bool = True) -> None:
+        """Make the named loot value come back as `MOCK.SECRET_VALUE` (ADR 0332 idiom). `field`
+        is one of `source_qty`, `slot_qty`, `link`, `source_guid`, `slot_type`."""
+        self.g.MOCK_LOOT_SECRET(field, flag)
+
+    def set_loot_api_error(self, *names: str, flag: bool = True) -> None:
+        """Make the named loot accessors (`GetLootSlotInfo`, `GetNumLootItems`, ...) raise on
+        every call (`flag=False` restores them)."""
+        for n in names:
+            self.g.MOCK_LOOT_ERR(n, flag)
+
+    def loot_api_reads(self) -> int:
+        """How many loot accessor calls the addon has made so far (all five, summed)."""
+        return int(self.g.MOCK.lootApiReads)
 
     def cast_spell(self, spell_id: int, unit: str = "player") -> None:
         """Fire UNIT_SPELLCAST_SUCCEEDED(unit, castGUID, spellID) — the gather-method
@@ -4834,6 +4991,22 @@ class Addon:
         if not isinstance(raw, dict):
             return []
         return [raw[k] for k in sorted(raw)]
+
+    def loot_ledger(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's ``["lootLedger"]`` ring (ADR 0336) as a Python list in key order,
+        each row's ``items`` array flattened to a list (an empty table reads back as ``[]``).
+        Empty when the section is unwritten."""
+        raw = self.char(realm, name).get("lootLedger")
+        if not isinstance(raw, dict):
+            return []
+        out = []
+        for k in sorted(raw):
+            row = dict(raw[k])
+            items = row.get("items")
+            if isinstance(items, dict):
+                row["items"] = [items[i] for i in sorted(items)]
+            out.append(row)
+        return out
 
     def quests_completed(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
         """The character's `["quests"]["completed"]` sub-table (`{queried, ts, ids}`) as a

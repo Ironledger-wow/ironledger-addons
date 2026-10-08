@@ -25,24 +25,11 @@ local QUEST_TURNIN_CAP = 500          -- ring-buffer turn-in rows per character 
 local QUEST_TURNIN_SETTLE_SEC = 1.0   -- covers the measured ~0.06s reputation lag
 
 local baseline = nil   -- { [factionId] = cur } taken at QUEST_COMPLETE, consumed by a turn-in
-local pending = {}     -- open records, in turn-in order
+local pending = {}     -- open records, keyed by questId
+local pendingSeq = 0   -- turn-in order, so a logout commits oldest first
 local buffered = {}    -- { [questID] = { reward, ... } } loot seen before its turn-in
 
--- Register a listener that does nothing while the global `Journalator` exists (D4), tested
--- at event time because addon load order is not guaranteed.
-local function onLedgerEvent(event, fn)
-    ns.on(event, function(...)
-        if Journalator ~= nil then return end
-        fn(...)
-    end)
-end
-
--- A number that is not secret, else nil.
-local function clean(v)
-    if ns.isSecret(v) then return nil end
-    if type(v) == "number" then return v end
-    return nil
-end
+local onLedgerEvent = ns.onLedgerEvent   -- the shared Journalator-gated ns.on (CharacterTracker.lua)
 
 -- { [factionId] = cur }, plus the faction ids in walk order; nil when the walk raises or any
 -- standing is unreadable or secret, or when the list is empty (a character always has
@@ -53,7 +40,7 @@ local function standings()
     if #factions == 0 then return nil end
     local map, order = {}, {}
     for _, f in ipairs(factions) do
-        local id, cur = clean(f.id), clean(f.cur)
+        local id, cur = ns.cleanNumber(f.id), ns.cleanNumber(f.cur)
         if not id or not cur then return nil end
         map[id] = cur
         order[#order + 1] = id
@@ -61,26 +48,14 @@ local function standings()
     return map, order
 end
 
-local function currentMapId()
-    if not (C_Map and C_Map.GetBestMapForUnit) then return nil end
-    local ok, m = pcall(C_Map.GetBestMapForUnit, "player")
-    if not ok then return nil end
-    return clean(m)
-end
-
 local function pendingFor(questID)
-    for _, rec in ipairs(pending) do
-        if rec.questId == questID then return rec end
-    end
-    return nil
+    return pending[questID]
 end
 
 local function commit(rec)
     if rec.done then return end
     rec.done = true
-    for i, r in ipairs(pending) do
-        if r == rec then table.remove(pending, i); break end
-    end
+    if pending[rec.questId] == rec then pending[rec.questId] = nil end
 
     local rep = nil
     if rec.baseline then
@@ -96,10 +71,7 @@ local function commit(rec)
         end
     end
 
-    local c = ns.entry()
-    local log = c["questTurnIns"]
-    if type(log) ~= "table" then log = {}; c["questTurnIns"] = log end
-    log[#log + 1] = {
+    ns.ringAppend("questTurnIns", {
         ["ts"]        = rec.ts,
         ["questId"]   = rec.questId,
         ["questName"] = rec.questName,
@@ -108,17 +80,14 @@ local function commit(rec)
         ["mapId"]     = rec.mapId,
         ["rewards"]   = rec.rewards,
         ["rep"]       = rep,
-    }
-    while #log > QUEST_TURNIN_CAP do table.remove(log, 1) end
+    }, QUEST_TURNIN_CAP)
 end
 
 local function addReward(list, itemLink, quantity)
     if type(itemLink) ~= "string" or ns.isSecret(itemLink) then return end
-    local qty = clean(quantity)
-    if not qty or qty <= 0 then qty = 1 end
     list[#list + 1] = {
         ["itemId"] = tonumber(itemLink:match("Hitem:(%d+)")),
-        ["qty"]    = qty,
+        ["qty"]    = ns.positiveQty(quantity),
     }
 end
 
@@ -127,15 +96,15 @@ onLedgerEvent("QUEST_COMPLETE", function()
 end)
 
 onLedgerEvent("QUEST_TURNED_IN", function(questID, xp, money)
-    questID = clean(questID)
+    questID = ns.cleanNumber(questID)
     if not questID or pendingFor(questID) then return end
 
     local rec = {
         ts        = time(),
         questId   = questID,
-        xp        = clean(xp),
-        money     = clean(money),
-        mapId     = currentMapId(),
+        xp        = ns.cleanNumber(xp),
+        money     = ns.cleanNumber(money),
+        mapId     = ns.currentMapId(),
         questName = ns.questTitle(questID),
         baseline  = baseline,
         rewards   = buffered[questID] or {},
@@ -143,7 +112,9 @@ onLedgerEvent("QUEST_TURNED_IN", function(questID, xp, money)
     }
     baseline = nil
     buffered[questID] = nil
-    pending[#pending + 1] = rec
+    pendingSeq = pendingSeq + 1
+    rec.seq = pendingSeq
+    pending[questID] = rec
 
     if C_Timer and C_Timer.After then
         C_Timer.After(QUEST_TURNIN_SETTLE_SEC, function() ns.guarded(commit, rec) end)
@@ -153,7 +124,7 @@ onLedgerEvent("QUEST_TURNED_IN", function(questID, xp, money)
 end)
 
 onLedgerEvent("QUEST_LOOT_RECEIVED", function(questID, itemLink, quantity)
-    questID = clean(questID)
+    questID = ns.cleanNumber(questID)
     if not questID then return end
     local rec = pendingFor(questID)
     if rec then
@@ -166,12 +137,13 @@ onLedgerEvent("QUEST_LOOT_RECEIVED", function(questID, itemLink, quantity)
 end)
 
 onLedgerEvent("QUEST_REMOVED", function(questID)
-    questID = clean(questID)
+    questID = ns.cleanNumber(questID)
     if questID and not pendingFor(questID) then buffered[questID] = nil end
 end)
 
 onLedgerEvent("PLAYER_LOGOUT", function()
     local open = {}
-    for i, rec in ipairs(pending) do open[i] = rec end
+    for _, rec in pairs(pending) do open[#open + 1] = rec end
+    table.sort(open, function(a, b) return a.seq < b.seq end)
     for _, rec in ipairs(open) do ns.guarded(commit, rec) end
 end)

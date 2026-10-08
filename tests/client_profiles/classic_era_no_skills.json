@@ -43,7 +43,10 @@
     "GetTalentTabInfo",
     "GetTalentInfo",
     "UnitPVPRank",
-    "GetPVPRankInfo"
+    "GetPVPRankInfo",
+    "GetLootSlotInfo",
+    "GetLootSlotType",
+    "GetLootSourceInfo"
   ],
   "unknown_events": [
     "BANK_TABS_CHANGED"

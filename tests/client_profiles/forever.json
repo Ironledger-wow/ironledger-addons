@@ -42,7 +42,12 @@
     "C_QuestLog.IsComplete",
     "C_QuestLog.IsFailed",
     "C_AuctionHouse",
-    "C_Map.GetBestMapForUnit"
+    "C_Map.GetBestMapForUnit",
+    "GetNumLootItems",
+    "GetLootSlotType",
+    "GetLootSlotInfo",
+    "GetLootSlotLink",
+    "GetLootSourceInfo"
   ],
   "restricted_events": [
     "COMBAT_LOG_EVENT_UNFILTERED"
