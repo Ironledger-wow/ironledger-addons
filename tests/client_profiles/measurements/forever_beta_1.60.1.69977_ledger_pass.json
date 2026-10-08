@@ -17,7 +17,7 @@
     "items": [
       {
         "id": "trade_partner_side",
-        "for": "ADR 0336 D11",
+        "for": "ADR 0366 D3",
         "what": "One completed trade where the partner puts in an item and some copper, so GetTradeTargetItemInfo and GetTargetTradeMoney above zero are seen, and where in the event sequence they are still readable. No willing partner was found on 2026-09-23."
       },
       {
