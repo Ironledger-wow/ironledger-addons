@@ -1,0 +1,135 @@
+{
+  "_about": "ADR 0322 R2/R3 and issue #65/#64: auction-house shapes read with /dump at the auction house on the Forever beta, 2026-10-08, transcribed from the operator's screenshots.",
+  "owned_auction_item_row": {
+    "_how": "/dump C_AuctionHouse.GetOwnedAuctionInfo(1), Auctions tab loaded, one non-commodity listing (Skinning Knife) posted",
+    "GetNumOwnedAuctions": 1,
+    "GetOwnedAuctionInfo_1": {
+      "itemKey": {
+        "itemLevel": 4,
+        "itemSuffix": 0,
+        "itemID": 7005,
+        "battlePetSpeciesID": 0
+      },
+      "timeLeftSeconds": 28798,
+      "buyoutAmount": 100,
+      "quantity": 1,
+      "status": 0,
+      "itemLink": "|cnIQ1:|Hitem:7005::::::::13:1489::14::::::|h[Skinning Knife]|h|r",
+      "auctionID": 48225039
+    },
+    "GetOwnedAuctions_is_array_of_the_same_shape": true,
+    "_note": "GetOwnedAuctions() returned a one-element array whose element is field-for-field identical to GetOwnedAuctionInfo(1). An item row carries itemLink; the 2026-09-20 commodity row did not."
+  },
+  "time_left_bands": {
+    "_how": "/dump Enum.AuctionHouseTimeLeftBand; /dump C_AuctionHouse.GetTimeLeftBandInfo(0) and (1)",
+    "Enum.AuctionHouseTimeLeftBand": {
+      "Short": 0,
+      "Medium": 1,
+      "Long": 2,
+      "VeryLong": 3
+    },
+    "GetTimeLeftBandInfo": {
+      "0": [
+        0,
+        1800
+      ],
+      "1": [
+        1800,
+        7200
+      ]
+    },
+    "_note": "The band names are exactly the four ADR 0323 D4 maps by name, so a timeleft of 0 in a recorded scan is a nil answer, not an unmapped name. GetTimeLeftBandInfo(band) answers the band's lower and upper bound in seconds, so a seconds countdown maps onto a band through the client's own bounds."
+  },
+  "commodity_search_result": {
+    "_how": "Linen Cloth (2589) searched and opened in the Blizzard UI, then /dump only (no script-sent query)",
+    "GetNumCommoditySearchResults": 37,
+    "GetCommoditySearchResultInfo_1": {
+      "containsOwnerItem": false,
+      "timeLeftSeconds": 86165,
+      "totalNumberOfOwners": 33,
+      "quantity": 973,
+      "itemID": 2589,
+      "owners": [
+        "Kwanik Hawkswind",
+        "Quilardtv Foreverpvp",
+        "Ennoisse Foreverpvp",
+        "Bald Paladon"
+      ],
+      "unitPrice": 31,
+      "containsAccountItem": false,
+      "numOwnerItems": 0,
+      "auctionID": 48194464
+    },
+    "GetCommoditySearchResultInfo_2": {
+      "containsOwnerItem": false,
+      "timeLeftSeconds": 84430,
+      "totalNumberOfOwners": 1,
+      "quantity": 534,
+      "itemID": 2589,
+      "owners": [],
+      "unitPrice": 32,
+      "containsAccountItem": false,
+      "numOwnerItems": 0,
+      "auctionID": 48190118
+    },
+    "_note": "One result is a price tier: all units at one unitPrice, quantity summed across owners (973 units from 33 owners at 31c), cheapest first. It carries timeLeftSeconds and no band. owners lists at most a few names; totalNumberOfOwners is the count."
+  },
+  "build": {
+    "GetBuildInfo": [
+      "1.60.1",
+      "70291",
+      "Oct  7 2026",
+      16001,
+      "",
+      " "
+    ]
+  },
+  "item_search_result": {
+    "_how": "Greater Magic Wand (11288) searched and opened in the Blizzard UI, then /dump only",
+    "GetNumItemSearchResults_MakeItemKey_11288": 107,
+    "GetItemSearchResultInfo_1": {
+      "itemKey": {
+        "itemLevel": 23,
+        "itemSuffix": 0,
+        "itemID": 11288,
+        "battlePetSpeciesID": 0
+      },
+      "containsOwnerItem": false,
+      "buyoutAmount": 1800,
+      "itemLink": "|cnIQ2:|Hitem:11288::::::::13:1489::::::::::|h[Greater Magic Wand]|h|r",
+      "totalNumberOfOwners": 1,
+      "quantity": 1,
+      "containsSocketedItem": false,
+      "owners": [
+        "(one owner, CJK name)"
+      ],
+      "containsAccountItem": false,
+      "timeLeft": 1,
+      "auctionID": 48243340
+    },
+    "MakeItemKey_11288": {
+      "itemLevel": 23,
+      "itemSuffix": 0,
+      "itemID": 11288,
+      "battlePetSpeciesID": 0
+    },
+    "_note": "One result is one auction with its own auctionID and buyoutAmount (the stack total; quantity 1 here). It carries a timeLeft BAND (1 = Medium), not seconds. MakeItemKey(11288) equals the key on the UI's own result, so the key is not why script-sent searches broke the auction house."
+  },
+  "script_sent_search_breaks_the_auction_house": {
+    "observed": "2026-10-08, operator: every C_AuctionHouse.SendSearchQuery sent from a /run line (MakeItemKey(5465) and MakeItemKey(15486), sorts {}, separateOwnerItems false) left the auction house returning nothing at all until the character logged out and back in.",
+    "same_arguments_as_the_ui": "The 2026-09-20 ledger pass recorded the Blizzard UI's own commodity search as SendSearchQuery({itemID=2589, itemSuffix=0, itemLevel=5, battlePetSpeciesID=0}, {}, false). The /run call differs in the key (MakeItemKey's itemLevel is unrecorded) and in being sent from a script.",
+    "not_yet_known": "Whether a script-sent query is refused or throttled, or something else. MakeItemKey is ruled out: it equals the UI's own key. Until the cause is known, nothing in this project sends SendSearchQuery from addon code.",
+    "resolved_2026-10-08": {
+      "probe": "SearchProbe (hooksecurefunc on SendSearchQuery/SendBrowseQuery, throttle and result events, IsThrottledMessageSystemReady at each line); log read from SavedVariables",
+      "result": "A script-sent SendSearchQuery(MakeItemKey(2589), {{sortOrder=0, reverseSort=false}}, false), sent only after IsThrottledMessageSystemReady() answered true, was answered (COMMODITY_SEARCH_RESULTS_UPDATED, 38 results) and the auction house kept working; the operator then searched other items normally.",
+      "throttle_cycle": "Every auction-house message runs AUCTION_HOUSE_THROTTLED_MESSAGE_SENT (ready false), AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED, then AUCTION_HOUSE_THROTTLED_SYSTEM_READY (ready true), about 0.2 to 0.4 s.",
+      "ui_arguments": {
+        "commodity": "SendSearchQuery(key{2589, itemLevel 5}, sorts {} (empty), false)",
+        "item": "SendSearchQuery(key{11288, itemLevel 23}, sorts {{4,false},{3,false}}, false)",
+        "browse": "SendBrowseQuery sorts {{0,false},{1,false}}"
+      },
+      "results_event_fires_twice": "COMMODITY_SEARCH_RESULTS_UPDATED and ITEM_SEARCH_RESULTS_UPDATED each fired twice per search, once before and once after SYSTEM_READY.",
+      "conclusion": "The sort argument is not the cause (the UI's own commodity search sends an empty list). The earlier failures sent without checking the throttle, on an item with zero listings (5465) and a random-suffix item (15486). The rule: send only while IsThrottledMessageSystemReady() is true."
+    }
+  }
+}
