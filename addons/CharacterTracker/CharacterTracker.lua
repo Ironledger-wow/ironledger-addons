@@ -124,7 +124,8 @@
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 68  -- ADR 0352: a consumable use is read from the player's own cast
+local SCHEMA_VERSION = 69  -- ADR 0365: a profession row carries its skill-line id (modern arm)
+-- (68) ADR 0352: a consumable use is read from the player's own cast
 -- (67) ADR 0351: a destroy's quantity comes from the call that loaded the cursor
 -- (66) ADR 0349 D1: a craft's profession is read from its own spell id
 -- (65) ADR 0353 D3: the character entry reports each facet this client cannot capture.
@@ -439,6 +440,8 @@ do
                 if info and not info.isHeader and (info.parentSkillLineID or 0) == 0 then
                     local row = skillRow(info.rank, info.maxRank)
                     if info.skillLineCategoryID == 11 or info.skillLineCategoryID == 9 then
+                        -- ADR 0365 D1: the skill-line id rides beside rank/max (no key when nil).
+                        row["id"] = info.skillID
                         skills[info.name] = row
                     elseif info.skillLineCategoryID == 6 then
                         weaponSkills[info.name] = row
