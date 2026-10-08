@@ -880,14 +880,85 @@ C_Item.RequestLoadItemDataByID = function(id)
 end
 C_Item.IsItemDataCachedByID = function(id) return MOCK.itemDataCached[id] == true end
 function MOCK_SET_ITEM_DATA_CACHED(id, cached) MOCK.itemDataCached[id] = cached end
+-- ADR 0374 harness additions: per-id read counter + a read SEQUENCE (the nth GetItemByID
+-- call answers reads[n], the last repeating; a `false` entry answers nil), so a spec can
+-- model a tooltip whose lines load in late or flap. `set_tooltip_data` (the static answer)
+-- clears any sequence for that id.
+MOCK.itemTooltipSeq = {}             -- itemID -> array of (lines table | false)
+MOCK.itemTooltipReads = {}           -- itemID -> number of GetItemByID calls so far
+MOCK.linkTooltipData = {}            -- item string -> lines array
+MOCK.linkTooltipSeq = {}             -- item string -> array of (lines table | false)
+MOCK.linkTooltipReads = {}           -- item string -> number of GetHyperlink calls so far
+local function _answer(data, seq, reads, key)
+    reads[key] = (reads[key] or 0) + 1
+    local s = seq[key]
+    local lines
+    if s then
+        lines = s[math.min(reads[key], #s)]
+        if lines == false then lines = nil end
+    else
+        lines = data[key]
+    end
+    if lines == nil then return nil end
+    return { lines = lines }
+end
 C_TooltipInfo = {
     GetItemByID = function(id)
-        local lines = MOCK.itemTooltipData[id]
-        if lines == nil then return nil end
-        return { lines = lines }
+        return _answer(MOCK.itemTooltipData, MOCK.itemTooltipSeq, MOCK.itemTooltipReads, id)
+    end,
+    -- ADR 0374: keyed by the `item:...` segment of whatever link the addon passes (a full
+    -- hyperlink or a bare item string), so a spec stages by item string.
+    GetHyperlink = function(link)
+        if type(link) ~= "string" then return nil end
+        local key = link:match("|H(item:[^|]*)|") or link:match("^(item:[^|]*)$")
+        if not key then return nil end
+        return _answer(MOCK.linkTooltipData, MOCK.linkTooltipSeq, MOCK.linkTooltipReads, key)
     end,
 }
-function MOCK_SET_ITEM_TOOLTIP_DATA(id, lines) MOCK.itemTooltipData[id] = lines end
+function MOCK_SET_ITEM_TOOLTIP_DATA(id, lines)
+    MOCK.itemTooltipData[id] = lines
+    MOCK.itemTooltipSeq[id] = nil
+end
+function MOCK_SET_ITEM_TOOLTIP_SEQ(id, seq) MOCK.itemTooltipSeq[id] = seq end
+function MOCK_SET_LINK_TOOLTIP_DATA(key, lines)
+    MOCK.linkTooltipData[key] = lines
+    MOCK.linkTooltipSeq[key] = nil
+end
+function MOCK_SET_LINK_TOOLTIP_SEQ(key, seq) MOCK.linkTooltipSeq[key] = seq end
+
+-- ADR 0374: C_Item meta accessors (name / quality / icon), each nil until staged.
+MOCK.itemMeta = {}                   -- itemID -> { name =, quality =, icon = }
+C_Item.GetItemNameByID = function(id)
+    local m = MOCK.itemMeta[id]; return m and m.name or nil
+end
+C_Item.GetItemQualityByID = function(id)
+    local m = MOCK.itemMeta[id]; return m and m.quality
+end
+C_Item.GetItemIconByID = function(id)
+    local m = MOCK.itemMeta[id]; return m and m.icon or nil
+end
+function MOCK_SET_ITEM_META(id, name, quality, icon)
+    MOCK.itemMeta[id] = { name = name, quality = quality, icon = icon }
+end
+
+-- ADR 0374: spell-data cache. A spell is "cached" unless a spec staged it uncached by
+-- registering an item use-spell through `set_item_use_spell` (so every other path keeps
+-- its pre-0374 behaviour); RequestLoadSpellData keeps a duplicate-preserving spy log.
+MOCK.spellDataCached = {}            -- spellID -> bool (absent = cached)
+MOCK.spellLoadRequests = {}
+C_Spell.IsSpellDataCached = function(id) return MOCK.spellDataCached[id] ~= false end
+C_Spell.RequestLoadSpellData = function(id)
+    MOCK.spellLoadRequests[#MOCK.spellLoadRequests + 1] = id
+end
+function MOCK_SET_SPELL_DATA_CACHED(id, cached) MOCK.spellDataCached[id] = cached end
+
+-- ADR 0374: GetInventoryItemLink('player', slot) is table-backed (default nil).
+MOCK.equippedLinks = {}
+function GetInventoryItemLink(unit, slot) return MOCK.equippedLinks[slot] end
+function MOCK_SET_EQUIPPED_LINK(slot, link) MOCK.equippedLinks[slot] = link end
+
+-- ADR 0374: the seven client strings the tooltip checks read, defined on the Forever boot.
+function MOCK_SET_CLIENT_STRING(name, value) _G[name] = value end
 
 -- InCombatLockdown() is a universal client accessor present on every build this addon
 -- ships to (unlike the three above, it is NOT existence-gated / not in _TOGGLABLE_API) --
@@ -1379,7 +1450,6 @@ C_Container = {
         local b = MOCK.bags[bag]; return b and b.slots[slot] or nil
     end,
 }
-function GetInventoryItemLink() return nil end
 
 -- ── modern Enum.BagIndex + NUM_TOTAL_EQUIPPED_BAG_SLOTS (ADR 0333 D1/D2/D6) ──────
 -- `Enum` is a REAL, client-wide global namespace (not CharacterTracker-specific);
@@ -3121,6 +3191,10 @@ local _TOGGLABLE_API = {
     -- classic_era* profile (existence-gated, 0321 D1).
     "C_TooltipInfo.GetItemByID", "C_Item.RequestLoadItemDataByID",
     "C_Item.IsItemDataCachedByID",
+    -- ADR 0374: measured present on the Forever beta (forever_beta_1.60.1.69913.json), absent
+    -- from every classic_era* profile.
+    "C_Item.GetItemNameByID", "C_Item.GetItemQualityByID", "C_Item.GetItemIconByID",
+    "C_Spell.IsSpellDataCached", "C_Spell.RequestLoadSpellData", "C_TooltipInfo.GetHyperlink",
     -- ADR 0352 H1: measured PRESENT on the Forever beta (forever_beta_1.60.1.70205_capture_probe.json
     -- `item_spells`), absent on Era (unmeasured, out of scope): the item -> use-spell modern arm.
     "C_Item.GetItemSpell",
@@ -3239,6 +3313,19 @@ class Addon:
     """A booted CharacterTracker instance over a mock WoW client. Set state with the
     `mock_*` helpers, `fire()` events, and read `db()`."""
 
+    # ADR 0374: the seven client globals the tooltip walk's checks read, defined on every
+    # Forever boot (enUS values).
+    FOREVER_CLIENT_STRINGS = {
+        "RETRIEVING_ITEM_INFO": "Retrieving item information",
+        "ITEM_SPELL_TRIGGER_ONUSE": "Use:",
+        "ITEM_SPELL_TRIGGER_ONEQUIP": "Equip:",
+        "ITEM_SPELL_TRIGGER_ONPROC": "Chance on hit:",
+        "TRANSMOGRIFY_TOOLTIP_APPEARANCE_UNKNOWN": "You haven't collected this appearance",
+        "TRANSMOGRIFY_TOOLTIP_APPEARANCE_KNOWN": "You've collected this appearance",
+        "TRANSMOGRIFY_TOOLTIP_ITEM_UNKNOWN_APPEARANCE_KNOWN":
+            "You've collected this appearance, but not from this item",
+    }
+
     def __init__(self, client: str = "classic_era",
                  addon_path: Path | list[Path] | None = None,
                  saved_vars: dict | None = None, cvars: dict | None = None,
@@ -3353,6 +3440,9 @@ class Addon:
                     g.MOCK_DROP_API(name)
         for name in absent_api:
             g.MOCK_DROP_API(name)
+        if client.startswith("forever"):
+            for _name, _value in Addon.FOREVER_CLIENT_STRINGS.items():
+                g.MOCK_SET_CLIENT_STRING(_name, _value)
         if saved_vars:
             for name, value in saved_vars.items():
                 self.lua.globals()[name] = self._py_to_lua(value)
@@ -5789,6 +5879,108 @@ class Addon:
     def set_in_combat(self, flag: bool) -> None:
         """Back ``InCombatLockdown()``'s return from here on (default ``False``)."""
         self.g.MOCK_SET_IN_COMBAT(flag)
+
+    # ADR 0374 harness additions ---------------------------------------------
+    @staticmethod
+    def _item_string_of(link: str) -> str:
+        """The `item:...` segment of a hyperlink (verbatim, up to the next `|`), or the
+        argument itself when it already is a bare item string."""
+        import re
+        m = re.search(r"\|H(item:[^|]*)\|", link) or re.match(r"(item:[^|]*)$", link)
+        return m.group(1)
+
+    def set_client_string(self, name: str, value) -> None:
+        """Define one client global such as ``RETRIEVING_ITEM_INFO``; ``None`` makes it
+        nil. Callable before ``login()``."""
+        self.g.MOCK_SET_CLIENT_STRING(name, value)
+
+    def set_item_meta(self, item_id: int, name=None, quality=None, icon=None) -> None:
+        """Back ``C_Item.GetItemNameByID`` / ``GetItemQualityByID`` / ``GetItemIconByID``
+        for ``item_id``. ``None`` makes that accessor answer nil; a raw value (e.g.
+        ``a.g.MOCK.SECRET_VALUE``) passes through."""
+        self.g.MOCK_SET_ITEM_META(item_id, name, quality, icon)
+
+    def set_item_use_spell(self, item_id: int, spell_id, name: str = "Spell") -> None:
+        """Register ``C_Item.GetItemSpell(item_id)`` -> ``(name, spell_id)`` (``spell_id``
+        ``None`` allowed: answers ``(name, nil)``) and, for a real spell id, stage the spell
+        as NOT yet cached (see :meth:`set_spell_data_cached`)."""
+        self.g.MOCK_SET_ITEM_SPELL_MODERN(item_id, spell_id, name)
+        if spell_id is not None:
+            self.g.MOCK_SET_SPELL_DATA_CACHED(spell_id, False)
+
+    def set_spell_data_cached(self, spell_id: int, cached: bool = True) -> None:
+        """Back ``C_Spell.IsSpellDataCached(spell_id)`` from here on."""
+        self.g.MOCK_SET_SPELL_DATA_CACHED(spell_id, cached)
+
+    def spell_load_requests(self) -> list[int]:
+        """Every ``C_Spell.RequestLoadSpellData(id)`` call so far, in order, duplicates kept."""
+        raw = self.g.MOCK.spellLoadRequests
+        if lupa.lua_type(raw) != "table":
+            return []
+        return [int(raw[i]) for i in range(1, len(raw) + 1)]
+
+    def _reads_to_lua(self, reads: list):
+        return self.lua.table_from(
+            [False if r is None else self._py_to_lua(r) for r in reads])
+
+    def set_tooltip_sequence(self, item_id: int, reads: list) -> None:
+        """The nth ``C_TooltipInfo.GetItemByID(item_id)`` call answers ``reads[n-1]`` (a line
+        list, or ``None`` for a nil answer); the last read repeats forever."""
+        self.g.MOCK_SET_ITEM_TOOLTIP_SEQ(item_id, self._reads_to_lua(reads))
+
+    def tooltip_reads(self, item_id: int) -> int:
+        """How many times ``C_TooltipInfo.GetItemByID(item_id)`` has been called."""
+        n = self.g.MOCK.itemTooltipReads[item_id]
+        return int(n) if n is not None else 0
+
+    def set_link_tooltip_data(self, link: str, lines) -> None:
+        """Back ``C_TooltipInfo.GetHyperlink`` for the item string inside ``link``
+        (``None`` = nil answer)."""
+        value = self._py_to_lua(lines) if lines is not None else None
+        self.g.MOCK_SET_LINK_TOOLTIP_DATA(self._item_string_of(link), value)
+
+    def set_link_tooltip_sequence(self, link: str, reads: list) -> None:
+        """Sequence variant of :meth:`set_link_tooltip_data` (see :meth:`set_tooltip_sequence`)."""
+        self.g.MOCK_SET_LINK_TOOLTIP_SEQ(self._item_string_of(link), self._reads_to_lua(reads))
+
+    def link_reads(self, item_string: str) -> int:
+        """How many times ``C_TooltipInfo.GetHyperlink`` has been called for ``item_string``."""
+        n = self.g.MOCK.linkTooltipReads[item_string]
+        return int(n) if n is not None else 0
+
+    def set_equipped_link(self, slot: int, link) -> None:
+        """Back ``GetInventoryItemLink("player", slot)`` (default nil)."""
+        self.g.MOCK_SET_EQUIPPED_LINK(slot, link)
+
+    def put_in_bag_link(self, bag: int, slot: int, item_id: int, link, count: int = 1) -> None:
+        """Stock one container slot with an explicit hyperlink (may be nil/garbage/secret).
+        For the bank, use a bank container id (e.g. 6 on Forever) and fire
+        ``BANKFRAME_OPENED``."""
+        self.g.MOCK_SET_BAG_ITEM(bag, slot, item_id, count, link)
+
+    def _top_section(self, key: str, build):
+        raw = self.db().get(key)
+        if not isinstance(raw, dict):
+            return None
+        return raw if build is None else raw.get(build)
+
+    def item_tooltip_skipped(self, build: str | None = None):
+        """``CharacterTrackerDB.itemTooltipSkipped`` (or one build's sub-dict), ``None`` if absent."""
+        return self._top_section("itemTooltipSkipped", build)
+
+    def link_tooltips(self, build: str | None = None):
+        """``CharacterTrackerDB.linkTooltips`` (or one build's sub-dict), ``None`` if absent."""
+        return self._top_section("linkTooltips", build)
+
+    def item_tooltip_strings(self, build: str | None = None):
+        """``CharacterTrackerDB.itemTooltipStrings`` (or one build's record). In a build's
+        record ``missing`` is normalised to a Python list (an empty Lua table -> ``[]``)."""
+        rec = self._top_section("itemTooltipStrings", build)
+        if build is not None and isinstance(rec, dict):
+            miss = rec.get("missing")
+            if isinstance(miss, dict):
+                rec = dict(rec, missing=[miss[k] for k in sorted(miss)])
+        return rec
 
     def item_tooltips(self, build: str | None = None):
         """``CharacterTrackerDB.itemTooltips`` as a Python dict (or ``None`` if the

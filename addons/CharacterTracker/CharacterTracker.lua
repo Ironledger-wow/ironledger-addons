@@ -134,7 +134,8 @@ local _, ns = ...
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 73  -- ADR 0373: a profession row carries its skill category (modern arm)
+local SCHEMA_VERSION = 74  -- ADR 0374: a captured tooltip is complete (D5) + carries meta; bag/gear links are captured (D9)
+-- (73) ADR 0373: a profession row carries its skill category (modern arm)
 -- (72) ADR 0369: the profile carries UnitSex (c["sex"])
 -- (71) ADR 0336: the ["lootLedger"] loot ledger (LootLedger.lua)
 -- (70) ADR 0336: the ["questTurnIns"] quest turn-in ledger (QuestLedger.lua)
@@ -578,6 +579,7 @@ local function snapshotContainers(containers)
                     local n = info.stackCount or 1
                     items[id] = (items[id] or 0) + n
                     slots[slot] = { ["id"] = id, ["n"] = n, ["link"] = info.hyperlink }
+                    if ns.enqueueLink then ns.enqueueLink(info.hyperlink) end   -- ADR 0374 D9
                 end
             end
             local box = { ["size"] = size, ["slots"] = slots }
@@ -857,6 +859,7 @@ local function snapshotGear()
         local id = itemIdFromLink(link)
         if id then
             items[slot] = { ["item"] = id, ["link"] = link }
+            if ns.enqueueLink then ns.enqueueLink(link) end   -- ADR 0374 D9
         end
     end
     return items
@@ -4645,18 +4648,36 @@ local handlers = {
 -- inside this one `do...end` block and stops counting the moment `end` is
 -- reached -- exactly the discipline the rest of this file already applies to a
 -- private helper cluster (see captureStats/armStatsSnapshot above).
-do
+;(function()  -- own function scope: its locals do not count against the main chunk's 200
     local BATCH_SIZE = 10             -- ids requested per tick (R6)
-    local MAX_TOOLTIP_ATTEMPTS = 3    -- GetItemByID retries before an id is skipped (R7)
+    local MAX_TOOLTIP_ATTEMPTS = 25   -- reads per key before it is skipped (ADR 0374 D5)
+
+    -- The seven client strings the completeness checks and the D7 filter compare
+    -- against (ADR 0374 D6), sorted so `missing` is deterministic.
+    local STRING_NAMES = {
+        "ITEM_SPELL_TRIGGER_ONEQUIP", "ITEM_SPELL_TRIGGER_ONPROC", "ITEM_SPELL_TRIGGER_ONUSE",
+        "RETRIEVING_ITEM_INFO", "TRANSMOGRIFY_TOOLTIP_APPEARANCE_KNOWN",
+        "TRANSMOGRIFY_TOOLTIP_APPEARANCE_UNKNOWN",
+        "TRANSMOGRIFY_TOOLTIP_ITEM_UNKNOWN_APPEARANCE_KNOWN",
+    }
+    local APPEARANCE_NAMES = {
+        "TRANSMOGRIFY_TOOLTIP_APPEARANCE_UNKNOWN", "TRANSMOGRIFY_TOOLTIP_APPEARANCE_KNOWN",
+        "TRANSMOGRIFY_TOOLTIP_ITEM_UNKNOWN_APPEARANCE_KNOWN",
+    }
 
     local walkStarted = false
-    local walkBuild = nil
+    local build = nil
     local catalogIds = {}
     local cursor = 1
     local pending = {}    -- itemID -> true: requested, not yet finished
     local finished = {}   -- itemID -> true: captured / skipped / already stored
-    local attempts = {}   -- itemID -> GetItemByID attempts made so far
     local ticker = nil
+    local tracks = {}     -- key (item id or item string) -> { n = attempts, prev = lines, done = bool }
+    local spellRequested = {}   -- spellID -> true: RequestLoadSpellData already issued
+    local stringsWritten = false
+    local linkPending = {}      -- item string -> { link =, id = }
+    local linkSeen = {}         -- item string -> true: enqueued this session
+    local linkTicker = nil
 
     -- One line field, falling back to the older raw-args shape (R4):
     -- `line.args[k].field == fieldName`, whose value sits under `sub`
@@ -4724,27 +4745,187 @@ do
         return out, false
     end
 
+    -- A client string global as a non-empty string, else nil (ADR 0374 D6: nil,
+    -- non-string and "" all count as MISSING).
+    local function clientString(name)
+        local v = _G[name]
+        if type(v) == "string" and v ~= "" and not isSecretValue(v) then return v end
+        return nil
+    end
+
+    -- The per-build section table `CharacterTrackerDB[name][build]`, created on demand.
+    local function ensureSection(name)
+        if type(CharacterTrackerDB) ~= "table" then
+            CharacterTrackerDB = { ["v"] = SCHEMA_VERSION, ["chars"] = {} }
+        end
+        if type(CharacterTrackerDB[name]) ~= "table" then
+            CharacterTrackerDB[name] = {}
+        end
+        if type(CharacterTrackerDB[name][build]) ~= "table" then
+            CharacterTrackerDB[name][build] = {}
+        end
+        return CharacterTrackerDB[name][build]
+    end
+
+    -- D6: the strings the checks compared against, written once per session when the
+    -- walk or the link queue first starts.
+    local function writeStrings()
+        if stringsWritten or build == nil then return end
+        stringsWritten = true
+        local values, missing = {}, {}
+        for _, name in ipairs(STRING_NAMES) do
+            local v = clientString(name)
+            if v then values[name] = v else missing[#missing + 1] = name end
+        end
+        local section = ensureSection("itemTooltipStrings")
+        section["values"] = values
+        section["missing"] = missing
+    end
+
     local function alreadyStored(id)
         local root = CharacterTrackerDB
         if type(root) ~= "table" then return false end
         local tips = root["itemTooltips"]
         if type(tips) ~= "table" then return false end
-        local forBuild = tips[walkBuild]
+        local forBuild = tips[build]
         if type(forBuild) ~= "table" then return false end
         return forBuild[id] ~= nil
     end
 
-    local function storeTooltip(id, lines)
-        if type(CharacterTrackerDB) ~= "table" then
-            CharacterTrackerDB = { ["v"] = SCHEMA_VERSION, ["chars"] = {} }
+    -- D7: drop the transmog-appearance lines (exact equality on the left text, present
+    -- globals only) and renumber the survivors.
+    local function filterAppearance(lines)
+        local drop = {}
+        for _, name in ipairs(APPEARANCE_NAMES) do
+            local v = clientString(name)
+            if v then drop[v] = true end
         end
-        if type(CharacterTrackerDB["itemTooltips"]) ~= "table" then
-            CharacterTrackerDB["itemTooltips"] = {}
+        local out = {}
+        for i = 1, #lines do
+            local l = lines[i]
+            if not (l.left ~= nil and drop[l.left]) then out[#out + 1] = l end
         end
-        if type(CharacterTrackerDB["itemTooltips"][walkBuild]) ~= "table" then
-            CharacterTrackerDB["itemTooltips"][walkBuild] = {}
+        return out
+    end
+
+    local function linesEqual(a, b)
+        if a == nil or b == nil or #a ~= #b then return false end
+        for i = 1, #a do
+            local x, y = a[i], b[i]
+            if x.left ~= y.left or x.right ~= y.right or x.leftColor ~= y.leftColor
+                or x.rightColor ~= y.rightColor or x.price ~= y.price then
+                return false
+            end
         end
-        CharacterTrackerDB["itemTooltips"][walkBuild][id] = lines
+        return true
+    end
+
+    local function hasPlaceholder(lines)
+        local ph = clientString("RETRIEVING_ITEM_INFO")
+        if not ph then return false end
+        for i = 1, #lines do
+            if lines[i].left == ph or lines[i].right == ph then return true end
+        end
+        return false
+    end
+
+    -- D5.2: an item that carries a use spell is complete only once that spell's data is
+    -- cached; the load is requested at most once per spell id per session. Returns true
+    -- when the check passes. A raising API counts as "cannot confirm" (fails).
+    local function spellComplete(id)
+        local ok, _, spellID = pcall(C_Item.GetItemSpell, id)
+        if not ok then return false end
+        if spellID == nil or isSecretValue(spellID) then return true end
+        local okC, cached = pcall(C_Spell.IsSpellDataCached, spellID)
+        if okC and cached then return true end
+        if not spellRequested[spellID] then
+            spellRequested[spellID] = true
+            pcall(C_Spell.RequestLoadSpellData, spellID)
+        end
+        return false
+    end
+
+    -- Name/quality/icon at store time (D2); (nil, true) when any answers secret.
+    local function readMeta(id)
+        local meta = {}
+        local function one(fn, want)
+            if not fn then return nil, false end
+            local ok, v = pcall(fn, id)
+            if not ok or v == nil then return nil, false end
+            if isSecretValue(v) then return nil, true end
+            if type(v) ~= want then return nil, false end
+            return v, false
+        end
+        local name, s1 = one(C_Item.GetItemNameByID, "string")
+        local quality, s2 = one(C_Item.GetItemQualityByID, "number")
+        local icon, s3 = one(C_Item.GetItemIconByID, "number")
+        if s1 or s2 or s3 then return nil, true end
+        if name ~= "" then meta.name = name end
+        meta.quality = quality
+        meta.icon = icon
+        return meta, false
+    end
+
+    -- The ONE completeness engine for item ids and links (ADR 0374 D5). One attempt =
+    -- one read; stores the passing read, or after MAX_TOOLTIP_ATTEMPTS failing reads
+    -- records the last failed check. Returns true once the key is finished.
+    --   key   : item id (walk) or item string (link)
+    --   id    : the numeric item id (cache / spell / meta lookups)
+    --   read  : function() -> tooltip answer
+    --   store : function(mapped) writes the passing read
+    local function attempt(key, id, read, store)
+        local st = tracks[key]
+        if st and st.done then return true end
+        if not C_Item.IsItemDataCachedByID(id) then return false end
+        if not st then st = { n = 0 }; tracks[key] = st end
+        st.n = st.n + 1
+        local okR, data = pcall(read)
+        if not okR then data = nil end
+        local lines = type(data) == "table" and data.lines or nil
+        local mapped, failed
+        if type(lines) ~= "table" then
+            failed = "no_tooltip"
+        else
+            local secret
+            mapped, secret = buildTooltipLines(lines)
+            if secret then st.done = true; return true end
+            mapped = filterAppearance(mapped)
+            if #mapped == 0 then failed = "no_tooltip" end
+        end
+        if not failed then
+            if not spellComplete(id) then
+                failed = "spell"
+            elseif hasPlaceholder(mapped) then
+                failed = "placeholder"
+            elseif not linesEqual(mapped, st.prev) then
+                failed = "unstable"
+            end
+        end
+        st.prev = mapped
+        if not failed then
+            local stored = store(mapped)
+            st.done = true
+            if stored == false then return true end   -- store declined (secret meta): finished, nothing written
+            local sk = CharacterTrackerDB["itemTooltipSkipped"]
+            if type(sk) == "table" and type(sk[build]) == "table" then sk[build][key] = nil end
+            return true
+        end
+        if st.n >= MAX_TOOLTIP_ATTEMPTS then
+            ensureSection("itemTooltipSkipped")[key] = failed
+            st.done = true
+            return true
+        end
+        return false
+    end
+
+    local function storeItem(id, mapped)
+        local meta, secret = readMeta(id)
+        if secret then return false end
+        local entry = { ["lines"] = mapped }
+        entry["name"] = meta.name
+        entry["quality"] = meta.quality
+        entry["icon"] = meta.icon
+        ensureSection("itemTooltips")[id] = entry
     end
 
     local function finish(id)
@@ -4752,23 +4933,13 @@ do
         pending[id] = nil
     end
 
-    -- Capture one id if it is now cached (R6/R7): tries GetItemByID, retried on
-    -- later ticks up to MAX_TOOLTIP_ATTEMPTS, then skipped for the session. A
-    -- secret anywhere in the answer skips the item -- nothing stored, no error.
+    -- Capture one walk id if it is now cached; one call is one attempt.
     local function tryCapture(id)
         if finished[id] then pending[id] = nil; return end
-        if not C_Item.IsItemDataCachedByID(id) then return end
-        attempts[id] = (attempts[id] or 0) + 1
-        local data = C_TooltipInfo.GetItemByID(id)
-        local lines = type(data) == "table" and data.lines or nil
-        if type(lines) ~= "table" then
-            if attempts[id] >= MAX_TOOLTIP_ATTEMPTS then finish(id) end
-            return
-        end
-        local mapped, secret = buildTooltipLines(lines)
-        finish(id)
-        if secret then return end
-        storeTooltip(id, mapped)
+        local done = attempt(id, id,
+            function() return C_TooltipInfo.GetItemByID(id) end,
+            function(mapped) return storeItem(id, mapped) end)
+        if done then finish(id) end
     end
 
     local function walkComplete()
@@ -4778,10 +4949,11 @@ do
     -- One tick (R6): out of combat only. (a) re-check every still-pending id for
     -- a cache flip a poll must discover even with no ITEM_DATA_LOAD_RESULT ever
     -- firing; (b) request the next up to BATCH_SIZE NEW ids, skipping ids
-    -- already stored for this build (that skip costs no batch budget).
+    -- already stored for this build (that skip costs no batch budget). Each id runs
+    -- under its own pcall so one raising item never unwinds its neighbours.
     local function tick()
         if InCombatLockdown() then return end
-        for id in pairs(pending) do tryCapture(id) end
+        for id in pairs(pending) do pcall(tryCapture, id) end
         local requestedThisTick = 0
         while cursor <= #catalogIds and requestedThisTick < BATCH_SIZE do
             local id = catalogIds[cursor]
@@ -4793,7 +4965,7 @@ do
                     C_Item.RequestLoadItemDataByID(id)
                     requestedThisTick = requestedThisTick + 1
                     pending[id] = true
-                    tryCapture(id)   -- may already be cached this same tick
+                    pcall(tryCapture, id)   -- may already be cached this same tick
                 end
             end
         end
@@ -4827,25 +4999,71 @@ do
         return ids
     end
 
+    local function spellApisPresent()
+        return C_Item and C_Item.GetItemSpell and C_Spell
+            and C_Spell.IsSpellDataCached and C_Spell.RequestLoadSpellData
+    end
+
     local function startItemTooltipWalk()
         if walkStarted then return end
         if not (C_TooltipInfo and C_TooltipInfo.GetItemByID
                 and C_Item and C_Item.RequestLoadItemDataByID
-                and C_Item.IsItemDataCachedByID) then
+                and C_Item.IsItemDataCachedByID and spellApisPresent()) then
             return
         end
         if type(CharacterTrackerItemCatalog) ~= "table" then return end
-        local version, build = GetBuildInfo()
-        if build == nil then return end
+        local version, buildNumber = GetBuildInfo()
+        if buildNumber == nil then return end
         local csv = CharacterTrackerItemCatalog[version]
         if type(csv) ~= "string" then return end
         walkStarted = true
-        walkBuild = build
+        build = buildNumber
+        writeStrings()
         catalogIds = parseCatalog(csv)
         if #catalogIds == 0 then return end
         if C_Timer and C_Timer.NewTicker then
             ticker = C_Timer.NewTicker(0.2, tick)
         end
+    end
+
+    -- ── D9: links written by bag/bank/gear capture ────────────────────────────
+    local function linkTick()
+        if InCombatLockdown() then return end
+        for s, q in pairs(linkPending) do
+            local ok, done = pcall(attempt, s, q.id,
+                function() return C_TooltipInfo.GetHyperlink(q.link) end,
+                function(mapped) ensureSection("linkTooltips")[s] = mapped end)
+            if ok and done then linkPending[s] = nil end
+        end
+        if next(linkPending) == nil and linkTicker then
+            linkTicker:Cancel()
+            linkTicker = nil
+        end
+    end
+
+    -- Hung off `ns` (no new top-level local): snapshotContainers / snapshotGear call it
+    -- for every link they write. Once per distinct item string per session.
+    ns.enqueueLink = function(link)
+        pcall(function()
+            if type(link) ~= "string" or isSecretValue(link) then return end
+            local s = link:match("|H(item:%d[^|]*)")
+            if not s or linkSeen[s] then return end
+            if not (C_TooltipInfo and C_TooltipInfo.GetHyperlink
+                    and C_Item and C_Item.IsItemDataCachedByID and spellApisPresent()) then
+                return
+            end
+            local id = tonumber(s:match("^item:(%d+)"))
+            if not id then return end
+            local _, buildNumber = GetBuildInfo()
+            if buildNumber == nil then return end
+            build = build or buildNumber
+            linkSeen[s] = true
+            linkPending[s] = { ["link"] = link, ["id"] = id }
+            writeStrings()
+            if not linkTicker and C_Timer and C_Timer.NewTicker then
+                linkTicker = C_Timer.NewTicker(0.2, linkTick)
+            end
+        end)
     end
 
     local originalPlayerLogin = handlers.PLAYER_LOGIN
@@ -4855,9 +5073,9 @@ do
     end
     handlers.ITEM_DATA_LOAD_RESULT = function(itemID, success)
         if not pending[itemID] then return end
-        tryCapture(itemID)
+        pcall(tryCapture, itemID)
     end
-end
+end)()
 
 -- `frame` is forward-declared in the dungeon section (the run state machine registers the
 -- dynamic events on it); assign it here.
