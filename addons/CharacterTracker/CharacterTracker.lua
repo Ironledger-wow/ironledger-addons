@@ -134,7 +134,8 @@ local _, ns = ...
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 72  -- ADR 0369: the profile carries UnitSex (c["sex"])
+local SCHEMA_VERSION = 73  -- ADR 0373: a profession row carries its skill category (modern arm)
+-- (72) ADR 0369: the profile carries UnitSex (c["sex"])
 -- (71) ADR 0336: the ["lootLedger"] loot ledger (LootLedger.lua)
 -- (70) ADR 0336: the ["questTurnIns"] quest turn-in ledger (QuestLedger.lua)
 -- (69) ADR 0365: a profession row carries its skill-line id (modern arm)
@@ -466,6 +467,8 @@ do
                     if info.skillLineCategoryID == 11 or info.skillLineCategoryID == 9 then
                         -- ADR 0365 D1: the skill-line id rides beside rank/max (no key when nil).
                         row["id"] = info.skillID
+                        -- ADR 0373 D1: the client's own category (11 primary, 9 secondary).
+                        row["category"] = info.skillLineCategoryID
                         skills[info.name] = row
                     elseif info.skillLineCategoryID == 6 then
                         weaponSkills[info.name] = row
