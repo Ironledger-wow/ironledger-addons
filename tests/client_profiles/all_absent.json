@@ -18,6 +18,7 @@
     "UnitLevel",
     "UnitClass",
     "UnitRace",
+    "UnitSex",
     "GetMoney",
     "GetUnitName",
     "UnitFactionGroup",

@@ -134,7 +134,8 @@ local _, ns = ...
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 71  -- ADR 0336: the ["lootLedger"] loot ledger (LootLedger.lua)
+local SCHEMA_VERSION = 72  -- ADR 0369: the profile carries UnitSex (c["sex"])
+-- (71) ADR 0336: the ["lootLedger"] loot ledger (LootLedger.lua)
 -- (70) ADR 0336: the ["questTurnIns"] quest turn-in ledger (QuestLedger.lua)
 -- (69) ADR 0365: a profession row carries its skill-line id (modern arm)
 -- (68) ADR 0352: a consumable use is read from the player's own cast
@@ -1054,6 +1055,10 @@ local function entry()
     -- (localizedName, englishToken, raceID); keep the token, unguarded like its
     -- neighbours -- it's a core unit accessor on every client (ADR 0321's registry).
     c["race"] = select(2, UnitRace("player"))
+    -- Sex, the client's own integer verbatim (ADR 0369 D1: 1 unknown, 2 male, 3 female),
+    -- unguarded like race -- a core unit accessor on every client (ADR 0321's registry).
+    -- It picks the race portrait; only 2 and 3 do.
+    c["sex"] = UnitSex("player")
     -- Rename-stable self GUID (ADR 0182): Player-<realmID>-<hexSerial>, assigned at
     -- character creation and unchanged by a display-name rename (though NOT stable across a
     -- realm transfer). Read dynamically each capture, not cached, so it always reflects the
