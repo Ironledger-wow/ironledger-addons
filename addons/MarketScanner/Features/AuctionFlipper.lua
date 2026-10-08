@@ -72,6 +72,12 @@ local STATE_LINE_REFUSED = "Cannot search while a scan is running. Click again w
 -- STATE_LINE_SEARCHING: "not in the auction house" is a different claim than "still
 -- searching".
 local STATE_LINE_EXHAUSTED = "That listing is not in the auction house. Click to search again."
+-- ADR 0323 D7 -- on the modern client the legacy search/buy calls are simply absent
+-- (the browse-list buy is 0322's arm, not this file's), so neither "click a row" nor
+-- "ready to buy" is a true statement there. Replaces STATE_LINE_READY/NO_MATCH (the
+-- only two that invite a click or a buy) whenever the capability guard below finds
+-- those calls missing; Era is unaffected.
+local STATE_LINE_UNAVAILABLE = "Buying from this list is not available on this client."
 
 -- The state line's own colour vocabulary -- deliberately NOT the scan-age indicator's
 -- SCAN_AGE_COLOR_* strings above (those are inline "|cff..." escapes for a single
@@ -386,6 +392,12 @@ end
 local function computeStateLine()
     local rows = AuctionFlipper.candidates or {}
     local state = AuctionFlipper.SelectionState()
+    -- ADR 0323 D7 -- same arm selection as the capability guards above (existence of
+    -- `C_AuctionHouse`, ADR 0322 D1): on that client the legacy search/buy calls are
+    -- absent, so neither "ready to buy" nor "click a row to search" is a true
+    -- statement there. Substituted in below at the two returns that would otherwise
+    -- invite one.
+    local buyingUnavailable = C_AuctionHouse ~= nil
 
     if state == "refused" then
         return STATE_LINE_REFUSED, STATE_LINE_COLOR_RED
@@ -394,6 +406,9 @@ local function computeStateLine()
         return "", nil
     end
     if state == "ready" then
+        if buyingUnavailable then
+            return STATE_LINE_UNAVAILABLE, STATE_LINE_COLOR_GREY
+        end
         return STATE_LINE_READY, STATE_LINE_COLOR_GOLD
     end
     -- ADR 0318 D5 -- exhausted is grey, not red: it is not an error (a refusal is the
@@ -426,7 +441,13 @@ local function computeStateLine()
     -- buys the marked row") -- the deliberate four-distinct-strings-across-five-
     -- conditions collapse the ADR's own red plan calls out by name.
     if AuctionFlipper.buyableIndex ~= nil then
+        if buyingUnavailable then
+            return STATE_LINE_UNAVAILABLE, STATE_LINE_COLOR_GREY
+        end
         return STATE_LINE_READY, STATE_LINE_COLOR_GOLD
+    end
+    if buyingUnavailable then
+        return STATE_LINE_UNAVAILABLE, STATE_LINE_COLOR_GREY
     end
     return STATE_LINE_NO_MATCH, STATE_LINE_COLOR_GREY
 end

@@ -122,8 +122,9 @@ FLIPPER_ADDON = _ADDONS_ROOT / "MarketScanner" / "Features" / "AuctionFlipper.lu
 # compatibility — `tests/test_auctionflipper_mock_fidelity.py` imports it directly.
 WOW_PROJECT_ID = load_client_profile("classic_era")["project_id"]
 
-# The row-click drivers, kept apart from the AHDB surface so a modern-client boot
-# (ADR 0323: no AHDB there) can still drive the flipper's real row widgets.
+# The flipper-window drivers (row clicks, state line), kept apart from the AHDB
+# surface so a modern-client boot (ADR 0323: no AHDB there) can still drive and read
+# the flipper's real window.
 ROW_CLICK_LUA = r"""
 -- ADR 0306 D1: drive the REAL registered OnClick on the row widget named
 -- "AuctionFlipperRow"..i, via the SAME Click() a real mouse click would invoke --
@@ -148,6 +149,41 @@ function MOCK_FLIPPER_RIGHT_CLICK_ROW(i)
     if not f then return false end
     f:Click("RightButton")
     return true
+end
+
+-- ADR 0306 D6: read the state-line FontString `window.stateText` -- SAME lookup +
+-- discriminator as `MOCK_FLIPPER_SCAN_AGE_TEXT` above (a real FontString's mock table
+-- is only indexable; the harness's self-returning `_noop` stand-in is ALSO callable, so
+-- checking the resolved value's own metatable for `__call` is what tells them apart).
+-- `nil` when the window doesn't exist, the field was never assigned (today, RED), or it
+-- resolved to the `_noop` stand-in.
+function MOCK_FLIPPER_STATE_LINE_TEXT()
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    local fs = w.stateText
+    if type(fs) ~= "table" then return nil end
+    local mt = getmetatable(fs)
+    if mt and mt.__call then return nil end   -- the _noop stand-in, not a real FontString
+    return fs:GetText()
+end
+
+-- ADR 0306 D6: the state line's colour. SAME lookup/discriminator as
+-- `MOCK_FLIPPER_STATE_LINE_TEXT` above, then reads the harness's `SetTextColor`
+-- addition's own `_color` field directly (a PLAIN table field, never routed through
+-- `_frame_mt`'s metatable, so an absent `_color` is a genuine "SetTextColor was never
+-- called" rather than a stand-in false positive) -- `nil` in that case, distinguished
+-- from an explicit white `(1, 1, 1)`. Returns an ARRAY TABLE `{r, g, b}`, never a bare
+-- multi-return: lupa truncates multi-returns crossing the Python/Lua boundary, so a
+-- bare `return r, g, b` here would silently drop `g`/`b` on the Python side.
+function MOCK_FLIPPER_STATE_LINE_COLOR()
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    local fs = w.stateText
+    if type(fs) ~= "table" then return nil end
+    local mt = getmetatable(fs)
+    if mt and mt.__call then return nil end
+    if type(fs._color) ~= "table" then return nil end
+    return { fs._color[1], fs._color[2], fs._color[3] }
 end
 
 """
@@ -454,41 +490,6 @@ function MOCK_FLIPPER_BUY_BUTTON_TEXT()
     local btn = w.buyButton
     if type(btn) ~= "table" or type(btn.GetText) ~= "function" then return nil end
     return btn:GetText()
-end
-
--- ADR 0306 D6: read the state-line FontString `window.stateText` -- SAME lookup +
--- discriminator as `MOCK_FLIPPER_SCAN_AGE_TEXT` above (a real FontString's mock table
--- is only indexable; the harness's self-returning `_noop` stand-in is ALSO callable, so
--- checking the resolved value's own metatable for `__call` is what tells them apart).
--- `nil` when the window doesn't exist, the field was never assigned (today, RED), or it
--- resolved to the `_noop` stand-in.
-function MOCK_FLIPPER_STATE_LINE_TEXT()
-    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
-    if not w then return nil end
-    local fs = w.stateText
-    if type(fs) ~= "table" then return nil end
-    local mt = getmetatable(fs)
-    if mt and mt.__call then return nil end   -- the _noop stand-in, not a real FontString
-    return fs:GetText()
-end
-
--- ADR 0306 D6: the state line's colour. SAME lookup/discriminator as
--- `MOCK_FLIPPER_STATE_LINE_TEXT` above, then reads the harness's `SetTextColor`
--- addition's own `_color` field directly (a PLAIN table field, never routed through
--- `_frame_mt`'s metatable, so an absent `_color` is a genuine "SetTextColor was never
--- called" rather than a stand-in false positive) -- `nil` in that case, distinguished
--- from an explicit white `(1, 1, 1)`. Returns an ARRAY TABLE `{r, g, b}`, never a bare
--- multi-return: lupa truncates multi-returns crossing the Python/Lua boundary, so a
--- bare `return r, g, b` here would silently drop `g`/`b` on the Python side.
-function MOCK_FLIPPER_STATE_LINE_COLOR()
-    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
-    if not w then return nil end
-    local fs = w.stateText
-    if type(fs) ~= "table" then return nil end
-    local mt = getmetatable(fs)
-    if mt and mt.__call then return nil end
-    if type(fs._color) ~= "table" then return nil end
-    return { fs._color[1], fs._color[2], fs._color[3] }
 end
 
 -- ADR 0306 D6: read a row's name FontString TEXT via `row.nameText` -- the new field
