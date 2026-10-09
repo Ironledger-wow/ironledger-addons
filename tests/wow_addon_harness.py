@@ -3554,7 +3554,18 @@ MOCK.legacyStaged = {}
 MOCK.legacyPool = {}          -- configId -> {committed={quantity,maxQuantity,spent}, staged=nil|{...}}
 MOCK.legacyTreeNodes = {}     -- treeId -> array of node ids (nil = "not ready" / unset)
 MOCK.legacyNodeInfo = {}      -- nodeId -> {activeRank, maxRanks, entryId, definitionId, spellId,
-                               --            spellName, overrideName, error}
+                               --            spellName, overrideName, error,
+                               --            -- ADR 0380 D3 (Stage B): currentRank, ranksPurchased,
+                               --            ranksIncreased, canPurchaseRank, isAvailable,
+                               --            meetsEdgeRequirements, isVisible, isDisplayError,
+                               --            isCascadeRepurchasable, secret (whole-answer secret,
+                               --            mirrors MOCK.trait.nodes[config][node].secret below)}
+MOCK.legacyNodeCost = {}      -- nodeId -> list of {id=,amount=} | "error" | nil (unstaged -> nil
+                               --           answer, ADR 0380 D3)
+MOCK.legacyNodeCostCalls = {} -- nodeId per C_Traits.GetNodeCost call, in call order
+MOCK.legacyTreeInfo = {}      -- treeId -> {hideSingleRankNumbers=} | {missing=true} | "error" | nil
+                               --           (ADR 0380 D3)
+MOCK.legacyTreeInfoCalls = {} -- treeId per C_Traits.GetTreeInfo call, in call order
 MOCK.legacyRenown = {}        -- factionId -> number | "secret" | "error"
 MOCK.legacyCurrency = {}      -- currencyId -> {outOf=, cap=} (each number | "secret" | "error")
 MOCK.legacyCategories = {}    -- array {id, name, parent}, GetCategoryList order
@@ -3572,6 +3583,10 @@ function MOCK_SET_LEGACY_POOL(configId, cq, cmq, cs, sq, smq, ss)
 end
 function MOCK_SET_LEGACY_TREE_NODES(treeId, ids) MOCK.legacyTreeNodes[treeId] = ids end
 function MOCK_SET_LEGACY_NODE_INFO(nodeId, info) MOCK.legacyNodeInfo[nodeId] = info end
+function MOCK_SET_LEGACY_NODE_COST(nodeId, cost) MOCK.legacyNodeCost[nodeId] = cost end
+function MOCK_LEGACY_NODE_COST_CALLS() return MOCK.legacyNodeCostCalls end
+function MOCK_SET_LEGACY_TREE_INFO(treeId, info) MOCK.legacyTreeInfo[treeId] = info end
+function MOCK_LEGACY_TREE_INFO_CALLS() return MOCK.legacyTreeInfoCalls end
 function MOCK_SET_LEGACY_RENOWN(factionId, v) MOCK.legacyRenown[factionId] = v end
 function MOCK_SET_LEGACY_CURRENCY(currencyId, outOf, cap)
     MOCK.legacyCurrency[currencyId] = { outOf = outOf, cap = cap }
@@ -3652,8 +3667,36 @@ C_Traits.GetNodeInfo = function(configId, nodeId)
     local info = MOCK.legacyNodeInfo[nodeId]
     if not info then return nil end
     if info.error then error("MOCK_LEGACY_NODE_ERROR: " .. tostring(nodeId)) end
+    if info.secret then return MOCK.SECRET_VALUE end
     return { activeRank = info.activeRank or 0, maxRanks = info.maxRanks,
-             activeEntry = { entryID = info.entryId } }
+             activeEntry = { entryID = info.entryId },
+             -- ADR 0380 D3 (Stage B): every node's drawing-state input, not only taken ones.
+             currentRank = info.currentRank, ranksPurchased = info.ranksPurchased,
+             ranksIncreased = info.ranksIncreased, canPurchaseRank = info.canPurchaseRank,
+             isAvailable = info.isAvailable, meetsEdgeRequirements = info.meetsEdgeRequirements,
+             isVisible = info.isVisible, isDisplayError = info.isDisplayError,
+             isCascadeRepurchasable = info.isCascadeRepurchasable }
+end
+-- ADR 0380 D3 (Stage B): the node's GetNodeCost answer -- nil when never staged (an
+-- "unreadable"/unstaged cost), "error" to raise, otherwise the array of {id=,amount=} rows
+-- verbatim, in order.
+C_Traits.GetNodeCost = function(configId, nodeId)
+    MOCK.legacyNodeCostCalls[#MOCK.legacyNodeCostCalls + 1] = nodeId
+    local c = MOCK.legacyNodeCost[nodeId]
+    if c == nil then return nil end
+    if c == "error" then error("MOCK_LEGACY_NODE_COST_ERROR: " .. tostring(nodeId)) end
+    return c
+end
+-- ADR 0380 D3 (Stage B): the tree's GetTreeInfo answer -- nil when never staged, "error" to
+-- raise, a table with `missing=true` to model a present table genuinely lacking the
+-- `hideSingleRankNumbers` field, otherwise the table verbatim (carries `hideSingleRankNumbers`).
+C_Traits.GetTreeInfo = function(configId, treeId)
+    MOCK.legacyTreeInfoCalls[#MOCK.legacyTreeInfoCalls + 1] = treeId
+    local v = MOCK.legacyTreeInfo[treeId]
+    if v == nil then return nil end
+    if v == "error" then error("MOCK_LEGACY_TREE_INFO_ERROR: " .. tostring(treeId)) end
+    if type(v) == "table" and v.missing then return { ID = treeId } end
+    return v
 end
 C_Traits.GetEntryInfo = function(configId, entryId)
     for _, info in pairs(MOCK.legacyNodeInfo) do
@@ -4027,6 +4070,11 @@ local _TOGGLABLE_API = {
     -- the Forever beta (forever_beta_1.60.1.70291_legacy.json `trait_tooltips`), absent from
     -- every `classic_era*` profile (Legacy does not exist pre-Cataclysm, same gate as above).
     "C_TooltipInfo.GetTraitEntry",
+    -- ADR 0380 D3 (Legacy System Stage B -- every node's drawing-state inputs): the per-node
+    -- cost and per-tree display-metadata reads, measured present on the Forever beta
+    -- (forever_beta_1.60.1.70291_legacy.json `visual_states`), absent from every
+    -- `classic_era*` profile (same Legacy existence gate as above).
+    "C_Traits.GetNodeCost", "C_Traits.GetTreeInfo",
     -- ADR 0336 (taxi ledger): the fare accessor, the flight call the ledger post-hooks and the
     -- modern node list, measured PRESENT on the Forever beta (forever_beta_1.60.1.69977_ledger_pass.json
     -- `taxi`), unmeasured on Era (out of scope). TaxiNodeName/TaxiNodeGetType/NumTaxiNodes stay
@@ -7121,31 +7169,112 @@ class Addon:
     def set_legacy_nodes(self, tree_id: int, nodes: list[dict] | None) -> None:
         """Stage ``C_Traits.GetTreeNodes(tree_id)`` plus each listed node's ``GetNodeInfo``/
         ``GetEntryInfo``/``GetDefinitionInfo``/``C_Spell.GetSpellName`` (ADR 0375 D4, the
-        shared ``ns.readTraitNodes`` read). ``nodes=None`` makes ``GetTreeNodes`` answer nil
-        (the tree answered no nodes at all — D4's "no snapshot for the whole read" input);
-        ``nodes=[]`` makes it answer an empty array (a tree that genuinely has zero node
-        ids). Each dict: ``{node_id, active_rank, max_ranks, entry_id=, definition_id=,
-        spell_id=, spell_name=, override_name=, error=False}`` — ``error=True`` makes THAT
-        node's ``GetNodeInfo`` raise (a per-node fault, D4's "a single node ... is dropped,
-        not fatal to the build"); ``name`` resolves to a non-empty ``override_name`` else
-        ``C_Spell.GetSpellName(spell_id)`` (``spell_name``)."""
+        shared ``ns.readTraitNodes`` read) AND (ADR 0380 D3, Stage B) its full drawing-state
+        input. ``nodes=None`` makes ``GetTreeNodes`` answer nil (the tree answered no nodes
+        at all — D4's "no snapshot for the whole read" input); ``nodes=[]`` makes it answer
+        an empty array (a tree that genuinely has zero node ids). Each dict: ``{node_id,
+        active_rank, max_ranks, entry_id=, definition_id=, spell_id=, spell_name=,
+        override_name=, error=False, secret=False, info_nil=False, current_rank=<active_rank>,
+        ranks_purchased=<active_rank>, ranks_increased=0, can_purchase_rank=False,
+        is_available=True, meets_edge_requirements=True, is_visible=True,
+        is_display_error=False, is_cascade_repurchasable=False, cost=<unset>}``.
+        ``error=True`` makes THAT node's ``GetNodeInfo`` raise (a per-node fault, D4's "a
+        single node ... is dropped, not fatal to the build"); ``info_nil=True`` makes
+        ``GetTreeNodes`` still list the id while ``GetNodeInfo`` answers nil outright (a
+        DISTINCT failure mode from raising); ``secret=True`` makes ``GetNodeInfo`` answer the
+        WHOLE struct as ``MOCK.SECRET_VALUE`` (ADR 0332 — models "any one field came back
+        secret"), mirroring the class-talent mock's own ``n.secret`` idiom. ``name`` resolves
+        to a non-empty ``override_name`` else ``C_Spell.GetSpellName(spell_id)``
+        (``spell_name``). ``cost``, when the key is PRESENT in the dict, stages that node's
+        ``GetNodeCost`` via ``set_legacy_node_cost`` (``None`` models "unstaged"/unreadable,
+        ``"error"`` makes it raise, a list of ``{"id":, "amount":}`` dicts stages it verbatim,
+        ``[]`` stages a genuinely empty cost); when the key is ABSENT entirely, cost is left
+        untouched (defaults to nil — "unstaged" — unless already staged by a prior call)."""
         if nodes is None:
             self.g.MOCK_SET_LEGACY_TREE_NODES(tree_id, None)
             return
         ids = [n["node_id"] for n in nodes]
         self.g.MOCK_SET_LEGACY_TREE_NODES(tree_id, self._py_to_lua(ids))
         for n in nodes:
-            info = {
-                "activeRank": n.get("active_rank", 0),
-                "maxRanks": n.get("max_ranks"),
-                "entryId": n.get("entry_id"),
-                "definitionId": n.get("definition_id"),
-                "spellId": n.get("spell_id"),
-                "spellName": n.get("spell_name"),
-                "overrideName": n.get("override_name"),
-                "error": bool(n.get("error", False)),
-            }
-            self.g.MOCK_SET_LEGACY_NODE_INFO(n["node_id"], self._py_to_lua(info))
+            node_id = n["node_id"]
+            if n.get("info_nil"):
+                self.g.MOCK_SET_LEGACY_NODE_INFO(node_id, None)
+            else:
+                active_rank = n.get("active_rank", 0)
+                info = {
+                    "activeRank": active_rank,
+                    "maxRanks": n.get("max_ranks"),
+                    "entryId": n.get("entry_id"),
+                    "definitionId": n.get("definition_id"),
+                    "spellId": n.get("spell_id"),
+                    "spellName": n.get("spell_name"),
+                    "overrideName": n.get("override_name"),
+                    "error": bool(n.get("error", False)),
+                    "secret": bool(n.get("secret", False)),
+                    "currentRank": n.get("current_rank", active_rank),
+                    "ranksPurchased": n.get("ranks_purchased", active_rank),
+                    "ranksIncreased": n.get("ranks_increased", 0),
+                    "canPurchaseRank": bool(n.get("can_purchase_rank", False)),
+                    "isAvailable": bool(n.get("is_available", True)),
+                    "meetsEdgeRequirements": bool(n.get("meets_edge_requirements", True)),
+                    "isVisible": bool(n.get("is_visible", True)),
+                    "isDisplayError": bool(n.get("is_display_error", False)),
+                    "isCascadeRepurchasable": bool(n.get("is_cascade_repurchasable", False)),
+                }
+                self.g.MOCK_SET_LEGACY_NODE_INFO(node_id, self._py_to_lua(info))
+            if "cost" in n:
+                self.set_legacy_node_cost(node_id, n["cost"])
+
+    def set_legacy_node_cost(self, node_id: int, cost) -> None:
+        """Stage ``C_Traits.GetNodeCost(configId, node_id)`` STANDALONE (ADR 0380 D3),
+        independent of ``set_legacy_nodes`` — so a spec can re-stage just the cost without
+        re-staging the whole node. ``cost=None`` models "unstaged"/unreadable (the accessor
+        answers nil); ``cost="error"`` makes it raise; otherwise ``cost`` is a list of
+        ``{"id":, "amount":}`` dicts, stored and returned VERBATIM in order (``[]`` stages a
+        genuinely empty, non-fatal cost — distinct from the unstaged ``None``)."""
+        if cost is None:
+            self.g.MOCK_SET_LEGACY_NODE_COST(node_id, None)
+            return
+        if cost == "error":
+            self.g.MOCK_SET_LEGACY_NODE_COST(node_id, "error")
+            return
+        rows = [{"id": c["id"], "amount": c["amount"]} for c in cost]
+        self.g.MOCK_SET_LEGACY_NODE_COST(node_id, self._py_to_lua(rows))
+
+    def legacy_node_cost_calls(self) -> list[int]:
+        """Every node id ``C_Traits.GetNodeCost`` was called with since boot, in call order,
+        duplicates kept (ADR 0380 D3 — proves a withheld build makes zero new cost reads)."""
+        raw = _to_py(self.g.MOCK_LEGACY_NODE_COST_CALLS())
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
+
+    def set_legacy_tree_info(self, tree_id: int, hide_single_rank_numbers=False) -> None:
+        """Stage ``C_Traits.GetTreeInfo(configId, tree_id)`` (ADR 0380 D3):
+        ``hide_single_rank_numbers`` a bool stages ``{hideSingleRankNumbers=<bool>}``;
+        ``None`` makes the WHOLE call answer nil; ``"error"`` makes it raise; ``"missing"``
+        stages a present table genuinely LACKING the ``hideSingleRankNumbers`` field (a
+        distinct failure mode from a nil answer)."""
+        if hide_single_rank_numbers is None:
+            self.g.MOCK_SET_LEGACY_TREE_INFO(tree_id, None)
+            return
+        if hide_single_rank_numbers == "error":
+            self.g.MOCK_SET_LEGACY_TREE_INFO(tree_id, "error")
+            return
+        if hide_single_rank_numbers == "missing":
+            self.g.MOCK_SET_LEGACY_TREE_INFO(tree_id, self._py_to_lua({"missing": True}))
+            return
+        self.g.MOCK_SET_LEGACY_TREE_INFO(
+            tree_id, self._py_to_lua({"hideSingleRankNumbers": bool(hide_single_rank_numbers)}))
+
+    def legacy_tree_info_calls(self) -> list[int]:
+        """Every tree id ``C_Traits.GetTreeInfo`` was called with since boot, in call order,
+        duplicates kept (ADR 0380 D3 — proves a withheld build makes zero new tree-info
+        reads)."""
+        raw = _to_py(self.g.MOCK_LEGACY_TREE_INFO_CALLS())
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
 
     def set_legacy_categories(self, categories: list[dict]) -> None:
         """Stage ``GetCategoryList()``/``GetCategoryInfo(id)`` (ADR 0375 D5), in
@@ -7366,11 +7495,19 @@ class Addon:
         return [raw[k] for k in sorted(raw)]
 
     def legacy_build(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
-        """The character's ``["legacyBuild"]`` latest-wins snapshot (ADR 0375 D4) as a
-        Python dict ``{ts, ids, config, pool, trees}``, with ``trees`` keyed by PYTHON INT
-        tree id (never trust lupa's own key typing) and each tree's ``nodes`` flattened from
-        the Lua-array-as-dict shape into a Python list in node order (mirrors
-        ``reputation()``'s ``factions`` flatten). ``None`` if no snapshot has been written."""
+        """The character's ``["legacyBuild"]`` latest-wins snapshot (ADR 0375 D4, extended by
+        ADR 0380 D3) as a Python dict ``{ts, ids, config, pool, trees}``, with ``trees``
+        keyed by PYTHON INT tree id (never trust lupa's own key typing) and each tree's
+        ``nodes`` flattened from the Lua-array-as-dict shape into a Python list in node order
+        (mirrors ``reputation()``'s ``factions`` flatten). Each tree's ``states`` (ADR 0380
+        D3, Stage B — EVERY node's drawing-state input, not only taken ones) is flattened
+        into a Python dict keyed by PYTHON INT node id (never a list — ``states`` has no
+        inherent order), and each entry's ``cost`` sub-array (when present) is flattened into
+        a plain Python list of ``{id, amount}`` dicts in array order; a tree with no
+        ``states`` key at all (a pre-Stage-B snapshot, or a withheld tree) leaves the key
+        ABSENT — never fabricated as ``{}``. Each tree's ``hideSingleRankNumbers`` (ADR 0380
+        D3) passes through verbatim (a plain bool, or absent). ``None`` if no snapshot has
+        been written."""
         raw = self.char(realm, name).get("legacyBuild")
         if not isinstance(raw, dict):
             return None
@@ -7385,6 +7522,16 @@ class Addon:
                     tv["nodes"] = [nodes[i] for i in sorted(nodes)]
                 elif nodes is None:
                     tv["nodes"] = []
+                states = tv.get("states")
+                if isinstance(states, dict):
+                    new_states = {}
+                    for sk, sv in states.items():
+                        state = dict(sv) if isinstance(sv, dict) else {}
+                        cost = state.get("cost")
+                        if isinstance(cost, dict):
+                            state["cost"] = [cost[i] for i in sorted(cost)]
+                        new_states[int(sk)] = state
+                    tv["states"] = new_states
                 new_trees[int(k)] = tv
             out["trees"] = new_trees
         return out

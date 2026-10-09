@@ -33,10 +33,19 @@
 --     walk); appended only when the (earned, outOf, cap) triple differs from the last row.
 --   `CharacterTrackerDB.chars[<realm>.<name>].legacyBuild` -- per character, latest-wins,
 --     wholesale overwrite: { ts, ids={professions,adventure,progression,currency,faction},
---     config, pool={quantity,maxQuantity,spent}, trees={[treeId]={nodes=...}} }. `config` is
---     ONE scalar (all three trees must agree); `pool` is read ONCE (excludeStagedChanges);
---     each tree's nodes come from the shared `ns.readTraitNodes`; a tree's own spend is
---     DERIVED from its nodes at read time, never stored here as a second figure.
+--     config, pool={quantity,maxQuantity,spent},
+--     trees={[treeId]={nodes=..., states={[nodeId]={activeRank,currentRank,ranksPurchased,
+--     ranksIncreased,maxRanks,canPurchaseRank,isAvailable,meetsEdgeRequirements,isVisible,
+--     isDisplayError,isCascadeRepurchasable,cost?=[{id,amount},...]}}, hideSingleRankNumbers?}}
+--     }. `config` is ONE scalar (all three trees must agree); `pool` is read ONCE
+--     (excludeStagedChanges); each tree's nodes come from the shared `ns.readTraitNodes`; a
+--     tree's own spend is DERIVED from its nodes at read time, never stored here as a second
+--     figure. ADR 0380 D3 (Stage B) adds `states`, keyed by EVERY node id
+--     `C_Traits.GetTreeNodes` answers (untaken included, unlike `nodes`) -- a node whose
+--     GetNodeInfo is nil/raises/secret is omitted; `cost` (GetNodeCost) is omitted
+--     independently on its own nil/raise/secret, kept as `{}` when genuinely free -- and
+--     `hideSingleRankNumbers` (GetTreeInfo), omitted on a nil/raising/keyless/secret answer,
+--     scoped to the one tree it failed for.
 --   `CharacterTrackerDB.legacyChallenges` -- ROOT, latest-wins, wholesale overwrite:
 --     { ts, categories=[{id,name,parent}], challenges={[achievementId]={category, index,
 --     name, description, icon, points, completed, month?, day?, year?, wasEarnedByMe,
@@ -215,6 +224,108 @@ local function captureTraitTooltips(trees)
     end
 end
 
+-- ADR 0380 D3 (Stage B): a boolean GetNodeInfo field, or nil when it came back secret (the
+-- whole node's state row is dropped by the caller) -- never fabricated when merely absent.
+local function readStateBool(v)
+    if ns.isSecret(v) then return nil end
+    return v and true or false
+end
+
+-- ADR 0380 D3 (Stage B): one node's GetNodeCost answer, stored VERBATIM as a list of
+-- {id, amount} rows in order -- nil (key absent) on a nil/raising/secret answer or a
+-- malformed row, `{}` (present, empty) on a genuinely free node. A secondary, independently
+-- faultable read: never cascades to drop the node itself.
+local function readLegacyNodeCost(configId, nodeId)
+    if not (C_Traits and C_Traits.GetNodeCost) then return nil end
+    local ok, cost = pcall(C_Traits.GetNodeCost, configId, nodeId)
+    if not ok or type(cost) ~= "table" or ns.isSecret(cost) then return nil end
+    local out = {}
+    for _, row in ipairs(cost) do
+        if type(row) == "table" and not ns.isSecret(row) then
+            local id = ns.cleanNumber(row.id)
+            local amount = ns.cleanNumber(row.amount)
+            if id ~= nil and amount ~= nil then
+                out[#out + 1] = { ["id"] = id, ["amount"] = amount }
+            end
+        end
+    end
+    return out
+end
+
+-- ADR 0380 D3 (Stage B): the eleven GetNodeInfo-derived state fields, read via
+-- `ns.cleanNumber` for the numeric ones and `readStateBool` for the boolean ones -- mirrors
+-- `LEGACY_ID_FIELDS`/`readIds`' own data-driven field list, the file's existing idiom for
+-- "read N named fields, bail the whole thing on the first unreadable one."
+local LEGACY_NODE_NUMBER_FIELDS = {
+    "activeRank", "currentRank", "ranksPurchased", "ranksIncreased", "maxRanks",
+}
+local LEGACY_NODE_BOOL_FIELDS = {
+    "canPurchaseRank", "isAvailable", "meetsEdgeRequirements", "isVisible",
+    "isDisplayError", "isCascadeRepurchasable",
+}
+
+-- ADR 0380 D3 (Stage B): one node's eleven-field state row from an already-validated
+-- (non-nil, non-secret table) GetNodeInfo answer, or nil the instant any one of the eleven
+-- is missing, non-numeric/non-boolean or secret -- the whole node is OMITTED by the caller,
+-- never a partial row.
+local function readLegacyNodeState(info)
+    local state = {}
+    for i = 1, #LEGACY_NODE_NUMBER_FIELDS do
+        local key = LEGACY_NODE_NUMBER_FIELDS[i]
+        local v = ns.cleanNumber(info[key])
+        if v == nil then return nil end
+        state[key] = v
+    end
+    for i = 1, #LEGACY_NODE_BOOL_FIELDS do
+        local key = LEGACY_NODE_BOOL_FIELDS[i]
+        local v = readStateBool(info[key])
+        if v == nil then return nil end
+        state[key] = v
+    end
+    return state
+end
+
+-- ADR 0380 D3 (Stage B): every node's drawing-state input, keyed by nodeId, for EVERY node id
+-- `C_Traits.GetTreeNodes(treeId)` answers (untaken included) -- a strict superset of the
+-- sibling, taken-only `ns.readTraitNodes`. A single node whose GetNodeInfo answer is nil,
+-- raises, or carries ANY secret field is OMITTED from the result (field-level/node-level
+-- fault, never fatal to the tree or its siblings); `GetTreeNodes` answering a real (possibly
+-- empty) array answers an empty, present table. Callers only reach this once the SAME tree's
+-- `ns.readTraitNodes` has already proven it ready (D4's whole-build withhold gate runs
+-- first), so a nil/raising `GetTreeNodes` here would be a mock inconsistency, not a real
+-- client state -- handled defensively (empty table), never by crashing or withholding again.
+local function readLegacyNodeStates(configId, treeId)
+    if not (C_Traits and C_Traits.GetTreeNodes and C_Traits.GetNodeInfo) then return {} end
+    local okIds, nodeIds = pcall(C_Traits.GetTreeNodes, treeId)
+    if not okIds or type(nodeIds) ~= "table" then return {} end
+
+    local out = {}
+    for _, nodeId in ipairs(nodeIds) do
+        local okInfo, info = pcall(C_Traits.GetNodeInfo, configId, nodeId)
+        if okInfo and type(info) == "table" and not ns.isSecret(info) then
+            local state = readLegacyNodeState(info)
+            if state ~= nil then
+                local cost = readLegacyNodeCost(configId, nodeId)
+                if cost ~= nil then state["cost"] = cost end
+                out[nodeId] = state
+            end
+        end
+    end
+    return out
+end
+
+-- ADR 0380 D3 (Stage B): one tree's `hideSingleRankNumbers` flag, or nil (the key left
+-- absent) on a nil/raising `GetTreeInfo`, a table genuinely lacking the field, or a secret
+-- answer -- scoped to the ONE tree it failed for, never fabricated as `false`.
+local function readLegacyTreeInfo(configId, treeId)
+    if not (C_Traits and C_Traits.GetTreeInfo) then return nil end
+    local ok, info = pcall(C_Traits.GetTreeInfo, configId, treeId)
+    if not ok or type(info) ~= "table" or ns.isSecret(info) then return nil end
+    local hide = info.hideSingleRankNumbers
+    if hide == nil or ns.isSecret(hide) then return nil end
+    return hide and true or false
+end
+
 -- D4: the character's whole build -- one config, one pool, each tree's taken nodes -- written
 -- wholesale, or withheld entirely (prior kept) on any nil/disagreeing config, staged
 -- (uncommitted) changes, a malformed pool, or any tree answering "not ready" (nil nodes).
@@ -235,7 +346,15 @@ local function captureBuild()
         local treeId = treeOrder[i]
         local nodes = ns.readTraitNodes(config, treeId)
         if nodes == nil then return end   -- D4: a tree that isn't ready withholds the WHOLE build
-        trees[treeId] = { ["nodes"] = nodes }
+        -- ADR 0380 D3 (Stage B): every node's drawing-state input, additive beside `nodes` --
+        -- reached only once the SAME tree's `nodes` read has already proven it ready, so a
+        -- withheld build (any earlier `return` above) issues zero of these new reads.
+        local tree = { ["nodes"] = nodes, ["states"] = readLegacyNodeStates(config, treeId) }
+        local hideSingleRankNumbers = readLegacyTreeInfo(config, treeId)
+        if hideSingleRankNumbers ~= nil then
+            tree["hideSingleRankNumbers"] = hideSingleRankNumbers
+        end
+        trees[treeId] = tree
     end
 
     local c = ns.entry()
