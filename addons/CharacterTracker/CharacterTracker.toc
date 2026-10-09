@@ -9,4 +9,5 @@ QuestLedger.lua
 LootLedger.lua
 TaxiLedger.lua
 RepairLedger.lua
+TrainerLedger.lua
 Legacy.lua

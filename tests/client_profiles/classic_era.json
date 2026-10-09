@@ -53,7 +53,9 @@
     "TakeTaxiNode",
     "TaxiNodeCost",
     "RepairAllItems",
-    "GetRepairAllCost"
+    "GetRepairAllCost",
+    "GetTrainerServiceCost",
+    "GetTrainerServiceSkillLine"
   ],
   "unknown_events": [
     "BANK_TABS_CHANGED"

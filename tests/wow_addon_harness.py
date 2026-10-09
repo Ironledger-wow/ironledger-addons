@@ -413,6 +413,17 @@ end
 function MOCK_SET_TRAINER_SERVICE(index, name)
     MOCK.trainerServices[index] = name
 end
+-- ADR 0336 (trainer ledger): GetTrainerServiceCost(i) / GetTrainerServiceSkillLine(i) answer per
+-- index (nil when unset; any value verbatim, incl. the secret sentinel); a flag makes both raise;
+-- the BASE BuyTrainerService records each index it saw; the two accessors count their reads.
+MOCK.trainerCost = {}
+MOCK.trainerLine = {}
+MOCK.trainerErr = false
+MOCK.trainerReads = 0
+MOCK.trainerBuyCalls = {}
+function MOCK_SET_TRAINER_COST(index, v) MOCK.trainerCost[index] = v end
+function MOCK_SET_TRAINER_LINE(index, v) MOCK.trainerLine[index] = v end
+function MOCK_SET_TRAINER_ERR(f) MOCK.trainerErr = f and true or false end
 -- Quest completion setters (ADR 0096 / 0160). ---------------------------------
 -- Set the lifetime completed-quest SET the login capture reads. Call with the ids as
 -- varargs (built into the array C_QuestLog.GetAllCompletedQuestIDs() returns); call with
@@ -1138,7 +1149,18 @@ end
 -- guard installs its post-hook. The body is a no-op; the player money is moved by the test
 -- via MOCK_SET_MONEY (the API mock can't know the per-service cost), mirroring the live
 -- order: read service name on BuyTrainerService, observe the money drop at TRAINER_CLOSED.
-function BuyTrainerService(index) end
+function BuyTrainerService(index) MOCK.trainerBuyCalls[#MOCK.trainerBuyCalls + 1] = index end
+-- ADR 0336 (trainer ledger): togglable (Forever lists both; see _TOGGLABLE_API).
+function GetTrainerServiceCost(index)
+    MOCK.trainerReads = MOCK.trainerReads + 1
+    if MOCK.trainerErr then error("GetTrainerServiceCost (mock trainer error)", 0) end
+    return MOCK.trainerCost[index]
+end
+function GetTrainerServiceSkillLine(index)
+    MOCK.trainerReads = MOCK.trainerReads + 1
+    if MOCK.trainerErr then error("GetTrainerServiceSkillLine (mock trainer error)", 0) end
+    return MOCK.trainerLine[index]
+end
 -- hooksecurefunc(name, post): wrap the global function so `post` runs after it with the
 -- same args (the real client's secure post-hook). Used by the trainer-spend service hook
 -- (and already by the quest-reward choice hook — additive, both share this one impl).
@@ -3697,6 +3719,9 @@ local _TOGGLABLE_API = {
     -- measured PRESENT on the Forever beta (forever_beta_1.60.1.69913_ledger_pass.json `repair`),
     -- unmeasured on Era (out of scope).
     "RepairAllItems", "GetRepairAllCost",
+    -- ADR 0336 (trainer ledger): the per-service cost and skill-line accessors, measured PRESENT on
+    -- the Forever beta (forever_beta_1.60.1.69913_ledger_pass.json `trainer_spend`), unmeasured on Era.
+    "GetTrainerServiceCost", "GetTrainerServiceSkillLine",
 }
 local function _nilTogglableApi(name)
     local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
@@ -4307,10 +4332,38 @@ class Addon:
         rank to prove an implementation reads the correct API."""
         self.g.MOCK_SET_SPELL_SUBTEXT(spell_id, rank)
 
-    def set_trainer_service(self, index: int, name: str) -> None:
+    def set_trainer_service(self, index: int, name, cost=None, skill_line=None,
+                            raises: bool = False) -> None:
         """Register a trainer service so `GetTrainerServiceInfo(index)` returns its name —
-        the value the `BuyTrainerService` hook captures into `pendingService` (ADR 0113)."""
-        self.g.MOCK_SET_TRAINER_SERVICE(index, name)
+        the value the `BuyTrainerService` hook captures into `pendingService` (ADR 0113).
+        ADR 0336 additions (all optional, so the two-argument form is unchanged): `cost` is what
+        `GetTrainerServiceCost(index)` answers and `skill_line` what `GetTrainerServiceSkillLine
+        (index)` answers (None -> nil, "secret" -> the sentinel, anything else verbatim); `name`
+        takes "secret" too. `raises=True` makes both accessors raise (global, every index).
+        Calling it again for the same index overwrites it, which models the list re-indexing."""
+        self.g.MOCK_SET_TRAINER_SERVICE(index, self._taxi_val(name))
+        self.g.MOCK_SET_TRAINER_COST(index, self._taxi_val(cost))
+        self.g.MOCK_SET_TRAINER_LINE(index, self._taxi_val(skill_line))
+        self.g.MOCK_SET_TRAINER_ERR(raises)
+
+    def trainer_buy_calls(self) -> list[int]:
+        """The indices the BASE `BuyTrainerService` saw, in order (proves the ledger is a post-hook)."""
+        t = self.g.MOCK.trainerBuyCalls
+        return [int(t[i]) for i in range(1, len(t) + 1)]
+
+    def trainer_api_reads(self) -> int:
+        """How many `GetTrainerServiceCost` / `GetTrainerServiceSkillLine` calls were made so far
+        (the "inert means no reads" spec; `GetTrainerServiceInfo` is not counted: the older ADR 0113
+        hook reads it unconditionally)."""
+        return int(self.g.MOCK.trainerReads)
+
+    def trainer_ledger(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's ``["trainerLedger"]`` ring (ADR 0336) as a Python list in key order;
+        empty when the section is unwritten."""
+        raw = self.char(realm, name).get("trainerLedger")
+        if not isinstance(raw, dict):
+            return []
+        return [dict(raw[k]) for k in sorted(raw)]
 
     # driving ----------------------------------------------------------------
     def fire(self, event: str, *args) -> None:
