@@ -1,0 +1,561 @@
+{
+ "_about": "In-game measurement of PvP standing on the Forever beta (builds 1.60.1.70245 on 2026-10-07 and 1.60.1.70291 on 2026-10-08), for ADR 0357 (Before acceptance 1-7). Taken by ForeverProbe, a throwaway read-only addon (every read a pure getter under pcall, a secret value recorded as '<secret>'). Distilled from ForeverProbeDB (ForeverProbe.lua and its .bak). Provenance. ForeverProbeDB keeps only the last 8 sessions' raw rows (a ring); this record holds 9 (the 8 in ForeverProbe.lua plus one older session that only ForeverProbe.lua.bak still had), all on build 1.60.1.70291, 2026-10-08 20:01:58 local to 2026-10-08 21:10:39 local. Facts marked raw_rows come from those rows. Earlier sessions (before the ring) survive in the per-character `progress` checklist: for each step, a count, first and last time, and the LAST summary line the probe printed; a line's build follows its date (2026-10-07: 1.60.1.70245; 2026-10-08: 1.60.1.70291; see `build`). Two further sources preserve 2026-10-07 facts (build 1.60.1.70245) whose raw rows have rotated out of the ring: the raw first session (`first_session`, read into the orchestrator scratchpad file fprobe.json) and the orchestrator's own read of later 2026-10-07 sessions; every section drawn from them says so in its `source`. Facts marked progress_summary come from those lines only; `last_summary_written_in_ring` says whether that line was written by a ring session (whose raw rows are then also here). Here: the login read (faction 2800's progression and data, Enum.PvPRanks, the rank titles through GetText, PVP_RANK_0_NAME, the season functions, the three kill tallies, the currency list) and the in-combat re-read are raw_rows, identical on every ring session of both characters (Horde, male, rank 0). NO HONORABLE KILL WAS OBTAINED in any session, ring or earlier: the checklist steps for the honor line, the tallies after a kill, a rank-point change and a battleground end were never marked by any of the six characters, so CHAT_MSG_COMBAT_HONOR_GAIN's text, which event sees a rank-point change, and any tally above 0 are unmeasured. Only Horde titles were read (every character is Horde).",
+ "product": "wow_classic_beta",
+ "build": {
+  "2026-10-07": "1.60.1.70245",
+  "2026-10-08": "1.60.1.70291",
+  "_about": "Two client builds are in this record. Every raw_rows fact (the ring, S1 to S9, all 2026-10-08) is 1.60.1.70291, the build in the filename. Sessions on 2026-10-07 ran 1.60.1.70245: the first_session section and every section sourced from the orchestrator's 2026-10-07 read are 70245, and a progress_summary line's build follows its date (a line last written 2026-10-07 is 70245, one written 2026-10-08 is 70291)."
+ },
+ "record": {
+  "sessions": [
+   {
+    "session": "S1",
+    "character": "Heeling Supreme",
+    "class": "Warlock",
+    "level": 16,
+    "kind": "login",
+    "started": "2026-10-08 20:01:58 local",
+    "ended": "2026-10-08 20:02:10 local",
+    "rows": 23,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S2",
+    "character": "Heeling Supreme",
+    "class": "Warlock",
+    "level": 16,
+    "kind": "reload",
+    "started": "2026-10-08 20:02:16 local",
+    "ended": "2026-10-08 20:12:12 local",
+    "rows": 256,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S3",
+    "character": "Cabbage Supreme",
+    "class": "Shaman",
+    "level": 13,
+    "kind": "login",
+    "started": "2026-10-08 20:13:19 local",
+    "ended": "2026-10-08 20:16:01 local",
+    "rows": 70,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S4",
+    "character": "Cabbage Supreme",
+    "class": "Shaman",
+    "level": 13,
+    "kind": "reload",
+    "started": "2026-10-08 20:16:07 local",
+    "ended": "2026-10-08 20:18:13 local",
+    "rows": 80,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S5",
+    "character": "Cabbage Supreme",
+    "class": "Shaman",
+    "level": 13,
+    "kind": "login",
+    "started": "2026-10-08 20:19:54 local",
+    "ended": "2026-10-08 20:30:18 local",
+    "rows": 26,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S6",
+    "character": "Cabbage Supreme",
+    "class": "Shaman",
+    "level": 13,
+    "kind": "login",
+    "started": "2026-10-08 20:32:45 local",
+    "ended": "2026-10-08 20:39:01 local",
+    "rows": 30,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S7",
+    "character": "Cabbage Supreme",
+    "class": "Shaman",
+    "level": 13,
+    "kind": "reload",
+    "started": "2026-10-08 20:39:07 local",
+    "ended": "2026-10-08 20:44:05 local",
+    "rows": 18,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S8",
+    "character": "Heeling Supreme",
+    "class": "Warlock",
+    "level": 16,
+    "kind": "login",
+    "started": "2026-10-08 20:44:19 local",
+    "ended": "2026-10-08 21:04:11 local",
+    "rows": 288,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S9",
+    "character": "Heeling Supreme",
+    "class": "Warlock",
+    "level": 16,
+    "kind": "reload",
+    "started": "2026-10-08 21:04:18 local",
+    "ended": "2026-10-08 21:10:39 local",
+    "rows": 86,
+    "rows_dropped": 0
+   }
+  ],
+  "build_every_session": [
+   "1.60.1 70291"
+  ],
+  "realm_faction": "Classic Beta PvP 2, Horde (every character)",
+  "has_issecretvalue": true,
+  "wow_project_id": [
+   18
+  ],
+  "first_session": {
+   "source": "ForeverProbeDB of the first session (Heeling Supreme, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
+   "character": "Heeling Supreme",
+   "class": "Warlock",
+   "level": 15,
+   "kind": "login",
+   "started": "2026-10-07 14:13:50 local",
+   "ended": "2026-10-07 14:17:44 local",
+   "rows": 468,
+   "rows_dropped": 0,
+   "GetBuildInfo": [
+    "1.60.1",
+    "70245",
+    "Oct  5 2026",
+    16001
+   ]
+  },
+  "_about": "sessions: the ring (raw_rows, build 1.60.1.70291). first_session: the 2026-10-07 session preserved outside the ring (build 1.60.1.70245); its rows are summarised in each record's first_session section."
+ },
+ "event_registration": {
+  "CHAT_MSG_COMBAT_HONOR_GAIN": {
+   "registration": "known",
+   "fired_in_ring": 0
+  },
+  "HONOR_XP_UPDATE": {
+   "registration": "known",
+   "fired_in_ring": 0
+  },
+  "UPDATE_BATTLEFIELD_SCORE": {
+   "registration": "known",
+   "fired_in_ring": 0
+  },
+  "UPDATE_FACTION": {
+   "registration": "known",
+   "fired_in_ring": 113
+  },
+  "MAJOR_FACTION_RENOWN_LEVEL_CHANGED": {
+   "registration": "known",
+   "fired_in_ring": 0
+  },
+  "PLAYER_PVP_RANK_CHANGED": {
+   "registration": "known",
+   "fired_in_ring": 0
+  },
+  "PVP_MATCH_COMPLETE": {
+   "registration": "known",
+   "fired_in_ring": 0
+  },
+  "UPDATE_BATTLEFIELD_STATUS": {
+   "registration": "known",
+   "fired_in_ring": 0
+  },
+  "_about": "RegisterEvent on a test frame under pcall; fired_in_ring sums the 9 ring sessions. UPDATE_FACTION fires at every login and often after; no other PvP event fired."
+ },
+ "api_existence": {
+  "C_CurrencyInfo.GetCurrencyListInfo": "function",
+  "C_CurrencyInfo.GetCurrencyListSize": "function",
+  "C_MajorFactions.GetCurrentRenownLevel": "function",
+  "C_MajorFactions.GetMajorFactionData": "function",
+  "C_MajorFactions.GetMajorFactionIDs": "function",
+  "C_MajorFactions.GetMajorFactionProgressionInfo": "function",
+  "C_PvP.GetActiveMatchWinner": "function",
+  "C_PvP.GetScoreInfoByPlayerGuid": "function",
+  "C_PvP.GetUIDisplaySeason": "function",
+  "C_PvP.IsMatchComplete": "function",
+  "C_SeasonInfo.GetTimeUntilCurrentPVPSeasonEnd": "function",
+  "C_Timer.After": "function",
+  "GetBattlefieldStatus": "function",
+  "GetBattlefieldWinner": "function",
+  "GetBuildInfo": "function",
+  "GetCurrentArenaSeason": "function",
+  "GetHonorCurrency": "nil",
+  "GetMoney": "function",
+  "GetNumBattlefieldScores": "function",
+  "GetPVPLastWeekStats": "nil",
+  "GetPVPLifetimeStats": "function",
+  "GetPVPRankInfo": "nil",
+  "GetPVPRankProgress": "nil",
+  "GetPVPSessionStats": "function",
+  "GetPVPThisWeekStats": "nil",
+  "GetPVPYesterdayStats": "function",
+  "GetText": "function",
+  "GetTime": "function",
+  "InCombatLockdown": "function",
+  "UnitAffectingCombat": "function",
+  "UnitFactionGroup": "function",
+  "UnitGUID": "function",
+  "UnitLevel": "function",
+  "UnitName": "function",
+  "UnitPVPRank": "nil",
+  "UnitSex": "function",
+  "debugstack": "function",
+  "issecretvalue": "function",
+  "time": "function",
+  "_about": "type of each global path at PLAYER_LOGIN, identical in all 9 ring sessions."
+ },
+ "login_read": {
+  "source": "raw_rows",
+  "identical_in_every_ring_session": true,
+  "sessions": [
+   "S1",
+   "S2",
+   "S3",
+   "S4",
+   "S5",
+   "S6",
+   "S7",
+   "S8",
+   "S9"
+  ],
+  "C_MajorFactions.GetMajorFactionProgressionInfo(2800)": [
+   {
+    "currentWeekProgressiveMaxLevel": 0,
+    "weekNumber": -1,
+    "renownLevel": 0,
+    "renownReputationEarned": 0,
+    "previousWeekProgressiveMaxLevel": 0,
+    "maxLevel": 14,
+    "renownLevelThreshold": 750
+   }
+  ],
+  "C_MajorFactions.GetMajorFactionData(2800)": [
+   {
+    "uiPriority": 0,
+    "isUnlocked": true,
+    "factionID": 2800,
+    "renownLevelThreshold": 750,
+    "hideRenownLevelUpToast": true,
+    "bountySetID": 0,
+    "description": "",
+    "textureKit": "storm",
+    "name": "PvP Rank Points",
+    "renownFanfareSoundKitID": 0,
+    "useJourneyUnlockToast": false,
+    "expansionID": 0,
+    "renownLevel": 0,
+    "renownReputationEarned": 0,
+    "factionFontColor": {
+     "color": {
+      "b": 0.9960784316062927,
+      "g": 0.5568627715110779,
+      "r": 0.2588235437870026,
+      "a": 1
+     },
+     "baseTag": "STORM_MAJOR_FACTION_COLOR"
+    },
+    "playerCompanionID": 0,
+    "highlights": {},
+    "maxLevel": 14,
+    "celebrationSoundKit": 0
+   }
+  ],
+  "C_MajorFactions.GetCurrentRenownLevel(2800)": [
+   0
+  ],
+  "C_MajorFactions.GetMajorFactionIDs()": [
+   [
+    2800,
+    2802
+   ]
+  ],
+  "Enum.PvPRanks": {
+   "Rank_13": 17,
+   "Rank_3": 7,
+   "Rank_12": 16,
+   "Rank_4": 8,
+   "Rank_5": 9,
+   "Rank_10": 14,
+   "RankExiled": 3,
+   "Rank_1": 5,
+   "Rank_6": 10,
+   "Rank_11": 15,
+   "Rank_7": 11,
+   "Rank_2": 6,
+   "RankDishonored": 4,
+   "Rank_14": 18,
+   "Rank_9": 13,
+   "Rank_8": 12,
+   "RankOutlaw": 2,
+   "RankNone": 0,
+   "RankPariah": 1
+  },
+  "PVP_RANK_0_NAME": "Civilian",
+  "rank_id_derived": 0,
+  "rank_id_rule": "renownLevel 0 -> rank id 0 (none); else Enum.PvPRanks.Rank_1 + renownLevel - 1. With renownLevel 0 no title is looked up.",
+  "GetText_titles_horde": {
+   "5": {
+    "sex_2": "Scout",
+    "sex_3": "Scout"
+   },
+   "6": {
+    "sex_2": "Grunt",
+    "sex_3": "Grunt"
+   },
+   "7": {
+    "sex_2": "Sergeant",
+    "sex_3": "Sergeant"
+   },
+   "8": {
+    "sex_2": "Senior Sergeant",
+    "sex_3": "Senior Sergeant"
+   },
+   "9": {
+    "sex_2": "First Sergeant",
+    "sex_3": "First Sergeant"
+   },
+   "10": {
+    "sex_2": "Stone Guard",
+    "sex_3": "Stone Guard"
+   },
+   "11": {
+    "sex_2": "Blood Guard",
+    "sex_3": "Blood Guard"
+   },
+   "12": {
+    "sex_2": "Legionnaire",
+    "sex_3": "Legionnaire"
+   },
+   "13": {
+    "sex_2": "Centurion",
+    "sex_3": "Centurion"
+   },
+   "14": {
+    "sex_2": "Champion",
+    "sex_3": "Champion"
+   },
+   "15": {
+    "sex_2": "Lieutenant General",
+    "sex_3": "Lieutenant General"
+   },
+   "16": {
+    "sex_2": "General",
+    "sex_3": "General"
+   },
+   "17": {
+    "sex_2": "Warlord",
+    "sex_3": "Warlord"
+   },
+   "18": {
+    "sex_2": "High Warlord",
+    "sex_3": "High Warlord"
+   },
+   "_about": "GetText('PVP_RANK_<id>_0', sex) for rank ids 5-18 with sex 2 and 3; male and female answer the same text."
+  },
+  "UnitSex_player": [
+   2
+  ],
+  "UnitFactionGroup_player": [
+   "Horde",
+   "Horde"
+  ],
+  "GetCurrentArenaSeason": [
+   0
+  ],
+  "C_SeasonInfo.GetTimeUntilCurrentPVPSeasonEnd": [
+   0
+  ],
+  "C_PvP.GetUIDisplaySeason": [
+   1
+  ],
+  "GetPVPLifetimeStats": [
+   0,
+   0
+  ],
+  "GetPVPSessionStats": [
+   0,
+   0
+  ],
+  "GetPVPYesterdayStats": [
+   0,
+   0
+  ],
+  "C_CurrencyInfo_currency_list": {
+   "entries": {},
+   "size": [
+    0
+   ]
+  }
+ },
+ "in_combat": {
+  "source": "raw_rows (Heeling S8, 1 s into combat)",
+  "finding": "Every PvP read answers in combat with the same plain values (no '<secret>').",
+  "progression": [
+   {
+    "renownReputationEarned": 0,
+    "weekNumber": -1,
+    "currentWeekProgressiveMaxLevel": 0,
+    "maxLevel": 14,
+    "previousWeekProgressiveMaxLevel": 0,
+    "renownLevel": 0,
+    "renownLevelThreshold": 750
+   }
+  ],
+  "lifetime": [
+   0,
+   0
+  ],
+  "renownLevel": [
+   0
+  ]
+ },
+ "first_session": {
+  "source": "ForeverProbeDB of the first session (Heeling Supreme, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
+  "character": "Heeling Supreme, warlock 15, Horde, male, fresh login",
+  "finding": "The login read on build 1.60.1.70245 matches the ring's on 1.60.1.70291: faction 2800 'PvP Rank Points', renownLevel 0, renownLevelThreshold 750, maxLevel 14, weekNumber -1; Enum.PvPRanks and the Horde titles identical; PVP_RANK_0_NAME 'Civilian'; GetCurrentArenaSeason 0; the in-combat re-read identical. One difference: the UPDATE_FACTION read taken BEFORE PLAYER_LOGIN on this fresh login answered GetPVPLifetimeStats (0, 52); the PLAYER_LOGIN read in the same session, both in-combat re-reads and every ring read answered (0, 0).",
+  "GetPVPLifetimeStats_at_UPDATE_FACTION_before_PLAYER_LOGIN": [
+   0,
+   52
+  ],
+  "GetPVPLifetimeStats_at_PLAYER_LOGIN": [
+   0,
+   0
+  ],
+  "GetPVPSessionStats_at_PLAYER_LOGIN": [
+   0,
+   0
+  ],
+  "GetPVPYesterdayStats_at_PLAYER_LOGIN": [
+   0,
+   0
+  ],
+  "progression_at_PLAYER_LOGIN": [
+   {
+    "weekNumber": -1,
+    "currentWeekProgressiveMaxLevel": 0,
+    "renownReputationEarned": 0,
+    "previousWeekProgressiveMaxLevel": 0,
+    "renownLevelThreshold": 750,
+    "maxLevel": 14,
+    "renownLevel": 0
+   }
+  ],
+  "rank0Name": "Civilian",
+  "enumPvPRanks_identical_to_ring": true,
+  "api_existence": {
+   "C_CurrencyInfo.GetCurrencyListInfo": "function",
+   "C_CurrencyInfo.GetCurrencyListSize": "function",
+   "C_MajorFactions.GetCurrentRenownLevel": "function",
+   "C_MajorFactions.GetMajorFactionData": "function",
+   "C_MajorFactions.GetMajorFactionIDs": "function",
+   "C_MajorFactions.GetMajorFactionProgressionInfo": "function",
+   "C_PvP.GetActiveMatchWinner": "function",
+   "C_PvP.GetScoreInfoByPlayerGuid": "function",
+   "C_PvP.GetUIDisplaySeason": "function",
+   "C_PvP.IsMatchComplete": "function",
+   "C_SeasonInfo.GetTimeUntilCurrentPVPSeasonEnd": "function",
+   "GetBattlefieldStatus": "function",
+   "GetBattlefieldWinner": "function",
+   "GetCurrentArenaSeason": "function",
+   "GetHonorCurrency": "nil",
+   "GetNumBattlefieldScores": "function",
+   "GetPVPLastWeekStats": "nil",
+   "GetPVPLifetimeStats": "function",
+   "GetPVPRankInfo": "nil",
+   "GetPVPRankProgress": "nil",
+   "GetPVPSessionStats": "function",
+   "GetPVPThisWeekStats": "nil",
+   "GetPVPYesterdayStats": "function",
+   "GetText": "function",
+   "UnitFactionGroup": "function",
+   "UnitPVPRank": "nil",
+   "UnitSex": "function"
+  }
+ },
+ "change_detection": {
+  "source": "raw_rows",
+  "finding": "The probe re-read standing at every UPDATE_FACTION (and HONOR_XP_UPDATE, MAJOR_FACTION_RENOWN_LEVEL_CHANGED, PLAYER_PVP_RANK_CHANGED, none of which fired) and recorded a change row whenever renownLevel, renownReputationEarned, renownLevelThreshold or a tally moved. No change was ever seen.",
+  "pvp_change_rows": 0,
+  "pvp_reads_by_stage": {
+   "UPDATE_FACTION": 9,
+   "PLAYER_LOGIN": 9
+  }
+ },
+ "honorable_kill": {
+  "source": "raw_rows and progress_summary",
+  "finding": "Not obtained. No CHAT_MSG_COMBAT_HONOR_GAIN fired in the ring, and the pvp_hk, pvp_tallies, pvp_gain and pvp_bg steps were never marked by any character; every kill tally read 0.",
+  "never_marked": [
+   "pvp_hk",
+   "pvp_tallies",
+   "pvp_gain",
+   "pvp_bg"
+  ]
+ },
+ "checklist_progress": {
+  "_about": "progress_summary: the login PvP read on every character that ran the probe.",
+  "by_character": {
+   "Heeling": {
+    "login_pvp": {
+     "n": 13,
+     "first": "2026-10-07 14:13:50 local",
+     "last": "2026-10-08 21:04:18 local",
+     "last_summary": "renownLevel 0, rank id 0, points 0/750, lifetime HK 0",
+     "last_summary_written_in_ring": true
+    }
+   },
+   "Powerbottom": {
+    "login_pvp": {
+     "n": 1,
+     "first": "2026-10-08 15:29:36 local",
+     "last": "2026-10-08 15:29:36 local",
+     "last_summary": "renownLevel 0, rank id 0, points 0/750, lifetime HK 0",
+     "last_summary_written_in_ring": false
+    }
+   },
+   "Cabbage": {
+    "login_pvp": {
+     "n": 19,
+     "first": "2026-10-07 15:05:59 local",
+     "last": "2026-10-08 20:39:07 local",
+     "last_summary": "renownLevel 0, rank id 0, points 0/750, lifetime HK 0",
+     "last_summary_written_in_ring": true
+    }
+   },
+   "Tittee": {
+    "login_pvp": {
+     "n": 2,
+     "first": "2026-10-08 15:27:58 local",
+     "last": "2026-10-08 19:58:47 local",
+     "last_summary": "renownLevel 0, rank id 0, points 0/750, lifetime HK 0",
+     "last_summary_written_in_ring": false
+    }
+   },
+   "Turnip": {
+    "login_pvp": {
+     "n": 1,
+     "first": "2026-10-08 15:30:19 local",
+     "last": "2026-10-08 15:30:19 local",
+     "last_summary": "renownLevel 0, rank id 0, points 0/750, lifetime HK 0",
+     "last_summary_written_in_ring": false
+    }
+   },
+   "Lurch": {
+    "login_pvp": {
+     "n": 1,
+     "first": "2026-10-08 15:29:57 local",
+     "last": "2026-10-08 15:29:57 local",
+     "last_summary": "renownLevel 0, rank id 0, points 0/750, lifetime HK 0",
+     "last_summary_written_in_ring": false
+    }
+   }
+  }
+ }
+}

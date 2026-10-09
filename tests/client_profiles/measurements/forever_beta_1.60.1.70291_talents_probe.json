@@ -1,0 +1,3106 @@
+{
+ "_about": "In-game measurement of the trait tree on the Forever beta (builds 1.60.1.70245 on 2026-10-07 and 1.60.1.70291 on 2026-10-08), for ADR 0356 (U1-U9). Taken by ForeverProbe, a throwaway read-only addon (every read a pure getter under pcall, a secret value recorded as '<secret>', C_Traits / C_ClassTalents / ConfirmTalentWipe calls observed with hooksecurefunc post-hooks, so a call row lands AFTER the events its call fired). Distilled from ForeverProbeDB (ForeverProbe.lua and its .bak). Provenance. ForeverProbeDB keeps only the last 8 sessions' raw rows (a ring); this record holds 9 (the 8 in ForeverProbe.lua plus one older session that only ForeverProbe.lua.bak still had), all on build 1.60.1.70291, 2026-10-08 20:01:58 local to 2026-10-08 21:10:39 local. Facts marked raw_rows come from those rows. Earlier sessions (before the ring) survive in the per-character `progress` checklist: for each step, a count, first and last time, and the LAST summary line the probe printed; a line's build follows its date (2026-10-07: 1.60.1.70245; 2026-10-08: 1.60.1.70291; see `build`). Two further sources preserve 2026-10-07 facts (build 1.60.1.70245) whose raw rows have rotated out of the ring: the raw first session (`first_session`, read into the orchestrator scratchpad file fprobe.json) and the orchestrator's own read of later 2026-10-07 sessions; every section drawn from them says so in its `source`. Facts marked progress_summary come from those lines only; `last_summary_written_in_ring` says whether that line was written by a ring session (whose raw rows are then also here). Here everything is raw_rows except checklist_progress and the facts marked otherwise: Heeling Supreme (warlock 16) staged and applied 5 points (S8) and reset the class talents at the trainer (S9); Heeling (S2) and Cabbage Supreme (shaman 13, S3/S4) worked the Legacy config, which the talent UI and the trainer's wipe also reach. Undoing staged points is NOT in this record: no ring session undid a staged point, and the checklist has no undo step.",
+ "product": "wow_classic_beta",
+ "build": {
+  "2026-10-07": "1.60.1.70245",
+  "2026-10-08": "1.60.1.70291",
+  "_about": "Two client builds are in this record. Every raw_rows fact (the ring, S1 to S9, all 2026-10-08) is 1.60.1.70291, the build in the filename. Sessions on 2026-10-07 ran 1.60.1.70245: the first_session section and every section sourced from the orchestrator's 2026-10-07 read are 70245, and a progress_summary line's build follows its date (a line last written 2026-10-07 is 70245, one written 2026-10-08 is 70291)."
+ },
+ "record": {
+  "sessions": [
+   {
+    "session": "S1",
+    "character": "Heeling Supreme",
+    "class": "Warlock",
+    "level": 16,
+    "kind": "login",
+    "started": "2026-10-08 20:01:58 local",
+    "ended": "2026-10-08 20:02:10 local",
+    "rows": 23,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S2",
+    "character": "Heeling Supreme",
+    "class": "Warlock",
+    "level": 16,
+    "kind": "reload",
+    "started": "2026-10-08 20:02:16 local",
+    "ended": "2026-10-08 20:12:12 local",
+    "rows": 256,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S3",
+    "character": "Cabbage Supreme",
+    "class": "Shaman",
+    "level": 13,
+    "kind": "login",
+    "started": "2026-10-08 20:13:19 local",
+    "ended": "2026-10-08 20:16:01 local",
+    "rows": 70,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S4",
+    "character": "Cabbage Supreme",
+    "class": "Shaman",
+    "level": 13,
+    "kind": "reload",
+    "started": "2026-10-08 20:16:07 local",
+    "ended": "2026-10-08 20:18:13 local",
+    "rows": 80,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S5",
+    "character": "Cabbage Supreme",
+    "class": "Shaman",
+    "level": 13,
+    "kind": "login",
+    "started": "2026-10-08 20:19:54 local",
+    "ended": "2026-10-08 20:30:18 local",
+    "rows": 26,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S6",
+    "character": "Cabbage Supreme",
+    "class": "Shaman",
+    "level": 13,
+    "kind": "login",
+    "started": "2026-10-08 20:32:45 local",
+    "ended": "2026-10-08 20:39:01 local",
+    "rows": 30,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S7",
+    "character": "Cabbage Supreme",
+    "class": "Shaman",
+    "level": 13,
+    "kind": "reload",
+    "started": "2026-10-08 20:39:07 local",
+    "ended": "2026-10-08 20:44:05 local",
+    "rows": 18,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S8",
+    "character": "Heeling Supreme",
+    "class": "Warlock",
+    "level": 16,
+    "kind": "login",
+    "started": "2026-10-08 20:44:19 local",
+    "ended": "2026-10-08 21:04:11 local",
+    "rows": 288,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S9",
+    "character": "Heeling Supreme",
+    "class": "Warlock",
+    "level": 16,
+    "kind": "reload",
+    "started": "2026-10-08 21:04:18 local",
+    "ended": "2026-10-08 21:10:39 local",
+    "rows": 86,
+    "rows_dropped": 0
+   }
+  ],
+  "build_every_session": [
+   "1.60.1 70291"
+  ],
+  "realm_faction": "Classic Beta PvP 2, Horde (every character)",
+  "has_issecretvalue": true,
+  "wow_project_id": [
+   18
+  ],
+  "first_session": {
+   "source": "ForeverProbeDB of the first session (Heeling Supreme, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
+   "character": "Heeling Supreme",
+   "class": "Warlock",
+   "level": 15,
+   "kind": "login",
+   "started": "2026-10-07 14:13:50 local",
+   "ended": "2026-10-07 14:17:44 local",
+   "rows": 468,
+   "rows_dropped": 0,
+   "GetBuildInfo": [
+    "1.60.1",
+    "70245",
+    "Oct  5 2026",
+    16001
+   ]
+  },
+  "_about": "sessions: the ring (raw_rows, build 1.60.1.70291). first_session: the 2026-10-07 session preserved outside the ring (build 1.60.1.70245); its rows are summarised in each record's first_session section."
+ },
+ "event_registration": {
+  "TRAIT_CONFIG_UPDATED": {
+   "registration": "known",
+   "fired_in_ring": 7
+  },
+  "TRAIT_CONFIG_LIST_UPDATED": {
+   "registration": "known",
+   "fired_in_ring": 9
+  },
+  "ACTIVE_COMBAT_CONFIG_CHANGED": {
+   "registration": "known",
+   "fired_in_ring": 0
+  },
+  "TRAIT_NODE_CHANGED": {
+   "registration": "known",
+   "fired_in_ring": 225
+  },
+  "PLAYER_TALENT_UPDATE": {
+   "registration": "known",
+   "fired_in_ring": 23
+  },
+  "CHARACTER_POINTS_CHANGED": {
+   "registration": "known",
+   "fired_in_ring": 0
+  },
+  "CONFIRM_TALENT_WIPE": {
+   "registration": "known",
+   "fired_in_ring": 2
+  },
+  "ACTIVE_TALENT_GROUP_CHANGED": {
+   "registration": "known",
+   "fired_in_ring": 7
+  },
+  "GOSSIP_SHOW": {
+   "registration": "known",
+   "fired_in_ring": 14
+  },
+  "PLAYER_MONEY": {
+   "registration": "known",
+   "fired_in_ring": 34
+  },
+  "_about": "RegisterEvent on a test frame under pcall; fired_in_ring sums the 9 ring sessions. ACTIVE_COMBAT_CONFIG_CHANGED and CHARACTER_POINTS_CHANGED are known but never fired."
+ },
+ "api_existence": {
+  "C_ClassTalents.CanChangeTalents": "function",
+  "C_ClassTalents.GetActiveConfigID": "function",
+  "C_ClassTalents.GetTraitTreeForSpec": "function",
+  "C_ClassTalents.HasUnspentTalentPoints": "function",
+  "C_GossipInfo.GetOptions": "function",
+  "C_SpecializationInfo.GetActiveSpecGroup": "function",
+  "C_SpecializationInfo.GetCombatConfigIDForSpecGroup": "function",
+  "C_SpecializationInfo.GetNumSpecGroups": "nil",
+  "C_SpecializationInfo.GetSpecialization": "function",
+  "C_SpecializationInfo.GetSpecializationInfo": "function",
+  "C_Spell.GetSpellInfo": "function",
+  "C_Spell.GetSpellName": "function",
+  "C_Spell.GetSpellSubtext": "function",
+  "C_Timer.After": "function",
+  "C_Traits.CommitConfig": "function",
+  "C_Traits.ConfigHasStagedChanges": "function",
+  "C_Traits.GetConfigInfo": "function",
+  "C_Traits.GetDefinitionInfo": "function",
+  "C_Traits.GetEntryInfo": "function",
+  "C_Traits.GetGroupCurrencyInfo": "function",
+  "C_Traits.GetGroupDisplayInfoByTreeID": "function",
+  "C_Traits.GetNodeInfo": "function",
+  "C_Traits.GetStagedChanges": "function",
+  "C_Traits.GetStagedChangesCost": "function",
+  "C_Traits.GetTreeCurrencyInfo": "function",
+  "C_Traits.GetTreeInfo": "function",
+  "C_Traits.GetTreeNodes": "function",
+  "C_Traits.RefundAllRanks": "function",
+  "C_Traits.ResetTree": "function",
+  "C_Traits.RollbackConfig": "function",
+  "ConfirmTalentWipe": "function",
+  "GetActiveSpecGroup": "nil",
+  "GetActiveTalentGroup": "nil",
+  "GetBuildInfo": "function",
+  "GetMoney": "function",
+  "GetNumSpecGroups": "function",
+  "GetNumTalentGroups": "nil",
+  "GetNumTalentTabs": "nil",
+  "GetNumTalents": "nil",
+  "GetSpecialization": "nil",
+  "GetSpecializationInfo": "nil",
+  "GetSpecializationInfoByID": "function",
+  "GetTalentInfo": "nil",
+  "GetTalentTabInfo": "nil",
+  "GetTime": "function",
+  "InCombatLockdown": "function",
+  "TooltipDataProcessor.AddTooltipPostCall": "function",
+  "UnitAffectingCombat": "function",
+  "UnitGUID": "function",
+  "UnitLevel": "function",
+  "UnitName": "function",
+  "debugstack": "function",
+  "issecretvalue": "function",
+  "time": "function",
+  "_about": "type of each global path at PLAYER_LOGIN, identical in all 9 ring sessions.",
+  "C_SpecializationInfo.IsInitialized": "function (answered every read)",
+  "C_SpecializationInfo.GetClassIDFromSpecID": "function (answered every read)"
+ },
+ "hooks": {
+  "C_Traits.PurchaseRank": "HOOKED",
+  "C_Traits.ResetTree": "HOOKED",
+  "C_Traits.ResetTreeByCurrency": "HOOKED",
+  "C_EquipmentSet.UnignoreSlotForSave": "HOOKED",
+  "C_EquipmentSet.UseEquipmentSet": "HOOKED",
+  "EquipmentManager_EquipSet": "HOOKED",
+  "C_Traits.RefundAllRanks": "HOOKED",
+  "SlashCmdList.EQUIPSET": "ABSENT",
+  "C_Traits.RollbackConfig": "HOOKED",
+  "TooltipDataProcessor.Spell": "HOOKED",
+  "C_Traits.CommitConfig": "HOOKED",
+  "C_ClassTalents.CommitConfig": "HOOKED",
+  "C_Traits.StageConfig": "HOOKED",
+  "C_Traits.TryPurchaseToNode": "HOOKED",
+  "C_EquipmentSet.UnassignEquipmentSetSpec": "HOOKED",
+  "ConfirmTalentWipe": "HOOKED",
+  "C_Traits.SetSelection": "HOOKED",
+  "C_Traits.TryRefundToNode": "HOOKED",
+  "C_Traits.CascadeRepurchaseRanks": "HOOKED",
+  "C_EquipmentSet.DeleteEquipmentSet": "HOOKED",
+  "C_EquipmentSet.CreateEquipmentSet": "HOOKED",
+  "C_EquipmentSet.ClearIgnoredSlotsForSave": "HOOKED",
+  "C_Traits.RefundRank": "HOOKED",
+  "C_EquipmentSet.IgnoreSlotForSave": "HOOKED",
+  "C_EquipmentSet.ModifyEquipmentSet": "HOOKED",
+  "C_GossipInfo.SelectOption": "HOOKED",
+  "C_EquipmentSet.SaveEquipmentSet": "HOOKED",
+  "C_EquipmentSet.PickupEquipmentSet": "HOOKED",
+  "C_EquipmentSet.AssignSpecToEquipmentSet": "HOOKED",
+  "_about": "hooksecurefunc installation at PLAYER_LOGIN ('HOOKED' or 'ABSENT'); SlashCmdList.EQUIPSET is ABSENT at PLAYER_LOGIN (0359's concern)."
+ },
+ "spec_groups": {
+  "source": "raw_rows",
+  "finding": "GetNumSpecGroups is the global (C_SpecializationInfo.GetNumSpecGroups is nil) and answers 1. C_SpecializationInfo.GetActiveSpecGroup answers 1; the globals GetActiveSpecGroup, GetActiveTalentGroup, GetNumTalentGroups, GetSpecialization and GetSpecializationInfo are nil. GetCombatConfigIDForSpecGroup(1) equals GetActiveConfigID(); GetCombatConfigIDForSpecGroup(2) returns nil (spec group 2 is locked below level 40), so nothing of group 2 is readable. C_SpecializationInfo.GetSpecializationInfo(1) answers the class's single spec (id 1490 warlock, 1489 shaman) with 10 returns, the 8th nil. CanChangeTalents returns (true, true) out of combat. HasUnspentTalentPoints returns (bool, unspent count, 0).",
+  "reads_at_PLAYER_LOGIN": {
+   "combatConfig1": [
+    11985453
+   ],
+   "activeSpecGroupGlobal": "ABSENT",
+   "specialization": [
+    1
+   ],
+   "numSpecGroupsGlobal": [
+    1
+   ],
+   "specInfo1": [
+    1490,
+    "Warlock",
+    "",
+    626007,
+    "DAMAGER",
+    4,
+    0,
+    null,
+    0,
+    true
+   ],
+   "specializationGlobal": "ABSENT",
+   "numSpecGroups": "ABSENT",
+   "specInfo1Global": "ABSENT",
+   "hasUnspent": [
+    false,
+    0,
+    0
+   ],
+   "activeTalentGroup": "ABSENT",
+   "activeSpecGroup": [
+    1
+   ],
+   "canChange": [
+    true,
+    true,
+    null
+   ],
+   "activeConfigID": [
+    11985453
+   ],
+   "configInfo": {
+    "11985453": [
+     {
+      "usesSharedActionBars": false,
+      "ID": 11985453,
+      "name": "Warlock",
+      "type": 4,
+      "treeIDs": [
+       1116
+      ]
+     }
+    ]
+   },
+   "numTalentGroups": "ABSENT",
+   "combatConfig2": [
+    null
+   ],
+   "combatConfig1EqualsActive": true,
+   "isInitialized": [
+    true
+   ]
+  }
+ },
+ "readiness_at_login": {
+  "source": "raw_rows",
+  "finding": "On a fresh login (not a /reload) ACTIVE_TALENT_GROUP_CHANGED(1, 0) fires before PLAYER_LOGIN, and at it the config is not ready: IsInitialized false, GetActiveConfigID nil, GetCombatConfigIDForSpecGroup(1) nil, GetSpecializationInfo(1) answers spec id 0, CanChangeTalents false. A PLAYER_TALENT_UPDATE in the same frame precedes it with nothing readable. By the second PLAYER_TALENT_UPDATE (still before PLAYER_LOGIN) the active config answers, and at PLAYER_LOGIN every read is ready in all 9 sessions, login or reload. A /reload fires no ACTIVE_TALENT_GROUP_CHANGED.",
+  "sessions": [
+   {
+    "session": "S1",
+    "kind": "login",
+    "events_before_PLAYER_LOGIN": [
+     "PLAYER_TALENT_UPDATE",
+     "ACTIVE_TALENT_GROUP_CHANGED",
+     "PLAYER_TALENT_UPDATE",
+     "SKILL_LINES_CHANGED",
+     "TRAIT_CONFIG_LIST_UPDATED"
+    ],
+    "ACTIVE_TALENT_GROUP_CHANGED_args": [
+     1,
+     0
+    ],
+    "reads_at_that_event": {
+     "isInitialized": [
+      false
+     ],
+     "activeConfigID": [
+      null
+     ],
+     "combatConfig1": [
+      null
+     ],
+     "specInfo1": [
+      0,
+      null,
+      null,
+      null,
+      null,
+      null,
+      0,
+      null,
+      0,
+      true
+     ],
+     "canChange": [
+      false,
+      false,
+      null
+     ],
+     "hasUnspent": [
+      false,
+      0,
+      0
+     ]
+    },
+    "isInitialized_at_PLAYER_LOGIN": [
+     true
+    ],
+    "activeConfigID_at_PLAYER_LOGIN": [
+     11985453
+    ]
+   },
+   {
+    "session": "S2",
+    "kind": "reload",
+    "events_before_PLAYER_LOGIN": [
+     "PLAYER_TALENT_UPDATE",
+     "SKILL_LINES_CHANGED",
+     "TRAIT_CONFIG_LIST_UPDATED"
+    ],
+    "ACTIVE_TALENT_GROUP_CHANGED_args": null,
+    "reads_at_that_event": null,
+    "isInitialized_at_PLAYER_LOGIN": [
+     true
+    ],
+    "activeConfigID_at_PLAYER_LOGIN": [
+     11985453
+    ]
+   },
+   {
+    "session": "S3",
+    "kind": "login",
+    "events_before_PLAYER_LOGIN": [
+     "PLAYER_TALENT_UPDATE",
+     "ACTIVE_TALENT_GROUP_CHANGED",
+     "PLAYER_TALENT_UPDATE",
+     "SKILL_LINES_CHANGED",
+     "TRAIT_CONFIG_LIST_UPDATED"
+    ],
+    "ACTIVE_TALENT_GROUP_CHANGED_args": [
+     1,
+     0
+    ],
+    "reads_at_that_event": {
+     "isInitialized": [
+      false
+     ],
+     "activeConfigID": [
+      null
+     ],
+     "combatConfig1": [
+      null
+     ],
+     "specInfo1": [
+      0,
+      null,
+      null,
+      null,
+      null,
+      null,
+      0,
+      null,
+      0,
+      true
+     ],
+     "canChange": [
+      false,
+      false,
+      null
+     ],
+     "hasUnspent": [
+      false,
+      0,
+      0
+     ]
+    },
+    "isInitialized_at_PLAYER_LOGIN": [
+     true
+    ],
+    "activeConfigID_at_PLAYER_LOGIN": [
+     6714370
+    ]
+   },
+   {
+    "session": "S4",
+    "kind": "reload",
+    "events_before_PLAYER_LOGIN": [
+     "PLAYER_TALENT_UPDATE",
+     "SKILL_LINES_CHANGED",
+     "TRAIT_CONFIG_LIST_UPDATED"
+    ],
+    "ACTIVE_TALENT_GROUP_CHANGED_args": null,
+    "reads_at_that_event": null,
+    "isInitialized_at_PLAYER_LOGIN": [
+     true
+    ],
+    "activeConfigID_at_PLAYER_LOGIN": [
+     6714370
+    ]
+   },
+   {
+    "session": "S5",
+    "kind": "login",
+    "events_before_PLAYER_LOGIN": [
+     "PLAYER_TALENT_UPDATE",
+     "ACTIVE_TALENT_GROUP_CHANGED",
+     "PLAYER_TALENT_UPDATE",
+     "SKILL_LINES_CHANGED",
+     "TRAIT_CONFIG_LIST_UPDATED"
+    ],
+    "ACTIVE_TALENT_GROUP_CHANGED_args": [
+     1,
+     0
+    ],
+    "reads_at_that_event": {
+     "isInitialized": [
+      false
+     ],
+     "activeConfigID": [
+      null
+     ],
+     "combatConfig1": [
+      null
+     ],
+     "specInfo1": [
+      0,
+      null,
+      null,
+      null,
+      null,
+      null,
+      0,
+      null,
+      0,
+      true
+     ],
+     "canChange": [
+      false,
+      false,
+      null
+     ],
+     "hasUnspent": [
+      false,
+      0,
+      0
+     ]
+    },
+    "isInitialized_at_PLAYER_LOGIN": [
+     true
+    ],
+    "activeConfigID_at_PLAYER_LOGIN": [
+     6714370
+    ]
+   },
+   {
+    "session": "S6",
+    "kind": "login",
+    "events_before_PLAYER_LOGIN": [
+     "PLAYER_TALENT_UPDATE",
+     "ACTIVE_TALENT_GROUP_CHANGED",
+     "PLAYER_TALENT_UPDATE",
+     "SKILL_LINES_CHANGED",
+     "TRAIT_CONFIG_LIST_UPDATED"
+    ],
+    "ACTIVE_TALENT_GROUP_CHANGED_args": [
+     1,
+     0
+    ],
+    "reads_at_that_event": {
+     "isInitialized": [
+      false
+     ],
+     "activeConfigID": [
+      null
+     ],
+     "combatConfig1": [
+      null
+     ],
+     "specInfo1": [
+      0,
+      null,
+      null,
+      null,
+      null,
+      null,
+      0,
+      null,
+      0,
+      true
+     ],
+     "canChange": [
+      false,
+      false,
+      null
+     ],
+     "hasUnspent": [
+      false,
+      0,
+      0
+     ]
+    },
+    "isInitialized_at_PLAYER_LOGIN": [
+     true
+    ],
+    "activeConfigID_at_PLAYER_LOGIN": [
+     6714370
+    ]
+   },
+   {
+    "session": "S7",
+    "kind": "reload",
+    "events_before_PLAYER_LOGIN": [
+     "PLAYER_TALENT_UPDATE",
+     "SKILL_LINES_CHANGED",
+     "TRAIT_CONFIG_LIST_UPDATED"
+    ],
+    "ACTIVE_TALENT_GROUP_CHANGED_args": null,
+    "reads_at_that_event": null,
+    "isInitialized_at_PLAYER_LOGIN": [
+     true
+    ],
+    "activeConfigID_at_PLAYER_LOGIN": [
+     6714370
+    ]
+   },
+   {
+    "session": "S8",
+    "kind": "login",
+    "events_before_PLAYER_LOGIN": [
+     "PLAYER_TALENT_UPDATE",
+     "ACTIVE_TALENT_GROUP_CHANGED",
+     "PLAYER_TALENT_UPDATE",
+     "SKILL_LINES_CHANGED",
+     "TRAIT_CONFIG_LIST_UPDATED"
+    ],
+    "ACTIVE_TALENT_GROUP_CHANGED_args": [
+     1,
+     0
+    ],
+    "reads_at_that_event": {
+     "isInitialized": [
+      false
+     ],
+     "activeConfigID": [
+      null
+     ],
+     "combatConfig1": [
+      null
+     ],
+     "specInfo1": [
+      0,
+      null,
+      null,
+      null,
+      null,
+      null,
+      0,
+      null,
+      0,
+      true
+     ],
+     "canChange": [
+      false,
+      false,
+      null
+     ],
+     "hasUnspent": [
+      false,
+      0,
+      0
+     ]
+    },
+    "isInitialized_at_PLAYER_LOGIN": [
+     true
+    ],
+    "activeConfigID_at_PLAYER_LOGIN": [
+     11985453
+    ]
+   },
+   {
+    "session": "S9",
+    "kind": "reload",
+    "events_before_PLAYER_LOGIN": [
+     "PLAYER_TALENT_UPDATE",
+     "SKILL_LINES_CHANGED",
+     "TRAIT_CONFIG_LIST_UPDATED"
+    ],
+    "ACTIVE_TALENT_GROUP_CHANGED_args": null,
+    "reads_at_that_event": null,
+    "isInitialized_at_PLAYER_LOGIN": [
+     true
+    ],
+    "activeConfigID_at_PLAYER_LOGIN": [
+     11985453
+    ]
+   }
+  ]
+ },
+ "tree": {
+  "character": "Heeling Supreme (warlock 16, 12 points spent, all in Affliction)",
+  "C_Traits.GetConfigInfo": [
+   {
+    "usesSharedActionBars": false,
+    "ID": 11985453,
+    "name": "Warlock",
+    "type": 4,
+    "treeIDs": [
+     1116
+    ]
+   }
+  ],
+  "C_Traits.GetTreeInfo": [
+   {
+    "cannotRefund": true,
+    "minZoom": 1,
+    "buttonSize": 40,
+    "gates": {},
+    "maxZoom": 1,
+    "ID": 1116,
+    "hideSingleRankNumbers": false
+   }
+  ],
+  "C_Traits.GetTreeCurrencyInfo": [
+   [
+    {
+     "spentInTree": 12,
+     "maxQuantity": 12,
+     "quantity": 0,
+     "traitCurrencyID": 3820,
+     "spent": 12
+    }
+   ]
+  ],
+  "C_Traits.GetGroupDisplayInfoByTreeID": [
+   [
+    {
+     "groupID": 11629,
+     "orderIndex": 0,
+     "treeID": 1116,
+     "displayName": "Affliction",
+     "icon": 136145,
+     "skillLineID": 355
+    },
+    {
+     "groupID": 11636,
+     "orderIndex": 1,
+     "treeID": 1116,
+     "displayName": "Demonology",
+     "icon": 136172,
+     "skillLineID": 354
+    },
+    {
+     "groupID": 11637,
+     "orderIndex": 2,
+     "treeID": 1116,
+     "displayName": "Destruction",
+     "icon": 136186,
+     "skillLineID": 593
+    }
+   ]
+  ],
+  "C_Traits.GetGroupCurrencyInfo_all_groups": [
+   [
+    {
+     "traitNodeGroupID": 11629,
+     "currencyInfos": [
+      {
+       "traitCurrencyID": 3820,
+       "maxQuantity": 12,
+       "quantity": 0,
+       "spent": 12
+      }
+     ]
+    }
+   ]
+  ],
+  "per_group": [
+   {
+    "groupID": 11629,
+    "name": "Affliction",
+    "orderIndex": 0,
+    "nodes": 17,
+    "sum_activeRank": 12,
+    "sum_currentRank": 12,
+    "sum_ranksPurchased": 12,
+    "GetGroupCurrencyInfo_this_group_alone": [
+     [
+      {
+       "traitNodeGroupID": 11629,
+       "currencyInfos": [
+        {
+         "traitCurrencyID": 3820,
+         "maxQuantity": 12,
+         "quantity": 0,
+         "spent": 12
+        }
+       ]
+      }
+     ]
+    ]
+   },
+   {
+    "groupID": 11636,
+    "name": "Demonology",
+    "orderIndex": 1,
+    "nodes": 19,
+    "sum_activeRank": 0,
+    "sum_currentRank": 0,
+    "sum_ranksPurchased": 0,
+    "GetGroupCurrencyInfo_this_group_alone": [
+     {}
+    ]
+   },
+   {
+    "groupID": 11637,
+    "name": "Destruction",
+    "orderIndex": 2,
+    "nodes": 16,
+    "sum_activeRank": 0,
+    "sum_currentRank": 0,
+    "sum_ranksPurchased": 0,
+    "GetGroupCurrencyInfo_this_group_alone": [
+     {}
+    ]
+   }
+  ],
+  "nodeCount": 52,
+  "nodes_in_no_display_group": 0,
+  "nodes_in_two_display_groups": 0,
+  "GetNodeInfo_unspent_node_example": {
+   "isAvailable": false,
+   "totalMaxRanks": 1,
+   "posX": 9680,
+   "ranksPurchased": 0,
+   "nextEntry": {
+    "rank": 1,
+    "entryID": 130604
+   },
+   "type": 0,
+   "ranksIncreased": 0,
+   "currentRank": 0,
+   "conditionIDs": [
+    43509
+   ],
+   "ID": 105874,
+   "meetsEdgeRequirements": false,
+   "canRefundRank": false,
+   "flags": 0,
+   "visibleEdges": {},
+   "isCascadeRepurchasable": false,
+   "entryIDs": [
+    130604
+   ],
+   "entryIDsWithCommittedRanks": {},
+   "posY": 5730,
+   "activeRank": 0,
+   "isDisplayError": false,
+   "activeEntry": {
+    "rank": 0,
+    "entryID": 130604
+   },
+   "groupIDs": [
+    11638,
+    11637
+   ],
+   "maxRanks": 1,
+   "isVisible": true,
+   "canPurchaseRank": false
+  },
+  "spent_nodes": [
+   {
+    "nodeID": 105916,
+    "activeRank": 1,
+    "currentRank": 1,
+    "ranksPurchased": 1,
+    "maxRanks": 1,
+    "groupIDs": [
+     11627,
+     11629,
+     12805,
+     12806,
+     12807
+    ],
+    "entryID": 130646,
+    "GetEntryInfo": {
+     "isAvailable": true,
+     "conditionIDs": {},
+     "definitionID": 135447,
+     "isDisplayError": false,
+     "entryCost": {},
+     "type": 1,
+     "maxRanks": 1
+    },
+    "definitionID": 135447,
+    "GetDefinitionInfo": {
+     "spellID": 18288
+    },
+    "spellID": 18288,
+    "overrideName": null,
+    "C_Spell.GetSpellName": "Amplify Curse"
+   },
+   {
+    "nodeID": 105919,
+    "activeRank": 1,
+    "currentRank": 1,
+    "ranksPurchased": 1,
+    "maxRanks": 2,
+    "groupIDs": [
+     11627,
+     11629,
+     12805,
+     12806,
+     12807
+    ],
+    "entryID": 130649,
+    "GetEntryInfo": {
+     "isAvailable": true,
+     "conditionIDs": {},
+     "definitionID": 135450,
+     "isDisplayError": false,
+     "entryCost": {},
+     "type": 1,
+     "maxRanks": 2
+    },
+    "definitionID": 135450,
+    "GetDefinitionInfo": {
+     "spellID": 18827
+    },
+    "spellID": 18827,
+    "overrideName": null,
+    "C_Spell.GetSpellName": "Improved Bane of Agony"
+   },
+   {
+    "nodeID": 105920,
+    "activeRank": 3,
+    "currentRank": 3,
+    "ranksPurchased": 3,
+    "maxRanks": 3,
+    "groupIDs": [
+     11628,
+     11629,
+     12805,
+     12806,
+     12807,
+     12808
+    ],
+    "entryID": 130650,
+    "GetEntryInfo": {
+     "isAvailable": true,
+     "conditionIDs": {},
+     "definitionID": 135451,
+     "isDisplayError": false,
+     "entryCost": {},
+     "type": 1,
+     "maxRanks": 3
+    },
+    "definitionID": 135451,
+    "GetDefinitionInfo": {
+     "spellID": 403511
+    },
+    "spellID": 403511,
+    "overrideName": null,
+    "C_Spell.GetSpellName": "Improved Drains"
+   },
+   {
+    "nodeID": 105921,
+    "activeRank": 2,
+    "currentRank": 2,
+    "ranksPurchased": 2,
+    "maxRanks": 2,
+    "groupIDs": [
+     12805,
+     12806,
+     12807,
+     12808,
+     12809,
+     11629
+    ],
+    "entryID": 130651,
+    "GetEntryInfo": {
+     "isAvailable": true,
+     "conditionIDs": {},
+     "definitionID": 135452,
+     "isDisplayError": false,
+     "entryCost": {},
+     "type": 1,
+     "maxRanks": 2
+    },
+    "definitionID": 135452,
+    "GetDefinitionInfo": {
+     "spellID": 18182
+    },
+    "spellID": 18182,
+    "overrideName": null,
+    "C_Spell.GetSpellName": "Improved Life Tap"
+   },
+   {
+    "nodeID": 105924,
+    "activeRank": 5,
+    "currentRank": 5,
+    "ranksPurchased": 5,
+    "maxRanks": 5,
+    "groupIDs": [
+     11629,
+     12805,
+     12806,
+     12807,
+     12808,
+     12809
+    ],
+    "entryID": 130654,
+    "GetEntryInfo": {
+     "isAvailable": true,
+     "conditionIDs": {},
+     "definitionID": 135455,
+     "isDisplayError": false,
+     "entryCost": {},
+     "type": 1,
+     "maxRanks": 5
+    },
+    "definitionID": 135455,
+    "GetDefinitionInfo": {
+     "spellID": 17810
+    },
+    "spellID": 17810,
+    "overrideName": null,
+    "C_Spell.GetSpellName": "Improved Corruption"
+   }
+  ],
+  "spec_group_2": {
+   "combatConfig": [
+    null
+   ],
+   "specGroup": 2
+  },
+  "source": "raw_rows",
+  "finding": "Spent ranks: activeRank, currentRank and ranksPurchased were equal on every node in every read. A node's groupIDs hold its display group (the GetGroupDisplayInfoByTreeID groupID) among other, non-display group ids; every node of the 52 belonged to exactly one display group. GetGroupCurrencyInfo(config, {group}) answers an empty table for a group with nothing spent, and only the spent group appears in the all-groups read, its spent equal to the sum of its nodes' activeRank. Entry -> definition -> spellID resolves for every spent node; overrideName was nil on all of them, and C_Spell.GetSpellName of the spellID names the talent."
+ },
+ "stage_and_apply": {
+  "source": "raw_rows",
+  "character": "Heeling Supreme, S8, 5 points staged and applied in the talent frame",
+  "finding": "Each staged point fired TRAIT_NODE_CHANGED for the bought node and its neighbours with ConfigHasStagedChanges true and GetStagedChangesCost growing by one point each, and only then the C_Traits.PurchaseRank(activeConfig, nodeID) post-hook. While staged, GetNodeInfo already shows the staged rank in activeRank, currentRank and ranksPurchased alike, so ranks cannot tell staged from applied; only ConfigHasStagedChanges / GetStagedChanges can. GetStagedChanges returns 3 values (the staged node ids, then two empty tables). Apply is C_ClassTalents.CommitConfig() with no argument (from Blizzard_ClassTalentsFrame), then, for a talent that grants a spell, CHAT_MSG_SYSTEM 'You have learned a new spell', LEARNED_SPELL_IN_SKILL_LINE and SPELLS_CHANGED in the same frame; 0.37 s later TRAIT_NODE_CHANGED for the bought nodes (still staged), then TRAIT_CONFIG_UPDATED(activeConfig) with nothing staged, then PLAYER_TALENT_UPDATE.",
+  "class_tree_before": {
+   "spent": 7,
+   "currency": {
+    "spent": 7,
+    "maxQuantity": 12,
+    "traitCurrencyID": 3820,
+    "quantity": 5,
+    "spentInTree": 7
+   }
+  },
+  "class_tree_after": {
+   "spent": 12,
+   "currency": {
+    "spent": 12,
+    "maxQuantity": 12,
+    "traitCurrencyID": 3820,
+    "quantity": 0,
+    "spentInTree": 12
+   }
+  },
+  "sequence": [
+   {
+    "t": 0.0,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     105920
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     true
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     [
+      {
+       "amount": 1,
+       "ID": 3820
+      }
+     ]
+    ]
+   },
+   {
+    "t": 0.0,
+    "kind": "call",
+    "name": "C_Traits.PurchaseRank",
+    "args": [
+     11985453,
+     105920
+    ]
+   },
+   {
+    "t": 3.37,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     105921,
+     105921,
+     105924,
+     105925
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     true
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     [
+      {
+       "amount": 2,
+       "ID": 3820
+      }
+     ]
+    ]
+   },
+   {
+    "t": 3.37,
+    "kind": "call",
+    "name": "C_Traits.PurchaseRank",
+    "args": [
+     11985453,
+     105921
+    ]
+   },
+   {
+    "t": 3.56,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     105921,
+     105918,
+     105917,
+     105916,
+     105919
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     true
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     [
+      {
+       "amount": 3,
+       "ID": 3820
+      }
+     ]
+    ]
+   },
+   {
+    "t": 3.56,
+    "kind": "call",
+    "name": "C_Traits.PurchaseRank",
+    "args": [
+     11985453,
+     105921
+    ]
+   },
+   {
+    "t": 66.763,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     105916,
+     105913,
+     105920,
+     105921,
+     105924
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     true
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     [
+      {
+       "amount": 4,
+       "ID": 3820
+      }
+     ]
+    ]
+   },
+   {
+    "t": 66.763,
+    "kind": "call",
+    "name": "C_Traits.PurchaseRank",
+    "args": [
+     11985453,
+     105916
+    ]
+   },
+   {
+    "t": 68.746,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     105919
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     true
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     [
+      {
+       "amount": 5,
+       "ID": 3820
+      }
+     ]
+    ]
+   },
+   {
+    "t": 68.746,
+    "kind": "call",
+    "name": "C_Traits.PurchaseRank",
+    "args": [
+     11985453,
+     105919
+    ]
+   },
+   {
+    "t": 72.861,
+    "kind": "call",
+    "name": "C_ClassTalents.CommitConfig",
+    "args": [
+     null
+    ],
+    "blizzard_caller": "[Interface/AddOns/Blizzard_PlayerSpells/ClassTalents/Blizzard_ClassTalentsFrame.lua]:1176: in function <...erSpells/ClassTalents/Blizzard_ClassTalentsFrame.lua:1171>"
+   },
+   {
+    "t": 72.993,
+    "kind": "event",
+    "name": "CHAT_MSG_SYSTEM",
+    "text": "You have learned a new spell: |cff71d5ff|Hspell:18288:0|h[Amplify Curse]|h|r."
+   },
+   {
+    "t": 72.993,
+    "kind": "event",
+    "name": "LEARNED_SPELL_IN_SKILL_LINE",
+    "args": [
+     18288,
+     3,
+     false
+    ]
+   },
+   {
+    "t": 72.993,
+    "kind": "event",
+    "name": "SPELLS_CHANGED"
+   },
+   {
+    "t": 73.364,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     105916,
+     105919,
+     105920,
+     105921
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     true
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     [
+      {
+       "amount": 5,
+       "ID": 3820
+      }
+     ]
+    ]
+   },
+   {
+    "t": 73.364,
+    "kind": "event",
+    "name": "TRAIT_CONFIG_UPDATED",
+    "args": [
+     11985453
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ]
+   },
+   {
+    "t": 73.364,
+    "kind": "event",
+    "name": "PLAYER_TALENT_UPDATE",
+    "args": [],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ]
+   },
+   {
+    "t": 74.865,
+    "kind": "read",
+    "name": "talents",
+    "read": {
+     "stage": "TRAIT_CONFIG_UPDATED+1.5s",
+     "spent_group1": 12,
+     "classTreeCurrency": {
+      "spent": 12,
+      "maxQuantity": 12,
+      "traitCurrencyID": 3820,
+      "quantity": 0,
+      "spentInTree": 12
+     },
+     "GetMoney": 7115
+    }
+   }
+  ]
+ },
+ "class_reset": {
+  "source": "raw_rows",
+  "character": "Heeling Supreme, S9, 12 points spent, at the warlock trainer",
+  "finding": "The reset is offered by the class trainer's gossip ('I wish to unlearn my class or legacy talents.', then 'Yes. I would like to unlearn my class talents.' / '... my legacy talents.'). CONFIRM_TALENT_WIPE fired with (100, 1): the cost in copper and 1 for the class talents. Accepting ran ConfirmTalentWipe() (from the static popup's OnAccept), then PLAYER_TALENT_UPDATE, ACTIVE_TALENT_GROUP_CHANGED(1, 1) and CHAT_MSG_SYSTEM 'You have unlearned [Amplify Curse]' (the one spell-granting talent) in one frame, then PLAYER_MONEY, TRAIT_CONFIG_UPDATED(activeConfig) and PLAYER_TALENT_UPDATE. Spent fell 12 -> 0 with currency 12/12 unspent. The wipe itself cost 100 copper (GetMoney 7154 -> 7054 across that PLAYER_MONEY); the regression row's 9664 -> 7054 also spans the trainer purchases made earlier in the session.",
+  "gossip_options": [
+   [
+    [
+     {
+      "selectOptionWhenOnlyOption": false,
+      "status": 0,
+      "flags": 0,
+      "gossipOptionID": 95583,
+      "rewards": {},
+      "name": "I need a ride.",
+      "icon": 132057,
+      "orderIndex": 0
+     }
+    ]
+   ],
+   [
+    [
+     {
+      "selectOptionWhenOnlyOption": false,
+      "status": 0,
+      "flags": 0,
+      "gossipOptionID": 96748,
+      "rewards": {},
+      "name": "I wish to unlearn my class or legacy talents.",
+      "icon": 132053,
+      "orderIndex": 1
+     },
+     {
+      "selectOptionWhenOnlyOption": false,
+      "status": 0,
+      "flags": 0,
+      "gossipOptionID": 96749,
+      "rewards": {},
+      "name": "It is a greater knowledge of the ways of the warlock that I crave.",
+      "icon": 132058,
+      "orderIndex": 0
+     }
+    ]
+   ],
+   [
+    [
+     {
+      "selectOptionWhenOnlyOption": false,
+      "status": 0,
+      "flags": 0,
+      "gossipOptionID": 96748,
+      "rewards": {},
+      "name": "I wish to unlearn my class or legacy talents.",
+      "icon": 132053,
+      "orderIndex": 1
+     },
+     {
+      "selectOptionWhenOnlyOption": false,
+      "status": 0,
+      "flags": 0,
+      "gossipOptionID": 96749,
+      "rewards": {},
+      "name": "It is a greater knowledge of the ways of the warlock that I crave.",
+      "icon": 132058,
+      "orderIndex": 0
+     }
+    ]
+   ],
+   [
+    [
+     {
+      "selectOptionWhenOnlyOption": false,
+      "status": 0,
+      "flags": 0,
+      "gossipOptionID": 97304,
+      "rewards": {},
+      "name": "Yes. I would like to unlearn my class talents.",
+      "icon": 132053,
+      "orderIndex": 0
+     },
+     {
+      "selectOptionWhenOnlyOption": false,
+      "status": 0,
+      "flags": 0,
+      "gossipOptionID": 141443,
+      "rewards": {},
+      "name": "Yes. I would like to unlearn my legacy talents.",
+      "icon": 132053,
+      "orderIndex": 1
+     }
+    ]
+   ],
+   [
+    [
+     {
+      "selectOptionWhenOnlyOption": false,
+      "status": 0,
+      "flags": 0,
+      "gossipOptionID": 97874,
+      "rewards": {},
+      "name": "Show me your selection of grimoires.",
+      "icon": 132060,
+      "orderIndex": 0
+     }
+    ]
+   ]
+  ],
+  "sequence": [
+   {
+    "t": 0.0,
+    "kind": "event",
+    "name": "CONFIRM_TALENT_WIPE",
+    "args": [
+     100,
+     1
+    ],
+    "GetMoney": 7154
+   },
+   {
+    "t": 3.011,
+    "kind": "call",
+    "name": "ConfirmTalentWipe",
+    "args": [],
+    "blizzard_caller": "[Interface/AddOns/Blizzard_StaticPopup_Game/GameDialogDefs.lua]:2392: in function 'OnAccept'"
+   },
+   {
+    "t": 3.13,
+    "kind": "event",
+    "name": "PLAYER_TALENT_UPDATE",
+    "args": [],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ]
+   },
+   {
+    "t": 3.13,
+    "kind": "event",
+    "name": "ACTIVE_TALENT_GROUP_CHANGED",
+    "args": [
+     1,
+     1
+    ]
+   },
+   {
+    "t": 3.13,
+    "kind": "event",
+    "name": "CHAT_MSG_SYSTEM",
+    "text": "You have unlearned |cff71d5ff|Hspell:18288:0|h[Amplify Curse]|h|r."
+   },
+   {
+    "t": 3.466,
+    "kind": "event",
+    "name": "PLAYER_MONEY"
+   },
+   {
+    "t": 3.466,
+    "kind": "event",
+    "name": "TRAIT_CONFIG_UPDATED",
+    "args": [
+     11985453
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ]
+   },
+   {
+    "t": 3.466,
+    "kind": "event",
+    "name": "PLAYER_TALENT_UPDATE",
+    "args": [],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ]
+   },
+   {
+    "t": 4.149,
+    "kind": "read",
+    "name": "talents",
+    "read": {
+     "stage": "ACTIVE_TALENT_GROUP_CHANGED+1s",
+     "spent_group1": 0,
+     "classTreeCurrency": {
+      "spentInTree": 0,
+      "maxQuantity": 12,
+      "quantity": 12,
+      "traitCurrencyID": 3820,
+      "spent": 0
+     },
+     "GetMoney": 7054
+    }
+   },
+   {
+    "t": 4.149,
+    "kind": "derived",
+    "name": "talent_regression",
+    "read": {
+     "to": 0,
+     "reason": "ACTIVE_TALENT_GROUP_CHANGED",
+     "recentMoney": [
+      {
+       "gt": 1320752.275,
+       "money": 9554
+      },
+      {
+       "gt": 1321017.522,
+       "money": 8354
+      },
+      {
+       "gt": 1321023.19,
+       "money": 7154
+      },
+      {
+       "gt": 1321041.008,
+       "money": 7054
+      },
+      {
+       "gt": 1321075.434,
+       "money": 5854
+      }
+     ],
+     "prevSeq": 13,
+     "from": 12,
+     "moneyBefore": 9664,
+     "moneyAfter": 7054
+    }
+   },
+   {
+    "t": 4.658,
+    "kind": "read",
+    "name": "talents",
+    "read": {
+     "stage": "PLAYER_TALENT_UPDATE+1.5s",
+     "spent_group1": 0,
+     "classTreeCurrency": {
+      "spentInTree": 0,
+      "maxQuantity": 12,
+      "quantity": 12,
+      "traitCurrencyID": 3820,
+      "spent": 0
+     },
+     "GetMoney": 7054
+    }
+   }
+  ]
+ },
+ "legacy_config": {
+  "source": "raw_rows",
+  "finding": "The talent UI also commits a second trait config, the Legacy config (Heeling 11985454 = active config + 1; Cabbage 6714372 = active + 2; one config for the Legacy trees, ResetTree naming tree 1188, the Legacy Adventure tree, whose node 110298 is the talented node). GetCombatConfigIDForSpecGroup never returns it, and its TRAIT_NODE_CHANGED / TRAIT_CONFIG_UPDATED fire on the same events as the class tree's (TRAIT_CONFIG_UPDATED carries the Legacy config id), so a reader must filter by config id. Its ranks reach the class tree: committing 5 ranks of node 110298 (with other Legacy ranks) raised the class tree's GetTreeCurrencyInfo maxQuantity by 5 (Heeling 7 -> 12 at level 16; Cabbage 4 -> 9 at level 13), and the trainer's legacy wipe (CONFIRM_TALENT_WIPE (100, 5), 100 copper) lowered it by 5 (Cabbage 9 -> 4) without touching the class tree's spent points. On Heeling, C_Traits.ResetTree(legacyConfig, 1188) followed by CommitConfig(legacyConfig) failed with UI_ERROR_MESSAGE (897, 'Unable to learn talent.') three times (GetTreeInfo reports cannotRefund true).",
+  "node_reads_through_the_active_config": {
+   "110301": {
+    "maxRanks": 5,
+    "groupIDs": [
+     12449
+    ],
+    "activeEntry": {
+     "rank": 0,
+     "entryID": 136855
+    }
+   },
+   "110298": {
+    "maxRanks": 5,
+    "groupIDs": [
+     12445,
+     12449
+    ],
+    "activeEntry": {
+     "rank": 0,
+     "entryID": 136852
+    }
+   },
+   "110303": {
+    "maxRanks": 2,
+    "groupIDs": [
+     12445,
+     12449
+    ],
+    "activeEntry": {
+     "rank": 0,
+     "entryID": 136858
+    }
+   },
+   "110305": {
+    "maxRanks": 2,
+    "groupIDs": [
+     12445,
+     12449
+    ],
+    "activeEntry": {
+     "rank": 0,
+     "entryID": 136861
+    }
+   },
+   "110304": {
+    "maxRanks": 3,
+    "groupIDs": [
+     12445,
+     12449
+    ],
+    "activeEntry": {
+     "rank": 0,
+     "entryID": 136856
+    }
+   },
+   "110296": {
+    "maxRanks": 5,
+    "groupIDs": [
+     12449
+    ],
+    "activeEntry": {
+     "rank": 0,
+     "entryID": 136864
+    }
+   },
+   "110300": {
+    "maxRanks": 1,
+    "groupIDs": [
+     12446,
+     12449
+    ],
+    "activeEntry": {
+     "rank": 0,
+     "entryID": 136853
+    }
+   },
+   "113510": {
+    "maxRanks": 1,
+    "groupIDs": {},
+    "activeEntry": {
+     "rank": 0,
+     "entryID": 140816
+    }
+   },
+   "113511": {
+    "maxRanks": 1,
+    "groupIDs": {},
+    "activeEntry": {
+     "rank": 0,
+     "entryID": 140817
+    }
+   }
+  },
+  "heeling_commit": [
+   {
+    "t": 0.0,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     110301,
+     110298
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     {}
+    ]
+   },
+   {
+    "t": 0.0,
+    "kind": "call",
+    "name": "C_Traits.PurchaseRank",
+    "args": [
+     11985454,
+     110301
+    ]
+   },
+   {
+    "t": 0.198,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     110301,
+     110298
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     {}
+    ]
+   },
+   {
+    "t": 0.198,
+    "kind": "call",
+    "name": "C_Traits.PurchaseRank",
+    "args": [
+     11985454,
+     110301
+    ]
+   },
+   {
+    "t": 0.361,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     110301,
+     110298
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     {}
+    ]
+   },
+   {
+    "t": 0.361,
+    "kind": "call",
+    "name": "C_Traits.PurchaseRank",
+    "args": [
+     11985454,
+     110301
+    ]
+   },
+   {
+    "t": 0.529,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     110301,
+     110298
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     {}
+    ]
+   },
+   {
+    "t": 0.529,
+    "kind": "call",
+    "name": "C_Traits.PurchaseRank",
+    "args": [
+     11985454,
+     110301
+    ]
+   },
+   {
+    "t": 0.694,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     110301,
+     110298,
+     110303,
+     110305,
+     110304,
+     110298
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     {}
+    ]
+   },
+   {
+    "t": 0.694,
+    "kind": "call",
+    "name": "C_Traits.PurchaseRank",
+    "args": [
+     11985454,
+     110301
+    ]
+   },
+   {
+    "t": 1.301,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     110298,
+     110301,
+     110303,
+     110305,
+     110301,
+     110304,
+     110298,
+     110296,
+     110300
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     {}
+    ]
+   },
+   {
+    "t": 1.301,
+    "kind": "call",
+    "name": "C_Traits.PurchaseRank",
+    "args": [
+     11985454,
+     110298
+    ]
+   },
+   {
+    "t": 1.466,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     110298,
+     110301
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     {}
+    ]
+   },
+   {
+    "t": 1.466,
+    "kind": "call",
+    "name": "C_Traits.PurchaseRank",
+    "args": [
+     11985454,
+     110298
+    ]
+   },
+   {
+    "t": 1.658,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     110298,
+     110301
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     {}
+    ]
+   },
+   {
+    "t": 1.658,
+    "kind": "call",
+    "name": "C_Traits.PurchaseRank",
+    "args": [
+     11985454,
+     110298
+    ]
+   },
+   {
+    "t": 1.849,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     110298,
+     110301
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     {}
+    ]
+   },
+   {
+    "t": 1.849,
+    "kind": "call",
+    "name": "C_Traits.PurchaseRank",
+    "args": [
+     11985454,
+     110298
+    ]
+   },
+   {
+    "t": 2.043,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     110298,
+     110301,
+     110300
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     {}
+    ]
+   },
+   {
+    "t": 2.043,
+    "kind": "call",
+    "name": "C_Traits.PurchaseRank",
+    "args": [
+     11985454,
+     110298
+    ]
+   },
+   {
+    "t": 3.966,
+    "kind": "call",
+    "name": "C_Traits.CommitConfig",
+    "args": [
+     11985454
+    ]
+   },
+   {
+    "t": 4.104,
+    "kind": "event",
+    "name": "SPELLS_CHANGED"
+   },
+   {
+    "t": 4.299,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     110298,
+     110301
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     {}
+    ]
+   },
+   {
+    "t": 4.299,
+    "kind": "event",
+    "name": "TRAIT_CONFIG_UPDATED",
+    "args": [
+     11985454
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ]
+   },
+   {
+    "t": 4.299,
+    "kind": "event",
+    "name": "PLAYER_TALENT_UPDATE",
+    "args": [],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ]
+   },
+   {
+    "t": 5.765,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     110296,
+     110298,
+     110300,
+     110301,
+     110303,
+     110304,
+     110305,
+     113510,
+     113511
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     {}
+    ]
+   },
+   {
+    "t": 5.765,
+    "kind": "call",
+    "name": "C_Traits.ResetTree",
+    "args": [
+     11985454,
+     1188
+    ]
+   },
+   {
+    "t": 5.818,
+    "kind": "read",
+    "name": "talents",
+    "read": {
+     "stage": "TRAIT_CONFIG_UPDATED+1.5s",
+     "spent_group1": 7,
+     "classTreeCurrency": {
+      "spent": 7,
+      "maxQuantity": 12,
+      "traitCurrencyID": 3820,
+      "quantity": 5,
+      "spentInTree": 7
+     },
+     "GetMoney": 6604
+    }
+   }
+  ],
+  "cabbage_legacy_wipe": [
+   {
+    "t": 0.0,
+    "kind": "event",
+    "name": "CONFIRM_TALENT_WIPE",
+    "args": [
+     100,
+     5
+    ],
+    "GetMoney": 175
+   },
+   {
+    "t": 1.76,
+    "kind": "call",
+    "name": "ConfirmTalentWipe",
+    "args": [],
+    "blizzard_caller": "[Interface/AddOns/Blizzard_StaticPopup_Game/GameDialogDefs.lua]:2392: in function 'OnAccept'"
+   },
+   {
+    "t": 1.831,
+    "kind": "event",
+    "name": "PLAYER_TALENT_UPDATE",
+    "args": [],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ]
+   },
+   {
+    "t": 1.831,
+    "kind": "event",
+    "name": "ACTIVE_TALENT_GROUP_CHANGED",
+    "args": [
+     1,
+     1
+    ]
+   },
+   {
+    "t": 2.207,
+    "kind": "event",
+    "name": "PLAYER_MONEY"
+   },
+   {
+    "t": 2.207,
+    "kind": "event",
+    "name": "TRAIT_CONFIG_UPDATED",
+    "args": [
+     6714372
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ]
+   },
+   {
+    "t": 2.207,
+    "kind": "event",
+    "name": "PLAYER_TALENT_UPDATE",
+    "args": [],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ]
+   },
+   {
+    "t": 2.835,
+    "kind": "read",
+    "name": "talents",
+    "read": {
+     "stage": "ACTIVE_TALENT_GROUP_CHANGED+1s",
+     "spent_group1": 3,
+     "classTreeCurrency": {
+      "spent": 3,
+      "maxQuantity": 4,
+      "traitCurrencyID": 3820,
+      "quantity": 1,
+      "spentInTree": 3
+     },
+     "GetMoney": 75
+    }
+   },
+   {
+    "t": 3.336,
+    "kind": "read",
+    "name": "talents",
+    "read": {
+     "stage": "PLAYER_TALENT_UPDATE+1.5s",
+     "spent_group1": 3,
+     "classTreeCurrency": {
+      "spent": 3,
+      "maxQuantity": 4,
+      "traitCurrencyID": 3820,
+      "quantity": 1,
+      "spentInTree": 3
+     },
+     "GetMoney": 75
+    }
+   }
+  ],
+  "cabbage_recommit": [
+   {
+    "t": 0.0,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     110298,
+     110301,
+     110303,
+     110305,
+     110301,
+     110304,
+     110298,
+     110296,
+     110300
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     {}
+    ]
+   },
+   {
+    "t": 0.0,
+    "kind": "call",
+    "name": "C_Traits.PurchaseRank",
+    "args": [
+     6714372,
+     110298
+    ]
+   },
+   {
+    "t": 0.209,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     110298,
+     110301
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     {}
+    ]
+   },
+   {
+    "t": 0.209,
+    "kind": "call",
+    "name": "C_Traits.PurchaseRank",
+    "args": [
+     6714372,
+     110298
+    ]
+   },
+   {
+    "t": 0.389,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     110298,
+     110301
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     {}
+    ]
+   },
+   {
+    "t": 0.389,
+    "kind": "call",
+    "name": "C_Traits.PurchaseRank",
+    "args": [
+     6714372,
+     110298
+    ]
+   },
+   {
+    "t": 0.57,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     110298,
+     110301
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     {}
+    ]
+   },
+   {
+    "t": 0.57,
+    "kind": "call",
+    "name": "C_Traits.PurchaseRank",
+    "args": [
+     6714372,
+     110298
+    ]
+   },
+   {
+    "t": 0.752,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     110298,
+     110301,
+     110300
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     {}
+    ]
+   },
+   {
+    "t": 0.752,
+    "kind": "call",
+    "name": "C_Traits.PurchaseRank",
+    "args": [
+     6714372,
+     110298
+    ]
+   },
+   {
+    "t": 7.737,
+    "kind": "call",
+    "name": "C_Traits.CommitConfig",
+    "args": [
+     6714372
+    ]
+   },
+   {
+    "t": 8.05,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     110298
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     {}
+    ]
+   },
+   {
+    "t": 8.05,
+    "kind": "event",
+    "name": "TRAIT_CONFIG_UPDATED",
+    "args": [
+     6714372
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ]
+   },
+   {
+    "t": 8.05,
+    "kind": "event",
+    "name": "PLAYER_TALENT_UPDATE",
+    "args": [],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ]
+   },
+   {
+    "t": 9.555,
+    "kind": "read",
+    "name": "talents",
+    "read": {
+     "stage": "TRAIT_CONFIG_UPDATED+1.5s",
+     "spent_group1": 3,
+     "classTreeCurrency": {
+      "spent": 3,
+      "maxQuantity": 9,
+      "traitCurrencyID": 3820,
+      "quantity": 6,
+      "spentInTree": 3
+     },
+     "GetMoney": 75
+    }
+   }
+  ],
+  "heeling_refused_resets": [
+   {
+    "t": 0.0,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     110296,
+     110298,
+     110300,
+     110301,
+     110303,
+     110304,
+     110305,
+     113510,
+     113511
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     {}
+    ]
+   },
+   {
+    "t": 0.0,
+    "kind": "call",
+    "name": "C_Traits.ResetTree",
+    "args": [
+     11985454,
+     1188
+    ]
+   },
+   {
+    "t": 3.58,
+    "kind": "call",
+    "name": "C_Traits.CommitConfig",
+    "args": [
+     11985454
+    ]
+   },
+   {
+    "t": 3.773,
+    "kind": "event",
+    "name": "UI_ERROR_MESSAGE",
+    "args": [
+     897,
+     "Unable to learn talent."
+    ]
+   },
+   {
+    "t": 23.001,
+    "kind": "event",
+    "name": "TRAIT_NODE_CHANGED",
+    "nodeIDs": [
+     110296,
+     110298,
+     110300,
+     110301,
+     110303,
+     110304,
+     110305,
+     113510,
+     113511
+    ],
+    "ConfigHasStagedChanges(activeConfig)": [
+     false
+    ],
+    "GetStagedChangesCost(activeConfig)": [
+     {}
+    ]
+   },
+   {
+    "t": 23.001,
+    "kind": "call",
+    "name": "C_Traits.ResetTree",
+    "args": [
+     11985454,
+     1188
+    ]
+   },
+   {
+    "t": 23.91,
+    "kind": "call",
+    "name": "C_Traits.CommitConfig",
+    "args": [
+     11985454
+    ]
+   },
+   {
+    "t": 24.073,
+    "kind": "event",
+    "name": "UI_ERROR_MESSAGE",
+    "args": [
+     897,
+     "Unable to learn talent."
+    ]
+   },
+   {
+    "t": 28.074,
+    "kind": "call",
+    "name": "C_Traits.CommitConfig",
+    "args": [
+     11985454
+    ]
+   },
+   {
+    "t": 28.209,
+    "kind": "event",
+    "name": "UI_ERROR_MESSAGE",
+    "args": [
+     897,
+     "Unable to learn talent."
+    ]
+   }
+  ],
+  "sequences_note": "TRAIT_NODE_CHANGED entries are runs within one frame; their staged reads are of the ACTIVE (class) config, so they read false while the Legacy config is edited. heeling_refused_resets keeps only the resets (each preceded by its TRAIT_NODE_CHANGED for all 9 nodes the reset touched), commits and errors; the rank re-purchases between them are left out."
+ },
+ "tooltip_names": {
+  "source": "raw_rows plus progress_summary (Tittee, mage, Improved Frostbolt 11070, summary only)",
+  "finding": "For every spent talent hovered, the tooltip's first line, GameTooltip:GetSpell() and C_Spell.GetSpellName(spellID) agree. A profession recipe's tooltip first line is prefixed ('Tailoring: White Linen Robe') while GetSpell and GetSpellName give the bare name.",
+  "spent_talents": [
+   {
+    "session": "S8",
+    "spellID": 403511,
+    "tooltip_left1": "Improved Drains",
+    "GameTooltip:GetSpell": "Improved Drains",
+    "C_Spell.GetSpellName": "Improved Drains"
+   },
+   {
+    "session": "S9",
+    "spellID": 403511,
+    "tooltip_left1": "Improved Drains",
+    "GameTooltip:GetSpell": "Improved Drains",
+    "C_Spell.GetSpellName": "Improved Drains"
+   },
+   {
+    "session": "S9",
+    "spellID": 18827,
+    "tooltip_left1": "Improved Bane of Agony",
+    "GameTooltip:GetSpell": "Improved Bane of Agony",
+    "C_Spell.GetSpellName": "Improved Bane of Agony"
+   },
+   {
+    "session": "S9",
+    "spellID": 18288,
+    "tooltip_left1": "Amplify Curse",
+    "GameTooltip:GetSpell": "Amplify Curse",
+    "C_Spell.GetSpellName": "Amplify Curse"
+   }
+  ],
+  "recipe_contrast": {
+   "spellID": 7624,
+   "tooltip_left1": "Tailoring: White Linen Robe",
+   "GameTooltip:GetSpell": "White Linen Robe"
+  }
+ },
+ "every_class_trait_groups": {
+  "source": "raw_rows (identical in all 9 sessions)",
+  "finding": "Nine of the ten spec ids 1482-1491 answer, one per classic class, each with a tree and three display groups; spec id 1483 answers nothing (GetSpecializationInfoByID returns no values, the class and tree reads nil). GetSpecializationInfoByID returns 7 values (id, class name, '', icon, 'DAMAGER', class token, class name).",
+  "by_spec_id": {
+   "1482": {
+    "GetSpecializationInfoByID": [
+     1482,
+     "Mage",
+     "",
+     626001,
+     "DAMAGER",
+     "MAGE",
+     "Mage"
+    ],
+    "C_SpecializationInfo.GetClassIDFromSpecID": [
+     8
+    ],
+    "C_ClassTalents.GetTraitTreeForSpec": [
+     1112
+    ],
+    "nodeCount": 54,
+    "groups": [
+     {
+      "groupID": 11582,
+      "displayName": "Arcane",
+      "orderIndex": 0,
+      "skillLineID": 237,
+      "icon": 135932
+     },
+     {
+      "groupID": 11594,
+      "displayName": "Fire",
+      "orderIndex": 1,
+      "skillLineID": 8,
+      "icon": 135810
+     },
+     {
+      "groupID": 11601,
+      "displayName": "Frost",
+      "orderIndex": 2,
+      "skillLineID": 6,
+      "icon": 135846
+     }
+    ]
+   },
+   "1483": {
+    "GetSpecializationInfoByID": [],
+    "C_SpecializationInfo.GetClassIDFromSpecID": [
+     null
+    ],
+    "C_ClassTalents.GetTraitTreeForSpec": [
+     null
+    ],
+    "nodeCount": null,
+    "groups": null
+   },
+   "1484": {
+    "GetSpecializationInfoByID": [
+     1484,
+     "Druid",
+     "",
+     625999,
+     "DAMAGER",
+     "DRUID",
+     "Druid"
+    ],
+    "C_SpecializationInfo.GetClassIDFromSpecID": [
+     11
+    ],
+    "C_ClassTalents.GetTraitTreeForSpec": [
+     1089
+    ],
+    "nodeCount": 52,
+    "groups": [
+     {
+      "groupID": 11328,
+      "displayName": "Balance",
+      "orderIndex": 0,
+      "skillLineID": 574,
+      "icon": 136096
+     },
+     {
+      "groupID": 11347,
+      "displayName": "Feral Combat",
+      "orderIndex": 1,
+      "skillLineID": 134,
+      "icon": 132276
+     },
+     {
+      "groupID": 11340,
+      "displayName": "Restoration",
+      "orderIndex": 2,
+      "skillLineID": 573,
+      "icon": 136041
+     }
+    ]
+   },
+   "1485": {
+    "GetSpecializationInfoByID": [
+     1485,
+     "Hunter",
+     "",
+     626000,
+     "DAMAGER",
+     "HUNTER",
+     "Hunter"
+    ],
+    "C_SpecializationInfo.GetClassIDFromSpecID": [
+     3
+    ],
+    "C_ClassTalents.GetTraitTreeForSpec": [
+     1091
+    ],
+    "nodeCount": 52,
+    "groups": [
+     {
+      "groupID": 11372,
+      "displayName": "Beast Mastery",
+      "orderIndex": 0,
+      "skillLineID": 50,
+      "icon": 132164
+     },
+     {
+      "groupID": 11371,
+      "displayName": "Marksmanship",
+      "orderIndex": 1,
+      "skillLineID": 163,
+      "icon": 132222
+     },
+     {
+      "groupID": 11370,
+      "displayName": "Survival",
+      "orderIndex": 2,
+      "skillLineID": 51,
+      "icon": 132215
+     }
+    ]
+   },
+   "1486": {
+    "GetSpecializationInfoByID": [
+     1486,
+     "Paladin",
+     "",
+     626003,
+     "DAMAGER",
+     "PALADIN",
+     "Paladin"
+    ],
+    "C_SpecializationInfo.GetClassIDFromSpecID": [
+     2
+    ],
+    "C_ClassTalents.GetTraitTreeForSpec": [
+     1100
+    ],
+    "nodeCount": 50,
+    "groups": [
+     {
+      "groupID": 11486,
+      "displayName": "Holy",
+      "orderIndex": 0,
+      "skillLineID": 594,
+      "icon": 135920
+     },
+     {
+      "groupID": 11541,
+      "displayName": "Protection",
+      "orderIndex": 1,
+      "skillLineID": 267,
+      "icon": 135893
+     },
+     {
+      "groupID": 11559,
+      "displayName": "Retribution",
+      "orderIndex": 2,
+      "skillLineID": 184,
+      "icon": 135873
+     }
+    ]
+   },
+   "1487": {
+    "GetSpecializationInfoByID": [
+     1487,
+     "Priest",
+     "",
+     626004,
+     "DAMAGER",
+     "PRIEST",
+     "Priest"
+    ],
+    "C_SpecializationInfo.GetClassIDFromSpecID": [
+     5
+    ],
+    "C_ClassTalents.GetTraitTreeForSpec": [
+     1114
+    ],
+    "nodeCount": 54,
+    "groups": [
+     {
+      "groupID": 11608,
+      "displayName": "Discipline",
+      "orderIndex": 0,
+      "skillLineID": 613,
+      "icon": 135987
+     },
+     {
+      "groupID": 11615,
+      "displayName": "Holy",
+      "orderIndex": 1,
+      "skillLineID": 56,
+      "icon": 135920
+     },
+     {
+      "groupID": 11622,
+      "displayName": "Shadow Magic",
+      "orderIndex": 2,
+      "skillLineID": 78,
+      "icon": 136207
+     }
+    ]
+   },
+   "1488": {
+    "GetSpecializationInfoByID": [
+     1488,
+     "Rogue",
+     "",
+     626005,
+     "DAMAGER",
+     "ROGUE",
+     "Rogue"
+    ],
+    "C_SpecializationInfo.GetClassIDFromSpecID": [
+     4
+    ],
+    "C_ClassTalents.GetTraitTreeForSpec": [
+     1111
+    ],
+    "nodeCount": 53,
+    "groups": [
+     {
+      "groupID": 11580,
+      "displayName": "Assassination",
+      "orderIndex": 0,
+      "skillLineID": 253,
+      "icon": 132292
+     },
+     {
+      "groupID": 11573,
+      "displayName": "Combat",
+      "orderIndex": 1,
+      "skillLineID": 38,
+      "icon": 132090
+     },
+     {
+      "groupID": 11572,
+      "displayName": "Subtlety",
+      "orderIndex": 2,
+      "skillLineID": 39,
+      "icon": 132320
+     }
+    ]
+   },
+   "1489": {
+    "GetSpecializationInfoByID": [
+     1489,
+     "Shaman",
+     "",
+     626006,
+     "DAMAGER",
+     "SHAMAN",
+     "Shaman"
+    ],
+    "C_SpecializationInfo.GetClassIDFromSpecID": [
+     7
+    ],
+    "C_ClassTalents.GetTraitTreeForSpec": [
+     1082
+    ],
+    "nodeCount": 50,
+    "groups": [
+     {
+      "groupID": 11326,
+      "displayName": "Elemental Combat",
+      "orderIndex": 0,
+      "skillLineID": 375,
+      "icon": 136048
+     },
+     {
+      "groupID": 11363,
+      "displayName": "Enhancement",
+      "orderIndex": 1,
+      "skillLineID": 373,
+      "icon": 136051
+     },
+     {
+      "groupID": 11362,
+      "displayName": "Restoration",
+      "orderIndex": 2,
+      "skillLineID": 374,
+      "icon": 136052
+     }
+    ]
+   },
+   "1490": {
+    "GetSpecializationInfoByID": [
+     1490,
+     "Warlock",
+     "",
+     626007,
+     "DAMAGER",
+     "WARLOCK",
+     "Warlock"
+    ],
+    "C_SpecializationInfo.GetClassIDFromSpecID": [
+     9
+    ],
+    "C_ClassTalents.GetTraitTreeForSpec": [
+     1116
+    ],
+    "nodeCount": 52,
+    "groups": [
+     {
+      "groupID": 11629,
+      "displayName": "Affliction",
+      "orderIndex": 0,
+      "skillLineID": 355,
+      "icon": 136145
+     },
+     {
+      "groupID": 11636,
+      "displayName": "Demonology",
+      "orderIndex": 1,
+      "skillLineID": 354,
+      "icon": 136172
+     },
+     {
+      "groupID": 11637,
+      "displayName": "Destruction",
+      "orderIndex": 2,
+      "skillLineID": 593,
+      "icon": 136186
+     }
+    ]
+   },
+   "1491": {
+    "GetSpecializationInfoByID": [
+     1491,
+     "Warrior",
+     "",
+     626008,
+     "DAMAGER",
+     "WARRIOR",
+     "Warrior"
+    ],
+    "C_SpecializationInfo.GetClassIDFromSpecID": [
+     1
+    ],
+    "C_ClassTalents.GetTraitTreeForSpec": [
+     1117
+    ],
+    "nodeCount": 52,
+    "groups": [
+     {
+      "groupID": 11650,
+      "displayName": "Arms",
+      "orderIndex": 0,
+      "skillLineID": 26,
+      "icon": 132292
+     },
+     {
+      "groupID": 11657,
+      "displayName": "Fury",
+      "orderIndex": 1,
+      "skillLineID": 256,
+      "icon": 132347
+     },
+     {
+      "groupID": 11670,
+      "displayName": "Protection",
+      "orderIndex": 2,
+      "skillLineID": 257,
+      "icon": 132341
+     }
+    ]
+   }
+  }
+ },
+ "in_combat": {
+  "source": "raw_rows (Heeling S8, 1 s into combat)",
+  "finding": "Every talent read answers in combat with plain values (no '<secret>'), unchanged from out of combat. CanChangeTalents returns (false, false, \"You can't change talents in combat\").",
+  "CanChangeTalents": [
+   false,
+   false,
+   "You can't change talents in combat"
+  ],
+  "GetActiveConfigID": [
+   11985453
+  ],
+  "class_tree_currency": {
+   "spent": 7,
+   "maxQuantity": 12,
+   "traitCurrencyID": 3820,
+   "quantity": 5,
+   "spentInTree": 7
+  },
+  "spent_group1": 7
+ },
+ "first_session": {
+  "source": "ForeverProbeDB of the first session (Heeling Supreme, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
+  "character": "Heeling Supreme, warlock 15, fresh login",
+  "readiness_at_login": {
+   "finding": "As in every ring login: ACTIVE_TALENT_GROUP_CHANGED(1, 0) fired before PLAYER_LOGIN, preceded by a PLAYER_TALENT_UPDATE in the same frame, and at it the config was not ready (IsInitialized false, GetActiveConfigID nil, GetCombatConfigIDForSpecGroup(1) nil, GetSpecializationInfo(1) spec id 0, CanChangeTalents false). At PLAYER_LOGIN every read was ready.",
+   "ACTIVE_TALENT_GROUP_CHANGED_args": [
+    1,
+    0
+   ],
+   "isInitialized_at_that_event": [
+    false
+   ],
+   "activeConfigID_at_that_event": [
+    null
+   ],
+   "isInitialized_at_PLAYER_LOGIN": [
+    true
+   ],
+   "activeConfigID_at_PLAYER_LOGIN": [
+    11985453
+   ],
+   "GetSpecializationInfo(1)_at_PLAYER_LOGIN": [
+    1490,
+    "Warlock",
+    "",
+    626007,
+    "DAMAGER",
+    4,
+    0,
+    null,
+    0,
+    true
+   ],
+   "GetNumSpecGroups_global": [
+    1
+   ],
+   "absent_globals": [
+    "activeSpecGroupGlobal",
+    "specInfo1Global",
+    "specializationGlobal",
+    "numTalentGroups",
+    "numSpecGroups",
+    "activeTalentGroup"
+   ]
+  },
+  "tree": "C_Traits config 11985453 'Warlock', tree 1116, 52 nodes, 6 points spent, one tab with points (summary: 'tree 1116, 52 nodes, 1 tabs with points')",
+  "tooltip_names": [
+   {
+    "spellID": 1225214,
+    "tooltip_left1": "Demonic Energies",
+    "C_Spell.GetSpellName": [
+     "Demonic Energies"
+    ],
+    "GameTooltip:GetSpell": null,
+    "spentNode": false
+   },
+   {
+    "spellID": 17810,
+    "tooltip_left1": "Improved Corruption",
+    "C_Spell.GetSpellName": [
+     "Improved Corruption"
+    ],
+    "GameTooltip:GetSpell": "Improved Corruption",
+    "spentNode": true
+   },
+   {
+    "spellID": 697,
+    "tooltip_left1": "Summon Voidwalker",
+    "C_Spell.GetSpellName": [
+     "Summon Voidwalker"
+    ],
+    "GameTooltip:GetSpell": "Summon Voidwalker",
+    "spentNode": false
+   }
+  ],
+  "every_class_trait_groups": "summary: '9 of 10 class trees answered their groups' (spec id 1483 answers nothing, as in the ring)",
+  "in_combat": "talent and spec-group reads re-read 1 s into combat (twice) answered with plain values, unchanged"
+ },
+ "checklist_progress": {
+  "_about": "progress_summary for the 0356 steps on every character that ran the probe. Tittee (mage) staged and applied in a session no longer in the ring.",
+  "by_character": {
+   "Heeling": {
+    "login_spec": {
+     "n": 13,
+     "first": "2026-10-07 14:13:56 local",
+     "last": "2026-10-08 21:04:22 local",
+     "last_summary": "spec group 1, config read at login, world load, +6 s",
+     "last_summary_written_in_ring": true
+    },
+    "login_talents": {
+     "n": 13,
+     "first": "2026-10-07 14:13:56 local",
+     "last": "2026-10-08 21:04:22 local",
+     "last_summary": "tree 1116, 52 nodes, 1 tabs with points",
+     "last_summary_written_in_ring": true
+    },
+    "login_classes": {
+     "n": 13,
+     "first": "2026-10-07 14:13:58 local",
+     "last": "2026-10-08 21:04:24 local",
+     "last_summary": "9 of 10 class trees answered their groups",
+     "last_summary_written_in_ring": true
+    },
+    "tal_stage": {
+     "n": 23,
+     "first": "2026-10-07 20:34:47 local",
+     "last": "2026-10-08 20:56:29 local",
+     "last_summary": "node 105921 ranks active/current/purchased 2/2/2",
+     "last_summary_written_in_ring": true
+    },
+    "tal_apply": {
+     "n": 2,
+     "first": "2026-10-07 20:36:46 local",
+     "last": "2026-10-08 20:56:29 local",
+     "last_summary": "TRAIT_CONFIG_UPDATED with nothing staged after a staged point",
+     "last_summary_written_in_ring": true
+    },
+    "tal_tooltip": {
+     "n": 6,
+     "first": "2026-10-07 14:13:55 local",
+     "last": "2026-10-08 21:05:38 local",
+     "last_summary": "tooltip 'Amplify Curse' vs C_Spell name 'Amplify Curse' (spell 18288)",
+     "last_summary_written_in_ring": true
+    },
+    "tal_reset": {
+     "n": 1,
+     "first": "2026-10-08 21:09:58 local",
+     "last": "2026-10-08 21:09:58 local",
+     "last_summary": "spent fell 12 -> 0, money 9664 -> 7054",
+     "last_summary_written_in_ring": true
+    },
+    "combat_reads": {
+     "n": 13,
+     "first": "2026-10-07 14:14:46 local",
+     "last": "2026-10-08 20:46:11 local",
+     "last_summary": "talents, spec groups, PvP and sets re-read 1 s into combat",
+     "last_summary_written_in_ring": true
+    }
+   },
+   "Powerbottom": {
+    "login_spec": {
+     "n": 1,
+     "first": "2026-10-08 15:29:42 local",
+     "last": "2026-10-08 15:29:42 local",
+     "last_summary": "spec group 1, config read at login, world load, +6 s",
+     "last_summary_written_in_ring": false
+    },
+    "login_talents": {
+     "n": 1,
+     "first": "2026-10-08 15:29:42 local",
+     "last": "2026-10-08 15:29:42 local",
+     "last_summary": "tree 1112, 54 nodes, 0 tabs with points",
+     "last_summary_written_in_ring": false
+    },
+    "login_classes": {
+     "n": 1,
+     "first": "2026-10-08 15:29:44 local",
+     "last": "2026-10-08 15:29:44 local",
+     "last_summary": "9 of 10 class trees answered their groups",
+     "last_summary_written_in_ring": false
+    }
+   },
+   "Cabbage": {
+    "login_spec": {
+     "n": 19,
+     "first": "2026-10-07 15:06:04 local",
+     "last": "2026-10-08 20:39:11 local",
+     "last_summary": "spec group 1, config read at login, world load, +6 s",
+     "last_summary_written_in_ring": true
+    },
+    "login_talents": {
+     "n": 19,
+     "first": "2026-10-07 15:06:04 local",
+     "last": "2026-10-08 20:39:11 local",
+     "last_summary": "tree 1082, 50 nodes, 1 tabs with points",
+     "last_summary_written_in_ring": true
+    },
+    "login_classes": {
+     "n": 19,
+     "first": "2026-10-07 15:06:06 local",
+     "last": "2026-10-08 20:39:13 local",
+     "last_summary": "9 of 10 class trees answered their groups",
+     "last_summary_written_in_ring": true
+    }
+   },
+   "Tittee": {
+    "login_spec": {
+     "n": 2,
+     "first": "2026-10-08 15:28:04 local",
+     "last": "2026-10-08 19:58:52 local",
+     "last_summary": "spec group 1, config read at login, world load, +6 s",
+     "last_summary_written_in_ring": false
+    },
+    "login_talents": {
+     "n": 2,
+     "first": "2026-10-08 15:28:04 local",
+     "last": "2026-10-08 19:58:52 local",
+     "last_summary": "tree 1112, 54 nodes, 1 tabs with points",
+     "last_summary_written_in_ring": false
+    },
+    "login_classes": {
+     "n": 2,
+     "first": "2026-10-08 15:28:06 local",
+     "last": "2026-10-08 19:58:54 local",
+     "last_summary": "9 of 10 class trees answered their groups",
+     "last_summary_written_in_ring": false
+    },
+    "tal_stage": {
+     "n": 13,
+     "first": "2026-10-08 19:59:13 local",
+     "last": "2026-10-08 19:59:25 local",
+     "last_summary": "node 105779 ranks active/current/purchased 5/5/5",
+     "last_summary_written_in_ring": false
+    },
+    "tal_apply": {
+     "n": 1,
+     "first": "2026-10-08 19:59:25 local",
+     "last": "2026-10-08 19:59:25 local",
+     "last_summary": "TRAIT_CONFIG_UPDATED with nothing staged after a staged point",
+     "last_summary_written_in_ring": false
+    },
+    "tal_tooltip": {
+     "n": 1,
+     "first": "2026-10-08 19:59:09 local",
+     "last": "2026-10-08 19:59:09 local",
+     "last_summary": "tooltip 'Improved Frostbolt' vs C_Spell name 'Improved Frostbolt' (spell 11070)",
+     "last_summary_written_in_ring": false
+    }
+   },
+   "Turnip": {
+    "login_spec": {
+     "n": 1,
+     "first": "2026-10-08 15:30:25 local",
+     "last": "2026-10-08 15:30:25 local",
+     "last_summary": "spec group 1, config read at login, world load, +6 s",
+     "last_summary_written_in_ring": false
+    },
+    "login_talents": {
+     "n": 1,
+     "first": "2026-10-08 15:30:25 local",
+     "last": "2026-10-08 15:30:25 local",
+     "last_summary": "tree 1089, 52 nodes, 0 tabs with points",
+     "last_summary_written_in_ring": false
+    },
+    "login_classes": {
+     "n": 1,
+     "first": "2026-10-08 15:30:27 local",
+     "last": "2026-10-08 15:30:27 local",
+     "last_summary": "9 of 10 class trees answered their groups",
+     "last_summary_written_in_ring": false
+    }
+   },
+   "Lurch": {
+    "login_spec": {
+     "n": 1,
+     "first": "2026-10-08 15:30:02 local",
+     "last": "2026-10-08 15:30:02 local",
+     "last_summary": "spec group 1, config read at login, world load, +6 s",
+     "last_summary_written_in_ring": false
+    },
+    "login_talents": {
+     "n": 1,
+     "first": "2026-10-08 15:30:02 local",
+     "last": "2026-10-08 15:30:02 local",
+     "last_summary": "tree 1117, 52 nodes, 1 tabs with points",
+     "last_summary_written_in_ring": false
+    },
+    "login_classes": {
+     "n": 1,
+     "first": "2026-10-08 15:30:04 local",
+     "last": "2026-10-08 15:30:04 local",
+     "last_summary": "9 of 10 class trees answered their groups",
+     "last_summary_written_in_ring": false
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,1720 @@
+{
+ "_about": "In-game measurement of the client's kill and death events on the Forever beta (builds 1.60.1.70245 on 2026-10-07 and 1.60.1.70291 on 2026-10-08), for ADR 0355 (D2/D5, D8). Taken by ForeverProbe, a throwaway read-only addon (every read a pure getter under pcall, a secret value recorded as '<secret>', Blizzard calls observed with hooksecurefunc). Distilled from ForeverProbeDB in the account SavedVariables (ForeverProbe.lua and its .bak). Provenance. ForeverProbeDB keeps only the last 8 sessions' raw rows (a ring); this record holds 9 (the 8 in ForeverProbe.lua plus one older session that only ForeverProbe.lua.bak still had), all on build 1.60.1.70291, 2026-10-08 20:01:58 local to 2026-10-08 21:10:39 local. Facts marked raw_rows come from those rows. Earlier sessions (before the ring) survive in the per-character `progress` checklist: for each step, a count, first and last time, and the LAST summary line the probe printed; a line's build follows its date (2026-10-07: 1.60.1.70245; 2026-10-08: 1.60.1.70291; see `build`). Two further sources preserve 2026-10-07 facts (build 1.60.1.70245) whose raw rows have rotated out of the ring: the raw first session (`first_session`, read into the orchestrator scratchpad file fprobe.json) and the orchestrator's own read of later 2026-10-07 sessions; every section drawn from them says so in its `source`. Facts marked progress_summary come from those lines only; `last_summary_written_in_ring` says whether that line was written by a ring session (whose raw rows are then also here). Here: the PARTY_KILL / UNIT_DIED / PLAYER_TARGET_DIED / kill XP line payloads, their frame order, the two kills credited with no PARTY_KILL, every bystander UNIT_DIED, and the restriction predicates are raw_rows (Heeling Supreme, warlock 16, Voidwalker out, Venture Co. mobs in the Barrens, session S8). No PLAYER_DEAD fired in the ring, so the death recap is NOT raw_rows: its entries come from the first session (four full recap reads, build 1.60.1.70245) and the orchestrator's 2026-10-07 read of three later deaths, recorded in death_recap. Creature GUIDs are kept as fixtures; the player's own GUID is Player-4613-<self>, another player's Player-4613-<dropped>.",
+ "product": "wow_classic_beta",
+ "build": {
+  "2026-10-07": "1.60.1.70245",
+  "2026-10-08": "1.60.1.70291",
+  "_about": "Two client builds are in this record. Every raw_rows fact (the ring, S1 to S9, all 2026-10-08) is 1.60.1.70291, the build in the filename. Sessions on 2026-10-07 ran 1.60.1.70245: the first_session section and every section sourced from the orchestrator's 2026-10-07 read are 70245, and a progress_summary line's build follows its date (a line last written 2026-10-07 is 70245, one written 2026-10-08 is 70291)."
+ },
+ "record": {
+  "sessions": [
+   {
+    "session": "S1",
+    "character": "Heeling Supreme",
+    "class": "Warlock",
+    "level": 16,
+    "kind": "login",
+    "started": "2026-10-08 20:01:58 local",
+    "ended": "2026-10-08 20:02:10 local",
+    "rows": 23,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S2",
+    "character": "Heeling Supreme",
+    "class": "Warlock",
+    "level": 16,
+    "kind": "reload",
+    "started": "2026-10-08 20:02:16 local",
+    "ended": "2026-10-08 20:12:12 local",
+    "rows": 256,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S3",
+    "character": "Cabbage Supreme",
+    "class": "Shaman",
+    "level": 13,
+    "kind": "login",
+    "started": "2026-10-08 20:13:19 local",
+    "ended": "2026-10-08 20:16:01 local",
+    "rows": 70,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S4",
+    "character": "Cabbage Supreme",
+    "class": "Shaman",
+    "level": 13,
+    "kind": "reload",
+    "started": "2026-10-08 20:16:07 local",
+    "ended": "2026-10-08 20:18:13 local",
+    "rows": 80,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S5",
+    "character": "Cabbage Supreme",
+    "class": "Shaman",
+    "level": 13,
+    "kind": "login",
+    "started": "2026-10-08 20:19:54 local",
+    "ended": "2026-10-08 20:30:18 local",
+    "rows": 26,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S6",
+    "character": "Cabbage Supreme",
+    "class": "Shaman",
+    "level": 13,
+    "kind": "login",
+    "started": "2026-10-08 20:32:45 local",
+    "ended": "2026-10-08 20:39:01 local",
+    "rows": 30,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S7",
+    "character": "Cabbage Supreme",
+    "class": "Shaman",
+    "level": 13,
+    "kind": "reload",
+    "started": "2026-10-08 20:39:07 local",
+    "ended": "2026-10-08 20:44:05 local",
+    "rows": 18,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S8",
+    "character": "Heeling Supreme",
+    "class": "Warlock",
+    "level": 16,
+    "kind": "login",
+    "started": "2026-10-08 20:44:19 local",
+    "ended": "2026-10-08 21:04:11 local",
+    "rows": 288,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S9",
+    "character": "Heeling Supreme",
+    "class": "Warlock",
+    "level": 16,
+    "kind": "reload",
+    "started": "2026-10-08 21:04:18 local",
+    "ended": "2026-10-08 21:10:39 local",
+    "rows": 86,
+    "rows_dropped": 0
+   }
+  ],
+  "build_every_session": [
+   "1.60.1 70291"
+  ],
+  "realm_faction": "Classic Beta PvP 2, Horde (every character)",
+  "has_issecretvalue": true,
+  "wow_project_id": [
+   18
+  ],
+  "first_session": {
+   "source": "ForeverProbeDB of the first session (Heeling Supreme, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
+   "character": "Heeling Supreme",
+   "class": "Warlock",
+   "level": 15,
+   "kind": "login",
+   "started": "2026-10-07 14:13:50 local",
+   "ended": "2026-10-07 14:17:44 local",
+   "rows": 468,
+   "rows_dropped": 0,
+   "GetBuildInfo": [
+    "1.60.1",
+    "70245",
+    "Oct  5 2026",
+    16001
+   ]
+  },
+  "_about": "sessions: the ring (raw_rows, build 1.60.1.70291). first_session: the 2026-10-07 session preserved outside the ring (build 1.60.1.70245); its rows are summarised in each record's first_session section."
+ },
+ "event_registration": {
+  "PARTY_KILL": {
+   "registration": "known",
+   "fired_in_ring": 17
+  },
+  "UNIT_DIED": {
+   "registration": "known",
+   "fired_in_ring": 50
+  },
+  "PLAYER_DEAD": {
+   "registration": "known",
+   "fired_in_ring": 0
+  },
+  "CHAT_MSG_COMBAT_XP_GAIN": {
+   "registration": "known",
+   "fired_in_ring": 22
+  },
+  "PLAYER_TARGET_DIED": {
+   "registration": "known",
+   "fired_in_ring": 18
+  },
+  "CHAT_MSG_COMBAT_HOSTILE_DEATH": {
+   "registration": "unknown",
+   "fired_in_ring": 0
+  },
+  "UNIT_COMBAT": {
+   "registration": "known",
+   "fired_in_ring": 0
+  },
+  "PLAYER_ALIVE": {
+   "registration": "known",
+   "fired_in_ring": 5
+  },
+  "PLAYER_UNGHOST": {
+   "registration": "known",
+   "fired_in_ring": 0
+  },
+  "COMBAT_LOG_EVENT_UNFILTERED": {
+   "registration": "not tried (restricted on Forever)",
+   "fired_in_ring": 0
+  },
+  "_about": "registration: RegisterEvent on a test frame under pcall ('known'/'unknown'); COMBAT_LOG_EVENT_UNFILTERED was never tried (registering it is a forbidden action on Forever, ADR 0331 D4). UNIT_COMBAT was registration-tested only, never listened to, so its fired count is 0 by construction. fired_in_ring sums the 9 ring sessions."
+ },
+ "api_existence": {
+  "C_CombatLog.IsCombatLogRestricted": "function",
+  "C_CreatureInfo.GetCreatureID": "function",
+  "C_DeathRecap.GetRecapEvents": "function",
+  "C_DeathRecap.GetRecapLink": "function",
+  "C_DeathRecap.GetRecapMaxHealth": "function",
+  "C_DeathRecap.HasRecapEvents": "function",
+  "C_RestrictedActions.GetAddOnRestrictionState": "function",
+  "C_RestrictedActions.IsAddOnRestrictionActive": "function",
+  "C_Secrets.HasSecretRestrictions": "function",
+  "C_Secrets.ShouldUnitIdentityBeSecret": "function",
+  "C_Timer.After": "function",
+  "CombatLogGetCurrentEventInfo": "nil",
+  "GetBuildInfo": "function",
+  "GetInstanceInfo": "function",
+  "GetMoney": "function",
+  "GetTime": "function",
+  "InCombatLockdown": "function",
+  "IsInInstance": "function",
+  "UnitAffectingCombat": "function",
+  "UnitClassification": "function",
+  "UnitGUID": "function",
+  "UnitIsDead": "function",
+  "UnitLevel": "function",
+  "UnitName": "function",
+  "debugstack": "function",
+  "issecretvalue": "function",
+  "time": "function",
+  "_about": "type of each global path at PLAYER_LOGIN, identical in all 9 ring sessions."
+ },
+ "player_kill": {
+  "source": "raw_rows",
+  "count": 17,
+  "attackerKind_every_kill": [
+   "player"
+  ],
+  "any_argument_secret": false,
+  "fires_per_victim": [
+   1
+  ],
+  "payload_first_kill": {
+   "targetLevel": [
+    17
+   ],
+   "firesForThisVictim": 1,
+   "targetUnitGUID": [
+    "Creature-0-6782-1-467-3283-0000C85E80"
+   ],
+   "args": [
+    "Player-4613-<self>",
+    "Creature-0-6782-1-467-3283-0000C85E80"
+   ],
+   "targetClassification": [
+    "normal"
+   ],
+   "targetSecret": false,
+   "npcID": 3283,
+   "combat": true,
+   "targetMatch": true,
+   "playerGUID": [
+    "Player-4613-<self>"
+   ],
+   "targetIsDead": [
+    false
+   ],
+   "petGUID": [
+    "Pet-0-4615-1-254-1860-010030CD18"
+   ],
+   "attackerKind": "player",
+   "attackerSecret": false,
+   "creatureID": [
+    3283
+   ],
+   "targetName": [
+    "Venture Co. Enforcer",
+    null
+   ]
+  },
+  "payload_note": "args = (attackerGUID, targetGUID). playerGUID/petGUID/target* are the probe's own reads in the PARTY_KILL handler. UnitName returns 2 values (name, realm nil). UnitIsDead('target') is still false inside the PARTY_KILL handler.",
+  "kill_of_a_non_target": {
+   "_about": "One PARTY_KILL's victim was not the current target: UnitName/UnitLevel('target') then describe the target, not the victim; only the victim GUID (and its npcID) identifies it.",
+   "kills": [
+    {
+     "partyKillSeq": 149,
+     "victim_npcID": 3283,
+     "targetMatch": false,
+     "UnitLevel_target": 17,
+     "UnitName_target": [
+      "Venture Co. Overseer",
+      null
+     ],
+     "UnitIsDead_target_at_PARTY_KILL": false,
+     "frame_order": [
+      "PARTY_KILL",
+      "UNIT_DIED",
+      "CHAT_MSG_COMBAT_XP_GAIN"
+     ]
+    }
+   ]
+  },
+  "frames": [
+   {
+    "partyKillSeq": 35,
+    "victim_npcID": 3283,
+    "targetMatch": true,
+    "UnitLevel_target": 17,
+    "UnitName_target": [
+     "Venture Co. Enforcer",
+     null
+    ],
+    "UnitIsDead_target_at_PARTY_KILL": false,
+    "frame_order": [
+     "PARTY_KILL",
+     "UNIT_DIED",
+     "PLAYER_TARGET_DIED",
+     "CHAT_MSG_COMBAT_XP_GAIN"
+    ]
+   },
+   {
+    "partyKillSeq": 69,
+    "victim_npcID": 3283,
+    "targetMatch": true,
+    "UnitLevel_target": 16,
+    "UnitName_target": [
+     "Venture Co. Enforcer",
+     null
+    ],
+    "UnitIsDead_target_at_PARTY_KILL": false,
+    "frame_order": [
+     "PARTY_KILL",
+     "UNIT_DIED",
+     "PLAYER_TARGET_DIED",
+     "CHAT_MSG_COMBAT_XP_GAIN"
+    ]
+   },
+   {
+    "partyKillSeq": 84,
+    "victim_npcID": 3286,
+    "targetMatch": true,
+    "UnitLevel_target": 18,
+    "UnitName_target": [
+     "Venture Co. Overseer",
+     null
+    ],
+    "UnitIsDead_target_at_PARTY_KILL": false,
+    "frame_order": [
+     "PARTY_KILL",
+     "CHAT_MSG_COMBAT_XP_GAIN",
+     "UNIT_DIED",
+     "PLAYER_TARGET_DIED"
+    ]
+   },
+   {
+    "partyKillSeq": 101,
+    "victim_npcID": 3286,
+    "targetMatch": true,
+    "UnitLevel_target": 17,
+    "UnitName_target": [
+     "Venture Co. Overseer",
+     null
+    ],
+    "UnitIsDead_target_at_PARTY_KILL": false,
+    "frame_order": [
+     "PARTY_KILL",
+     "UNIT_DIED",
+     "PLAYER_TARGET_DIED",
+     "CHAT_MSG_COMBAT_XP_GAIN"
+    ]
+   },
+   {
+    "partyKillSeq": 120,
+    "victim_npcID": 3283,
+    "targetMatch": true,
+    "UnitLevel_target": 16,
+    "UnitName_target": [
+     "Venture Co. Enforcer",
+     null
+    ],
+    "UnitIsDead_target_at_PARTY_KILL": false,
+    "frame_order": [
+     "PARTY_KILL",
+     "CHAT_MSG_COMBAT_XP_GAIN",
+     "UNIT_DIED",
+     "PLAYER_TARGET_DIED"
+    ]
+   },
+   {
+    "partyKillSeq": 124,
+    "victim_npcID": 3286,
+    "targetMatch": true,
+    "UnitLevel_target": 17,
+    "UnitName_target": [
+     "Venture Co. Overseer",
+     null
+    ],
+    "UnitIsDead_target_at_PARTY_KILL": false,
+    "frame_order": [
+     "PARTY_KILL",
+     "CHAT_MSG_COMBAT_XP_GAIN",
+     "UNIT_DIED",
+     "PLAYER_TARGET_DIED"
+    ]
+   },
+   {
+    "partyKillSeq": 131,
+    "victim_npcID": 3283,
+    "targetMatch": true,
+    "UnitLevel_target": 16,
+    "UnitName_target": [
+     "Venture Co. Enforcer",
+     null
+    ],
+    "UnitIsDead_target_at_PARTY_KILL": false,
+    "frame_order": [
+     "PARTY_KILL",
+     "UNIT_DIED",
+     "PLAYER_TARGET_DIED",
+     "CHAT_MSG_COMBAT_XP_GAIN"
+    ]
+   },
+   {
+    "partyKillSeq": 137,
+    "victim_npcID": 3286,
+    "targetMatch": true,
+    "UnitLevel_target": 17,
+    "UnitName_target": [
+     "Venture Co. Overseer",
+     null
+    ],
+    "UnitIsDead_target_at_PARTY_KILL": false,
+    "frame_order": [
+     "PARTY_KILL",
+     "CHAT_MSG_COMBAT_XP_GAIN",
+     "UNIT_DIED",
+     "PLAYER_TARGET_DIED"
+    ]
+   },
+   {
+    "partyKillSeq": 143,
+    "victim_npcID": 3283,
+    "targetMatch": true,
+    "UnitLevel_target": 16,
+    "UnitName_target": [
+     "Venture Co. Enforcer",
+     null
+    ],
+    "UnitIsDead_target_at_PARTY_KILL": false,
+    "frame_order": [
+     "PARTY_KILL",
+     "CHAT_MSG_COMBAT_XP_GAIN",
+     "UNIT_DIED",
+     "PLAYER_TARGET_DIED"
+    ]
+   },
+   {
+    "partyKillSeq": 149,
+    "victim_npcID": 3283,
+    "targetMatch": false,
+    "UnitLevel_target": 17,
+    "UnitName_target": [
+     "Venture Co. Overseer",
+     null
+    ],
+    "UnitIsDead_target_at_PARTY_KILL": false,
+    "frame_order": [
+     "PARTY_KILL",
+     "UNIT_DIED",
+     "CHAT_MSG_COMBAT_XP_GAIN"
+    ]
+   },
+   {
+    "partyKillSeq": 152,
+    "victim_npcID": 3286,
+    "targetMatch": true,
+    "UnitLevel_target": 17,
+    "UnitName_target": [
+     "Venture Co. Overseer",
+     null
+    ],
+    "UnitIsDead_target_at_PARTY_KILL": false,
+    "frame_order": [
+     "PARTY_KILL",
+     "CHAT_MSG_COMBAT_XP_GAIN",
+     "UNIT_DIED",
+     "PLAYER_TARGET_DIED"
+    ]
+   },
+   {
+    "partyKillSeq": 158,
+    "victim_npcID": 3283,
+    "targetMatch": true,
+    "UnitLevel_target": 17,
+    "UnitName_target": [
+     "Venture Co. Enforcer",
+     null
+    ],
+    "UnitIsDead_target_at_PARTY_KILL": false,
+    "frame_order": [
+     "PARTY_KILL",
+     "CHAT_MSG_COMBAT_XP_GAIN",
+     "UNIT_DIED",
+     "PLAYER_TARGET_DIED"
+    ]
+   },
+   {
+    "partyKillSeq": 164,
+    "victim_npcID": 3283,
+    "targetMatch": true,
+    "UnitLevel_target": 17,
+    "UnitName_target": [
+     "Venture Co. Enforcer",
+     null
+    ],
+    "UnitIsDead_target_at_PARTY_KILL": false,
+    "frame_order": [
+     "PARTY_KILL",
+     "UNIT_DIED",
+     "PLAYER_TARGET_DIED",
+     "CHAT_MSG_COMBAT_XP_GAIN"
+    ]
+   },
+   {
+    "partyKillSeq": 170,
+    "victim_npcID": 3283,
+    "targetMatch": true,
+    "UnitLevel_target": 16,
+    "UnitName_target": [
+     "Venture Co. Enforcer",
+     null
+    ],
+    "UnitIsDead_target_at_PARTY_KILL": false,
+    "frame_order": [
+     "PARTY_KILL",
+     "CHAT_MSG_COMBAT_XP_GAIN",
+     "UNIT_DIED",
+     "PLAYER_TARGET_DIED"
+    ]
+   },
+   {
+    "partyKillSeq": 176,
+    "victim_npcID": 3283,
+    "targetMatch": true,
+    "UnitLevel_target": 16,
+    "UnitName_target": [
+     "Venture Co. Enforcer",
+     null
+    ],
+    "UnitIsDead_target_at_PARTY_KILL": false,
+    "frame_order": [
+     "PARTY_KILL",
+     "CHAT_MSG_COMBAT_XP_GAIN",
+     "UNIT_DIED",
+     "PLAYER_TARGET_DIED"
+    ]
+   },
+   {
+    "partyKillSeq": 184,
+    "victim_npcID": 3286,
+    "targetMatch": true,
+    "UnitLevel_target": 18,
+    "UnitName_target": [
+     "Venture Co. Overseer",
+     null
+    ],
+    "UnitIsDead_target_at_PARTY_KILL": false,
+    "frame_order": [
+     "PARTY_KILL",
+     "CHAT_MSG_COMBAT_XP_GAIN"
+    ]
+   },
+   {
+    "partyKillSeq": 241,
+    "victim_npcID": 3286,
+    "targetMatch": true,
+    "UnitLevel_target": 18,
+    "UnitName_target": [
+     "Venture Co. Overseer",
+     null
+    ],
+    "UnitIsDead_target_at_PARTY_KILL": false,
+    "frame_order": [
+     "PARTY_KILL",
+     "CHAT_MSG_COMBAT_XP_GAIN",
+     "UNIT_DIED",
+     "PLAYER_TARGET_DIED"
+    ]
+   }
+  ]
+ },
+ "kill_xp_line": {
+  "source": "raw_rows",
+  "kill_lines": 19,
+  "shape": "\"<Mob> dies, you gain N experience.\"",
+  "seconds_after_PARTY_KILL": [
+   0
+  ],
+  "xp_line_ever_before_its_PARTY_KILL": false,
+  "name_match_with_target_stashed_at_PARTY_KILL": [
+   "True",
+   "no stashed name"
+  ],
+  "order_within_frame": "PARTY_KILL always first and the XP line always in the same frame (GetTime() equal); UNIT_DIED and PLAYER_TARGET_DIED come before or after the XP line, varying kill to kill (see player_kill.frames).",
+  "args_first_kill_line": [
+   "Venture Co. Enforcer dies, you gain 276 experience.",
+   "",
+   "",
+   "",
+   "",
+   "",
+   0,
+   0,
+   "",
+   0,
+   1772,
+   null,
+   0,
+   false,
+   false,
+   false,
+   false,
+   {
+    "forwardedMessage": "",
+    "type": 0,
+    "hasEmoji": false,
+    "fromDiscord": false,
+    "hasAttachment": false,
+    "hasSticker": false,
+    "hasForwardedMessage": false,
+    "lastOnlineName": "",
+    "hasPoll": false,
+    "hasError": false,
+    "hasEmbed": false,
+    "userID": 0,
+    "globalName": ""
+   }
+  ],
+  "args_note": "CHAT_MSG_* payload: 18 returns. Argument 12 (the sender GUID) is nil, a hole in the tuple, never a creature GUID; argument 13 is 0; argument 11 is the line id; argument 18 is a table of chat-message flags. The line names the mob and identifies nothing.",
+  "stamp_read_at_kill_line": {
+   "where": "kill XP line",
+   "activeSpecGroupGlobal": "ABSENT",
+   "combat": true,
+   "isEquipped": {
+    "0": false,
+    "1": false
+   },
+   "activeSpecGroup": [
+    1
+   ],
+   "activeConfigID": [
+    11985453
+   ]
+  },
+  "non_kill_lines": {
+   "_about": "Quest-reward XP uses the unnamed shape and is never paired with a PARTY_KILL; QUEST_TURNED_IN (questID, xp, money) fired just before or just after it in the same second.",
+   "texts": [
+    "You gain 1050 experience.",
+    "You gain 1050 experience.",
+    "You gain 675 experience."
+   ],
+   "QUEST_TURNED_IN_args": [
+    [
+     867,
+     1050,
+     700
+    ],
+    [
+     903,
+     1050,
+     700
+    ],
+    [
+     870,
+     675,
+     0
+    ]
+   ]
+  },
+  "unit_died_after_the_frame": {
+   "source": "raw_rows",
+   "finding": "PARTY_KILL and its kill XP line always share a frame, but UNIT_DIED does not always: in 2 of the 19 kill lines UNIT_DIED (and PLAYER_TARGET_DIED) arrived in a LATER frame, 0.117 s and 0.126 s after the XP line. One was a player kill (its PARTY_KILL in the XP line's frame, see player_kill.frames, partyKillSeq 184, whose frame_order lists no UNIT_DIED), one a pet kill (pet_kill.kills, xpLineSeq 245, no PARTY_KILL at all). The other 17 had UNIT_DIED in the XP line's frame.",
+   "cases": [
+    {
+     "kind": "player kill",
+     "partyKillSeq": 184,
+     "xp_line_gt_offset_s": 0.0,
+     "UNIT_DIED_gt_offset_s": 0.117,
+     "PLAYER_TARGET_DIED_gt_offset_s": 0.117
+    },
+    {
+     "kind": "pet kill",
+     "xpLineSeq": 245,
+     "PARTY_KILL": false,
+     "xp_line_gt_offset_s": 0.0,
+     "UNIT_DIED_gt_offset_s": 0.126,
+     "PLAYER_TARGET_DIED_gt_offset_s": 0.126
+    }
+   ]
+  }
+ },
+ "pet_kill": {
+  "source": "raw_rows (the kill_pet checklist step was never marked: it fires only on a PARTY_KILL by the pet, and none came)",
+  "finding": "A kill the Voidwalker landed on the player's target fired the kill XP line, UNIT_DIED (the victim's GUID) and PLAYER_TARGET_DIED, and no PARTY_KILL at all (none in the 5 s before the line, none within 0.5 s after it). Here the XP line came first and UNIT_DIED up to 0.126 s later.",
+  "kills": [
+   {
+    "xpLineSeq": 54,
+    "events_within_0.5s": [
+     {
+      "event": "CHAT_MSG_COMBAT_XP_GAIN",
+      "text": "Venture Co. Overseer dies, you gain 290 experience.",
+      "gt_offset_s": 0.0
+     },
+     {
+      "event": "UNIT_DIED",
+      "unitGUID": "Creature-0-6782-1-467-3286-0000485E80",
+      "targetMatch": true,
+      "gt_offset_s": 0.0
+     },
+     {
+      "event": "PLAYER_TARGET_DIED",
+      "gt_offset_s": 0.0
+     }
+    ],
+    "PARTY_KILL_in_window": false
+   },
+   {
+    "xpLineSeq": 245,
+    "events_within_0.5s": [
+     {
+      "event": "CHAT_MSG_COMBAT_XP_GAIN",
+      "text": "Venture Co. Overseer dies, you gain 145 experience.",
+      "gt_offset_s": 0.0
+     },
+     {
+      "event": "UNIT_DIED",
+      "unitGUID": "Creature-0-6782-1-467-3286-00004865D8",
+      "targetMatch": true,
+      "gt_offset_s": 0.126
+     },
+     {
+      "event": "PLAYER_TARGET_DIED",
+      "gt_offset_s": 0.126
+     }
+    ],
+    "PARTY_KILL_in_window": false
+   }
+  ],
+  "kill_2026_10_07": {
+   "source": "orchestrator read of the probe SavedVariables on 2026-10-07, raw rows rotated out of the ring since",
+   "finding": "A Voidwalker killing blow on a Greater Plainstrider (Creature-0-4615-1-487-3244-000046F96C) fired NO PARTY_KILL; UNIT_DIED (the victim's GUID), PLAYER_TARGET_DIED and CHAT_MSG_COMBAT_XP_GAIN 'Greater Plainstrider dies, you gain 100 experience.' fired in the same frame.",
+   "victim_unitGUID": "Creature-0-4615-1-487-3244-000046F96C",
+   "events_same_frame": [
+    "UNIT_DIED",
+    "PLAYER_TARGET_DIED",
+    "CHAT_MSG_COMBAT_XP_GAIN"
+   ],
+   "PARTY_KILL": false
+  }
+ },
+ "bystander_unit_died": {
+  "source": "raw_rows",
+  "finding": "UNIT_DIED fires for nearby deaths that do not involve the player: no PARTY_KILL for that GUID, no target match, and no XP line, often out of combat. It also fired once for another player's death (a Player GUID, no npcID). Counting UNIT_DIED counts other players' kills.",
+  "count": 31,
+  "deaths": [
+   {
+    "session": "S2",
+    "unitGUID": "Creature-0-4621-1-1164-3286-000048539E",
+    "npcID": 3286,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S2",
+    "unitGUID": "Creature-0-4621-1-1164-3283-00004853B3",
+    "npcID": 3283,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S2",
+    "unitGUID": "Creature-0-4621-1-1164-3286-0000485493",
+    "npcID": 3286,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S2",
+    "unitGUID": "Creature-0-4621-1-1164-3283-00004853EF",
+    "npcID": 3283,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S2",
+    "unitGUID": "Creature-0-4621-1-1164-3286-000048596D",
+    "npcID": 3286,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S2",
+    "unitGUID": "Creature-0-4621-1-1164-3283-0000485925",
+    "npcID": 3283,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S2",
+    "unitGUID": "Creature-0-4621-1-1164-3286-00004853DE",
+    "npcID": 3286,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S2",
+    "unitGUID": "Creature-0-4621-1-1164-3283-0000484E77",
+    "npcID": 3283,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S2",
+    "unitGUID": "Creature-0-4621-1-1164-3283-000048542B",
+    "npcID": 3283,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S2",
+    "unitGUID": "Creature-0-4621-1-1164-3286-0001484E77",
+    "npcID": 3286,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S2",
+    "unitGUID": "Creature-0-4621-1-1164-3286-0000485595",
+    "npcID": 3286,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S2",
+    "unitGUID": "Creature-0-4621-1-1164-3283-00004855A5",
+    "npcID": 3283,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S2",
+    "unitGUID": "Creature-0-4621-1-1164-3286-0000C859C0",
+    "npcID": 3286,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S2",
+    "unitGUID": "Creature-0-4621-1-1164-3283-00004859C0",
+    "npcID": 3283,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S2",
+    "unitGUID": "Creature-0-4621-1-1164-3286-00004859C0",
+    "npcID": 3286,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S2",
+    "unitGUID": "Creature-0-4621-1-1164-3283-0002485A04",
+    "npcID": 3283,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S2",
+    "unitGUID": "Creature-0-4621-1-1164-3286-0000485A04",
+    "npcID": 3286,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S2",
+    "unitGUID": "Creature-0-4621-1-1164-3286-0001C85AA5",
+    "npcID": 3286,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S2",
+    "unitGUID": "Creature-0-4621-1-1164-3286-0001485A3C",
+    "npcID": 3286,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S2",
+    "unitGUID": "Creature-0-4621-1-1164-3283-0000C85AA5",
+    "npcID": 3283,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S2",
+    "unitGUID": "Creature-0-4621-1-1164-3283-0000485AA5",
+    "npcID": 3283,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S2",
+    "unitGUID": "Creature-0-4621-1-1164-3286-0000C85AD7",
+    "npcID": 3286,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S6",
+    "unitGUID": "Player-4613-<dropped>",
+    "npcID": null,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S6",
+    "unitGUID": "Creature-0-6782-1-75-6466-0000485FCB",
+    "npcID": 6466,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S8",
+    "unitGUID": "Creature-0-6782-1-467-3283-0000485D87",
+    "npcID": 3283,
+    "inCombat": true,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S8",
+    "unitGUID": "Creature-0-6782-1-467-3286-00004865A5",
+    "npcID": 3286,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S8",
+    "unitGUID": "Creature-0-6782-1-467-3286-000048654A",
+    "npcID": 3286,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S8",
+    "unitGUID": "Creature-0-6782-1-467-3283-00004864FA",
+    "npcID": 3283,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S8",
+    "unitGUID": "Creature-0-6782-1-467-3283-00004864B6",
+    "npcID": 3283,
+    "inCombat": true,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S8",
+    "unitGUID": "Creature-0-6782-1-467-3283-00004849BC",
+    "npcID": 3283,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   },
+   {
+    "session": "S8",
+    "unitGUID": "Creature-0-6782-1-467-3244-000048657F",
+    "npcID": 3244,
+    "inCombat": false,
+    "xp_line_within_2s": false,
+    "diedFiresForThisGUID": 1
+   }
+  ]
+ },
+ "restriction_predicates": {
+  "out_of_combat_PLAYER_LOGIN": {
+   "hasSecretRestrictions": [
+    true
+   ],
+   "combatLogRestricted": [
+    true
+   ],
+   "identitySecretPlayer": [
+    false
+   ],
+   "addOnRestrictionNoArg": "ERROR: bad argument #1 to '?' (Usage: local active = C_RestrictedActions.IsAddOnRestrictionActive(type))",
+   "addOnRestrictionStateNoArg": "ERROR: bad argument #1 to '?' (Usage: local state = C_RestrictedActions.GetAddOnRestrictionState(type))",
+   "identitySecretTarget": [
+    false
+   ],
+   "affectingCombat": [
+    false
+   ],
+   "inCombatLockdown": [
+    false
+   ],
+   "byType": {
+    "Combat": {
+     "active": [
+      false
+     ],
+     "state": [
+      0
+     ],
+     "value": 0
+    },
+    "ChallengeMode": {
+     "active": [
+      false
+     ],
+     "state": [
+      0
+     ],
+     "value": 2
+    },
+    "Encounter": {
+     "active": [
+      false
+     ],
+     "state": [
+      0
+     ],
+     "value": 1
+    },
+    "Chat": {
+     "active": [
+      false
+     ],
+     "state": [
+      0
+     ],
+     "value": 5
+    },
+    "Map": {
+     "active": [
+      false
+     ],
+     "state": [
+      0
+     ],
+     "value": 4
+    },
+    "PvPMatch": {
+     "active": [
+      false
+     ],
+     "state": [
+      0
+     ],
+     "value": 3
+    }
+   }
+  },
+  "in_combat_PARTY_KILL": {
+   "hasSecretRestrictions": [
+    true
+   ],
+   "combatLogRestricted": [
+    true
+   ],
+   "identitySecretPlayer": [
+    false
+   ],
+   "addOnRestrictionNoArg": "ERROR: bad argument #1 to '?' (Usage: local active = C_RestrictedActions.IsAddOnRestrictionActive(type))",
+   "addOnRestrictionStateNoArg": "ERROR: bad argument #1 to '?' (Usage: local state = C_RestrictedActions.GetAddOnRestrictionState(type))",
+   "identitySecretTarget": [
+    false
+   ],
+   "affectingCombat": [
+    true
+   ],
+   "inCombatLockdown": [
+    true
+   ],
+   "byType": {
+    "Combat": {
+     "active": [
+      true
+     ],
+     "state": [
+      2
+     ],
+     "value": 0
+    },
+    "ChallengeMode": {
+     "active": [
+      false
+     ],
+     "state": [
+      0
+     ],
+     "value": 2
+    },
+    "Encounter": {
+     "active": [
+      false
+     ],
+     "state": [
+      0
+     ],
+     "value": 1
+    },
+    "Chat": {
+     "active": [
+      false
+     ],
+     "state": [
+      0
+     ],
+     "value": 5
+    },
+    "Map": {
+     "active": [
+      false
+     ],
+     "state": [
+      0
+     ],
+     "value": 4
+    },
+    "PvPMatch": {
+     "active": [
+      false
+     ],
+     "state": [
+      0
+     ],
+     "value": 3
+    }
+   }
+  },
+  "_about": "IsAddOnRestrictionActive and GetAddOnRestrictionState with no argument raise a usage error; per Enum.AddOnRestrictionType value, only Combat (0) is active in combat (state 2). The combat log reads restricted and HasSecretRestrictions is true out of combat too; ShouldUnitIdentityBeSecret is false for player and target. No PARTY_KILL / UNIT_DIED argument was secret in any ring row.",
+  "source": "raw_rows"
+ },
+ "first_session": {
+  "source": "ForeverProbeDB of the first session (Heeling Supreme, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
+  "character": "Heeling Supreme, warlock 15, Voidwalker summoned, the Barrens",
+  "party_kill": {
+   "finding": "A kill the player landed on its target (Greater Plainstrider, npcID 3244): PARTY_KILL, UNIT_DIED (the victim's GUID), PLAYER_TARGET_DIED and the kill XP line all in one frame (GetTime() equal), in that order. No argument secret. Target level 11.",
+   "args": [
+    "Player-4613-<self>",
+    "Creature-0-4615-1-1079-3244-000046B57B"
+   ],
+   "attackerKind": "player",
+   "attackerSecret": false,
+   "targetSecret": false,
+   "npcID": 3244,
+   "targetMatch": true,
+   "targetUnitGUID": [
+    "Creature-0-4615-1-1079-3244-000046B57B"
+   ],
+   "targetLevel": [
+    11
+   ],
+   "targetName": [
+    "Greater Plainstrider",
+    null
+   ],
+   "targetClassification": [
+    "normal"
+   ],
+   "targetIsDead": [
+    false
+   ],
+   "creatureID": [
+    3244
+   ],
+   "firesForThisVictim": 1,
+   "combat": true,
+   "frame_order": [
+    "PARTY_KILL",
+    "UNIT_DIED",
+    "PLAYER_TARGET_DIED",
+    "CHAT_MSG_COMBAT_XP_GAIN"
+   ],
+   "frame_gt_equal": true,
+   "restriction_predicates_at_PARTY_KILL": {
+    "combatLogRestricted": [
+     true
+    ],
+    "hasSecretRestrictions": [
+     true
+    ],
+    "identitySecretPlayer": [
+     false
+    ],
+    "identitySecretTarget": [
+     false
+    ],
+    "inCombatLockdown": [
+     true
+    ],
+    "Combat_restriction": {
+     "active": [
+      true
+     ],
+     "state": [
+      2
+     ]
+    }
+   }
+  },
+  "kill_xp_line": {
+   "text": "Greater Plainstrider dies, you gain 104 experience.",
+   "args_7_to_17": {
+    "7": 0,
+    "8": 0,
+    "9": "",
+    "10": 0,
+    "11": 8,
+    "12": null,
+    "13": 0,
+    "14": false,
+    "15": false,
+    "16": false,
+    "17": false
+   },
+   "args_note": "Argument 12 (the sender GUID) is absent from the packed payload: nil, a hole in the tuple. Argument 13 is 0. Argument 11 is the line id. As in the ring.",
+   "pair": {
+    "attackerKind": "player",
+    "stashedLevel": 11,
+    "nameMatch": true,
+    "stashedName": "Greater Plainstrider",
+    "partyKillSeq": 35,
+    "secondsAfterKill": 0
+   },
+   "stamp_read_at_kill_line": {
+    "activeConfigID": [
+     11985453
+    ],
+    "activeSpecGroup": [
+     1
+    ],
+    "activeSpecGroupGlobal": "ABSENT",
+    "isEquipped": {},
+    "_note": "no equipment set existed yet in this session, so isEquipped is empty"
+   }
+  },
+  "unit_died": {
+   "finding": "Three UNIT_DIED in the session: a bystander (npcID 3254, no target match, no PARTY_KILL, no XP line), the player's kill (npcID 3244, the frame above) and the player's own death (a Player GUID, no npcID), in the frame of the first PLAYER_DEAD.",
+   "rows": [
+    {
+     "unitGUID": "Creature-0-4615-1-1079-3254-000046B475",
+     "npcID": 3254,
+     "isPlayer": false,
+     "targetMatch": false,
+     "secret": false,
+     "combat": true,
+     "diedFiresForThisGUID": 1
+    },
+    {
+     "unitGUID": "Creature-0-4615-1-1079-3244-000046B57B",
+     "npcID": 3244,
+     "isPlayer": false,
+     "targetMatch": true,
+     "secret": false,
+     "combat": true,
+     "diedFiresForThisGUID": 1
+    },
+    {
+     "unitGUID": "Player-4613-<self>",
+     "npcID": null,
+     "isPlayer": true,
+     "targetMatch": false,
+     "secret": false,
+     "combat": false,
+     "diedFiresForThisGUID": 1
+    }
+   ],
+   "own_death_same_frame_as_PLAYER_DEAD": true
+  }
+ },
+ "death_recap": {
+  "source": "first_session (raw, build 1.60.1.70245) plus the orchestrator read below (2026-10-07, build 1.60.1.70245) plus progress_summary; none of it is raw_rows",
+  "finding": "C_DeathRecap answered at PLAYER_DEAD and on re-reads at +1 s and +5 s, identical each time. GetRecapEvents() lists every damage event of the last seconds, newest first, from every mob that hit the player; entry 1 is the killing blow. Each entry's sourceGUID is a creature GUID whose npcID parses. sourceName is unreliable: one creature GUID read with three different sourceNames in one recap, extra words appended to the creature's name (the probing characters' own surname 'Supreme' among them). A fall leaves one ENVIRONMENTAL_DAMAGE entry with no source.",
+  "first_session_death": {
+   "source": "ForeverProbeDB of the first session (Heeling Supreme, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
+   "PLAYER_DEAD_fires": 2,
+   "PLAYER_DEAD_seconds_apart": 0.26,
+   "PLAYER_DEAD_note": "PLAYER_DEAD fired twice for one death, 0.26 s apart, each reading the same 9-entry recap. A capture keyed on PLAYER_DEAD sees two fires per death.",
+   "reads": [
+    "PLAYER_DEAD",
+    "PLAYER_DEAD",
+    "PLAYER_DEAD+1s",
+    "PLAYER_DEAD+1s",
+    "PLAYER_DEAD+5s",
+    "PLAYER_DEAD+5s"
+   ],
+   "every_read_identical": true,
+   "count": 9,
+   "GetRecapMaxHealth": [
+    383
+   ],
+   "HasRecapEvents": [
+    true
+   ],
+   "firstAllKeys": [
+    "amount",
+    "critical",
+    "crushing",
+    "currentHP",
+    "destFlags",
+    "destGUID",
+    "destName",
+    "destRaidFlags",
+    "event",
+    "glancing",
+    "hideCaster",
+    "isOffHand",
+    "overkill",
+    "school",
+    "sourceFlags",
+    "sourceGUID",
+    "sourceName",
+    "sourceRaidFlags",
+    "timestamp"
+   ],
+   "any_field_secret": false,
+   "entries_newest_first": [
+    {
+     "glancing": false,
+     "sourceGUID": "Creature-0-4615-1-1079-3244-000046B650",
+     "amount": 14,
+     "critical": false,
+     "hideCaster": false,
+     "crushing": false,
+     "school": 1,
+     "sourceFlags": 2600,
+     "destName": "Heeling Supreme",
+     "currentHP": 14,
+     "sourceName": "Greater Plainstrider",
+     "timestamp": 1791407724.613,
+     "destFlags": 1297,
+     "overkill": 0,
+     "destGUID": "Player-4613-<self>",
+     "event": "SWING_DAMAGE",
+     "isOffHand": false,
+     "destRaidFlags": -2147483648,
+     "sourceRaidFlags": -2147483648
+    },
+    {
+     "glancing": false,
+     "sourceGUID": "Creature-0-4615-1-1079-3415-000046ABD9",
+     "amount": 10,
+     "critical": false,
+     "hideCaster": false,
+     "crushing": false,
+     "school": 1,
+     "sourceFlags": 68168,
+     "destName": "Heeling Supreme",
+     "currentHP": 90,
+     "sourceName": "Savannah Huntress",
+     "timestamp": 1791407724.099,
+     "destFlags": 1297,
+     "overkill": -1,
+     "destGUID": "Player-4613-<self>",
+     "event": "SWING_DAMAGE",
+     "isOffHand": false,
+     "destRaidFlags": -2147483648,
+     "sourceRaidFlags": -2147483648
+    },
+    {
+     "glancing": false,
+     "sourceGUID": "Creature-0-4615-1-1079-3244-000046B650",
+     "amount": 14,
+     "critical": false,
+     "hideCaster": false,
+     "crushing": false,
+     "school": 1,
+     "sourceFlags": 2600,
+     "destName": "Heeling Supreme",
+     "currentHP": 170,
+     "sourceName": "Greater Plainstrider",
+     "timestamp": 1791407721.629,
+     "destFlags": 1297,
+     "overkill": -1,
+     "destGUID": "Player-4613-<self>",
+     "event": "SWING_DAMAGE",
+     "isOffHand": false,
+     "destRaidFlags": -2147483648,
+     "sourceRaidFlags": -2147483648
+    },
+    {
+     "glancing": false,
+     "sourceGUID": "Creature-0-4615-1-1079-3415-000046ABD9",
+     "amount": 12,
+     "critical": false,
+     "hideCaster": false,
+     "crushing": false,
+     "school": 1,
+     "sourceFlags": 68168,
+     "destName": "Heeling Supreme",
+     "currentHP": 250,
+     "sourceName": "Savannah Huntress",
+     "timestamp": 1791407721.084,
+     "destFlags": 1297,
+     "overkill": -1,
+     "destGUID": "Player-4613-<self>",
+     "event": "SWING_DAMAGE",
+     "isOffHand": false,
+     "destRaidFlags": -2147483648,
+     "sourceRaidFlags": -2147483648
+    },
+    {
+     "glancing": false,
+     "sourceGUID": "Creature-0-4615-1-1079-3244-000046B650",
+     "amount": 15,
+     "critical": false,
+     "hideCaster": false,
+     "crushing": false,
+     "school": 1,
+     "sourceFlags": 2600,
+     "destName": "Heeling Supreme",
+     "currentHP": 331,
+     "sourceName": "Greater Plainstrider",
+     "timestamp": 1791407719.603,
+     "destFlags": 1297,
+     "overkill": -1,
+     "destGUID": "Player-4613-<self>",
+     "event": "SWING_DAMAGE",
+     "isOffHand": false,
+     "destRaidFlags": -2147483648,
+     "sourceRaidFlags": -2147483648
+    },
+    {
+     "glancing": false,
+     "sourceGUID": "Creature-0-4615-1-1079-3244-000046B650",
+     "amount": 15,
+     "critical": false,
+     "hideCaster": false,
+     "crushing": false,
+     "school": 1,
+     "sourceFlags": 2600,
+     "destName": "Heeling Supreme",
+     "currentHP": 344,
+     "sourceName": "Greater Plainstrider",
+     "timestamp": 1791407717.586,
+     "destFlags": 1297,
+     "overkill": -1,
+     "destGUID": "Player-4613-<self>",
+     "event": "SWING_DAMAGE",
+     "isOffHand": false,
+     "destRaidFlags": -2147483648,
+     "sourceRaidFlags": -2147483648
+    },
+    {
+     "glancing": false,
+     "sourceGUID": "Creature-0-4615-1-1079-3244-000046B650",
+     "amount": 15,
+     "critical": false,
+     "hideCaster": false,
+     "crushing": false,
+     "school": 1,
+     "sourceFlags": 2600,
+     "destName": "Heeling Supreme",
+     "currentHP": 357,
+     "sourceName": "Greater Plainstrider",
+     "timestamp": 1791407715.541,
+     "destFlags": 1297,
+     "overkill": -1,
+     "destGUID": "Player-4613-<self>",
+     "event": "SWING_DAMAGE",
+     "isOffHand": false,
+     "destRaidFlags": -2147483648,
+     "sourceRaidFlags": -2147483648
+    },
+    {
+     "glancing": false,
+     "sourceGUID": "Creature-0-4615-1-1079-3244-000046B650",
+     "amount": 15,
+     "critical": false,
+     "hideCaster": false,
+     "crushing": false,
+     "school": 1,
+     "sourceFlags": 68136,
+     "destName": "Heeling Supreme",
+     "currentHP": 370,
+     "sourceName": "Greater Plainstrider",
+     "timestamp": 1791407713.535,
+     "destFlags": 1297,
+     "overkill": -1,
+     "destGUID": "Player-4613-<self>",
+     "event": "SWING_DAMAGE",
+     "isOffHand": false,
+     "destRaidFlags": -2147483648,
+     "sourceRaidFlags": -2147483648
+    },
+    {
+     "glancing": false,
+     "sourceGUID": "Creature-0-4615-1-1079-3244-000046B650",
+     "amount": 15,
+     "critical": false,
+     "hideCaster": false,
+     "crushing": false,
+     "school": 1,
+     "sourceFlags": 68136,
+     "destName": "Heeling Supreme",
+     "currentHP": 383,
+     "sourceName": "Greater Plainstrider",
+     "timestamp": 1791407711.62,
+     "destFlags": 1297,
+     "overkill": -1,
+     "destGUID": "Player-4613-<self>",
+     "event": "SWING_DAMAGE",
+     "isOffHand": false,
+     "destRaidFlags": -2147483648,
+     "sourceRaidFlags": -2147483648
+    }
+   ],
+   "note": "All nine are SWING_DAMAGE, from a Greater Plainstrider (npcID 3244) and a Savannah Huntress (npcID 3415). Entry 1 left currentHP 14 with amount 14 and overkill 0 (the killing blow); every earlier entry has overkill -1. No entry has spellId or spellName (melee)."
+  },
+  "death_to_a_caster": {
+   "source": "orchestrator read of the probe SavedVariables on 2026-10-07, raw rows rotated out of the ring since",
+   "character": "Heeling Supreme",
+   "count": 9,
+   "order": "newest first",
+   "entries": [
+    {
+     "n": 1,
+     "event": "SPELL_DAMAGE",
+     "sourceGUID": "Creature-0-4615-1-487-3273-000046FBCD",
+     "spellId": 6535,
+     "spellName": "Lightning Cloud",
+     "school": 8,
+     "amount": 46
+    },
+    {
+     "n": 2,
+     "event": "SPELL_DAMAGE",
+     "sourceGUID": "Creature-0-4615-1-487-3273-000046FBCD",
+     "spellId": 9532,
+     "spellName": "Lightning Bolt",
+     "school": 8,
+     "amount": 56
+    },
+    {
+     "n": 3,
+     "event": "SPELL_DAMAGE",
+     "sourceGUID": "Creature-0-4615-1-487-3273-000046FBCD",
+     "spellId": 9532,
+     "spellName": "Lightning Bolt",
+     "school": 8,
+     "amount": 46
+    },
+    {
+     "n": 4,
+     "event": "SPELL_DAMAGE",
+     "sourceGUID": "Creature-0-4615-1-487-3272-000046FB74",
+     "spellId": 6660,
+     "spellName": "Shoot",
+     "school": 1,
+     "amount": 17
+    },
+    {
+     "n": 5,
+     "event": "SPELL_DAMAGE",
+     "sourceGUID": "Creature-0-4615-1-487-3273-000046FBCD",
+     "spellId": 9532,
+     "spellName": "Lightning Bolt",
+     "amount": 57
+    },
+    {
+     "n": 6,
+     "event": "SWING_DAMAGE",
+     "sourceGUID": "Creature-0-4615-1-487-3254-0000470005",
+     "amount": 15
+    },
+    {
+     "n": 7,
+     "event": "SWING_DAMAGE",
+     "sourceGUID": "Creature-0-4615-1-487-3254-0000470005",
+     "amount": 15
+    },
+    {
+     "n": 8,
+     "event": "SWING_DAMAGE",
+     "sourceGUID": "Creature-0-4615-1-487-3254-0000470005",
+     "amount": 14
+    },
+    {
+     "n": 9,
+     "event": "SWING_DAMAGE",
+     "sourceGUID": "Creature-0-4615-1-487-3415-000046CDCB",
+     "amount": 10
+    }
+   ],
+   "sourceName_by_sourceGUID": {
+    "Creature-0-4615-1-487-3273-000046FBCD": [
+     "Kolkar Stormer",
+     "Kolkar Stormer Supreme",
+     "Kolkar Stormer Bloodscar"
+    ],
+    "Creature-0-4615-1-487-3254-0000470005": [
+     "Sunscale Lashtail Okillious",
+     "Sunscale Lashtail Stick",
+     "Sunscale Lashtail Stormtide"
+    ],
+    "Creature-0-4615-1-487-3272-000046FB74": [
+     "Kolkar Wrangler Awakening"
+    ],
+    "Creature-0-4615-1-487-3415-000046CDCB": [
+     "Savannah Huntress Highmountain"
+    ]
+   },
+   "note": "The sourceName values are the distinct names the entries of the same GUID carried in this one recap; the entry-to-name assignment was not kept. The true creature names are Kolkar Stormer (3273), Kolkar Wrangler (3272), Sunscale Lashtail (3254) and Savannah Huntress (3415). Entry 5's school was not noted."
+  },
+  "death_to_a_razormane_thornweaver": {
+   "source": "orchestrator read of the probe SavedVariables on 2026-10-07, raw rows rotated out of the ring since",
+   "character": "Heeling Supreme",
+   "count": 10,
+   "every_entry_event": "SWING_DAMAGE",
+   "entries_1_2_sourceGUID": "Creature-0-4615-1-487-3268-000146FB2E",
+   "entries_1_2_sourceName": "Razormane Thornweaver",
+   "entries_3_to_10_sourceGUID": "Creature-0-4615-1-487-3244-000046FA17",
+   "entries_3_to_10_creature": "Greater Plainstrider (npcID 3244)"
+  },
+  "fall_death": {
+   "source": "orchestrator read of the probe SavedVariables on 2026-10-07, raw rows rotated out of the ring since",
+   "count": 1,
+   "event": "ENVIRONMENTAL_DAMAGE",
+   "sourceGUID": null,
+   "sourceName": null,
+   "spellId": null,
+   "amount": 98
+  },
+  "not_in_this_record": "Any recap read on build 1.60.1.70291 (no PLAYER_DEAD fired in the ring); the timestamps, currentHP and flags of the orchestrator-read deaths; the loadout stamp at a PLAYER_DEAD with an equipment set worn (the first session's death predates its first set).",
+  "summaries": "checklist_progress.by_character.Heeling.death_mob and .death_env: six marks of a death to a mob from 2026-10-07 14:15 to 19:36 local, and the environmental death marked twice one second apart (two PLAYER_DEAD fires for one fall, or two falls; the summary cannot say which)."
+ },
+ "checklist_progress": {
+  "_about": "The 0355 steps' per-character progress (progress_summary). Heeling and Cabbage hold the kills and deaths; kill_pet and the four dungeon steps were never marked by any character.",
+  "never_marked": [
+   "kill_pet",
+   "dgn_enter",
+   "dgn_died",
+   "dgn_other",
+   "dgn_close"
+  ],
+  "by_character": {
+   "Heeling": {
+    "kill_player": {
+     "n": 94,
+     "first": "2026-10-07 14:14:54 local",
+     "last": "2026-10-08 20:58:00 local",
+     "last_summary": "attacker = player, args secret: false",
+     "last_summary_written_in_ring": true
+    },
+    "kill_target": {
+     "n": 85,
+     "first": "2026-10-07 14:14:54 local",
+     "last": "2026-10-08 20:58:00 local",
+     "last_summary": "target matched, level 18, name Venture Co. Overseer",
+     "last_summary_written_in_ring": true
+    },
+    "kill_xp": {
+     "n": 92,
+     "first": "2026-10-07 14:14:54 local",
+     "last": "2026-10-08 20:58:00 local",
+     "last_summary": "line 0.00 s after PARTY_KILL, name match true, spec group 1",
+     "last_summary_written_in_ring": true
+    },
+    "unit_died": {
+     "n": 219,
+     "first": "2026-10-07 14:14:50 local",
+     "last": "2026-10-08 21:00:05 local",
+     "last_summary": "unitGUID npcID 3244",
+     "last_summary_written_in_ring": true
+    },
+    "combat_reads": {
+     "n": 13,
+     "first": "2026-10-07 14:14:46 local",
+     "last": "2026-10-08 20:46:11 local",
+     "last_summary": "talents, spec groups, PvP and sets re-read 1 s into combat",
+     "last_summary_written_in_ring": true
+    },
+    "death_mob": {
+     "n": 6,
+     "first": "2026-10-07 14:15:25 local",
+     "last": "2026-10-07 19:36:06 local",
+     "last_summary": "9 recap events, first: SPELL_DAMAGE by Kolkar Stormer Supreme (spell 6535), spec group 1",
+     "last_summary_written_in_ring": false
+    },
+    "death_env": {
+     "n": 2,
+     "first": "2026-10-07 19:09:58 local",
+     "last": "2026-10-07 19:09:59 local",
+     "last_summary": "1 recap events, first: ENVIRONMENTAL_DAMAGE by nil (spell nil), spec group 1",
+     "last_summary_written_in_ring": false
+    }
+   },
+   "Cabbage": {
+    "unit_died": {
+     "n": 22,
+     "first": "2026-10-07 15:06:59 local",
+     "last": "2026-10-08 20:34:49 local",
+     "last_summary": "unitGUID npcID 6466",
+     "last_summary_written_in_ring": true
+    }
+   }
+  }
+ }
+}

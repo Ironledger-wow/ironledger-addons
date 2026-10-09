@@ -1,0 +1,687 @@
+{
+ "_about": "In-game measurement of LEARNED_SPELL_IN_SKILL_LINE on the Forever beta (builds 1.60.1.70245 on 2026-10-07 and 1.60.1.70291 on 2026-10-08), for ADR 0358 (D7 1-3). Taken by ForeverProbe, a throwaway read-only addon (every read a pure getter under pcall, a secret value recorded as '<secret>'; a 30 s watch after every login and /reload and a 15 s watch after every level-up away from a trainer count learn events). Distilled from ForeverProbeDB (ForeverProbe.lua and its .bak). Provenance. ForeverProbeDB keeps only the last 8 sessions' raw rows (a ring); this record holds 9 (the 8 in ForeverProbe.lua plus one older session that only ForeverProbe.lua.bak still had), all on build 1.60.1.70291, 2026-10-08 20:01:58 local to 2026-10-08 21:10:39 local. Facts marked raw_rows come from those rows. Earlier sessions (before the ring) survive in the per-character `progress` checklist: for each step, a count, first and last time, and the LAST summary line the probe printed; a line's build follows its date (2026-10-07: 1.60.1.70245; 2026-10-08: 1.60.1.70291; see `build`). Two further sources preserve 2026-10-07 facts (build 1.60.1.70245) whose raw rows have rotated out of the ring: the raw first session (`first_session`, read into the orchestrator scratchpad file fprobe.json) and the orchestrator's own read of later 2026-10-07 sessions; every section drawn from them says so in its `source`. Facts marked progress_summary come from those lines only; `last_summary_written_in_ring` says whether that line was written by a ring session (whose raw rows are then also here). Here: the two learns at a class trainer (Life Tap rank 2 and Unending Breath 5697), the learn outside a trainer for the talent-granted Amplify Curse (18288), the nine login/reload watches with no fire, the profession-trainer visit, a pet's grimoire learn and the reset's unlearn are raw_rows (Heeling Supreme, warlock 16, S8/S9). The level-up ding watch is progress_summary only (no PLAYER_LEVEL_UP in the ring). Note on learning a profession: the one profession-trainer visit the record holds (S8, Tailoring) learned a RECIPE, White Linen Robe; it fired no LEARNED_SPELL_IN_SKILL_LINE and no SKILL_LINES_CHANGED, only a chat line. Its trainer list already showed Tailoring recipes, so the profession was already known, and no Apprentice learn of a profession is in this record (the learn_prof checklist step was marked by this visit).",
+ "product": "wow_classic_beta",
+ "build": {
+  "2026-10-07": "1.60.1.70245",
+  "2026-10-08": "1.60.1.70291",
+  "_about": "Two client builds are in this record. Every raw_rows fact (the ring, S1 to S9, all 2026-10-08) is 1.60.1.70291, the build in the filename. Sessions on 2026-10-07 ran 1.60.1.70245: the first_session section and every section sourced from the orchestrator's 2026-10-07 read are 70245, and a progress_summary line's build follows its date (a line last written 2026-10-07 is 70245, one written 2026-10-08 is 70291)."
+ },
+ "record": {
+  "sessions": [
+   {
+    "session": "S1",
+    "character": "Heeling Supreme",
+    "class": "Warlock",
+    "level": 16,
+    "kind": "login",
+    "started": "2026-10-08 20:01:58 local",
+    "ended": "2026-10-08 20:02:10 local",
+    "rows": 23,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S2",
+    "character": "Heeling Supreme",
+    "class": "Warlock",
+    "level": 16,
+    "kind": "reload",
+    "started": "2026-10-08 20:02:16 local",
+    "ended": "2026-10-08 20:12:12 local",
+    "rows": 256,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S3",
+    "character": "Cabbage Supreme",
+    "class": "Shaman",
+    "level": 13,
+    "kind": "login",
+    "started": "2026-10-08 20:13:19 local",
+    "ended": "2026-10-08 20:16:01 local",
+    "rows": 70,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S4",
+    "character": "Cabbage Supreme",
+    "class": "Shaman",
+    "level": 13,
+    "kind": "reload",
+    "started": "2026-10-08 20:16:07 local",
+    "ended": "2026-10-08 20:18:13 local",
+    "rows": 80,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S5",
+    "character": "Cabbage Supreme",
+    "class": "Shaman",
+    "level": 13,
+    "kind": "login",
+    "started": "2026-10-08 20:19:54 local",
+    "ended": "2026-10-08 20:30:18 local",
+    "rows": 26,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S6",
+    "character": "Cabbage Supreme",
+    "class": "Shaman",
+    "level": 13,
+    "kind": "login",
+    "started": "2026-10-08 20:32:45 local",
+    "ended": "2026-10-08 20:39:01 local",
+    "rows": 30,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S7",
+    "character": "Cabbage Supreme",
+    "class": "Shaman",
+    "level": 13,
+    "kind": "reload",
+    "started": "2026-10-08 20:39:07 local",
+    "ended": "2026-10-08 20:44:05 local",
+    "rows": 18,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S8",
+    "character": "Heeling Supreme",
+    "class": "Warlock",
+    "level": 16,
+    "kind": "login",
+    "started": "2026-10-08 20:44:19 local",
+    "ended": "2026-10-08 21:04:11 local",
+    "rows": 288,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S9",
+    "character": "Heeling Supreme",
+    "class": "Warlock",
+    "level": 16,
+    "kind": "reload",
+    "started": "2026-10-08 21:04:18 local",
+    "ended": "2026-10-08 21:10:39 local",
+    "rows": 86,
+    "rows_dropped": 0
+   }
+  ],
+  "build_every_session": [
+   "1.60.1 70291"
+  ],
+  "realm_faction": "Classic Beta PvP 2, Horde (every character)",
+  "has_issecretvalue": true,
+  "wow_project_id": [
+   18
+  ],
+  "first_session": {
+   "source": "ForeverProbeDB of the first session (Heeling Supreme, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
+   "character": "Heeling Supreme",
+   "class": "Warlock",
+   "level": 15,
+   "kind": "login",
+   "started": "2026-10-07 14:13:50 local",
+   "ended": "2026-10-07 14:17:44 local",
+   "rows": 468,
+   "rows_dropped": 0,
+   "GetBuildInfo": [
+    "1.60.1",
+    "70245",
+    "Oct  5 2026",
+    16001
+   ]
+  },
+  "_about": "sessions: the ring (raw_rows, build 1.60.1.70291). first_session: the 2026-10-07 session preserved outside the ring (build 1.60.1.70245); its rows are summarised in each record's first_session section."
+ },
+ "event_registration": {
+  "LEARNED_SPELL_IN_SKILL_LINE": {
+   "registration": "known",
+   "fired_in_ring": 3
+  },
+  "LEARNED_SPELL_IN_TAB": {
+   "registration": "unknown",
+   "fired_in_ring": 0
+  },
+  "SPELLS_CHANGED": {
+   "registration": "known",
+   "fired_in_ring": 26
+  },
+  "TRAINER_SHOW": {
+   "registration": "known",
+   "fired_in_ring": 2
+  },
+  "TRAINER_CLOSED": {
+   "registration": "known",
+   "fired_in_ring": 3
+  },
+  "PLAYER_LEVEL_UP": {
+   "registration": "known",
+   "fired_in_ring": 0
+  },
+  "QUEST_TURNED_IN": {
+   "registration": "known",
+   "fired_in_ring": 3
+  },
+  "SKILL_LINES_CHANGED": {
+   "registration": "known",
+   "fired_in_ring": 12
+  },
+  "CHAT_MSG_SYSTEM": {
+   "registration": "known",
+   "fired_in_ring": 25
+  },
+  "PLAYER_INTERACTION_MANAGER_FRAME_SHOW": {
+   "registration": "known",
+   "fired_in_ring": 23
+  },
+  "_about": "RegisterEvent on a test frame under pcall; fired_in_ring sums the 9 ring sessions. LEARNED_SPELL_IN_TAB is unknown on Forever."
+ },
+ "api_existence": {
+  "C_Spell.IsSpellDataCached": "function",
+  "C_Timer.After": "function",
+  "GetBuildInfo": "function",
+  "GetMoney": "function",
+  "GetNumTrainerServices": "function",
+  "GetSpellInfo": "nil",
+  "GetSpellSubtext": "nil",
+  "GetTime": "function",
+  "InCombatLockdown": "function",
+  "IsPlayerSpell": "function",
+  "IsSpellKnown": "function",
+  "IsTradeskillTrainer": "function",
+  "UnitAffectingCombat": "function",
+  "UnitGUID": "function",
+  "UnitLevel": "function",
+  "UnitName": "function",
+  "debugstack": "function",
+  "issecretvalue": "function",
+  "time": "function",
+  "_about": "type of each global path at PLAYER_LOGIN, identical in all 9 ring sessions. The bare GetSpellInfo and GetSpellSubtext are nil; C_Spell.* answer."
+ },
+ "learn_events": {
+  "source": "raw_rows",
+  "finding": "Payload (spellID, skillLineIndex, false), never secret. At the event every C_Spell read already answers (IsSpellDataCached, IsPlayerSpell and IsSpellKnown true, name and subtext; subtext 'Rank 2' for Life Tap, '' for Unending Breath and Amplify Curse), and a re-read 0.5 s later is identical. A trainer learn fires CHAT_MSG_SYSTEM 'You have learned a new spell: <link>', then LEARNED_SPELL_IN_SKILL_LINE and SPELLS_CHANGED in the same frame, then PLAYER_MONEY about 0.1 s later.",
+  "events": [
+   {
+    "session": "S8",
+    "args": [
+     18288,
+     3,
+     false
+    ],
+    "any_argument_secret": false,
+    "inside_trainer_window": false,
+    "seconds_since_TRAINER_SHOW": null,
+    "reads_at_the_event": {
+     "cached": [
+      true
+     ],
+     "subtext": [
+      ""
+     ],
+     "isPlayerSpell": [
+      true
+     ],
+     "legacyInfo": "ABSENT",
+     "name": [
+      "Amplify Curse"
+     ],
+     "info": [
+      {
+       "originalIconID": 136132,
+       "iconID": 136132,
+       "castTime": 0,
+       "spellID": 18288,
+       "maxRange": 0,
+       "name": "Amplify Curse",
+       "minRange": 0
+      }
+     ],
+     "isSpellKnown": [
+      true
+     ]
+    },
+    "reads_0.5s_later_identical": true
+   },
+   {
+    "session": "S9",
+    "args": [
+     1455,
+     3,
+     false
+    ],
+    "any_argument_secret": false,
+    "inside_trainer_window": true,
+    "seconds_since_TRAINER_SHOW": 7.166,
+    "reads_at_the_event": {
+     "isPlayerSpell": [
+      true
+     ],
+     "subtext": [
+      "Rank 2"
+     ],
+     "name": [
+      "Life Tap"
+     ],
+     "isSpellKnown": [
+      true
+     ],
+     "info": [
+      {
+       "castTime": 0,
+       "spellID": 1455,
+       "maxRange": 0,
+       "iconID": 136126,
+       "name": "Life Tap",
+       "minRange": 0,
+       "originalIconID": 136126
+      }
+     ],
+     "cached": [
+      true
+     ],
+     "legacyInfo": "ABSENT"
+    },
+    "reads_0.5s_later_identical": true
+   },
+   {
+    "session": "S9",
+    "args": [
+     5697,
+     2,
+     false
+    ],
+    "any_argument_secret": false,
+    "inside_trainer_window": true,
+    "seconds_since_TRAINER_SHOW": 12.829,
+    "reads_at_the_event": {
+     "isPlayerSpell": [
+      true
+     ],
+     "subtext": [
+      ""
+     ],
+     "name": [
+      "Unending Breath"
+     ],
+     "isSpellKnown": [
+      true
+     ],
+     "info": [
+      {
+       "castTime": 0,
+       "spellID": 5697,
+       "maxRange": 30,
+       "iconID": 136148,
+       "name": "Unending Breath",
+       "minRange": 0,
+       "originalIconID": 136148
+      }
+     ],
+     "cached": [
+      true
+     ],
+     "legacyInfo": "ABSENT"
+    },
+    "reads_0.5s_later_identical": true
+   }
+  ]
+ },
+ "at_a_class_trainer": {
+  "source": "raw_rows",
+  "character": "Heeling Supreme, S9, warlock trainer",
+  "finding": "Two spells bought, two LEARNED_SPELL_IN_SKILL_LINE inside the TRAINER_SHOW / TRAINER_CLOSED bracket. GetNumTrainerServices reads 0 at TRAINER_SHOW (the list is not loaded yet). Money 9554 -> 7154: 1200 copper per spell.",
+  "sequence": [
+   {
+    "t": 0.0,
+    "name": "TRAINER_SHOW",
+    "IsTradeskillTrainer": [
+     false
+    ],
+    "GetNumTrainerServices": [
+     0
+    ]
+   },
+   {
+    "t": 0.0,
+    "name": "PLAYER_INTERACTION_MANAGER_FRAME_SHOW",
+    "args": [
+     7
+    ]
+   },
+   {
+    "t": 7.166,
+    "name": "CHAT_MSG_SYSTEM",
+    "text": "You have learned a new spell: |cff71d5ff|Hspell:1455:0|h[Life Tap]|h|r."
+   },
+   {
+    "t": 7.166,
+    "name": "LEARNED_SPELL_IN_SKILL_LINE",
+    "args": [
+     1455,
+     3,
+     false
+    ],
+    "inTrainer": true
+   },
+   {
+    "t": 7.166,
+    "name": "SPELLS_CHANGED"
+   },
+   {
+    "t": 7.266,
+    "name": "PLAYER_MONEY"
+   },
+   {
+    "t": 12.829,
+    "name": "CHAT_MSG_SYSTEM",
+    "text": "You have learned a new spell: |cff71d5ff|Hspell:5697:0|h[Unending Breath]|h|r."
+   },
+   {
+    "t": 12.829,
+    "name": "LEARNED_SPELL_IN_SKILL_LINE",
+    "args": [
+     5697,
+     2,
+     false
+    ],
+    "inTrainer": true
+   },
+   {
+    "t": 12.829,
+    "name": "SPELLS_CHANGED"
+   },
+   {
+    "t": 12.934,
+    "name": "PLAYER_MONEY"
+   },
+   {
+    "t": 21.343,
+    "name": "TRAINER_CLOSED"
+   },
+   {
+    "t": 21.343,
+    "name": "trainer_visit",
+    "chatLearnLines": 2,
+    "learns": 2,
+    "tradeskill": false,
+    "seconds": 21.34299999987707,
+    "skillLinesChanged": 0,
+    "moneyBefore": 9554,
+    "moneyAfter": 7154
+   }
+  ]
+ },
+ "outside_a_trainer": {
+  "source": "raw_rows",
+  "character": "Heeling Supreme, S8, applying talents in the talent frame",
+  "finding": "Applying a talent point that grants a spell (Amplify Curse, 18288) fires LEARNED_SPELL_IN_SKILL_LINE with no trainer open, in the frame after C_ClassTalents.CommitConfig, before TRAIT_CONFIG_UPDATED. The talents applied in the same commit that grant no spell fired nothing.",
+  "sequence": [
+   {
+    "t": 0.0,
+    "name": "C_ClassTalents.CommitConfig",
+    "args": [
+     null
+    ]
+   },
+   {
+    "t": 0.132,
+    "name": "CHAT_MSG_SYSTEM",
+    "text": "You have learned a new spell: |cff71d5ff|Hspell:18288:0|h[Amplify Curse]|h|r."
+   },
+   {
+    "t": 0.132,
+    "name": "LEARNED_SPELL_IN_SKILL_LINE",
+    "args": [
+     18288,
+     3,
+     false
+    ],
+    "inTrainer": false
+   },
+   {
+    "t": 0.132,
+    "name": "SPELLS_CHANGED"
+   },
+   {
+    "t": 0.503,
+    "name": "TRAIT_CONFIG_UPDATED",
+    "args": [
+     11985453
+    ]
+   }
+  ]
+ },
+ "no_spurious_fire": {
+  "source": "raw_rows (login/reload watches) and progress_summary (ding)",
+  "finding": "It did not fire in the 30 s after any login or /reload (8 watches, every one 0; S1 ended 12 s after login, before its watch closed, with the event fired 0 times), nor in the 15 s after a level-up away from a trainer (progress_summary: one ding watch, 0 learn events).",
+  "watches": [
+   {
+    "session": "S2",
+    "watch": "reload",
+    "seconds": 30,
+    "LEARNED_SPELL_IN_SKILL_LINE_fires": 0
+   },
+   {
+    "session": "S3",
+    "watch": "login",
+    "seconds": 30,
+    "LEARNED_SPELL_IN_SKILL_LINE_fires": 0
+   },
+   {
+    "session": "S4",
+    "watch": "reload",
+    "seconds": 30,
+    "LEARNED_SPELL_IN_SKILL_LINE_fires": 0
+   },
+   {
+    "session": "S5",
+    "watch": "login",
+    "seconds": 30,
+    "LEARNED_SPELL_IN_SKILL_LINE_fires": 0
+   },
+   {
+    "session": "S6",
+    "watch": "login",
+    "seconds": 30,
+    "LEARNED_SPELL_IN_SKILL_LINE_fires": 0
+   },
+   {
+    "session": "S7",
+    "watch": "reload",
+    "seconds": 30,
+    "LEARNED_SPELL_IN_SKILL_LINE_fires": 0
+   },
+   {
+    "session": "S8",
+    "watch": "login",
+    "seconds": 30,
+    "LEARNED_SPELL_IN_SKILL_LINE_fires": 0
+   },
+   {
+    "session": "S9",
+    "watch": "reload",
+    "seconds": 30,
+    "LEARNED_SPELL_IN_SKILL_LINE_fires": 0
+   }
+  ],
+  "ding_watch": {
+   "Heeling": {
+    "learn_ding": {
+     "n": 1,
+     "first": "2026-10-07 20:34:43 local",
+     "last": "2026-10-07 20:34:43 local",
+     "last_summary": "ding watch closed: 0 learn events, 0 outside a trainer",
+     "last_summary_written_in_ring": false
+    }
+   },
+   "_build": "1.60.1.70245 (the watch ran 2026-10-07)"
+  }
+ },
+ "at_a_profession_trainer": {
+  "source": "raw_rows",
+  "character": "Heeling Supreme, S8, Tailoring trainer (IsTradeskillTrainer true)",
+  "finding": "Learning a recipe fired CHAT_MSG_SYSTEM 'You have learned how to create a new item: <name>.' and SPELLS_CHANGED, and no LEARNED_SPELL_IN_SKILL_LINE and no SKILL_LINES_CHANGED. 50 copper.",
+  "sequence": [
+   {
+    "t": 0.0,
+    "name": "TRAINER_SHOW",
+    "IsTradeskillTrainer": [
+     true
+    ],
+    "GetNumTrainerServices": [
+     0
+    ]
+   },
+   {
+    "t": 0.0,
+    "name": "PLAYER_INTERACTION_MANAGER_FRAME_SHOW",
+    "args": [
+     7
+    ]
+   },
+   {
+    "t": 7.561,
+    "name": "CHAT_MSG_SYSTEM",
+    "text": "You have learned how to create a new item: White Linen Robe."
+   },
+   {
+    "t": 7.561,
+    "name": "SPELLS_CHANGED"
+   },
+   {
+    "t": 7.793,
+    "name": "PLAYER_MONEY"
+   },
+   {
+    "t": 52.119,
+    "name": "TRAINER_CLOSED"
+   },
+   {
+    "t": 52.119,
+    "name": "trainer_visit",
+    "seconds": 52.11899999994785,
+    "moneyBefore": 10239,
+    "skillLinesChanged": 0,
+    "chatLearnLines": 1,
+    "moneyAfter": 10189,
+    "tradeskill": true,
+    "learns": 0
+   },
+   {
+    "t": 52.119,
+    "name": "TRAINER_CLOSED"
+   }
+  ]
+ },
+ "other_learns_that_fire_nothing": {
+  "source": "raw_rows",
+  "pet_grimoire": {
+   "text": "Your pet has learned a new spell: Sacrifice (Rank 1).",
+   "events_within_3s": [
+    "CHAT_MSG_SYSTEM",
+    "PLAYER_LOGOUT"
+   ],
+   "finding": "A pet's spell learned from a grimoire fires no LEARNED_SPELL_IN_SKILL_LINE, only the chat line. (SPELLS_CHANGED and SKILL_LINES_CHANGED are recorded as rows only near a learn context, so their absence here is not evidence.)"
+  },
+  "talent_reset_unlearn": {
+   "text": "You have unlearned |cff71d5ff|Hspell:18288:0|h[Amplify Curse]|h|r.",
+   "finding": "The talent reset's unlearn of a talent-granted spell fires no LEARNED_SPELL_IN_SKILL_LINE, only the chat line; no unlearn event was registered by the probe."
+  }
+ },
+ "first_session": {
+  "source": "ForeverProbeDB of the first session (Heeling Supreme, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
+  "character": "Heeling Supreme, warlock 15, fresh login",
+  "login_watch": {
+   "seconds": 30,
+   "LEARNED_SPELL_IN_SKILL_LINE_fires": 0,
+   "outsideTrainer": 0,
+   "closed": true
+  },
+  "event_registration": {
+   "LEARNED_SPELL_IN_SKILL_LINE": "known",
+   "TRAINER_SHOW": "known",
+   "PLAYER_INTERACTION_MANAGER_FRAME_SHOW": "known"
+  },
+  "LEARNED_SPELL_IN_SKILL_LINE_fired_in_session": 0,
+  "api_existence": {
+   "C_Spell.IsSpellDataCached": "function",
+   "GetNumTrainerServices": "function",
+   "GetSpellInfo": "nil",
+   "GetSpellSubtext": "nil",
+   "IsPlayerSpell": "function",
+   "IsSpellKnown": "function",
+   "IsTradeskillTrainer": "function"
+  },
+  "note": "No trainer was visited and no spell learned in this session."
+ },
+ "checklist_progress": {
+  "_about": "progress_summary for the 0358 steps. The 'reload' step's last line is the 0359 set re-read that shares the step; its watch results are in no_spurious_fire.watches.",
+  "by_character": {
+   "Heeling": {
+    "login_learn": {
+     "n": 11,
+     "first": "2026-10-07 14:14:16 local",
+     "last": "2026-10-08 21:04:46 local",
+     "last_summary": "login watch closed: 0 learn events, 0 outside a trainer",
+     "last_summary_written_in_ring": true
+    },
+    "reload": {
+     "n": 6,
+     "first": "2026-10-07 19:10:54 local",
+     "last": "2026-10-08 21:04:22 local",
+     "last_summary": "2 sets read after /reload",
+     "last_summary_written_in_ring": true
+    },
+    "learn_ding": {
+     "n": 1,
+     "first": "2026-10-07 20:34:43 local",
+     "last": "2026-10-07 20:34:43 local",
+     "last_summary": "ding watch closed: 0 learn events, 0 outside a trainer",
+     "last_summary_written_in_ring": false
+    },
+    "learn_trainer": {
+     "n": 2,
+     "first": "2026-10-08 21:09:33 local",
+     "last": "2026-10-08 21:09:39 local",
+     "last_summary": "LEARNED_SPELL_IN_SKILL_LINE 5697 Unending Breath ()",
+     "last_summary_written_in_ring": true
+    },
+    "learn_prof": {
+     "n": 1,
+     "first": "2026-10-08 21:03:24 local",
+     "last": "2026-10-08 21:03:24 local",
+     "last_summary": "profession trainer: 0 learn events, skill lines changed 0 times, 1 chat learn lines",
+     "last_summary_written_in_ring": true
+    },
+    "learn_outside": {
+     "n": 1,
+     "first": "2026-10-08 20:56:28 local",
+     "last": "2026-10-08 20:56:28 local",
+     "last_summary": "LEARNED_SPELL_IN_SKILL_LINE 18288 Amplify Curse (), outside a trainer",
+     "last_summary_written_in_ring": true
+    }
+   },
+   "Cabbage": {
+    "login_learn": {
+     "n": 19,
+     "first": "2026-10-07 15:06:24 local",
+     "last": "2026-10-08 20:39:35 local",
+     "last_summary": "login watch closed: 0 learn events, 0 outside a trainer",
+     "last_summary_written_in_ring": true
+    }
+   },
+   "Tittee": {
+    "login_learn": {
+     "n": 1,
+     "first": "2026-10-08 19:59:13 local",
+     "last": "2026-10-08 19:59:13 local",
+     "last_summary": "login watch closed: 0 learn events, 0 outside a trainer",
+     "last_summary_written_in_ring": false
+    }
+   }
+  }
+ }
+}

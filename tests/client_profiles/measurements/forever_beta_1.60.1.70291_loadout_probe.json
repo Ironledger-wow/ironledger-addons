@@ -1,0 +1,1580 @@
+{
+ "_about": "In-game measurement of C_EquipmentSet and the loadout stamp on the Forever beta (builds 1.60.1.70245 on 2026-10-07 and 1.60.1.70291 on 2026-10-08), for ADR 0359 (D10, probe checklist 1-17). Taken by ForeverProbe, a throwaway read-only addon (every read a pure getter under pcall, a secret value recorded as '<secret>'; C_EquipmentSet mutators, EquipmentManager_EquipSet and /equipset observed with hooksecurefunc post-hooks; the only state-changing calls were the operator's typed /fprobe assign and /fprobe use). Distilled from ForeverProbeDB (ForeverProbe.lua and its .bak). Provenance. ForeverProbeDB keeps only the last 8 sessions' raw rows (a ring); this record holds 9 (the 8 in ForeverProbe.lua plus one older session that only ForeverProbe.lua.bak still had), all on build 1.60.1.70291, 2026-10-08 20:01:58 local to 2026-10-08 21:10:39 local. Facts marked raw_rows come from those rows. Earlier sessions (before the ring) survive in the per-character `progress` checklist: for each step, a count, first and last time, and the LAST summary line the probe printed; a line's build follows its date (2026-10-07: 1.60.1.70245; 2026-10-08: 1.60.1.70291; see `build`). Two further sources preserve 2026-10-07 facts (build 1.60.1.70245) whose raw rows have rotated out of the ring: the raw first session (`first_session`, read into the orchestrator scratchpad file fprobe.json) and the orchestrator's own read of later 2026-10-07 sessions; every section drawn from them says so in its `source`. Facts marked progress_summary come from those lines only; `last_summary_written_in_ring` says whether that line was written by a ring session (whose raw rows are then also here). IMPORTANT for this ADR: every set mutation and swap (create, assign, rename, delete and recreate, every swap path, combat swaps, the missing-item and refused swaps, overlap and the hand change) happened in sessions before the ring (2026-10-07, build 1.60.1.70245). No EQUIPMENT_SETS_CHANGED, EQUIPMENT_SWAP_PENDING, EQUIPMENT_SWAP_FINISHED or PLAYER_EQUIPMENT_CHANGED fired in the ring. Those facts are preserved here from three non-ring sources, each named in its section's `source`: the raw first session (first_session: two set creations, overlap, a hand change and three manager swaps with event order, payloads and GetTime() durations), the orchestrator's 2026-10-07 read of later sessions (set_operations_observed: assignment, rename, delete and recreate, a missing item, the refused swap's UI_ERROR, combat and /equipset swaps) and the progress_summary lines (set_operations_from_summaries). What a missing-item swap actually equipped is not in this record. raw_rows give: the registration and existence tables, the two saved sets' full reads (Heeling Supreme, warlock 16, ids 0 and 1) at every login, reload and talent-group event of S1/S2/S8/S9, their persistence, the assignment as stored, and the stamp reads at kill XP lines and in combat.",
+ "product": "wow_classic_beta",
+ "build": {
+  "2026-10-07": "1.60.1.70245",
+  "2026-10-08": "1.60.1.70291",
+  "_about": "Two client builds are in this record. Every raw_rows fact (the ring, S1 to S9, all 2026-10-08) is 1.60.1.70291, the build in the filename. Sessions on 2026-10-07 ran 1.60.1.70245: the first_session section and every section sourced from the orchestrator's 2026-10-07 read are 70245, and a progress_summary line's build follows its date (a line last written 2026-10-07 is 70245, one written 2026-10-08 is 70291)."
+ },
+ "record": {
+  "sessions": [
+   {
+    "session": "S1",
+    "character": "Heeling Supreme",
+    "class": "Warlock",
+    "level": 16,
+    "kind": "login",
+    "started": "2026-10-08 20:01:58 local",
+    "ended": "2026-10-08 20:02:10 local",
+    "rows": 23,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S2",
+    "character": "Heeling Supreme",
+    "class": "Warlock",
+    "level": 16,
+    "kind": "reload",
+    "started": "2026-10-08 20:02:16 local",
+    "ended": "2026-10-08 20:12:12 local",
+    "rows": 256,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S3",
+    "character": "Cabbage Supreme",
+    "class": "Shaman",
+    "level": 13,
+    "kind": "login",
+    "started": "2026-10-08 20:13:19 local",
+    "ended": "2026-10-08 20:16:01 local",
+    "rows": 70,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S4",
+    "character": "Cabbage Supreme",
+    "class": "Shaman",
+    "level": 13,
+    "kind": "reload",
+    "started": "2026-10-08 20:16:07 local",
+    "ended": "2026-10-08 20:18:13 local",
+    "rows": 80,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S5",
+    "character": "Cabbage Supreme",
+    "class": "Shaman",
+    "level": 13,
+    "kind": "login",
+    "started": "2026-10-08 20:19:54 local",
+    "ended": "2026-10-08 20:30:18 local",
+    "rows": 26,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S6",
+    "character": "Cabbage Supreme",
+    "class": "Shaman",
+    "level": 13,
+    "kind": "login",
+    "started": "2026-10-08 20:32:45 local",
+    "ended": "2026-10-08 20:39:01 local",
+    "rows": 30,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S7",
+    "character": "Cabbage Supreme",
+    "class": "Shaman",
+    "level": 13,
+    "kind": "reload",
+    "started": "2026-10-08 20:39:07 local",
+    "ended": "2026-10-08 20:44:05 local",
+    "rows": 18,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S8",
+    "character": "Heeling Supreme",
+    "class": "Warlock",
+    "level": 16,
+    "kind": "login",
+    "started": "2026-10-08 20:44:19 local",
+    "ended": "2026-10-08 21:04:11 local",
+    "rows": 288,
+    "rows_dropped": 0
+   },
+   {
+    "session": "S9",
+    "character": "Heeling Supreme",
+    "class": "Warlock",
+    "level": 16,
+    "kind": "reload",
+    "started": "2026-10-08 21:04:18 local",
+    "ended": "2026-10-08 21:10:39 local",
+    "rows": 86,
+    "rows_dropped": 0
+   }
+  ],
+  "build_every_session": [
+   "1.60.1 70291"
+  ],
+  "realm_faction": "Classic Beta PvP 2, Horde (every character)",
+  "has_issecretvalue": true,
+  "wow_project_id": [
+   18
+  ],
+  "first_session": {
+   "source": "ForeverProbeDB of the first session (Heeling Supreme, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
+   "character": "Heeling Supreme",
+   "class": "Warlock",
+   "level": 15,
+   "kind": "login",
+   "started": "2026-10-07 14:13:50 local",
+   "ended": "2026-10-07 14:17:44 local",
+   "rows": 468,
+   "rows_dropped": 0,
+   "GetBuildInfo": [
+    "1.60.1",
+    "70245",
+    "Oct  5 2026",
+    16001
+   ]
+  },
+  "_about": "sessions: the ring (raw_rows, build 1.60.1.70291). first_session: the 2026-10-07 session preserved outside the ring (build 1.60.1.70245); its rows are summarised in each record's first_session section."
+ },
+ "event_registration": {
+  "EQUIPMENT_SETS_CHANGED": {
+   "registration": "known",
+   "fired_in_ring": 0
+  },
+  "EQUIPMENT_SWAP_PENDING": {
+   "registration": "known",
+   "fired_in_ring": 0
+  },
+  "EQUIPMENT_SWAP_FINISHED": {
+   "registration": "known",
+   "fired_in_ring": 0
+  },
+  "ACTIVE_TALENT_GROUP_CHANGED": {
+   "registration": "known",
+   "fired_in_ring": 7
+  },
+  "PLAYER_EQUIPMENT_CHANGED": {
+   "registration": "known",
+   "fired_in_ring": 0
+  },
+  "BANKFRAME_OPENED": {
+   "registration": "known",
+   "fired_in_ring": 0
+  },
+  "BANKFRAME_CLOSED": {
+   "registration": "known",
+   "fired_in_ring": 0
+  },
+  "UI_ERROR_MESSAGE": {
+   "registration": "known",
+   "fired_in_ring": 170
+  },
+  "_about": "RegisterEvent on a test frame under pcall: all five checklist-1 events are known. fired_in_ring sums the 9 ring sessions (the set events fired 0 times because no set was touched in the ring; they fired on 2026-10-07, see first_session and set_operations_observed)."
+ },
+ "api_existence": {
+  "C_EquipmentSet.AssignSpecToEquipmentSet": "function",
+  "C_EquipmentSet.CanUseEquipmentSets": "function",
+  "C_EquipmentSet.EquipmentSetContainsLockedItems": "function",
+  "C_EquipmentSet.GetEquipmentSetAssignedSpec": "function",
+  "C_EquipmentSet.GetEquipmentSetForSpec": "function",
+  "C_EquipmentSet.GetEquipmentSetID": "function",
+  "C_EquipmentSet.GetEquipmentSetIDs": "function",
+  "C_EquipmentSet.GetEquipmentSetInfo": "function",
+  "C_EquipmentSet.GetIgnoredSlots": "function",
+  "C_EquipmentSet.GetItemIDs": "function",
+  "C_EquipmentSet.GetNumEquipmentSets": "function",
+  "C_EquipmentSet.UseEquipmentSet": "function",
+  "C_Timer.After": "function",
+  "EquipmentManager_EquipSet": "function",
+  "GetBuildInfo": "function",
+  "GetCursorInfo": "function",
+  "GetMoney": "function",
+  "GetTime": "function",
+  "InCombatLockdown": "function",
+  "UnitAffectingCombat": "function",
+  "UnitCastingInfo": "function",
+  "UnitGUID": "function",
+  "UnitLevel": "function",
+  "UnitName": "function",
+  "debugstack": "function",
+  "issecretvalue": "function",
+  "time": "function",
+  "_about": "type of each global path at PLAYER_LOGIN, identical in all 9 ring sessions."
+ },
+ "hooks": {
+  "C_EquipmentSet.UnignoreSlotForSave": "HOOKED",
+  "C_EquipmentSet.UseEquipmentSet": "HOOKED",
+  "EquipmentManager_EquipSet": "HOOKED",
+  "SlashCmdList.EQUIPSET": "ABSENT",
+  "C_EquipmentSet.UnassignEquipmentSetSpec": "HOOKED",
+  "C_EquipmentSet.DeleteEquipmentSet": "HOOKED",
+  "C_EquipmentSet.CreateEquipmentSet": "HOOKED",
+  "C_EquipmentSet.ClearIgnoredSlotsForSave": "HOOKED",
+  "C_EquipmentSet.IgnoreSlotForSave": "HOOKED",
+  "C_EquipmentSet.ModifyEquipmentSet": "HOOKED",
+  "C_EquipmentSet.SaveEquipmentSet": "HOOKED",
+  "C_EquipmentSet.PickupEquipmentSet": "HOOKED",
+  "C_EquipmentSet.AssignSpecToEquipmentSet": "HOOKED",
+  "_about": "hooksecurefunc at PLAYER_LOGIN in every ring session. SlashCmdList.EQUIPSET is ABSENT at PLAYER_LOGIN (the /equipset handler is not yet in SlashCmdList), so the probe could never tell an /equipset swap from another caller of C_EquipmentSet.UseEquipmentSet: such swaps were attributed 'UseEquipmentSet (other caller)', and the swap_slash step was never marked."
+ },
+ "saved_sets_full_read": {
+  "source": "raw_rows",
+  "character": "Heeling Supreme, S9 PLAYER_LOGIN (a /reload)",
+  "finding": "Set ids start at 0. GetEquipmentSetInfo returns 9 values (name, iconFileID, setID, isEquipped, numItems, numEquipped, numInInventory, numLost, numIgnored). GetItemIDs is slot-keyed with holes (empty slots absent; slot 18, the ranged slot, used). GetIgnoredSlots answers all 19 slots. GetEquipmentSetAssignedSpec answers 1 for the assigned set and NO value at all for an unassigned one; GetEquipmentSetForSpec(1) answers 0 (set id 0) and GetEquipmentSetForSpec(2) answers no value. GetEquipmentSetID(name) answers the id. The two sets use two distinct icon file ids. Neither set read isEquipped true in any ring read (each had one item not worn).",
+  "C_EquipmentSet.CanUseEquipmentSets": [
+   true
+  ],
+  "C_EquipmentSet.GetNumEquipmentSets": [
+   2
+  ],
+  "C_EquipmentSet.GetEquipmentSetIDs": [
+   [
+    0,
+    1
+   ]
+  ],
+  "C_EquipmentSet.GetEquipmentSetForSpec(1)": [
+   0
+  ],
+  "C_EquipmentSet.GetEquipmentSetForSpec(2)": [],
+  "C_SpecializationInfo.GetActiveSpecGroup": [
+   1
+  ],
+  "secret_ids": 0,
+  "sets": [
+   {
+    "id": 0,
+    "C_EquipmentSet.GetEquipmentSetInfo": [
+     "Afflic",
+     132095,
+     0,
+     false,
+     9,
+     8,
+     0,
+     1,
+     0
+    ],
+    "C_EquipmentSet.GetItemIDs": [
+     {
+      "15": 2580,
+      "16": 4566,
+      "18": 11288,
+      "5": 2578,
+      "6": 253885,
+      "7": 4309,
+      "8": 2569,
+      "9": 4308,
+      "10": 4307
+     }
+    ],
+    "C_EquipmentSet.GetIgnoredSlots": [
+     [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+     ]
+    ],
+    "C_EquipmentSet.GetEquipmentSetAssignedSpec": [
+     1
+    ],
+    "C_EquipmentSet.EquipmentSetContainsLockedItems": [
+     false
+    ],
+    "C_EquipmentSet.GetEquipmentSetID(name)": [
+     0
+    ]
+   },
+   {
+    "id": 1,
+    "C_EquipmentSet.GetEquipmentSetInfo": [
+     "Fish",
+     132149,
+     1,
+     false,
+     9,
+     7,
+     1,
+     1,
+     0
+    ],
+    "C_EquipmentSet.GetItemIDs": [
+     {
+      "15": 2580,
+      "16": 6256,
+      "18": 11288,
+      "5": 2578,
+      "6": 253885,
+      "7": 4309,
+      "8": 2569,
+      "9": 4308,
+      "10": 4307
+     }
+    ],
+    "C_EquipmentSet.GetIgnoredSlots": [
+     [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+     ]
+    ],
+    "C_EquipmentSet.GetEquipmentSetAssignedSpec": [],
+    "C_EquipmentSet.EquipmentSetContainsLockedItems": [
+     false
+    ],
+    "C_EquipmentSet.GetEquipmentSetID(name)": [
+     1
+    ]
+   }
+  ]
+ },
+ "persistence_and_login_timing": {
+  "source": "raw_rows",
+  "finding": "GetEquipmentSetIDs and every per-set read answer at PLAYER_LOGIN, on a fresh login and after a /reload, with the ids, names, icons and the assignment unchanged across every ring session. On a fresh login (S1, S8) the bag-held items read as lost at PLAYER_LOGIN (numInInventory 0, numLost up) and as in the bags by the read at ACTIVE_TALENT_GROUP_CHANGED+1 s; after a /reload (S2, S9) the PLAYER_LOGIN read is already right. numLost at PLAYER_LOGIN is therefore not trustworthy on a fresh login. A character with no sets (Cabbage) reads CanUseEquipmentSets true, GetNumEquipmentSets 0, an empty id table, and no value from GetEquipmentSetForSpec(1) or (2).",
+  "reads": [
+   {
+    "stage": "PLAYER_LOGIN",
+    "inCombat": false,
+    "GetEquipmentSetIDs": [
+     [
+      0,
+      1
+     ]
+    ],
+    "GetEquipmentSetForSpec(1)": [
+     0
+    ],
+    "GetEquipmentSetForSpec(2)": [],
+    "sets": [
+     {
+      "id": 0,
+      "name": "Afflic",
+      "isEquipped": false,
+      "numItems": 9,
+      "numEquipped": 8,
+      "numInInventory": 0,
+      "numLost": 1,
+      "numIgnored": 0,
+      "GetEquipmentSetAssignedSpec": [
+       1
+      ]
+     },
+     {
+      "id": 1,
+      "name": "Fish",
+      "isEquipped": false,
+      "numItems": 9,
+      "numEquipped": 7,
+      "numInInventory": 0,
+      "numLost": 2,
+      "numIgnored": 0,
+      "GetEquipmentSetAssignedSpec": []
+     }
+    ],
+    "session": "S1",
+    "session_kind": "login"
+   },
+   {
+    "stage": "ACTIVE_TALENT_GROUP_CHANGED+1s",
+    "inCombat": false,
+    "GetEquipmentSetIDs": [
+     [
+      0,
+      1
+     ]
+    ],
+    "GetEquipmentSetForSpec(1)": [
+     0
+    ],
+    "GetEquipmentSetForSpec(2)": [],
+    "sets": [
+     {
+      "id": 0,
+      "name": "Afflic",
+      "isEquipped": false,
+      "numItems": 9,
+      "numEquipped": 8,
+      "numInInventory": 1,
+      "numLost": 0,
+      "numIgnored": 0,
+      "GetEquipmentSetAssignedSpec": [
+       1
+      ]
+     },
+     {
+      "id": 1,
+      "name": "Fish",
+      "isEquipped": false,
+      "numItems": 9,
+      "numEquipped": 7,
+      "numInInventory": 2,
+      "numLost": 0,
+      "numIgnored": 0,
+      "GetEquipmentSetAssignedSpec": []
+     }
+    ],
+    "session": "S1",
+    "session_kind": "login"
+   },
+   {
+    "stage": "PLAYER_ENTERING_WORLD+6s",
+    "inCombat": false,
+    "GetEquipmentSetIDs": [
+     [
+      0,
+      1
+     ]
+    ],
+    "GetEquipmentSetForSpec(1)": [
+     0
+    ],
+    "GetEquipmentSetForSpec(2)": [],
+    "sets": [
+     {
+      "id": 0,
+      "name": "Afflic",
+      "isEquipped": false,
+      "numItems": 9,
+      "numEquipped": 8,
+      "numInInventory": 1,
+      "numLost": 0,
+      "numIgnored": 0,
+      "GetEquipmentSetAssignedSpec": [
+       1
+      ]
+     },
+     {
+      "id": 1,
+      "name": "Fish",
+      "isEquipped": false,
+      "numItems": 9,
+      "numEquipped": 7,
+      "numInInventory": 2,
+      "numLost": 0,
+      "numIgnored": 0,
+      "GetEquipmentSetAssignedSpec": []
+     }
+    ],
+    "session": "S1",
+    "session_kind": "login"
+   },
+   {
+    "stage": "PLAYER_LOGIN",
+    "inCombat": false,
+    "GetEquipmentSetIDs": [
+     [
+      0,
+      1
+     ]
+    ],
+    "GetEquipmentSetForSpec(1)": [
+     0
+    ],
+    "GetEquipmentSetForSpec(2)": [],
+    "sets": [
+     {
+      "id": 0,
+      "name": "Afflic",
+      "isEquipped": false,
+      "numItems": 9,
+      "numEquipped": 8,
+      "numInInventory": 1,
+      "numLost": 0,
+      "numIgnored": 0,
+      "GetEquipmentSetAssignedSpec": [
+       1
+      ]
+     },
+     {
+      "id": 1,
+      "name": "Fish",
+      "isEquipped": false,
+      "numItems": 9,
+      "numEquipped": 7,
+      "numInInventory": 2,
+      "numLost": 0,
+      "numIgnored": 0,
+      "GetEquipmentSetAssignedSpec": []
+     }
+    ],
+    "session": "S2",
+    "session_kind": "reload"
+   },
+   {
+    "stage": "PLAYER_ENTERING_WORLD+6s",
+    "inCombat": false,
+    "GetEquipmentSetIDs": [
+     [
+      0,
+      1
+     ]
+    ],
+    "GetEquipmentSetForSpec(1)": [
+     0
+    ],
+    "GetEquipmentSetForSpec(2)": [],
+    "sets": [
+     {
+      "id": 0,
+      "name": "Afflic",
+      "isEquipped": false,
+      "numItems": 9,
+      "numEquipped": 8,
+      "numInInventory": 1,
+      "numLost": 0,
+      "numIgnored": 0,
+      "GetEquipmentSetAssignedSpec": [
+       1
+      ]
+     },
+     {
+      "id": 1,
+      "name": "Fish",
+      "isEquipped": false,
+      "numItems": 9,
+      "numEquipped": 7,
+      "numInInventory": 2,
+      "numLost": 0,
+      "numIgnored": 0,
+      "GetEquipmentSetAssignedSpec": []
+     }
+    ],
+    "session": "S2",
+    "session_kind": "reload"
+   },
+   {
+    "stage": "PLAYER_LOGIN",
+    "inCombat": false,
+    "GetEquipmentSetIDs": [
+     [
+      0,
+      1
+     ]
+    ],
+    "GetEquipmentSetForSpec(1)": [
+     0
+    ],
+    "GetEquipmentSetForSpec(2)": [],
+    "sets": [
+     {
+      "id": 0,
+      "name": "Afflic",
+      "isEquipped": false,
+      "numItems": 9,
+      "numEquipped": 8,
+      "numInInventory": 0,
+      "numLost": 1,
+      "numIgnored": 0,
+      "GetEquipmentSetAssignedSpec": [
+       1
+      ]
+     },
+     {
+      "id": 1,
+      "name": "Fish",
+      "isEquipped": false,
+      "numItems": 9,
+      "numEquipped": 7,
+      "numInInventory": 0,
+      "numLost": 2,
+      "numIgnored": 0,
+      "GetEquipmentSetAssignedSpec": []
+     }
+    ],
+    "session": "S8",
+    "session_kind": "login"
+   },
+   {
+    "stage": "ACTIVE_TALENT_GROUP_CHANGED+1s",
+    "inCombat": false,
+    "GetEquipmentSetIDs": [
+     [
+      0,
+      1
+     ]
+    ],
+    "GetEquipmentSetForSpec(1)": [
+     0
+    ],
+    "GetEquipmentSetForSpec(2)": [],
+    "sets": [
+     {
+      "id": 0,
+      "name": "Afflic",
+      "isEquipped": false,
+      "numItems": 9,
+      "numEquipped": 8,
+      "numInInventory": 1,
+      "numLost": 0,
+      "numIgnored": 0,
+      "GetEquipmentSetAssignedSpec": [
+       1
+      ]
+     },
+     {
+      "id": 1,
+      "name": "Fish",
+      "isEquipped": false,
+      "numItems": 9,
+      "numEquipped": 7,
+      "numInInventory": 2,
+      "numLost": 0,
+      "numIgnored": 0,
+      "GetEquipmentSetAssignedSpec": []
+     }
+    ],
+    "session": "S8",
+    "session_kind": "login"
+   },
+   {
+    "stage": "PLAYER_ENTERING_WORLD+6s",
+    "inCombat": false,
+    "GetEquipmentSetIDs": [
+     [
+      0,
+      1
+     ]
+    ],
+    "GetEquipmentSetForSpec(1)": [
+     0
+    ],
+    "GetEquipmentSetForSpec(2)": [],
+    "sets": [
+     {
+      "id": 0,
+      "name": "Afflic",
+      "isEquipped": false,
+      "numItems": 9,
+      "numEquipped": 8,
+      "numInInventory": 1,
+      "numLost": 0,
+      "numIgnored": 0,
+      "GetEquipmentSetAssignedSpec": [
+       1
+      ]
+     },
+     {
+      "id": 1,
+      "name": "Fish",
+      "isEquipped": false,
+      "numItems": 9,
+      "numEquipped": 7,
+      "numInInventory": 2,
+      "numLost": 0,
+      "numIgnored": 0,
+      "GetEquipmentSetAssignedSpec": []
+     }
+    ],
+    "session": "S8",
+    "session_kind": "login"
+   },
+   {
+    "stage": "PLAYER_LOGIN",
+    "inCombat": false,
+    "GetEquipmentSetIDs": [
+     [
+      0,
+      1
+     ]
+    ],
+    "GetEquipmentSetForSpec(1)": [
+     0
+    ],
+    "GetEquipmentSetForSpec(2)": [],
+    "sets": [
+     {
+      "id": 0,
+      "name": "Afflic",
+      "isEquipped": false,
+      "numItems": 9,
+      "numEquipped": 8,
+      "numInInventory": 0,
+      "numLost": 1,
+      "numIgnored": 0,
+      "GetEquipmentSetAssignedSpec": [
+       1
+      ]
+     },
+     {
+      "id": 1,
+      "name": "Fish",
+      "isEquipped": false,
+      "numItems": 9,
+      "numEquipped": 7,
+      "numInInventory": 1,
+      "numLost": 1,
+      "numIgnored": 0,
+      "GetEquipmentSetAssignedSpec": []
+     }
+    ],
+    "session": "S9",
+    "session_kind": "reload"
+   },
+   {
+    "stage": "PLAYER_ENTERING_WORLD+6s",
+    "inCombat": false,
+    "GetEquipmentSetIDs": [
+     [
+      0,
+      1
+     ]
+    ],
+    "GetEquipmentSetForSpec(1)": [
+     0
+    ],
+    "GetEquipmentSetForSpec(2)": [],
+    "sets": [
+     {
+      "id": 0,
+      "name": "Afflic",
+      "isEquipped": false,
+      "numItems": 9,
+      "numEquipped": 8,
+      "numInInventory": 0,
+      "numLost": 1,
+      "numIgnored": 0,
+      "GetEquipmentSetAssignedSpec": [
+       1
+      ]
+     },
+     {
+      "id": 1,
+      "name": "Fish",
+      "isEquipped": false,
+      "numItems": 9,
+      "numEquipped": 7,
+      "numInInventory": 1,
+      "numLost": 1,
+      "numIgnored": 0,
+      "GetEquipmentSetAssignedSpec": []
+     }
+    ],
+    "session": "S9",
+    "session_kind": "reload"
+   },
+   {
+    "stage": "ACTIVE_TALENT_GROUP_CHANGED+1s",
+    "inCombat": false,
+    "GetEquipmentSetIDs": [
+     [
+      0,
+      1
+     ]
+    ],
+    "GetEquipmentSetForSpec(1)": [
+     0
+    ],
+    "GetEquipmentSetForSpec(2)": [],
+    "sets": [
+     {
+      "id": 0,
+      "name": "Afflic",
+      "isEquipped": false,
+      "numItems": 9,
+      "numEquipped": 8,
+      "numInInventory": 0,
+      "numLost": 1,
+      "numIgnored": 0,
+      "GetEquipmentSetAssignedSpec": [
+       1
+      ]
+     },
+     {
+      "id": 1,
+      "name": "Fish",
+      "isEquipped": false,
+      "numItems": 9,
+      "numEquipped": 7,
+      "numInInventory": 1,
+      "numLost": 1,
+      "numIgnored": 0,
+      "GetEquipmentSetAssignedSpec": []
+     }
+    ],
+    "session": "S9",
+    "session_kind": "reload"
+   }
+  ],
+  "no_sets_character": {
+   "character": "Cabbage Supreme, S3 PLAYER_LOGIN",
+   "canUse": [
+    true
+   ],
+   "num": [
+    0
+   ],
+   "ids": [
+    {}
+   ],
+   "GetEquipmentSetForSpec(1)": [],
+   "GetEquipmentSetForSpec(2)": []
+  }
+ },
+ "stamp_reads": {
+  "source": "raw_rows",
+  "finding": "At every kill XP line and 1 s into combat the stamp reads answer with plain values (no '<secret>'): GetActiveSpecGroup 1 (the global GetActiveSpecGroup is nil), GetActiveConfigID, and every set's isEquipped. No PLAYER_DEAD and no dungeon exit fired in the ring, so the stamp at a death or a run's close is not in this record.",
+  "distinct_stamps": [
+   {
+    "activeConfigID": [
+     11985453
+    ],
+    "activeSpecGroup": [
+     1
+    ],
+    "activeSpecGroupGlobal": "ABSENT",
+    "combat": true,
+    "isEquipped": {
+     "0": false,
+     "1": false
+    },
+    "where": "combat+1s"
+   },
+   {
+    "activeConfigID": [
+     11985453
+    ],
+    "activeSpecGroup": [
+     1
+    ],
+    "activeSpecGroupGlobal": "ABSENT",
+    "combat": true,
+    "isEquipped": {
+     "0": false,
+     "1": false
+    },
+    "where": "kill XP line"
+   }
+  ],
+  "kill_xp_lines_stamped": 19
+ },
+ "first_session": {
+  "source": "ForeverProbeDB of the first session (Heeling Supreme, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
+  "character": "Heeling Supreme, warlock 15, fresh login; its first two equipment sets",
+  "before_any_set": {
+   "stages": [
+    "PLAYER_LOGIN",
+    "ACTIVE_TALENT_GROUP_CHANGED+1s",
+    "PLAYER_ENTERING_WORLD+6s"
+   ],
+   "CanUseEquipmentSets": [
+    true
+   ],
+   "GetNumEquipmentSets": [
+    0
+   ],
+   "GetEquipmentSetIDs": [
+    []
+   ],
+   "GetEquipmentSetForSpec(1)": [],
+   "GetEquipmentSetForSpec(2)": [],
+   "C_SpecializationInfo.GetActiveSpecGroup": [
+    1
+   ]
+  },
+  "create_set": {
+   "finding": "Opening the save dialog called ClearIgnoredSlotsForSave and IgnoreSlotForSave(4) and (19) (Blizzard's PaperDollFrame pre-ignoring the shirt and tabard slots); saving called ClearIgnoredSlotsForSave, fired EQUIPMENT_SETS_CHANGED (no payload) and CreateEquipmentSet(name, icon), whose post-hook row lands after the event. The first set got id 0, the second id 1. Both were saved with 0 ignored slots.",
+   "first": {
+    "CreateEquipmentSet_args": [
+     "Dots",
+     134400
+    ],
+    "read": {
+     "stage": "EQUIPMENT_SETS_CHANGED",
+     "GetEquipmentSetIDs": [
+      [
+       0
+      ]
+     ],
+     "sets": [
+      {
+       "id": 0,
+       "name": "Dots",
+       "iconFileID": 134400,
+       "isEquipped": true,
+       "numItems": 9,
+       "numEquipped": 9,
+       "numInInventory": 0,
+       "numLost": 0,
+       "numIgnored": 0
+      }
+     ]
+    }
+   },
+   "second": {
+    "CreateEquipmentSet_args": [
+     "Fishing",
+     132149
+    ],
+    "read": {
+     "stage": "EQUIPMENT_SETS_CHANGED",
+     "GetEquipmentSetIDs": [
+      [
+       0,
+       1
+      ]
+     ],
+     "sets": [
+      {
+       "id": 0,
+       "name": "Dots",
+       "iconFileID": 134400,
+       "isEquipped": true,
+       "numItems": 9,
+       "numEquipped": 9,
+       "numInInventory": 0,
+       "numLost": 0,
+       "numIgnored": 0
+      },
+      {
+       "id": 1,
+       "name": "Fishing",
+       "iconFileID": 132149,
+       "isEquipped": true,
+       "numItems": 9,
+       "numEquipped": 9,
+       "numInInventory": 0,
+       "numLost": 0,
+       "numIgnored": 0
+      }
+     ]
+    }
+   }
+  },
+  "overlap": {
+   "finding": "Two sets holding the same items read isEquipped true at once (the read right after the second set was created).",
+   "read": {
+    "stage": "EQUIPMENT_SETS_CHANGED",
+    "GetEquipmentSetIDs": [
+     [
+      0,
+      1
+     ]
+    ],
+    "sets": [
+     {
+      "id": 0,
+      "name": "Dots",
+      "iconFileID": 134400,
+      "isEquipped": true,
+      "numItems": 9,
+      "numEquipped": 9,
+      "numInInventory": 0,
+      "numLost": 0,
+      "numIgnored": 0
+     },
+     {
+      "id": 1,
+      "name": "Fishing",
+      "iconFileID": 132149,
+      "isEquipped": true,
+      "numItems": 9,
+      "numEquipped": 9,
+      "numInInventory": 0,
+      "numLost": 0,
+      "numIgnored": 0
+     }
+    ]
+   }
+  },
+  "hand_change": {
+   "finding": "Moving one worn item (slot 16) to the bags by hand fired PLAYER_EQUIPMENT_CHANGED(16, false) and no swap event; both sets then read isEquipped false, numEquipped 8, numInInventory 1.",
+   "PLAYER_EQUIPMENT_CHANGED_args": [
+    61,
+    "Spell is not ready yet."
+   ],
+   "read": {
+    "stage": "hand_change+1s",
+    "GetEquipmentSetIDs": [
+     [
+      0,
+      1
+     ]
+    ],
+    "sets": [
+     {
+      "id": 0,
+      "name": "Dots",
+      "iconFileID": 134400,
+      "isEquipped": false,
+      "numItems": 9,
+      "numEquipped": 8,
+      "numInInventory": 1,
+      "numLost": 0,
+      "numIgnored": 0
+     },
+     {
+      "id": 1,
+      "name": "Fishing",
+      "iconFileID": 132149,
+      "isEquipped": false,
+      "numItems": 9,
+      "numEquipped": 8,
+      "numInInventory": 1,
+      "numLost": 0,
+      "numIgnored": 0
+     }
+    ]
+   },
+   "resave": "SaveEquipmentSet(1) afterwards (Blizzard's GameDialogDefs OnAccept) fired EQUIPMENT_SETS_CHANGED; set 1 then read isEquipped true again.",
+   "read_after_resave": {
+    "stage": "EQUIPMENT_SETS_CHANGED",
+    "GetEquipmentSetIDs": [
+     [
+      0,
+      1
+     ]
+    ],
+    "sets": [
+     {
+      "id": 0,
+      "name": "Dots",
+      "iconFileID": 134400,
+      "isEquipped": false,
+      "numItems": 9,
+      "numEquipped": 8,
+      "numInInventory": 1,
+      "numLost": 0,
+      "numIgnored": 0
+     },
+     {
+      "id": 1,
+      "name": "Fishing",
+      "iconFileID": 132149,
+      "isEquipped": true,
+      "numItems": 9,
+      "numEquipped": 9,
+      "numInInventory": 0,
+      "numLost": 0,
+      "numIgnored": 0
+     }
+    ]
+   }
+  },
+  "manager_swaps": {
+   "finding": "Three swaps through the character window's manager, out of combat. Each: EQUIPMENT_SWAP_PENDING (no payload) fired first, inside the UseEquipmentSet call (the post-hook rows of UseEquipmentSet and EquipmentManager_EquipSet land after it); EQUIPMENT_SWAP_FINISHED(true, setID) 0.088 to 0.179 s later; PLAYER_EQUIPMENT_CHANGED for the changed slot in the same frame, after FINISHED. isEquipped still reads the OLD set at FINISHED and the new set by the read 0.5 s later. No value secret.",
+   "swaps": [
+    {
+     "events_in_order": [
+      {
+       "name": "EQUIPMENT_SWAP_PENDING",
+       "args": [],
+       "isEquipped_at_it": {
+        "1": true,
+        "0": false
+       }
+      },
+      {
+       "name": "C_EquipmentSet.UseEquipmentSet (post-hook row)",
+       "args": [
+        0
+       ]
+      },
+      {
+       "name": "EquipmentManager_EquipSet (post-hook row)",
+       "args": [
+        0
+       ]
+      },
+      {
+       "name": "EQUIPMENT_SWAP_FINISHED",
+       "args": [
+        true,
+        0
+       ],
+       "seconds_after_PENDING": 0.119,
+       "isEquipped_at_it": {
+        "1": true,
+        "0": false
+       },
+       "secret": false
+      },
+      {
+       "name": "PLAYER_EQUIPMENT_CHANGED",
+       "args": [
+        16,
+        false
+       ],
+       "same_frame_as_FINISHED": true
+      }
+     ],
+     "read_0.5s_after": {
+      "stage": "swap+0.5s",
+      "GetEquipmentSetIDs": [
+       [
+        0,
+        1
+       ]
+      ],
+      "sets": [
+       {
+        "id": 0,
+        "name": "Dots",
+        "iconFileID": 134400,
+        "isEquipped": true,
+        "numItems": 9,
+        "numEquipped": 9,
+        "numInInventory": 0,
+        "numLost": 0,
+        "numIgnored": 0
+       },
+       {
+        "id": 1,
+        "name": "Fishing",
+        "iconFileID": 132149,
+        "isEquipped": false,
+        "numItems": 9,
+        "numEquipped": 8,
+        "numInInventory": 1,
+        "numLost": 0,
+        "numIgnored": 0
+       }
+      ]
+     }
+    },
+    {
+     "events_in_order": [
+      {
+       "name": "EQUIPMENT_SWAP_PENDING",
+       "args": [],
+       "isEquipped_at_it": {
+        "1": false,
+        "0": true
+       }
+      },
+      {
+       "name": "C_EquipmentSet.UseEquipmentSet (post-hook row)",
+       "args": [
+        1
+       ]
+      },
+      {
+       "name": "EquipmentManager_EquipSet (post-hook row)",
+       "args": [
+        1
+       ]
+      },
+      {
+       "name": "EQUIPMENT_SWAP_FINISHED",
+       "args": [
+        true,
+        1
+       ],
+       "seconds_after_PENDING": 0.179,
+       "isEquipped_at_it": {
+        "1": false,
+        "0": true
+       },
+       "secret": false
+      },
+      {
+       "name": "PLAYER_EQUIPMENT_CHANGED",
+       "args": [
+        16,
+        false
+       ],
+       "same_frame_as_FINISHED": true
+      }
+     ],
+     "read_0.5s_after": {
+      "stage": "swap+0.5s",
+      "GetEquipmentSetIDs": [
+       [
+        0,
+        1
+       ]
+      ],
+      "sets": [
+       {
+        "id": 0,
+        "name": "Dots",
+        "iconFileID": 134400,
+        "isEquipped": false,
+        "numItems": 9,
+        "numEquipped": 8,
+        "numInInventory": 1,
+        "numLost": 0,
+        "numIgnored": 0
+       },
+       {
+        "id": 1,
+        "name": "Fishing",
+        "iconFileID": 132149,
+        "isEquipped": true,
+        "numItems": 9,
+        "numEquipped": 9,
+        "numInInventory": 0,
+        "numLost": 0,
+        "numIgnored": 0
+       }
+      ]
+     }
+    },
+    {
+     "events_in_order": [
+      {
+       "name": "EQUIPMENT_SWAP_PENDING",
+       "args": [],
+       "isEquipped_at_it": {
+        "1": true,
+        "0": false
+       }
+      },
+      {
+       "name": "C_EquipmentSet.UseEquipmentSet (post-hook row)",
+       "args": [
+        0
+       ]
+      },
+      {
+       "name": "EquipmentManager_EquipSet (post-hook row)",
+       "args": [
+        0
+       ]
+      },
+      {
+       "name": "EQUIPMENT_SWAP_FINISHED",
+       "args": [
+        true,
+        0
+       ],
+       "seconds_after_PENDING": 0.088,
+       "isEquipped_at_it": {
+        "1": true,
+        "0": false
+       },
+       "secret": false
+      },
+      {
+       "name": "PLAYER_EQUIPMENT_CHANGED",
+       "args": [
+        16,
+        false
+       ],
+       "same_frame_as_FINISHED": true
+      }
+     ],
+     "read_0.5s_after": {
+      "stage": "swap+0.5s",
+      "GetEquipmentSetIDs": [
+       [
+        0,
+        1
+       ]
+      ],
+      "sets": [
+       {
+        "id": 0,
+        "name": "Dots",
+        "iconFileID": 134400,
+        "isEquipped": true,
+        "numItems": 9,
+        "numEquipped": 9,
+        "numInInventory": 0,
+        "numLost": 0,
+        "numIgnored": 0
+       },
+       {
+        "id": 1,
+        "name": "Fishing",
+        "iconFileID": 132149,
+        "isEquipped": false,
+        "numItems": 9,
+        "numEquipped": 8,
+        "numInInventory": 1,
+        "numLost": 0,
+        "numIgnored": 0
+       }
+      ]
+     }
+    }
+   ]
+  },
+  "hooks_at_PLAYER_LOGIN": {
+   "C_EquipmentSet.ClearIgnoredSlotsForSave": "HOOKED",
+   "SlashCmdList.EQUIPSET": "ABSENT",
+   "C_EquipmentSet.AssignSpecToEquipmentSet": "HOOKED",
+   "C_EquipmentSet.DeleteEquipmentSet": "HOOKED",
+   "C_EquipmentSet.UnignoreSlotForSave": "HOOKED",
+   "EquipmentManager_EquipSet": "HOOKED",
+   "C_EquipmentSet.PickupEquipmentSet": "HOOKED",
+   "C_EquipmentSet.SaveEquipmentSet": "HOOKED",
+   "C_EquipmentSet.CreateEquipmentSet": "HOOKED",
+   "C_EquipmentSet.ModifyEquipmentSet": "HOOKED",
+   "C_EquipmentSet.UnassignEquipmentSetSpec": "HOOKED",
+   "C_EquipmentSet.UseEquipmentSet": "HOOKED",
+   "C_EquipmentSet.IgnoreSlotForSave": "HOOKED"
+  },
+  "event_registration": {
+   "EQUIPMENT_SETS_CHANGED": "known",
+   "EQUIPMENT_SWAP_PENDING": "known",
+   "EQUIPMENT_SWAP_FINISHED": "known",
+   "ACTIVE_TALENT_GROUP_CHANGED": "known",
+   "PLAYER_EQUIPMENT_CHANGED": "known",
+   "UI_ERROR_MESSAGE": "known"
+  },
+  "UI_ERROR_MESSAGE_in_session": {
+   "_about": "32 fired; none from a swap (every swap here succeeded).",
+   "by_message": {
+    "61 'Spell is not ready yet.'": 25,
+    "402 'Out of range.'": 3,
+    "282 'You are facing the wrong way!'": 3,
+    "57 'You are dead'": 1
+   }
+  }
+ },
+ "set_operations_observed": {
+  "source": "orchestrator read of the probe SavedVariables on 2026-10-07, raw rows rotated out of the ring since",
+  "character": "Heeling Supreme",
+  "sets": "/fprobe sets listed id 0 'Afflic' (equipped) and id 1 'Fish'.",
+  "assignment": "AssignSpecToEquipmentSet(1, 1), then GetEquipmentSetForSpec(1) = 1. AssignSpecToEquipmentSet(0, 2), with spec group 2 LOCKED, was stored: GetEquipmentSetForSpec(2) = 0.",
+  "rename": "Renaming set id 0 ('Dots' -> 'Afflic') kept id 0.",
+  "delete_and_recreate": "Deleting set id 1 and then creating a new set gave the new set id 1 (the deleted id, reused).",
+  "missing_item": "With one of the set's items put in the bank: numLost 1. Swapping to that set: EQUIPMENT_SWAP_FINISHED result true.",
+  "refused_swap": "With an item of the set held on the cursor, C_EquipmentSet.UseEquipmentSet fired UI_ERROR_MESSAGE (1061, \"You can't do that right now.\") and NO EQUIPMENT_SWAP_PENDING and no EQUIPMENT_SWAP_FINISHED.",
+  "combat_swaps": "In combat (after PLAYER_REGEN_DISABLED), four swaps: two through the manager (UseEquipmentSet with EquipmentManager_EquipSet) and two through /equipset (UseEquipmentSet without EquipmentManager_EquipSet). Each fired EQUIPMENT_SWAP_PENDING, then EQUIPMENT_SWAP_FINISHED(true, setID) about 0.18 s later.",
+  "script_swaps": "Out of combat, /fprobe use swaps fired EQUIPMENT_SWAP_PENDING then EQUIPMENT_SWAP_FINISHED(true) within 0.1 to 0.2 s."
+ },
+ "set_operations_from_summaries": {
+  "source": "progress_summary only (Heeling Supreme; every step below last written 2026-10-07 between 14:17 and 20:43 local, before the ring, except set_missing, set_icons, reload and relog_sets, re-marked in the ring)",
+  "ids": "Set ids start at 0 (raw: ids 0 and 1). set_a: 'set Fish id 1, 9 items, 0 ignored' (the last of 2 marks; set_b, a set with an ignored slot, was never marked).",
+  "rename_keeps_id": "set_rename: 'id 0 kept: Dots -> Afflic'.",
+  "deleted_id_reused": "set_delete: 'set Fishing (id 1) gone'; set_recreate: 'new set Fish got id 1 (a deleted id, REUSED)'.",
+  "assignment": "assign_active (2 marks): 'AssignSpecToEquipmentSet(0, 1): returns 0; assigned now 1; ForSpec(1) 0, ForSpec(2) nil'. assign_two: 'AssignSpecToEquipmentSet(0, 2): returns 0; assigned now 2; ForSpec(1) 1, ForSpec(2) 0' (spec group 2 is locked; the assignment is stored and read back). 'returns 0' means the call returned no values. The ring's raw reads show the final state: set 0 assigned to 1, ForSpec(1) 0, ForSpec(2) no value.",
+  "swap_paths": "swap_manager (16 marks): last 'result true, setID 0, via UseEquipmentSet (other caller)'. swap_script (2): 'result true, setID 0, via fprobe use'. swap_slash: never marked (see hooks._about: /equipset swaps land under 'other caller').",
+  "combat": "swap_combat (4 marks): 'result true, setID 0, via UseEquipmentSet (other caller), in combat'.",
+  "missing_item": "set_missing (18 marks, written in the ring too): 'Fish: numLost 1, numInInventory 1'. swap_missing: 'result true, setID 1, via manager, numLost at call 1': a swap with an item missing reports success.",
+  "refused_swap": "swap_locked: 'EQUIPMENT_SWAP_FINISHED did NOT fire within 3 s' (a /fprobe use with an item on the cursor or a cast in progress).",
+  "overlap": "set_overlap (2 marks): '2 sets read as equipped at once'.",
+  "hand_change": "hand_change (6 marks): 'set id 0 no longer reads equipped (now false)'.",
+  "icons": "set_icons: '2 distinct icon file ids' (raw: 132095 and 132149).",
+  "persistence": "relog_sets (12 marks): '2 sets answered at PLAYER_LOGIN'; reload (6): '2 sets read after /reload'."
+ },
+ "checklist_progress": {
+  "_about": "progress_summary for the 0359 steps (and the 0355 steps that carry the stamp), by character.",
+  "never_marked": [
+   "set_b",
+   "swap_slash",
+   "dgn_close"
+  ],
+  "by_character": {
+   "Heeling": {
+    "login_sets": {
+     "n": 13,
+     "first": "2026-10-07 14:13:50 local",
+     "last": "2026-10-08 21:04:18 local",
+     "last_summary": "2 sets at PLAYER_LOGIN",
+     "last_summary_written_in_ring": true
+    },
+    "set_a": {
+     "n": 2,
+     "first": "2026-10-07 14:17:06 local",
+     "last": "2026-10-07 19:05:52 local",
+     "last_summary": "set Fish id 1, 9 items, 0 ignored",
+     "last_summary_written_in_ring": false
+    },
+    "assign_active": {
+     "n": 2,
+     "first": "2026-10-07 19:25:49 local",
+     "last": "2026-10-07 19:27:47 local",
+     "last_summary": "AssignSpecToEquipmentSet(0, 1): returns 0; assigned now 1; ForSpec(1) 0, ForSpec(2) nil",
+     "last_summary_written_in_ring": false
+    },
+    "assign_two": {
+     "n": 1,
+     "first": "2026-10-07 19:26:01 local",
+     "last": "2026-10-07 19:26:01 local",
+     "last_summary": "AssignSpecToEquipmentSet(0, 2): returns 0; assigned now 2; ForSpec(1) 1, ForSpec(2) 0",
+     "last_summary_written_in_ring": false
+    },
+    "swap_manager": {
+     "n": 16,
+     "first": "2026-10-07 14:17:34 local",
+     "last": "2026-10-07 19:28:42 local",
+     "last_summary": "result true, setID 0, via UseEquipmentSet (other caller)",
+     "last_summary_written_in_ring": false
+    },
+    "swap_script": {
+     "n": 2,
+     "first": "2026-10-07 19:27:30 local",
+     "last": "2026-10-07 19:27:39 local",
+     "last_summary": "result true, setID 0, via fprobe use",
+     "last_summary_written_in_ring": false
+    },
+    "set_overlap": {
+     "n": 2,
+     "first": "2026-10-07 14:17:18 local",
+     "last": "2026-10-07 19:05:52 local",
+     "last_summary": "2 sets read as equipped at once",
+     "last_summary_written_in_ring": false
+    },
+    "hand_change": {
+     "n": 6,
+     "first": "2026-10-07 14:17:24 local",
+     "last": "2026-10-07 20:42:45 local",
+     "last_summary": "set id 0 no longer reads equipped (now false)",
+     "last_summary_written_in_ring": false
+    },
+    "swap_combat": {
+     "n": 4,
+     "first": "2026-10-07 19:28:19 local",
+     "last": "2026-10-07 19:28:42 local",
+     "last_summary": "result true, setID 0, via UseEquipmentSet (other caller), in combat",
+     "last_summary_written_in_ring": false
+    },
+    "set_missing": {
+     "n": 18,
+     "first": "2026-10-07 19:01:17 local",
+     "last": "2026-10-08 21:09:58 local",
+     "last_summary": "Fish: numLost 1, numInInventory 1",
+     "last_summary_written_in_ring": true
+    },
+    "swap_missing": {
+     "n": 1,
+     "first": "2026-10-07 19:07:39 local",
+     "last": "2026-10-07 19:07:39 local",
+     "last_summary": "result true, setID 1, via manager, numLost at call 1",
+     "last_summary_written_in_ring": false
+    },
+    "swap_locked": {
+     "n": 1,
+     "first": "2026-10-07 19:25:08 local",
+     "last": "2026-10-07 19:25:08 local",
+     "last_summary": "EQUIPMENT_SWAP_FINISHED did NOT fire within 3 s",
+     "last_summary_written_in_ring": false
+    },
+    "set_rename": {
+     "n": 1,
+     "first": "2026-10-07 19:05:34 local",
+     "last": "2026-10-07 19:05:34 local",
+     "last_summary": "id 0 kept: Dots -> Afflic",
+     "last_summary_written_in_ring": false
+    },
+    "set_delete": {
+     "n": 1,
+     "first": "2026-10-07 19:05:46 local",
+     "last": "2026-10-07 19:05:46 local",
+     "last_summary": "set Fishing (id 1) gone",
+     "last_summary_written_in_ring": false
+    },
+    "set_recreate": {
+     "n": 1,
+     "first": "2026-10-07 19:05:52 local",
+     "last": "2026-10-07 19:05:52 local",
+     "last_summary": "new set Fish got id 1 (a deleted id, REUSED)",
+     "last_summary_written_in_ring": false
+    },
+    "set_icons": {
+     "n": 66,
+     "first": "2026-10-07 14:17:18 local",
+     "last": "2026-10-08 21:09:58 local",
+     "last_summary": "2 distinct icon file ids",
+     "last_summary_written_in_ring": true
+    },
+    "reload": {
+     "n": 6,
+     "first": "2026-10-07 19:10:54 local",
+     "last": "2026-10-08 21:04:22 local",
+     "last_summary": "2 sets read after /reload",
+     "last_summary_written_in_ring": true
+    },
+    "relog_sets": {
+     "n": 12,
+     "first": "2026-10-07 19:01:17 local",
+     "last": "2026-10-08 21:04:18 local",
+     "last_summary": "2 sets answered at PLAYER_LOGIN",
+     "last_summary_written_in_ring": true
+    },
+    "kill_xp": {
+     "n": 92,
+     "first": "2026-10-07 14:14:54 local",
+     "last": "2026-10-08 20:58:00 local",
+     "last_summary": "line 0.00 s after PARTY_KILL, name match true, spec group 1",
+     "last_summary_written_in_ring": true
+    },
+    "death_mob": {
+     "n": 6,
+     "first": "2026-10-07 14:15:25 local",
+     "last": "2026-10-07 19:36:06 local",
+     "last_summary": "9 recap events, first: SPELL_DAMAGE by Kolkar Stormer Supreme (spell 6535), spec group 1",
+     "last_summary_written_in_ring": false
+    }
+   },
+   "Powerbottom": {
+    "login_sets": {
+     "n": 1,
+     "first": "2026-10-08 15:29:36 local",
+     "last": "2026-10-08 15:29:36 local",
+     "last_summary": "0 sets at PLAYER_LOGIN",
+     "last_summary_written_in_ring": false
+    }
+   },
+   "Cabbage": {
+    "login_sets": {
+     "n": 19,
+     "first": "2026-10-07 15:05:59 local",
+     "last": "2026-10-08 20:39:07 local",
+     "last_summary": "0 sets at PLAYER_LOGIN",
+     "last_summary_written_in_ring": true
+    }
+   },
+   "Tittee": {
+    "login_sets": {
+     "n": 2,
+     "first": "2026-10-08 15:27:58 local",
+     "last": "2026-10-08 19:58:47 local",
+     "last_summary": "0 sets at PLAYER_LOGIN",
+     "last_summary_written_in_ring": false
+    }
+   },
+   "Turnip": {
+    "login_sets": {
+     "n": 1,
+     "first": "2026-10-08 15:30:19 local",
+     "last": "2026-10-08 15:30:19 local",
+     "last_summary": "0 sets at PLAYER_LOGIN",
+     "last_summary_written_in_ring": false
+    }
+   },
+   "Lurch": {
+    "login_sets": {
+     "n": 1,
+     "first": "2026-10-08 15:29:57 local",
+     "last": "2026-10-08 15:29:57 local",
+     "last_summary": "0 sets at PLAYER_LOGIN",
+     "last_summary_written_in_ring": false
+    }
+   }
+  }
+ }
+}
