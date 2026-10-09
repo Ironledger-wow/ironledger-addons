@@ -47,7 +47,9 @@
     "GetPVPRankInfo",
     "GetLootSlotInfo",
     "GetLootSlotType",
-    "GetLootSourceInfo"
+    "GetLootSourceInfo",
+    "TakeTaxiNode",
+    "TaxiNodeCost"
   ],
   "unknown_events": [
     "BANK_TABS_CHANGED"

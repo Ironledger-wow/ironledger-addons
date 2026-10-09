@@ -515,9 +515,20 @@ end
 -- an empty list models the map-closed read (NumTaxiNodes() == 0), which must NOT clear
 -- the accumulated set. MOCK_ADD_TAXI_NODE appends one node; MOCK_CLEAR_TAXI_NODES resets.
 function MOCK_CLEAR_TAXI_NODES() MOCK.taxiNodes = {} end
-function MOCK_ADD_TAXI_NODE(name, ntype)
-    MOCK.taxiNodes[#MOCK.taxiNodes + 1] = { name = name, type = ntype }
+function MOCK_ADD_TAXI_NODE(name, ntype, cost)
+    MOCK.taxiNodes[#MOCK.taxiNodes + 1] = { name = name, type = ntype, cost = cost }
 end
+-- ADR 0336 (taxi ledger): the modern node list C_TaxiMap.GetAllTaxiNodes answers (an array of
+-- { nodeID, name, slotIndex, state } whose ORDER is independent of the legacy slot order),
+-- the calls the BASE TakeTaxiNode saw, the mapIDs the node list was asked with, a counter of
+-- taxi accessor reads (the "inert means no reads" spec) and per-accessor raise switches.
+MOCK.taxiModern = {}
+MOCK.taxiTakeCalls = {}
+MOCK.taxiMapArgs = {}
+MOCK.taxiApiReads = 0
+MOCK.taxiErr = {}
+function MOCK_SET_TAXI_MODERN(entries) MOCK.taxiModern = entries or {} end
+function MOCK_TAXI_ERR(name, flag) MOCK.taxiErr[name] = flag and true or nil end
 
 -- Received-mail inbox setters (ADR 0129 items; ADR 0202 cash; ADR 0270 daysLeft/wasRead).
 -- Build the inbox the collect hooks read. MOCK_ADD_INBOX_MAIL appends one mail (sender +
@@ -1499,12 +1510,34 @@ C_SkillInfo = {
 -- type string ("CURRENT" where the character stands / "REACHABLE" directly flyable / "NONE"
 -- multi-hop-only). Bare globals, exactly as the live client exposes them.
 function NumTaxiNodes() return #MOCK.taxiNodes end
+local function _taxiEnter(name)
+    MOCK.taxiApiReads = MOCK.taxiApiReads + 1
+    if MOCK.taxiErr[name] then error(name .. " (mock taxi error)", 0) end
+end
 function TaxiNodeName(i)
+    _taxiEnter("TaxiNodeName")
     local n = MOCK.taxiNodes[i]; return n and n.name or nil
 end
 function TaxiNodeGetType(i)
+    _taxiEnter("TaxiNodeGetType")
     local n = MOCK.taxiNodes[i]; return n and n.type or nil
 end
+-- ADR 0336 (taxi ledger): the fare of slot i (togglable: Forever lists it), the BASE
+-- TakeTaxiNode the addon's `if TakeTaxiNode and hooksecurefunc` guard post-hooks (it records
+-- each call so a spec can prove the hook is a post-hook, never a replacement), and the modern
+-- node list. All three are in _TOGGLABLE_API: absent on a profile that does not list them.
+function TaxiNodeCost(i)
+    _taxiEnter("TaxiNodeCost")
+    local n = MOCK.taxiNodes[i]; return n and n.cost or nil
+end
+function TakeTaxiNode(slot) MOCK.taxiTakeCalls[#MOCK.taxiTakeCalls + 1] = { slot } end
+C_TaxiMap = {
+    GetAllTaxiNodes = function(mapID)
+        _taxiEnter("GetAllTaxiNodes")
+        MOCK.taxiMapArgs[#MOCK.taxiMapArgs + 1] = { mapID }
+        return MOCK.taxiModern
+    end,
+}
 
 -- Mailbox inbox reads + hookable collect calls the received-mail capture uses (ADR 0129).
 -- These mirror the live Classic mail API the addon's snapshotInbox (ADR 0065) already reads,
@@ -3628,6 +3661,11 @@ local _TOGGLABLE_API = {
     -- Measured present on the Forever beta (forever_beta_1.60.1.70291_legacy.json),
     -- absent from every `classic_era*` profile (Legacy does not exist pre-Cataclysm).
     "Constants.LegacyConsts", "C_Traits", "C_MajorFactions",
+    -- ADR 0336 (taxi ledger): the fare accessor, the flight call the ledger post-hooks and the
+    -- modern node list, measured PRESENT on the Forever beta (forever_beta_1.60.1.69977_ledger_pass.json
+    -- `taxi`), unmeasured on Era (out of scope). TaxiNodeName/TaxiNodeGetType/NumTaxiNodes stay
+    -- unconditional (the 0127 flight-points facet predates this).
+    "TakeTaxiNode", "TaxiNodeCost", "C_TaxiMap", "C_TaxiMap.GetAllTaxiNodes",
 }
 local function _nilTogglableApi(name)
     local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
@@ -5277,7 +5315,7 @@ class Addon:
         return [raw[k] for k in sorted(raw)]
 
     # known flight points (ADR 0127) ----------------------------------------
-    def set_taxi_nodes(self, nodes: list[dict]) -> None:
+    def set_taxi_nodes(self, nodes: list[dict], *, modern_order: list[int] | None = None) -> None:
         """Set the taxi-node list the map exposes on the NEXT ``taximap_opened()`` (ADR
         0127). ``nodes`` is a list of ``{"name": <str>, "type": <str>}`` where ``type`` is
         ``"CURRENT"`` (where the character stands), ``"REACHABLE"`` (directly flyable /
@@ -5288,7 +5326,40 @@ class Addon:
         map-closed read (``NumTaxiNodes()`` == 0), which must NOT clear the accumulated set."""
         self.g.MOCK_CLEAR_TAXI_NODES()
         for n in nodes:
-            self.g.MOCK_ADD_TAXI_NODE(n["name"], n.get("type"))
+            self.g.MOCK_ADD_TAXI_NODE(self._taxi_val(n["name"]), n.get("type"),
+                                      self._taxi_val(n.get("cost")))
+        # ADR 0336 (taxi ledger): a node may also carry ``cost`` (copper TaxiNodeCost(i) answers;
+        # None answers nil, "secret" answers the secret value) and ``node_id`` (the modern list's
+        # nodeID). When any node has a node_id the modern list C_TaxiMap.GetAllTaxiNodes answers is
+        # built as {nodeID, name, slotIndex = 1-based list position, state} per node (state 0 on
+        # CURRENT, 2 on REACHABLE, 3 otherwise); ``modern_order`` (a list of slot indices)
+        # permutes the array so list order differs from slot order. Otherwise it answers {}.
+        entries = []
+        if any("node_id" in n for n in nodes):
+            state = {"CURRENT": 0, "REACHABLE": 2}
+            for i, n in enumerate(nodes, start=1):
+                if "node_id" not in n:
+                    continue
+                entries.append({"nodeID": n["node_id"], "name": n["name"], "slotIndex": i,
+                                "state": state.get(n.get("type"), 3)})
+            if modern_order is not None:
+                by_slot = {e["slotIndex"]: e for e in entries}
+                entries = [by_slot[i] for i in modern_order if i in by_slot]
+        self.set_taxi_modern(entries)
+
+    def _taxi_val(self, v):
+        """A taxi mock value: the string ``"secret"`` becomes ``MOCK.SECRET_VALUE``."""
+        return self.g.MOCK.SECRET_VALUE if v == "secret" else v
+
+    def set_taxi_modern(self, entries) -> None:
+        """Set what ``C_TaxiMap.GetAllTaxiNodes`` answers (ADR 0336): a list of
+        ``{"nodeID", "name", "slotIndex", "state"?}`` dicts in the ARRAY order given (any value
+        may be ``"secret"``). ``[]`` answers an empty table. To model the accessor missing or
+        raising use ``absent_api=("C_TaxiMap.GetAllTaxiNodes",)`` / ``set_taxi_api_error``."""
+        tbl = self.lua.table()
+        for i, e in enumerate(entries or [], start=1):
+            tbl[i] = self.lua.table_from({k: self._taxi_val(v) for k, v in e.items()})
+        self.g.MOCK_SET_TAXI_MODERN(tbl)
 
     def taximap_opened(self) -> None:
         """Fire TAXIMAP_OPENED — the flight-point snapshot trigger (ADR 0127). The addon
@@ -5298,6 +5369,58 @@ class Addon:
         through the real OnEvent only if the addon registered TAXIMAP_OPENED (so the
         registration is itself under test)."""
         self.fire("TAXIMAP_OPENED")
+
+    # taxi ledger (ADR 0336) ---------------------------------------------------
+    def take_taxi_node(self, slot) -> None:
+        """Call the global ``TakeTaxiNode(slot)`` DIRECTLY so the addon's post-hook fires (a
+        function-call hook, like ``buy_trainer_service``). ``slot`` may be anything (``None``,
+        ``"secret"`` for the secret value). A Lua error from the hook propagates."""
+        self.g.TakeTaxiNode(self._taxi_val(slot))
+
+    def taxi_closed(self, times: int = 2) -> None:
+        """Fire TAXIMAP_CLOSED ``times`` times (measured: twice per flight, and once at /reload
+        and logout with no map open)."""
+        for _ in range(times):
+            self.fire("TAXIMAP_CLOSED")
+
+    def control_lost(self) -> None:
+        """Fire PLAYER_CONTROL_LOST (the takeoff, but also any stun or fear)."""
+        self.fire("PLAYER_CONTROL_LOST")
+
+    def control_gained(self) -> None:
+        """Fire PLAYER_CONTROL_GAINED (the landing)."""
+        self.fire("PLAYER_CONTROL_GAINED")
+
+    def taxi_ledger(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's ``["taxiLedger"]`` ring (ADR 0336) as a Python list in key order;
+        empty when the section is unwritten."""
+        raw = self.char(realm, name).get("taxiLedger")
+        if not isinstance(raw, dict):
+            return []
+        return [dict(raw[k]) for k in sorted(raw)]
+
+    def taxi_take_calls(self) -> list:
+        """The slots the BASE ``TakeTaxiNode`` saw (proves the ledger hook is a post-hook)."""
+        t = self.g.MOCK.taxiTakeCalls
+        return [t[i][1] for i in sorted(t.keys())]
+
+    def taxi_map_args(self) -> list:
+        """Every mapID ``C_TaxiMap.GetAllTaxiNodes`` was called with, in order."""
+        t = self.g.MOCK.taxiMapArgs
+        return [t[i][1] for i in sorted(t.keys())]
+
+    def taxi_api_reads(self) -> int:
+        """How many taxi accessor calls were made so far (TaxiNodeName, TaxiNodeGetType,
+        TaxiNodeCost, GetAllTaxiNodes; ``NumTaxiNodes`` is not counted). NOTE the 0127
+        flight-points facet also reads names on TAXIMAP_OPENED, so inert specs must not
+        open the map."""
+        return int(self.g.MOCK.taxiApiReads)
+
+    def set_taxi_api_error(self, *names: str, flag: bool = True) -> None:
+        """Make the named taxi accessors (``TaxiNodeName``, ``TaxiNodeGetType``,
+        ``TaxiNodeCost``, ``GetAllTaxiNodes``) raise on every call (``flag=False`` restores)."""
+        for n in names:
+            self.g.MOCK_TAXI_ERR(n, flag)
 
     def flightpoints(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
         """The character's ``["flightpoints"]`` latest-wins accumulator (ADR 0127) as a

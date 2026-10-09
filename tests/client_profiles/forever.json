@@ -57,7 +57,14 @@
     "GetLootSourceInfo",
     "Constants.LegacyConsts",
     "C_Traits",
-    "C_MajorFactions"
+    "C_MajorFactions",
+    "TakeTaxiNode",
+    "TaxiNodeName",
+    "TaxiNodeCost",
+    "TaxiNodeGetType",
+    "NumTaxiNodes",
+    "C_TaxiMap",
+    "C_TaxiMap.GetAllTaxiNodes"
   ],
   "restricted_events": [
     "COMBAT_LOG_EVENT_UNFILTERED"

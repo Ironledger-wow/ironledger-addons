@@ -71,6 +71,7 @@ local _, ns = ...
 --   ["charters"]     — guild/arena charter petition encounters (append-only)        (ADR 0312; PETITION_SHOW opens an in-memory pending record from GetPetitionInfo(), a SignPetition hooksecurefunc stamps signedTs (first stamp wins), PETITION_CLOSED/PLAYER_LOGOUT commits; identity-keyed re-show refreshes in place; {shownTs, signedTs, petitionType, title, originator, isOriginator, minSigs, maxSigs}, ring capped CHARTER_BUFFER_CAP, append-only; NO persisted scratch slot -- a hard disconnect loses the pending record, unlike ["openRun"])
 --
 --   ["questTurnIns"] — quest turn-in ledger (append-only)                (ADR 0336; written by QuestLedger.lua, ONLY while the global `Journalator` is nil; QUEST_TURNED_IN opens a record, QUEST_LOOT_RECEIVED rewards join it by questID, a QUEST_COMPLETE reputation baseline is diffed at a ~1s settle; {ts, questId, questName, xp, money, mapId, rewards={{itemId, qty}}, rep={{factionId, change}} | ABSENT = unknown}, ring capped QUEST_TURNIN_CAP, append-only)
+--   ["taxiLedger"]   — flight ledger (append-only)                       (ADR 0336; written by TaxiLedger.lua, ONLY while the global `Journalator` is nil; a TakeTaxiNode post-hook reads the flight and a PLAYER_CONTROL_LOST within TAXI_TAKEOFF_WINDOW_SEC commits it: {ts, origin?, target, copper?, originNodeId?, targetNodeId?, mapId?, zone?}, ring capped TAXI_LEDGER_CAP)
 --   ["lootLedger"]   — loot ledger (append-only)                         (ADR 0336; written by LootLedger.lua, ONLY while the global `Journalator` is nil; a window runs LOOT_OPENED..first LOOT_CLOSED, slots snapshotted at open and marked taken by LOOT_SLOT_CLEARED; one row per source GUID with a taken item or coin: {ts, sourceType = "npc"|"world"|"item" | ABSENT, npcId?, objectId?, mapId?, money?, items={{itemId?, qty}}}, ring capped LOOT_LEDGER_CAP, never a sourceName)
 --
 --   ["legacyPoints"]    — ROOT (account-wide), the Legacy System's account points reading (append-only)   (ADR 0375; written by Legacy.lua, Forever only -- D1 arm: Constants.LegacyConsts + C_Traits.GetConfigIDByTreeID both exist; one row whenever the (earned, outOf, cap) triple changes, read at PLAYER_LOGIN, the filtered TRAIT_CONFIG_UPDATED and every settled challenge walk; {ts, earned, outOf, cap, currencyId, factionId, realm, name} -- realm/name is the OBSERVING character; ring capped LEGACY_POINTS_CAP, append-only)
@@ -138,7 +139,8 @@ local _, ns = ...
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 75  -- ADR 0375: the Legacy System is captured (points/build/challenges, Legacy.lua)
+local SCHEMA_VERSION = 76  -- ADR 0336: the ["taxiLedger"] flight ledger (TaxiLedger.lua)
+-- (75) ADR 0375: the Legacy System is captured (points/build/challenges, Legacy.lua)
 -- (74) ADR 0374: a captured tooltip is complete (D5) + carries meta; bag/gear links are captured (D9)
 -- (73) ADR 0373: a profession row carries its skill category (modern arm)
 -- (72) ADR 0369: the profile carries UnitSex (c["sex"])
@@ -222,6 +224,11 @@ do
         ["lootLedger"] = { alts = {
             { "event:LOOT_OPENED", "event:LOOT_SLOT_CLEARED", "event:LOOT_CLOSED",
               "GetLootSlotInfo", "GetLootSlotType", "GetLootSourceInfo" },
+        } },
+        -- ADR 0336 (taxi): the takeoff event and the three hook-time accessors are required;
+        -- the slot-type, node-list and map accessors degrade to absent fields and are not.
+        ["taxiLedger"] = { alts = {
+            { "event:PLAYER_CONTROL_LOST", "TakeTaxiNode", "TaxiNodeName", "TaxiNodeCost" },
         } },
         -- ADR 0375 D1: the Legacy System (account points, per-character build and the
         -- Legacy Challenges walk, all gated together by Legacy.lua's own `legacyArmed()`),
@@ -5615,13 +5622,25 @@ do
             capture.events[event] = ok and okRegistered and registered == true or false
         end
     end
-    -- ADR 0336 D4: a ledger listener that does nothing while the global `Journalator` exists,
-    -- tested at event time because addon load order is not guaranteed.
-    ns.onLedgerEvent = function(event, fn)
-        ns.on(event, function(...)
+    -- ADR 0336 D4: the ONE Journalator gate. Wraps `fn` so it does nothing while the global
+    -- `Journalator` exists, tested at event time because addon load order is not guaranteed.
+    local function ledgerGated(fn)
+        return function(...)
             if Journalator ~= nil then return end
             fn(...)
-        end)
+        end
+    end
+    ns.onLedgerEvent = function(event, fn)
+        ns.on(event, ledgerGated(fn))
+    end
+    -- The hooksecurefunc counterpart: `fn` runs after the global function `globalName`
+    -- (which still runs first), behind the same gate, contained by `guarded` so a fault in the
+    -- ledger never reaches the caller of the hooked function. Installed only when both the
+    -- global and hooksecurefunc exist.
+    ns.onLedgerHook = function(globalName, fn)
+        if type(hooksecurefunc) ~= "function" or type(_G[globalName]) ~= "function" then return end
+        local gated = ledgerGated(fn)
+        hooksecurefunc(globalName, function(...) guarded(gated, ...) end)
     end
     frame:SetScript("OnEvent", function(_, event, ...)
         local h = handlers[event]
