@@ -4771,6 +4771,7 @@ local handlers = {
 ;(function()  -- own function scope: its locals do not count against the main chunk's 200
     local BATCH_SIZE = 10             -- ids requested per tick (R6)
     local MAX_TOOLTIP_ATTEMPTS = 25   -- reads per key before it is skipped (ADR 0374 D5)
+    local NOT_LOADED_TICKS = 25       -- ticks an unanswered, uncached request waits (ADR 0376 D3)
 
     -- The seven client strings the completeness checks and the D7 filter compare
     -- against (ADR 0374 D6), sorted so `missing` is deterministic.
@@ -4798,6 +4799,21 @@ local handlers = {
     local linkPending = {}      -- item string -> { link =, id = }
     local linkSeen = {}         -- item string -> true: enqueued this session
     local linkTicker = nil
+    -- ADR 0376 D3/D7: ONE per-session requested set shared by walk ids, embedded products and
+    -- link captures, and the answers the client gave.
+    local requested = {}  -- itemID -> { at = { [owner] = owner tick of the request } }
+    local failed = {}     -- itemID -> "not_found" | "not_loaded": finished for the session
+    local awaited = {}    -- product itemID -> { [host key] = onFail }: hosts waiting on it
+    local clocks = { walk = 0, link = 0 }   -- non-combat ticks per ticker
+
+    -- The client's item tooltip-data type (D7), or nil when the client has no such enum
+    -- (the capture then does nothing: an embedded item could not be recognised).
+    local function itemDataType()
+        local e = Enum and Enum.TooltipDataType
+        local v = type(e) == "table" and e.Item or nil
+        if type(v) == "number" then return v end
+        return nil
+    end
 
     -- One line field, falling back to the older raw-args shape (R4):
     -- `line.args[k].field == fieldName`, whose value sits under `sub`
@@ -4839,6 +4855,19 @@ local handlers = {
         return string.format("%02x%02x%02x", chan(r), chan(g), chan(b)), false
     end
 
+    -- D7: the item id a line embeds (a positive integer tooltipID whose tooltipType is the
+    -- client's Item type), else nil. Secret or malformed values name nothing.
+    local function productId(line)
+        local itemType = itemDataType()
+        if itemType == nil then return nil end
+        local tid = fieldRaw(line, "tooltipID", "intVal")
+        local tt = fieldRaw(line, "tooltipType", "intVal")
+        if tid == nil or tt == nil or isSecretValue(tid) or isSecretValue(tt) then return nil end
+        if type(tid) ~= "number" or type(tt) ~= "number" then return nil end
+        if tid <= 0 or tid ~= math.floor(tid) or tt ~= itemType then return nil end
+        return tid
+    end
+
     -- The raw captured lines (R2), or (nil, true) the instant ANY value anywhere
     -- (text, colour or price) answers secret -- the whole item is dropped, never
     -- partially stored (0332 D1).
@@ -4848,6 +4877,8 @@ local handlers = {
             local line = rawLines[i]
             local left = fieldRaw(line, "leftText", "stringVal")
             if isSecretValue(left) then return nil, true end
+            -- D7: the nested block that embeds a product carries no text of its own.
+            local blank = (left == nil or left == "") and productId(line) ~= nil
             local right = fieldRaw(line, "rightText", "stringVal")
             if isSecretValue(right) then return nil, true end
             local price = fieldRaw(line, "price", "intVal")
@@ -4856,13 +4887,28 @@ local handlers = {
             if secretL then return nil, true end
             local rightColor, secretR = colourHex(fieldRaw(line, "rightColor", "colorVal"))
             if secretR then return nil, true end
-            out[i] = {
-                ["left"] = left, ["right"] = right,
-                ["leftColor"] = leftColor, ["rightColor"] = rightColor,
-                ["price"] = price,
-            }
+            if not blank then
+                out[#out + 1] = {
+                    ["left"] = left, ["right"] = right,
+                    ["leftColor"] = leftColor, ["rightColor"] = rightColor,
+                    ["price"] = price,
+                }
+            end
         end
         return out, false
+    end
+
+    -- D7: the distinct product ids a raw line list names, in line order.
+    local function collectProducts(rawLines)
+        local out, seen = {}, {}
+        for i = 1, #rawLines do
+            local pid = productId(rawLines[i])
+            if pid and not seen[pid] then
+                seen[pid] = true
+                out[#out + 1] = pid
+            end
+        end
+        return out
     end
 
     -- A client string global as a non-empty string, else nil (ADR 0374 D6: nil,
@@ -4990,43 +5036,111 @@ local handlers = {
         return meta, false
     end
 
-    -- The ONE completeness engine for item ids and links (ADR 0374 D5). One attempt =
-    -- one read; stores the passing read, or after MAX_TOOLTIP_ATTEMPTS failing reads
-    -- records the last failed check. Returns true once the key is finished.
+    -- Request an item's data at most once per session (walk ids, products and links share
+    -- the set); its age is counted in `owner` ticks.
+    local function requestOnce(id, owner)
+        if requested[id] then return end
+        requested[id] = { ["at"] = { [owner] = clocks[owner] } }
+        pcall(C_Item.RequestLoadItemDataByID, id)
+    end
+
+    -- D3: true once an uncached request has gone NOT_LOADED_TICKS owner ticks unanswered.
+    local function expired(id, owner)
+        local r = requested[id]
+        if not r then return false end
+        local at = r.at[owner]
+        if not at then r.at[owner] = clocks[owner]; return false end
+        return clocks[owner] - at >= NOT_LOADED_TICKS
+    end
+
+    -- Record a finished-for-the-session failure under `key` (item id or item string).
+    local function failKey(key, reason)
+        ensureSection("itemTooltipSkipped")[key] = reason
+        local st = tracks[key]
+        if not st then st = { n = 0 }; tracks[key] = st end
+        st.done = true
+    end
+
+    -- D7: "ok" (cached), "wait" (uncached, unanswered) or the failure reason of a product.
+    local function productState(pid, owner)
+        if failed[pid] then return failed[pid] end
+        local okC, cached = pcall(C_Item.IsItemDataCachedByID, pid)
+        if okC and cached then awaited[pid] = nil; return "ok" end
+        awaited[pid] = awaited[pid] or {}
+        if expired(pid, owner) then failed[pid] = "not_loaded"; return "not_loaded" end
+        return "wait"
+    end
+
+    -- The ONE completeness engine for item ids and links (ADR 0374 D5, 0376). One attempt =
+    -- one read; stores the passing read, or after MAX_TOOLTIP_ATTEMPTS counted failing reads
+    -- records the last failed check. A read made while a named product is still uncached and
+    -- unanswered is not counted, and a refused or silent product ends the host under the
+    -- product's reason. Returns true once the key is finished.
     --   key   : item id (walk) or item string (link)
     --   id    : the numeric item id (cache / spell / meta lookups)
     --   read  : function() -> tooltip answer
     --   store : function(mapped) writes the passing read
-    local function attempt(key, id, read, store)
+    --   owner : "walk" | "link" (whose ticks time the requests)
+    --   timed : true when the host's own id is requested here (walk): D3 not_loaded applies
+    --   onFail: function() run when a refused product ends the host between its ticks
+    local function attempt(key, id, read, store, owner, timed, onFail)
         local st = tracks[key]
         if st and st.done then return true end
-        if not C_Item.IsItemDataCachedByID(id) then return false end
+        if st and st.products then
+            for _, pid in ipairs(st.products) do
+                local s = productState(pid, owner)
+                if s ~= "ok" and s ~= "wait" then failKey(key, s); return true end
+            end
+        end
+        if not C_Item.IsItemDataCachedByID(id) then
+            if timed and expired(id, owner) then
+                failed[id] = "not_loaded"
+                failKey(key, "not_loaded")
+                return true
+            end
+            return false
+        end
         if not st then st = { n = 0 }; tracks[key] = st end
-        st.n = st.n + 1
         local okR, data = pcall(read)
         if not okR then data = nil end
         local lines = type(data) == "table" and data.lines or nil
-        local mapped, failed
+        local mapped, failedCheck
+        local waiting = false
         if type(lines) ~= "table" then
-            failed = "no_tooltip"
+            failedCheck = "no_tooltip"
         else
             local secret
             mapped, secret = buildTooltipLines(lines)
-            if secret then st.done = true; return true end
+            if secret then st.n = st.n + 1; st.done = true; return true end
+            st.products = collectProducts(lines)
+            for _, pid in ipairs(st.products) do
+                requestOnce(pid, owner)
+                local s = productState(pid, owner)
+                if s == "wait" then
+                    waiting = true
+                    awaited[pid][key] = onFail
+                elseif s ~= "ok" then
+                    failKey(key, s)
+                    return true
+                end
+            end
             mapped = filterAppearance(mapped)
-            if #mapped == 0 then failed = "no_tooltip" end
+            if #mapped == 0 then failedCheck = "no_tooltip" end
         end
-        if not failed then
-            if not spellComplete(id) then
-                failed = "spell"
+        if not waiting then st.n = st.n + 1 end
+        if not failedCheck then
+            if waiting then
+                failedCheck = "product"
+            elseif not spellComplete(id) then
+                failedCheck = "spell"
             elseif hasPlaceholder(mapped) then
-                failed = "placeholder"
+                failedCheck = "placeholder"
             elseif not linesEqual(mapped, st.prev) then
-                failed = "unstable"
+                failedCheck = "unstable"
             end
         end
         st.prev = mapped
-        if not failed then
+        if not failedCheck then
             local stored = store(mapped)
             st.done = true
             if stored == false then return true end   -- store declined (secret meta): finished, nothing written
@@ -5034,8 +5148,8 @@ local handlers = {
             if type(sk) == "table" and type(sk[build]) == "table" then sk[build][key] = nil end
             return true
         end
-        if st.n >= MAX_TOOLTIP_ATTEMPTS then
-            ensureSection("itemTooltipSkipped")[key] = failed
+        if not waiting and st.n >= MAX_TOOLTIP_ATTEMPTS then
+            ensureSection("itemTooltipSkipped")[key] = failedCheck
             st.done = true
             return true
         end
@@ -5057,12 +5171,23 @@ local handlers = {
         pending[id] = nil
     end
 
+    -- A walk id the client refused or never answered: record why and stop walking it.
+    local function failWalkId(id, reason)
+        failKey(id, reason)
+        finish(id)
+    end
+
     -- Capture one walk id if it is now cached; one call is one attempt.
     local function tryCapture(id)
         if finished[id] then pending[id] = nil; return end
+        if failed[id] then   -- refused / silent as a product of another item: its own entry too
+            failWalkId(id, failed[id])
+            return
+        end
         local done = attempt(id, id,
             function() return C_TooltipInfo.GetItemByID(id) end,
-            function(mapped) return storeItem(id, mapped) end)
+            function(mapped) return storeItem(id, mapped) end, "walk", true,
+            function() finish(id) end)
         if done then finish(id) end
     end
 
@@ -5077,6 +5202,7 @@ local handlers = {
     -- under its own pcall so one raising item never unwinds its neighbours.
     local function tick()
         if InCombatLockdown() then return end
+        clocks.walk = clocks.walk + 1
         for id in pairs(pending) do pcall(tryCapture, id) end
         local requestedThisTick = 0
         while cursor <= #catalogIds and requestedThisTick < BATCH_SIZE do
@@ -5086,7 +5212,7 @@ local handlers = {
                 if alreadyStored(id) then
                     finish(id)
                 else
-                    C_Item.RequestLoadItemDataByID(id)
+                    requestOnce(id, "walk")
                     requestedThisTick = requestedThisTick + 1
                     pending[id] = true
                     pcall(tryCapture, id)   -- may already be cached this same tick
@@ -5136,6 +5262,7 @@ local handlers = {
             return
         end
         if type(CharacterTrackerItemCatalog) ~= "table" then return end
+        if itemDataType() == nil then return end   -- D7 gate: no way to recognise a product
         local version, buildNumber = GetBuildInfo()
         if buildNumber == nil then return end
         local csv = CharacterTrackerItemCatalog[version]
@@ -5153,10 +5280,12 @@ local handlers = {
     -- ── D9: links written by bag/bank/gear capture ────────────────────────────
     local function linkTick()
         if InCombatLockdown() then return end
+        clocks.link = clocks.link + 1
         for s, q in pairs(linkPending) do
             local ok, done = pcall(attempt, s, q.id,
                 function() return C_TooltipInfo.GetHyperlink(q.link) end,
-                function(mapped) ensureSection("linkTooltips")[s] = mapped end)
+                function(mapped) ensureSection("linkTooltips")[s] = mapped end, "link", false,
+                function() linkPending[s] = nil end)
             if ok and done then linkPending[s] = nil end
         end
         if next(linkPending) == nil and linkTicker then
@@ -5170,6 +5299,7 @@ local handlers = {
     ns.enqueueLink = function(link)
         pcall(function()
             if type(link) ~= "string" or isSecretValue(link) then return end
+            if itemDataType() == nil then return end   -- D7 gate
             local s = link:match("|H(item:%d[^|]*)")
             if not s or linkSeen[s] then return end
             if not (C_TooltipInfo and C_TooltipInfo.GetHyperlink
@@ -5196,6 +5326,27 @@ local handlers = {
         guarded(startItemTooltipWalk)
     end
     handlers.ITEM_DATA_LOAD_RESULT = function(itemID, success)
+        if isSecretValue(itemID) or type(itemID) ~= "number" or itemID <= 0 then return end
+        if success == false then
+            -- D3: the client refused the request: finished for the session, at once.
+            if failed[itemID] then return end
+            local wasPending, hosts = pending[itemID], awaited[itemID]
+            if not (wasPending or hosts) then return end
+            failed[itemID] = "not_found"
+            if wasPending then
+                failWalkId(itemID, "not_found")
+            end
+            -- every host naming the refused product ends now under the product's reason
+            for key, onFail in pairs(hosts or {}) do
+                local st = tracks[key]
+                if not (st and st.done) then
+                    failKey(key, "not_found")
+                    if onFail then pcall(onFail) end
+                end
+            end
+            awaited[itemID] = nil
+            return
+        end
         if not pending[itemID] then return end
         pcall(tryCapture, itemID)
     end

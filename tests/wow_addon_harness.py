@@ -1584,7 +1584,10 @@ function MOCK_SET_ITEM_FAMILY(id, family) MOCK.itemFamily[id] = family end
 -- (D6: "Enum.BagIndex is ALWAYS a table; only its entries vary"). `NUM_TOTAL_EQUIPPED_
 -- BAG_SLOTS` is nil by default (Era's own measured value); `Addon.__init__` sets both
 -- from whichever profile is loaded, AFTER the API-existence pass.
-Enum = { BagIndex = {}, EditModeSystem = {} }
+Enum = { BagIndex = {}, EditModeSystem = {},
+         -- ADR 0376: the client's tooltip-data kind enum. Only Item=0 is measured on the beta;
+         -- the rest are illustrative. Existence-gated per profile via _TOGGLABLE_API below.
+         TooltipDataType = { Item = 0, Spell = 1, Unit = 2 } }
 NUM_TOTAL_EQUIPPED_BAG_SLOTS = nil
 -- `Enum.AuctionHouseTimeLeftBand` (ADR 0323 harness addition 3) is deliberately NOT
 -- staged per client profile -- unlike BagIndex/EditModeSystem above, no in-game
@@ -1605,6 +1608,14 @@ function MOCK_SET_BAG_INDEX_ENUM(t)
     Enum.BagIndex = {}
     for k, v in pairs(t) do
         Enum.BagIndex[k] = v
+    end
+end
+-- ADR 0376: replace Enum.TooltipDataType's entries WHOLESALE (a spec proves the addon compares
+-- against the client's own Item value, not a literal 0).
+function MOCK_SET_TOOLTIP_DATA_ENUM(t)
+    Enum.TooltipDataType = {}
+    for k, v in pairs(t) do
+        Enum.TooltipDataType[k] = v
     end
 end
 function MOCK_SET_NUM_EQUIPPED_BAG_SLOTS(n) NUM_TOTAL_EQUIPPED_BAG_SLOTS = n end
@@ -3354,6 +3365,9 @@ local _TOGGLABLE_API = {
     -- (forever_beta_1.60.1.69913_ledger_pass.json `loot`), unmeasured on Era (out of scope).
     "GetNumLootItems", "GetLootSlotType", "GetLootSlotInfo", "GetLootSlotLink",
     "GetLootSourceInfo",
+    -- ADR 0376: the client's tooltip-data kind enum; measured PRESENT on the Forever beta,
+    -- absent from every classic_era* profile.
+    "Enum.TooltipDataType",
 }
 local function _nilTogglableApi(name)
     local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
@@ -5996,6 +6010,10 @@ class Addon:
             "(function(r,g,b) return { GetRGB = function(self) return r,g,b end } end)(%r,%r,%r)"
             % (r, g, b)
         )
+
+    def set_tooltip_data_enum(self, mapping: dict) -> None:
+        """Replace ``Enum.TooltipDataType``'s members wholesale (ADR 0376)."""
+        self.g.MOCK_SET_TOOLTIP_DATA_ENUM(self.lua.table_from(mapping))
 
     def item_data_load_result(self, item_id: int, success: bool = True) -> None:
         """Sugar for ``self.fire("ITEM_DATA_LOAD_RESULT", item_id, success)`` — the
