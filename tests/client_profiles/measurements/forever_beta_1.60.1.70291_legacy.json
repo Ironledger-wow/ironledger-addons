@@ -1,0 +1,61 @@
+{
+  "_about": "In-game measurement of the Legacy System on the Forever beta client, build 1.60.1.70291 (interface 16001), 2026-10-08 19:23 to 19:30 local, for ADR 0375 Q1. One level 13 Horde character on Classic Beta PvP 2, whose account had been granted 16 Legacy points by the 2026-10-08 build. Taken by LegacyProbe, a throwaway read-only addon (events observed, C_Traits calls observed with hooksecurefunc post-hooks, every read a pure getter under pcall, a secret value recorded as '<secret>'). The probe read exactly what the client's own Blizzard_LegacySystem code reads (extracted from CASC at the same build). Player names and GUIDs are dropped.",
+  "product": "wow_classic_beta",
+  "build": ["1.60.1", "70291", 16001],
+  "constants": {
+    "_about": "Constants.LegacyConsts, read in game; identical to LegacyConstantsDocumentation.lua at this build.",
+    "LEGACY_REWARD_TRACK_FACTION_ID": 2802,
+    "LEGACY_POINTS_TRAIT_CURRENCY_ID": 4225,
+    "LEGACY_TREE_PROFESSIONS_ID": 1187,
+    "LEGACY_TREE_ADVENTURE_ID": 1188,
+    "LEGACY_TREE_PROGRESSION_ID": 1189,
+    "LEGACY_TREE_ADVENTURE_TALENTED_NODE_ID": 110298
+  },
+  "account": {
+    "C_MajorFactions.GetCurrentRenownLevel(2802)": 16,
+    "C_MajorFactions.GetMajorFactionData(2802)": {"name": "Legacy Track", "factionID": 2802, "renownLevel": 16, "maxLevel": 90, "isUnlocked": true, "renownLevelThreshold": 1, "hideRenownLevelUpToast": true},
+    "C_Traits.GetMaxAvailableTraitCurrency(4225, false)": 81,
+    "C_Traits.GetMaxAvailableTraitCurrency(4225, true)": 16,
+    "C_Traits.GetTraitCurrencyInfo(4225)": [0, 2, null, 135884],
+    "meaning": "The renown level (16) is the points earned, which the client's window stores as renownCurrency. The client's window shows 'renownCurrency / GetMaxAvailableTraitCurrency(4225, false)', here 16 / 81, so 81 is the window's 'out of' figure, not what can be spent. GetMaxAvailableTraitCurrency(4225, true) answered 16, equal to the tree currency's maxQuantity below."
+  },
+  "config": {
+    "one_config_for_all_three_trees": "C_Traits.GetConfigIDByTreeID answered the same config id (6714372) for 1187, 1188 and 1189.",
+    "exists_at_PLAYER_LOGIN": "The config and its currency were readable in the PLAYER_LOGIN handler itself, before the Legacy window had been opened this session (Blizzard_LegacySystem loaded 83 s later, when the window was opened), on a level 13 character.",
+    "currency_is_one_pool": "C_Traits.GetTreeCurrencyInfo(config, tree, ...)[1] returned the same {quantity, maxQuantity, spent} for all three trees at every read: 16/16/0 before spending, and 0/16/16 after 6 points in Professions and 10 in Adventure were committed. The points are one pool for the config, not a budget per tree, and the tree argument does not split it.",
+    "per_tree_spend": "Only derivable from the nodes: each purchase of one rank moved the pool by one point on every node measured.",
+    "tree_info": "C_Traits.GetTreeInfo(config, tree) answered {ID, buttonSize 40, minZoom 1, maxZoom 1, cannotRefund true, hideSingleRankNumbers false, gates {}} for each tree; each tree has 9 nodes (C_Traits.GetTreeNodes)."
+  },
+  "staging": {
+    "PurchaseRank": "C_Traits.PurchaseRank(config, node) stages a rank: ConfigHasStagedChanges turns true, GetTreeCurrencyInfo(config, tree, false) moves by one point, GetTreeCurrencyInfo(config, tree, true) does not.",
+    "RollbackConfig": "C_Traits.RollbackConfig(config) discards every staged rank: both currency reads return to the committed values and ConfigHasStagedChanges turns false.",
+    "CommitConfig": "C_Traits.CommitConfig(config) applies the staged ranks; TRAIT_CONFIG_UPDATED(config) fired once 0.3 s later, at which point ConfigHasStagedChanges was false and the committed (excludeStaged) currency had moved.",
+    "ResetTree": "C_Traits.ResetTree(config, 1187) staged a refund of the Professions tree only (spent 16 to 10, the 6 points in it), leaving the committed spend at 16. It was not committed in this session, so the respec cost was not observed (money unchanged).",
+    "node_reads_show_staged_state": "C_Traits.GetNodeInfo(config, node) reported the staged ranks: after the staged reset, the two Professions nodes read activeRank 0 while the committed spend still counted them."
+  },
+  "events": {
+    "TRAIT_NODE_CHANGED": "fired 103 times, on every staged change",
+    "TRAIT_TREE_CURRENCY_INFO_UPDATED": "fired 72 times, on every staged change",
+    "TRAIT_CONFIG_UPDATED": "fired once, after CommitConfig, carrying the config id",
+    "not_seen": "No point was earned in the session, so MAJOR_FACTION_RENOWN_LEVEL_CHANGED and ACHIEVEMENT_EARNED were not observed; TRAIT_CONFIG_LIST_UPDATED, TRAIT_CONFIG_CREATED and TRAIT_TREE_CHANGED did not fire."
+  },
+  "nodes_committed": {
+    "_about": "The build committed at 19:28: 16 points. Read through GetNodeInfo, GetEntryInfo, GetDefinitionInfo and C_Spell.GetSpellName after the staged reset, so only the Adventure nodes show; the Professions spend (6 points, nodes 110291 x5 and 110293 x1) is known from the PurchaseRank calls and the committed currency.",
+    "adventure": [
+      {"nodeID": 110298, "activeRank": 5, "maxRanks": 5, "entryID": 137371, "spellName": "Talented", "groupIDs": [12445, 12449]},
+      {"nodeID": 110301, "activeRank": 5, "maxRanks": 5, "entryID": 136855, "spellName": "Well Rested", "groupIDs": [12449]}
+    ]
+  },
+  "challenges": {
+    "GetCategoryList": "29 categories, all of them Legacy challenge categories: top level (parent -1) Classes, Tradeskills, Dungeons, Raids, Player vs. Player, Adventure and 'Do Not Display'; under them one per class, one per profession, Ranks, Reputations, Season Journey, Explorer, Eastern Kingdoms, Kalimdor and Tier 1 Gear. No other achievement category was listed.",
+    "achievements": "112 achievements across those categories through GetCategoryNumAchievements and GetAchievementInfo, 1 completed (in Kalimdor, under Adventure). Criteria read through GetAchievementNumCriteria and GetAchievementCriteriaInfo.",
+    "events": "RECEIVED_ACHIEVEMENT_LIST fired 1.8 s after login; CRITERIA_UPDATE fired 4 times."
+  },
+  "secrecy": "No read returned a secret value.",
+  "not_measured": [
+    "a second character on the same account (whether its config is its own, and its spend independent)",
+    "a point being earned (which events fire, and what changes)",
+    "a committed reset (the respec cost and what is refunded)",
+    "a character whose Legacy window has never opened on any session, and one below any unlock level"
+  ]
+}
