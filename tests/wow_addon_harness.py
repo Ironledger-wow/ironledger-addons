@@ -865,6 +865,107 @@ function MOCK_REPLICATE_CALL_COUNT() return MOCK.replicateCalls end
 -- proving the answer was never read at all, not merely "read but not recorded".
 function MOCK_GET_NUM_REPLICATE_ITEMS_CALL_COUNT() return MOCK.getNumReplicateItemsCalls end
 
+-- ── C_AuctionHouse modern search/buy/owned surface (ADR 0322 harness addition 1) ──
+-- Added onto the SAME `C_AuctionHouse` table defined above (ADR 0323 harness addition
+-- 2) -- whole-namespace togglable via `_TOGGLABLE_API`'s existing "C_AuctionHouse"
+-- entry, so every field below is present together on a client whose profile lists
+-- "C_AuctionHouse" (Forever) and absent together on one that doesn't (every
+-- `classic_era*` profile). Shapes pinned against
+-- `tests/client_profiles/measurements/forever_beta_1.60.1.70291_auction_shapes.json`
+-- (search results, owned rows, time-left bands) and
+-- `forever_beta_1.60.1.69913_ledger_pass.json` (`auction.commodity_purchase`,
+-- `auction.item_buyout`, `auction.post.GetOwnedAuctionInfo_row`).
+MOCK.aucThrottleReady = true
+MOCK.aucItemKeyLevel = {}              -- itemID -> itemLevel MakeItemKey should answer
+MOCK.aucSearchCalls = {}               -- recorded SendSearchQuery(itemKey, sorts, separateOwnerItems)
+MOCK.aucCommoditySearchResults = {}    -- itemID -> 1-indexed array of result tables
+MOCK.aucItemSearchResults = {}         -- itemID -> 1-indexed array of result tables
+MOCK.aucStartCalls = {}                -- recorded StartCommoditiesPurchase(itemID, quantity, unitPrice)
+MOCK.aucConfirmCalls = {}              -- recorded ConfirmCommoditiesPurchase(itemID, quantity)
+MOCK.aucCancelCalls = 0                -- CancelCommoditiesPurchase() takes no args (measured)
+MOCK.aucPlaceBidCalls = {}             -- recorded PlaceBid(auctionID, amount) -- DISTINCT from
+                                        -- the legacy PlaceAuctionBid, which stays its own global
+MOCK.aucQueryOwnedCalls = 0
+MOCK.aucOwnedAuctions = {}             -- 1-indexed array of GetOwnedAuctionInfo_row-shaped tables
+-- Measured bounds for bands 0/1 (forever_beta_1.60.1.70291_auction_shapes.json
+-- `time_left_bands`); bands 2/3 are UNMEASURED defaults (plausible continuation of the
+-- measured progression), clearly distinguished here so a spec overriding them via
+-- MOCK_SET_TIMELEFT_BAND_INFO is modelling a deliberate choice, not a fixture.
+MOCK.aucTimeLeftBandInfo = {
+    [0] = { 0, 1800 },        -- measured: Short
+    [1] = { 1800, 7200 },     -- measured: Medium
+    [2] = { 7200, 43200 },    -- UNMEASURED default: Long
+    [3] = { 43200, nil },     -- UNMEASURED default: VeryLong (unbounded)
+}
+
+C_AuctionHouse.MakeItemKey = function(itemID)
+    return { itemID = itemID, itemSuffix = 0,
+             itemLevel = MOCK.aucItemKeyLevel[itemID] or 1, battlePetSpeciesID = 0 }
+end
+C_AuctionHouse.IsThrottledMessageSystemReady = function() return MOCK.aucThrottleReady end
+C_AuctionHouse.SendSearchQuery = function(itemKey, sorts, separateOwnerItems)
+    MOCK.aucSearchCalls[#MOCK.aucSearchCalls + 1] =
+        { itemKey = itemKey, sorts = sorts, separateOwnerItems = separateOwnerItems }
+end
+C_AuctionHouse.GetNumCommoditySearchResults = function(itemID)
+    local rows = MOCK.aucCommoditySearchResults[itemID]
+    return rows and #rows or 0
+end
+C_AuctionHouse.GetCommoditySearchResultInfo = function(itemID, index)
+    local rows = MOCK.aucCommoditySearchResults[itemID]
+    return rows and rows[index] or nil
+end
+-- `itemKey` is the real argument shape (a table); accepting a bare numeric id too keeps
+-- this mock callable the same way GetCommoditySearchResultInfo's itemID already is, for
+-- a test that has the id handy without building a key table.
+local function _itemKeyId(itemKey)
+    if type(itemKey) == "table" then return itemKey.itemID end
+    return itemKey
+end
+C_AuctionHouse.GetNumItemSearchResults = function(itemKey)
+    local rows = MOCK.aucItemSearchResults[_itemKeyId(itemKey)]
+    return rows and #rows or 0
+end
+C_AuctionHouse.GetItemSearchResultInfo = function(itemKey, index)
+    local rows = MOCK.aucItemSearchResults[_itemKeyId(itemKey)]
+    return rows and rows[index] or nil
+end
+C_AuctionHouse.StartCommoditiesPurchase = function(itemID, quantity, unitPrice)
+    MOCK.aucStartCalls[#MOCK.aucStartCalls + 1] =
+        { itemID = itemID, quantity = quantity, unitPrice = unitPrice }
+end
+C_AuctionHouse.ConfirmCommoditiesPurchase = function(itemID, quantity)
+    MOCK.aucConfirmCalls[#MOCK.aucConfirmCalls + 1] = { itemID = itemID, quantity = quantity }
+end
+C_AuctionHouse.CancelCommoditiesPurchase = function()
+    MOCK.aucCancelCalls = MOCK.aucCancelCalls + 1
+end
+C_AuctionHouse.PlaceBid = function(auctionID, amount)
+    MOCK.aucPlaceBidCalls[#MOCK.aucPlaceBidCalls + 1] = { auctionID = auctionID, amount = amount }
+end
+C_AuctionHouse.QueryOwnedAuctions = function(sorts)
+    MOCK.aucQueryOwnedCalls = MOCK.aucQueryOwnedCalls + 1
+end
+C_AuctionHouse.GetOwnedAuctions = function() return MOCK.aucOwnedAuctions end
+C_AuctionHouse.GetTimeLeftBandInfo = function(band)
+    local b = MOCK.aucTimeLeftBandInfo[band]
+    if not b then return nil end
+    return b[1], b[2]
+end
+
+function MOCK_SET_THROTTLE_READY(ready) MOCK.aucThrottleReady = ready and true or false end
+function MOCK_SET_ITEM_KEY_LEVEL(itemID, level) MOCK.aucItemKeyLevel[itemID] = level end
+function MOCK_SET_COMMODITY_SEARCH_RESULTS(itemID, rows) MOCK.aucCommoditySearchResults[itemID] = rows end
+function MOCK_SET_ITEM_SEARCH_RESULTS(itemID, rows) MOCK.aucItemSearchResults[itemID] = rows end
+function MOCK_AUC_SEARCH_CALLS() return MOCK.aucSearchCalls end
+function MOCK_AUC_START_CALLS() return MOCK.aucStartCalls end
+function MOCK_AUC_CONFIRM_CALLS() return MOCK.aucConfirmCalls end
+function MOCK_AUC_CANCEL_CALL_COUNT() return MOCK.aucCancelCalls end
+function MOCK_AUC_PLACE_BID_CALLS() return MOCK.aucPlaceBidCalls end
+function MOCK_AUC_QUERY_OWNED_CALL_COUNT() return MOCK.aucQueryOwnedCalls end
+function MOCK_SET_OWNED_AUCTIONS(rows) MOCK.aucOwnedAuctions = rows end
+function MOCK_SET_TIMELEFT_BAND_INFO(band, lo, hi) MOCK.aucTimeLeftBandInfo[band] = { lo, hi } end
+
 -- ── Item tooltip capture (ADR 0345 harness addition) ─────────────────────────
 -- C_Item.RequestLoadItemDataByID / C_Item.IsItemDataCachedByID / C_TooltipInfo.GetItemByID
 -- are the three APIs the item-tooltip walk facet needs (0345 D2), each measured present on
@@ -1450,6 +1551,31 @@ C_Container = {
         local b = MOCK.bags[bag]; return b and b.slots[slot] or nil
     end,
 }
+
+-- ── bag free-space + item family (ADR 0322 harness addition 2, generic WoW API) ──
+-- `C_Container.GetContainerNumFreeSlots(bag)` -> (free, family); `C_Item.GetItemFamily`
+-- and `bit.band` back the bag-space cap's family-restriction check (D4a). Measured:
+-- NUM_BAG_SLOTS = 4 (forever_beta_1.60.1.69913_facet_pass.json, matching Era too).
+NUM_BAG_SLOTS = 4
+bit = bit or {}
+bit.band = bit.band or function(a2, b2) return a2 & b2 end   -- Lua 5.3+ native bitwise
+    -- AND; the real client's Lua 5.1 uses the separate `bit` library for the same
+    -- operation, so this shim exists only because the harness's own runtime (Lua 5.5)
+    -- has no `bit` table of its own.
+
+MOCK.containerFreeSlots = {}   -- bag -> { free = , family =  }
+C_Container.GetContainerNumFreeSlots = function(bag)
+    local c = MOCK.containerFreeSlots[bag]
+    if not c then return 0, 0 end
+    return c.free, c.family
+end
+function MOCK_SET_CONTAINER_FREE_SLOTS(bag, free, family)
+    MOCK.containerFreeSlots[bag] = { free = free, family = family or 0 }
+end
+
+MOCK.itemFamily = {}
+C_Item.GetItemFamily = function(id) return MOCK.itemFamily[id] or 0 end
+function MOCK_SET_ITEM_FAMILY(id, family) MOCK.itemFamily[id] = family end
 
 -- ── modern Enum.BagIndex + NUM_TOTAL_EQUIPPED_BAG_SLOTS (ADR 0333 D1/D2/D6) ──────
 -- `Enum` is a REAL, client-wide global namespace (not CharacterTracker-specific);

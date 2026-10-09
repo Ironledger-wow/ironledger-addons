@@ -175,11 +175,205 @@ AuctionFlipper = {
     messages = {},
 }
 
+-- ADR 0322 -- the modern (C_AuctionHouse) search/buy arm's own private bookkeeping.
+-- Kept as a SEPARATE module-local table, never folded into AuctionFlipper's own
+-- fields above: every one of those (selectedIndex, searchPage, searchTotal, …)
+-- belongs to the legacy click/page/search machinery this arm never touches, and no
+-- spec reaches into this table directly (it reads candidates/lastAction/the state
+-- line instead), so there is nothing to keep byte-compatible here.
+--   itemId          -- the row CLICKED (armed or still searching for), or nil
+--   searchInFlight  -- true from the click's own SendSearchQuery until the first
+--                      matching answer (R1/R4)
+--   notReady        -- the LAST click was refused (throttle not ready, or a search
+--                      already in flight) -- a report flag, same discipline as the
+--                      legacy arm's own searchRefused
+--   kind            -- "commodity" | "item" | nil, set by whichever answer landed
+--   tiers           -- commodity: the answer's own price tiers (cheapest first),
+--                      re-walked LIVE at every state-line render and at every press
+--                      (D4a: money/bag space can move between the answer and a press)
+--   itemKey         -- the MakeItemKey(itemId) table the in-flight search was sent
+--                      with, reused to read the item arm's own results back
+--   itemArmed       -- item: {auctionID, buyoutAmount, quantity} of the best live
+--                      buyable result, or nil ("no profitable listing is up now")
+--   quoteState      -- "none" | "awaiting" | "quoted" | "confirmed" (D4b's two-press
+--                      state machine)
+--   quoteItemId/quoteQty/quoteUnitPrice -- frozen at the Start() that opened the
+--                      quote, so a later click/money/bag change can never retarget it
+--   quoteTotal      -- COMMODITY_PRICE_UPDATED's own total, once quoted
+local modern = {
+    itemId = nil, searchInFlight = false, notReady = false,
+    kind = nil, tiers = nil, itemKey = nil, itemArmed = nil,
+    quoteState = "none", quoteItemId = nil, quoteQty = nil,
+    quoteUnitPrice = nil, quoteTotal = nil,
+}
+
 local function addMessage(msg)
     local m = AuctionFlipper.messages
     m[#m + 1] = msg
     while #m > MESSAGE_CAP do table.remove(m, 1) end
     if print then print(msg) end
+end
+
+-- ── the modern arm's PURE sizing helpers (ADR 0322 D4a) ──────────────────────────
+-- Read live client/bag state but assert nothing and issue no query -- shared by the
+-- state line (a render-time preview) and Execute() (a press-time, possibly
+-- different, final count): D4a requires the PRESS to recompute from money/bags as
+-- they stand AT THE PRESS, not whatever was true when the answer landed.
+
+-- Bag room for `itemId`, in UNITS the item can still take: every bag whose own
+-- family is 0 (unrestricted) or shares a bit with the item's family contributes its
+-- free-slot count times the item's max stack size, PLUS the remaining room in every
+-- partial stack of that SAME item already held (bit.band -- no native bitwise
+-- operator in Lua 5.1, which is what the real client ships).
+local function computeBagCap(itemId)
+    local maxStack = select(8, C_Item.GetItemInfo(itemId)) or 0
+    local itemFamily = (C_Item.GetItemFamily and C_Item.GetItemFamily(itemId)) or 0
+    local lastBag = NUM_BAG_SLOTS or 0
+    local cap = 0
+    for bag = 0, lastBag do
+        local free, bagFamily = C_Container.GetContainerNumFreeSlots(bag)
+        bagFamily = bagFamily or 0
+        if bagFamily == 0 or bit.band(bagFamily, itemFamily) ~= 0 then
+            cap = cap + (free or 0) * maxStack
+        end
+    end
+    for bag = 0, lastBag do
+        local numSlots = C_Container.GetContainerNumSlots(bag) or 0
+        for slot = 1, numSlots do
+            local info = C_Container.GetContainerItemInfo(bag, slot)
+            if info and info.itemID == itemId then
+                cap = cap + (maxStack - (info.stackCount or 0))
+            end
+        end
+    end
+    return cap
+end
+
+-- The state line a zero-quantity commodity plan names, one per limiting cap.
+local LIMIT_LINES = {
+    ["no profit"] = "No profitable units are listed now.",
+    ["money"] = "Not enough money for one unit.",
+    ["bag space"] = "No bag space for this item.",
+}
+
+-- D4a's whole quantity rule, LIVE over the answer's own stored tiers (cheapest
+-- first, measured): the profitable run (unitPrice < vendor, stopping at the first
+-- tier that is not), the largest count money affords filling cheapest-tier-first
+-- across every staged tier, and the bag cap above -- `q` is the smallest of the
+-- three. Returns `q, marginalUnitPrice, reason` -- `reason` is set ONLY when
+-- `q == 0`, naming whichever of the three bound it (checked in that same order:
+-- no profitable units at all beats an affordability/bag-space limit that would
+-- otherwise never be reached).
+local function computeCommodityPlan(itemId, tiers)
+    tiers = tiers or {}
+    local vendorPrice = MarketScanner.GetVendorPrice(itemId)
+
+    local profitableUnits = 0
+    for i = 1, #tiers do
+        local t = tiers[i]
+        if vendorPrice and t.unitPrice and t.unitPrice < vendorPrice then
+            profitableUnits = profitableUnits + (t.quantity or 0)
+        else
+            break
+        end
+    end
+
+    local money = GetMoney and GetMoney() or 0
+    local moneyCap, spent = 0, 0
+    for i = 1, #tiers do
+        local t = tiers[i]
+        local price = t.unitPrice or 0
+        local qty = t.quantity or 0
+        if price <= 0 then
+            moneyCap = moneyCap + qty
+        else
+            local affordable = math.floor((money - spent) / price)
+            if affordable <= 0 then break end
+            local take = math.min(affordable, qty)
+            moneyCap = moneyCap + take
+            spent = spent + take * price
+            if take < qty then break end
+        end
+    end
+
+    local bagCap = computeBagCap(itemId)
+
+    local q = math.min(profitableUnits, moneyCap, bagCap)
+    if q < 0 then q = 0 end
+
+    if q == 0 then
+        local reason
+        if profitableUnits == 0 then
+            reason = "no profit"
+        elseif moneyCap == 0 then
+            reason = "money"
+        else
+            reason = "bag space"
+        end
+        return 0, nil, reason
+    end
+
+    -- The marginal unit price: the tier whose own units cover the point `q` lands
+    -- on (the tier a press would need to ask the server to fill the LAST unit from).
+    local marginal, remaining = nil, q
+    for i = 1, #tiers do
+        local t = tiers[i]
+        local qty = t.quantity or 0
+        if remaining <= qty then
+            marginal = t.unitPrice
+            break
+        end
+        remaining = remaining - qty
+    end
+
+    return q, marginal, nil
+end
+
+-- computeModernStateLine() (ADR 0322 -- the modern arm's own state line, replacing
+-- STATE_LINE_UNAVAILABLE wholesale: buying exists on this arm, so every line below
+-- names a REAL thing a click or a press would do). Priority: an empty board shows
+-- nothing; a just-refused click's not-ready report wins next (same "report flag, not
+-- board state" discipline as the legacy arm's searchRefused); then the two-press
+-- quote states (quoted's own line already says whether it is still profitable);
+-- then "still searching"; then whichever kind the last answer named; then, with
+-- nothing ever clicked, an invitation to click a row.
+local function computeModernStateLine()
+    local rows = AuctionFlipper.candidates or {}
+    if #rows == 0 then return "" end
+    if modern.notReady then
+        return "The auction house is not ready. Click the row again."
+    end
+    if modern.quoteState == "quoted" then
+        local vendorPrice = MarketScanner.GetVendorPrice(modern.quoteItemId) or 0
+        local profitable = modern.quoteTotal < vendorPrice * modern.quoteQty
+        if profitable then
+            return "Quote: " .. modern.quoteQty .. " for " .. moneyString(modern.quoteTotal)
+                .. ". Press again to buy."
+        end
+        return "Quote: " .. modern.quoteQty .. " for " .. moneyString(modern.quoteTotal)
+            .. ", no longer profitable. Press to cancel."
+    end
+    if modern.quoteState == "awaiting" or modern.quoteState == "confirmed" then
+        return "Waiting for the quote."
+    end
+    if modern.searchInFlight then
+        return "Searching the auction house."
+    end
+    if modern.kind == "commodity" then
+        local q, unitPrice, reason = computeCommodityPlan(modern.itemId, modern.tiers)
+        if q and q > 0 then
+            return "Press to get a quote for " .. q .. " at up to " .. moneyString(unitPrice)
+                .. " each."
+        end
+        return LIMIT_LINES[reason] or "No profitable units are listed now."
+    end
+    if modern.kind == "item" then
+        if modern.itemArmed then
+            return "Press to buy for " .. moneyString(modern.itemArmed.buyoutAmount) .. "."
+        end
+        return "No profitable listing is up now."
+    end
+    return "Click a row to search the auction house for it."
 end
 
 -- FormatScanAge (ADR 0291 D15) -- PURE: reads no globals, touches no frame. Dot-
@@ -390,13 +584,24 @@ end
 -- it: `emptyText` already reports "Nothing to flip.", and instructing a click on a
 -- board with no rows is nonsense.
 local function computeStateLine()
+    -- ADR 0322 -- on the modern client the WHOLE state line is this arm's own
+    -- (buying exists there; STATE_LINE_UNAVAILABLE below is retired for it).
+    -- Returned with no colour: no spec pins one, and every modern-arm caller of
+    -- this function (refreshWindow) already tolerates a nil colour (the existing
+    -- empty-board case already returns one).
+    if C_AuctionHouse ~= nil then
+        return computeModernStateLine(), nil
+    end
+
     local rows = AuctionFlipper.candidates or {}
     local state = AuctionFlipper.SelectionState()
     -- ADR 0323 D7 -- same arm selection as the capability guards above (existence of
     -- `C_AuctionHouse`, ADR 0322 D1): on that client the legacy search/buy calls are
     -- absent, so neither "ready to buy" nor "click a row to search" is a true
     -- statement there. Substituted in below at the two returns that would otherwise
-    -- invite one.
+    -- invite one. Dead on the modern client (the early return above already
+    -- handles it), kept only because removing it would ripple into every return
+    -- below for no behavioural gain.
     local buyingUnavailable = C_AuctionHouse ~= nil
 
     if state == "refused" then
@@ -866,12 +1071,264 @@ local function sendSearchQuery(c, i, page)
     refreshWindow()
 end
 
+-- ── the modern arm's action helpers (ADR 0322 D4b) ───────────────────────────────
+
+-- Remove `itemId`'s row from the board BY IDENTITY (never by a remembered index,
+-- which the live browse's own churn could have shifted) -- the same "retire by
+-- identity" discipline as the legacy arm's own retireListing/table.remove(idx).
+local function retireModernRow(itemId)
+    local rows = AuctionFlipper.candidates
+    if type(rows) ~= "table" then return end
+    for idx = 1, #rows do
+        if rows[idx] and rows[idx].itemId == itemId then
+            table.remove(rows, idx)
+            return
+        end
+    end
+end
+
+-- The quote fields' own reset, shared by cancelOutstandingQuote() below (a cancel)
+-- and onCommodityPurchaseSucceeded() further down (a confirmed quote's own happy
+-- path) -- both land on the exact same "nothing is quoted any more" state, so it is
+-- asserted in one place rather than kept in sync by hand at two call sites.
+local function clearQuoteFields()
+    modern.quoteState = "none"
+    modern.quoteItemId = nil
+    modern.quoteQty = nil
+    modern.quoteUnitPrice = nil
+    modern.quoteTotal = nil
+end
+
+-- D4b: cancel a quote that has not yet been CONFIRMED (awaiting the first quote, or
+-- quoted but not yet acted on) -- a click on any row, AUCTION_HOUSE_CLOSED, or a
+-- restage, each exactly once. A CONFIRMED purchase (already sent to the server,
+-- only awaiting COMMODITY_PURCHASE_SUCCEEDED) is deliberately left alone: there is
+-- nothing left to cancel, and clearing quoteItemId/quoteQty/quoteTotal here would
+-- strand the eventual success/retire with nothing to act on.
+local function cancelOutstandingQuote()
+    if modern.quoteState ~= "awaiting" and modern.quoteState ~= "quoted" then return end
+    if C_AuctionHouse then C_AuctionHouse.CancelCommoditiesPurchase() end
+    clearQuoteFields()
+end
+
+-- R1/R4 -- the ONLY place this arm ever selects a row and sends a search.
+local function onRowClickModern(i, button)
+    cancelOutstandingQuote()
+
+    if button == "RightButton" then
+        modern.itemId = nil
+        modern.kind = nil
+        modern.tiers = nil
+        modern.itemArmed = nil
+        modern.itemKey = nil
+        modern.searchInFlight = false
+        modern.notReady = false
+        refreshWindow()
+        return
+    end
+
+    local c = AuctionFlipper.candidates and AuctionFlipper.candidates[i]
+    if not c then return end
+
+    -- R4: the search is sent ONLY while the throttle is ready, and never while a
+    -- search this addon already sent is still outstanding -- either refuses with no
+    -- call at all, reported as not ready rather than silently doing nothing.
+    if not C_AuctionHouse.IsThrottledMessageSystemReady() or modern.searchInFlight then
+        modern.notReady = true
+        refreshWindow()
+        return
+    end
+
+    modern.notReady = false
+    modern.itemId = c.itemId
+    modern.kind = nil
+    modern.tiers = nil
+    modern.itemArmed = nil
+    modern.itemKey = C_AuctionHouse.MakeItemKey(c.itemId)
+    modern.searchInFlight = true
+    C_AuctionHouse.SendSearchQuery(modern.itemKey, {}, false)
+    refreshWindow()
+end
+
+-- R1 -- the shared guard the commodity and item answer handlers below both open
+-- with: the FIRST answer matching the in-flight click clears the flag and names
+-- which kind landed; a repeat (fires twice, measured) or an answer naming a
+-- different item is ignored outright (false -- searchInFlight already false, or
+-- the id does not match, either way nothing here changes).
+local function beginModernAnswer(itemID, kind)
+    if not modern.searchInFlight or itemID ~= modern.itemId then return false end
+    modern.searchInFlight = false
+    modern.kind = kind
+    return true
+end
+
+local function onCommoditySearchResultsUpdated(itemID)
+    if not beginModernAnswer(itemID, "commodity") then return end
+    modern.itemArmed = nil
+    local n = C_AuctionHouse.GetNumCommoditySearchResults(itemID)
+    local tiers = {}
+    for i = 1, n do
+        local r = C_AuctionHouse.GetCommoditySearchResultInfo(itemID, i)
+        if r then tiers[#tiers + 1] = { unitPrice = r.unitPrice, quantity = r.quantity } end
+    end
+    modern.tiers = tiers
+    refreshWindow()
+end
+
+-- D4d -- the item (non-commodity) mirror of the above: pick the live result with
+-- the greatest margin that is actually buyable (a positive buyout below vendor
+-- value, affordable, and the bags have room for its whole stack); `nil` when none
+-- qualifies, which is itself the "no profitable listing is up now" answer.
+local function onItemSearchResultsUpdated(itemKey)
+    local itemID = (type(itemKey) == "table") and itemKey.itemID or itemKey
+    if not beginModernAnswer(itemID, "item") then return end
+    modern.tiers = nil
+
+    local vendorPrice = MarketScanner.GetVendorPrice(itemID)
+    local money = GetMoney and GetMoney() or 0
+    local n = C_AuctionHouse.GetNumItemSearchResults(modern.itemKey)
+    local best, bestMargin = nil, nil
+    for i = 1, n do
+        local r = C_AuctionHouse.GetItemSearchResultInfo(modern.itemKey, i)
+        if r then
+            local buyout = r.buyoutAmount
+            local qty = r.quantity or 1
+            if buyout and buyout > 0 and vendorPrice and buyout < vendorPrice * qty
+                    and money >= buyout and computeBagCap(itemID) >= qty then
+                local margin = vendorPrice * qty - buyout
+                if not bestMargin or margin > bestMargin then
+                    best = { auctionID = r.auctionID, buyoutAmount = buyout, quantity = qty }
+                    bestMargin = margin
+                end
+            end
+        end
+    end
+    modern.itemArmed = best
+    refreshWindow()
+end
+
+-- D4b -- the quote event carries NO item/quantity identity at all (measured): it is
+-- read only while a quote is genuinely `awaiting`, and a repeat (or one landing
+-- after a cancel already cleared the state) is ignored outright.
+local function onCommodityPriceUpdated(unitPrice, totalPrice)
+    if modern.quoteState ~= "awaiting" then return end
+    modern.quoteTotal = totalPrice
+    modern.quoteState = "quoted"
+    refreshWindow()
+end
+
+-- D4b, the happy path's own tail -- only a `confirmed` quote (this addon's own
+-- Confirm just sent) ever retires a row here; a stray/duplicate event is a no-op.
+local function onCommodityPurchaseSucceeded()
+    if modern.quoteState ~= "confirmed" then return end
+    AuctionFlipper.lastAction = { ok = true, itemId = modern.quoteItemId,
+                                  quantity = modern.quoteQty, totalPrice = modern.quoteTotal }
+    retireModernRow(modern.quoteItemId)
+    clearQuoteFields()
+    modern.itemId = nil
+    modern.kind = nil
+    modern.tiers = nil
+    refreshWindow()
+end
+
+-- Execute()'s own modern-arm body (ADR 0322 D4/D4a/D4b/D4c/D4d) -- branches on
+-- whatever the LAST answer named (searching still in flight wins over either kind,
+-- since neither can be trusted yet), then on that kind's own two/one-press flow.
+local function executeModern()
+    if modern.searchInFlight then
+        AuctionFlipper.lastAction = { ok = false, reason = "searching" }
+        refreshWindow()
+        return
+    end
+
+    if modern.kind == "item" then
+        if not modern.itemArmed then
+            AuctionFlipper.lastAction = { ok = false, reason = "nothing armed" }
+            refreshWindow()
+            return
+        end
+        C_AuctionHouse.PlaceBid(modern.itemArmed.auctionID, modern.itemArmed.buyoutAmount)
+        AuctionFlipper.lastAction = { ok = true, itemId = modern.itemId,
+                                      quantity = modern.itemArmed.quantity,
+                                      totalPrice = modern.itemArmed.buyoutAmount }
+        retireModernRow(modern.itemId)
+        modern.kind = nil
+        modern.itemArmed = nil
+        modern.itemKey = nil
+        refreshWindow()
+        return
+    end
+
+    if modern.kind == "commodity" then
+        if modern.quoteState == "none" then
+            -- D4a: recomputed LIVE, not the count the answer landed with -- money and
+            -- bag space may have moved since.
+            local q, unitPrice, reason = computeCommodityPlan(modern.itemId, modern.tiers)
+            if not q or q == 0 then
+                AuctionFlipper.lastAction = { ok = false, reason = reason or "no profit",
+                                              itemId = modern.itemId }
+                refreshWindow()
+                return
+            end
+            C_AuctionHouse.StartCommoditiesPurchase(modern.itemId, q, unitPrice)
+            modern.quoteState = "awaiting"
+            modern.quoteItemId = modern.itemId
+            modern.quoteQty = q
+            modern.quoteUnitPrice = unitPrice
+            modern.quoteTotal = nil
+            refreshWindow()
+            return
+        elseif modern.quoteState == "awaiting" then
+            AuctionFlipper.lastAction = { ok = false, reason = "waiting for the quote" }
+            refreshWindow()
+            return
+        elseif modern.quoteState == "quoted" then
+            -- D4c: the STRICT inequality -- equal or above cancels and reports
+            -- unprofitable, never a silent drop.
+            local vendorPrice = MarketScanner.GetVendorPrice(modern.quoteItemId) or 0
+            local profitable = modern.quoteTotal < vendorPrice * modern.quoteQty
+            if profitable then
+                C_AuctionHouse.ConfirmCommoditiesPurchase(modern.quoteItemId, modern.quoteQty)
+                modern.quoteState = "confirmed"
+            else
+                C_AuctionHouse.CancelCommoditiesPurchase()
+                AuctionFlipper.lastAction = { ok = false, reason = "unprofitable",
+                                              itemId = modern.quoteItemId,
+                                              quantity = modern.quoteQty,
+                                              totalPrice = modern.quoteTotal }
+                modern.quoteState = "none"
+                modern.quoteItemId = nil
+                modern.quoteQty = nil
+                modern.quoteUnitPrice = nil
+                modern.quoteTotal = nil
+            end
+            refreshWindow()
+            return
+        end
+        -- `confirmed`: already sent to the server, nothing further a press can do.
+        AuctionFlipper.lastAction = { ok = false, reason = "waiting for the quote" }
+        refreshWindow()
+        return
+    end
+
+    AuctionFlipper.lastAction = { ok = false, reason = "nothing armed" }
+    refreshWindow()
+end
+
 -- OnRowClick() -- the row widget's OnClick target (ADR 0306 D1/D2/D3, D1/D2 amended
 -- by ADR 0318). `button` is read straight off the real click (nil/"LeftButton" for
 -- the ordinary case) since `Click()` defaults it, matching the WoW client's own
 -- OnClick(self, button, ...) signature.
 function AuctionFlipper.OnRowClick(i, button)
     button = button or "LeftButton"
+
+    -- ADR 0322 D1 -- arm selection by existence of `C_AuctionHouse`: the modern arm
+    -- owns row clicks entirely on that client (R1/R4), never falling through to any
+    -- of the legacy branches below.
+    if C_AuctionHouse then
+        onRowClickModern(i, button)
+        return
+    end
 
     -- ADR 0318 D2 -- right-click clears WHATEVER selection exists, regardless of
     -- which row was right-clicked. Deliberately NOT narrowed to "right-click the
@@ -986,6 +1443,11 @@ function AuctionFlipper.Stage(quiet)
     -- it" (D5's literal wording) is overruled by D5's OWN stated rationale -- a
     -- selection outliving the board it indexes into is a stale pointer, full stop.
     clearSelection()
+    -- ADR 0322 D4b -- a restage is one of the three things that cancel an
+    -- outstanding commodity quote (the other two are a row click and
+    -- AUCTION_HOUSE_CLOSED, both below). A no-op on Era (quoteState never leaves
+    -- "none" there) and on the modern client whenever nothing is outstanding.
+    cancelOutstandingQuote()
 
     -- D5's scan state covers both the "AHDB/its accessor is missing entirely" and the
     -- "no scan has landed yet" cases alike (the foundation's own D2/D6 fail-loud rail)
@@ -1122,9 +1584,18 @@ end
 -- working exactly as it did under 0305, which is what F1 in the selection spec
 -- guards.
 function AuctionFlipper.Execute()
+    -- ADR 0322 D1 -- arm selection by existence of `C_AuctionHouse`: buying on the
+    -- modern client is this arm's own D4/D4a/D4b/D4c/D4d flow, never the legacy
+    -- PlaceAuctionBid branches below.
+    if C_AuctionHouse then
+        executeModern()
+        return
+    end
+
     -- ADR 0323 D7 capability guard: on the modern client, buying from the legacy
     -- browse list is 0322's arm, not this file's -- `PlaceAuctionBid` is simply absent
-    -- there. Refuse up front with a distinct reason, never reaching for it.
+    -- there. Refuse up front with a distinct reason, never reaching for it. Dead on
+    -- the modern client (the early return above already handles it).
     if type(PlaceAuctionBid) ~= "function" then
         AuctionFlipper.lastAction = { ok = false, reason = "buying unavailable on this client" }
         addMessage("AuctionFlipper: buying from the list is not available on this client.")
@@ -1249,6 +1720,14 @@ button:RegisterEvent("AUCTION_HOUSE_CLOSED")
 -- scan callback above, so there is nothing to lose by never registering it there.
 if not C_AuctionHouse then
     button:RegisterEvent("AUCTION_ITEM_LIST_UPDATE")
+else
+    -- ADR 0322 -- the modern arm's own answer/quote/success events, registered
+    -- only where `C_AuctionHouse` exists, same arm-selection idiom as the
+    -- AUCTION_ITEM_LIST_UPDATE guard above.
+    button:RegisterEvent("COMMODITY_SEARCH_RESULTS_UPDATED")
+    button:RegisterEvent("ITEM_SEARCH_RESULTS_UPDATED")
+    button:RegisterEvent("COMMODITY_PRICE_UPDATED")
+    button:RegisterEvent("COMMODITY_PURCHASE_SUCCEEDED")
 end
 button:SetScript("OnEvent", function(self, event, ...)
     if event == "AUCTION_HOUSE_SHOW" then
@@ -1261,8 +1740,19 @@ button:SetScript("OnEvent", function(self, event, ...)
         -- row in that now-gone browse is a stale pointer the instant the window
         -- closes, exactly like a fresh restage.
         clearSelection()
+        -- ADR 0322 D4b -- the modern arm's own equivalent: an outstanding commodity
+        -- quote cannot survive the auction house closing either.
+        cancelOutstandingQuote()
     elseif event == "AUCTION_ITEM_LIST_UPDATE" then
         onAuctionItemListUpdate()
+    elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
+        onCommoditySearchResultsUpdated(...)
+    elseif event == "ITEM_SEARCH_RESULTS_UPDATED" then
+        onItemSearchResultsUpdated(...)
+    elseif event == "COMMODITY_PRICE_UPDATED" then
+        onCommodityPriceUpdated(...)
+    elseif event == "COMMODITY_PURCHASE_SUCCEEDED" then
+        onCommodityPurchaseSucceeded()
     end
 end)
 button:SetScript("OnClick", function() AuctionFlipper.Execute() end)

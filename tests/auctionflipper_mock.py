@@ -1164,3 +1164,110 @@ def search_exhausted(a: Addon) -> bool:
     """`AuctionFlipper.searchExhausted` (ADR 0318 D5) — the stateful terminal flag: every
     page walked, no match."""
     return bool(flipper_state(a).get("searchExhausted"))
+
+
+# ── ADR 0322 -- the modern (C_AuctionHouse) search/buy arm ------------------------
+# Thin Python wrappers over the harness-level mock added to tests/wow_addon_harness.py
+# _PRELUDE (additive, shared by CharacterTracker's own D2 owned-auctions spec --
+# that module reads the SAME C_AuctionHouse global directly rather than through a
+# second, AuctionFlipper-flavoured copy of these wrappers).
+
+def set_throttle_ready(a: Addon, ready: bool) -> None:
+    """Stage C_AuctionHouse.IsThrottledMessageSystemReady() (R4, measured
+    2026-10-08) -- defaults True (every spec that never calls this models the
+    common "ready" case)."""
+    a.g.MOCK_SET_THROTTLE_READY(ready)
+
+
+def stage_item_key_level(a: Addon, item_id: int, level: int) -> None:
+    """Stage the itemLevel C_AuctionHouse.MakeItemKey(item_id) answers -- defaults
+    to 1 (an arbitrary but stable placeholder) when never staged."""
+    a.g.MOCK_SET_ITEM_KEY_LEVEL(item_id, level)
+
+
+def stage_commodity_search_results(a: Addon, item_id: int, tiers: list[dict]) -> None:
+    """Stage GetNumCommoditySearchResults(item_id)/GetCommoditySearchResultInfo(item_id,
+    i)'s answer -- tiers in the given (1-indexed) order, each a price-tier dict
+    (measured shape: unitPrice, quantity summed across owners, timeLeftSeconds,
+    plus whatever else a test stages) -- the real client answers cheapest tier first,
+    so a test orders tiers that way itself; this mock does no sorting of its own."""
+    rows = a.lua.table_from([a.lua.table_from(t) for t in tiers])
+    a.g.MOCK_SET_COMMODITY_SEARCH_RESULTS(item_id, rows)
+
+
+def stage_item_search_results(a: Addon, item_id: int, rows: list[dict]) -> None:
+    """Stage GetNumItemSearchResults(itemKey)/GetItemSearchResultInfo(itemKey, i)'s
+    answer for item_id -- rows in the given (1-indexed) order, each one auction
+    (measured shape: auctionID, buyoutAmount as the stack total, quantity, a
+    timeLeft band)."""
+    lrows = a.lua.table_from([a.lua.table_from(r) for r in rows])
+    a.g.MOCK_SET_ITEM_SEARCH_RESULTS(item_id, lrows)
+
+
+def fire_commodity_search_results_updated(a: Addon, item_id: int) -> None:
+    """Deliver COMMODITY_SEARCH_RESULTS_UPDATED(itemID) -- measured to fire TWICE per
+    search; call this twice to model that, once for the single-answer case."""
+    a.fire("COMMODITY_SEARCH_RESULTS_UPDATED", item_id)
+
+
+def fire_item_search_results_updated(a: Addon, item_key) -> None:
+    """Deliver ITEM_SEARCH_RESULTS_UPDATED(itemKey). item_key may be a bare item id
+    (int) or a dict shaped like MakeItemKey's own answer -- a test that only has the
+    id handy need not build the whole key table."""
+    key = item_key if isinstance(item_key, int) else a.lua.table_from(item_key)
+    a.fire("ITEM_SEARCH_RESULTS_UPDATED", key)
+
+
+def fire_commodity_price_updated(a: Addon, unit_price: int, total_price: int) -> None:
+    """Deliver COMMODITY_PRICE_UPDATED(unitPrice, totalPrice) -- measured to carry NO
+    item/quantity identity at all; the addon must track "which quote is this" itself."""
+    a.fire("COMMODITY_PRICE_UPDATED", unit_price, total_price)
+
+
+def fire_commodity_purchase_succeeded(a: Addon) -> None:
+    """Deliver COMMODITY_PURCHASE_SUCCEEDED() -- measured to carry no arguments at
+    all."""
+    a.fire("COMMODITY_PURCHASE_SUCCEEDED")
+
+
+def search_query_calls(a: Addon) -> list[dict]:
+    """Every recorded C_AuctionHouse.SendSearchQuery(itemKey, sorts, separateOwnerItems)
+    call, in call order."""
+    return _rows(_to_py(a.g.MOCK_AUC_SEARCH_CALLS()))
+
+
+def commodity_start_calls(a: Addon) -> list[dict]:
+    """Every recorded StartCommoditiesPurchase(itemID, quantity, unitPrice) call, in
+    call order."""
+    return _rows(_to_py(a.g.MOCK_AUC_START_CALLS()))
+
+
+def commodity_confirm_calls(a: Addon) -> list[dict]:
+    """Every recorded ConfirmCommoditiesPurchase(itemID, quantity) call, in call
+    order."""
+    return _rows(_to_py(a.g.MOCK_AUC_CONFIRM_CALLS()))
+
+
+def commodity_cancel_call_count(a: Addon) -> int:
+    """How many times CancelCommoditiesPurchase() (takes no args, measured) has been
+    called."""
+    return int(a.g.MOCK_AUC_CANCEL_CALL_COUNT())
+
+
+def modern_bid_calls(a: Addon) -> list[dict]:
+    """Every recorded C_AuctionHouse.PlaceBid(auctionID, amount) call, in call order
+    -- a DISTINCT recorder from the legacy PlaceAuctionBid (bid_calls above), so a
+    spec can assert one is empty while the other is populated."""
+    return _rows(_to_py(a.g.MOCK_AUC_PLACE_BID_CALLS()))
+
+
+def stage_container_free_slots(a: Addon, bag: int, free: int, family: int = 0) -> None:
+    """Stage C_Container.GetContainerNumFreeSlots(bag) -> (free, family) -- an
+    unstaged bag answers (0, 0) (the harness default)."""
+    a.g.MOCK_SET_CONTAINER_FREE_SLOTS(bag, free, family)
+
+
+def stage_item_family(a: Addon, item_id: int, family: int) -> None:
+    """Stage C_Item.GetItemFamily(item_id) -- an unstaged item answers 0
+    (unrestricted family, the harness default)."""
+    a.g.MOCK_SET_ITEM_FAMILY(item_id, family)

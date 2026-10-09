@@ -770,6 +770,72 @@ do
     end
 end
 
+-- ── own auctions, modern arm (ADR 0322 D2) ───────────────────────────────────
+-- `Enum.AuctionHouseTimeLeftBand` is a NAME -> int table whose names (not its
+-- numeric ids, which the client could renumber) are the stable fact; mapped onto
+-- the legacy 1-4 scale `app/ingest_auctions.py` already expects (ADR 0323 D4's own
+-- rule, reused here rather than invented fresh). 0 ("unknown") is the same default
+-- the legacy arm's own missing GetAuctionItemTimeLeft already falls back to.
+local TIMELEFT_BAND_NAME_TO_LEGACY = { Short = 1, Medium = 2, Long = 3, VeryLong = 4 }
+
+-- `GetTimeLeftBandInfo(band)` answers that band's own lower/upper bound in
+-- seconds (an unbounded top band answers a `nil` upper); a `timeLeftSeconds` maps
+-- onto whichever band's bounds hold it (lo <= s < hi), by NAME. 0 when the enum is
+-- missing entirely or no band's bounds hold the given seconds.
+local function timeLeftBandFromSeconds(seconds)
+    if type(seconds) ~= "number" then return 0 end
+    local enum = Enum and Enum.AuctionHouseTimeLeftBand
+    if type(enum) ~= "table" then return 0 end
+    for name, band in pairs(enum) do
+        local lo, hi = C_AuctionHouse.GetTimeLeftBandInfo(band)
+        if type(lo) == "number" and seconds >= lo and (hi == nil or seconds < hi) then
+            return TIMELEFT_BAND_NAME_TO_LEGACY[name] or 0
+        end
+    end
+    return 0
+end
+
+-- Snapshot MY currently-posted auctions from `C_AuctionHouse.GetOwnedAuctions()`
+-- (the modern arm's owner tab, read wholesale rather than by index like the legacy
+-- GetNumAuctionItems("owner") walk below). Emits the SAME ["auctions"] row shape
+-- (ADR 0048/0288) so app/ingest_auctions.py needs no change at all: identity is
+-- itemKey.itemID; count is quantity; buyout is the STACK total -- buyoutAmount is
+-- already the stack total on an item row (one that carries an itemLink) but a
+-- PER-UNIT price on a commodity row (never carries one), measured on both shapes;
+-- link is the row's own itemLink, or (a commodity row has none to carry) whatever
+-- C_Item.GetItemInfo resolves, nil if uncached; name likewise, ALWAYS read from
+-- C_Item.GetItemInfo (never parsed out of a link, since a commodity row may have
+-- none to parse); bid is always absent (bids are out of scope for the Forever
+-- launch, ADR 0337 D10); timeleft is the legacy band position above.
+local function snapshotOwnerAuctionsModern()
+    local rows = C_AuctionHouse.GetOwnedAuctions()
+    if type(rows) ~= "table" then return nil end
+    local list = {}
+    for _, row in ipairs(rows) do
+        local key = row.itemKey
+        local itemId = key and key.itemID
+        if itemId then
+            local quantity = row.quantity or 1
+            local isCommodity = row.itemLink == nil
+            local buyout = (row.buyoutAmount or 0) * (isCommodity and quantity or 1)
+            local infoName, infoLink
+            if C_Item and C_Item.GetItemInfo then
+                infoName, infoLink = C_Item.GetItemInfo(itemId)
+            end
+            list[#list + 1] = {
+                ["item"]     = itemId,
+                ["link"]     = row.itemLink or infoLink,
+                ["name"]     = infoName or "",
+                ["count"]    = quantity,
+                ["buyout"]   = buyout,
+                ["bid"]      = nil,
+                ["timeleft"] = timeLeftBandFromSeconds(row.timeLeftSeconds),
+            }
+        end
+    end
+    return list
+end
+
 -- ── own auctions (ADR 0048) ──────────────────────────────────────────────────
 -- Snapshot MY currently-posted auctions from the "owner" list. Classic Era 11508
 -- uses the legacy auction API (no C_AuctionHouse): GetNumAuctionItems("owner") +
@@ -780,7 +846,13 @@ end
 -- the AH IS open is a real "0 auctions posted" and correctly clears the section.
 -- Per-auction rows (one entry per posted auction, NOT summed by item) so undercut
 -- exposure and an honest net-worth value are both derivable downstream.
+--
+-- ADR 0322 D1 -- arm selection by existence of `C_AuctionHouse`: the modern arm
+-- (above) owns this snapshot entirely on a client that has it.
 local function snapshotOwnerAuctions()
+    if C_AuctionHouse and C_AuctionHouse.GetOwnedAuctions then
+        return snapshotOwnerAuctionsModern()
+    end
     if not GetNumAuctionItems then return nil end
     local n = GetNumAuctionItems("owner")
     if not n then return nil end
@@ -1199,6 +1271,11 @@ end
 -- endings diff helpers, the reputation re-entry guard) is private to it (ADR 0331: a
 -- `do...end` block costs no upvalues, so its locals stop counting once `end` is reached).
 local ahOpen
+-- ADR 0322 D2 -- caps the modern arm's own proactive QueryOwnedAuctions request at
+-- one per open: sent either right away (AUCTION_HOUSE_SHOW, throttle already ready)
+-- or deferred to the first AUCTION_HOUSE_THROTTLED_SYSTEM_READY while still open --
+-- never both, and never a second time off a later READY in the same open.
+local aucOwnedQueriedThisOpen = false
 local captureAuctions
 local captureBids
 local captureGear
@@ -4297,6 +4374,36 @@ local function warnInterfaceMismatch()
     end
 end
 
+-- The query itself, plus the once-per-open flag it trips: the one tail shared by
+-- both the show-time and ready-time attempts below, so "one request per open" is
+-- asserted in a single place rather than at two call sites by hand.
+local function sendOwnedAuctionsQueryModern()
+    aucOwnedQueriedThisOpen = true
+    C_AuctionHouse.QueryOwnedAuctions({})
+end
+
+-- ADR 0322 D2 -- the modern arm's own proactive owner-list query: GetOwnedAuctions()
+-- must be ASKED for before it answers anything, same as GetOwnerAuctionItems() on
+-- the legacy arm above, but gated on IsThrottledMessageSystemReady() (R4) rather
+-- than a blind delayed retry. Ready now sends immediately, from AUCTION_HOUSE_SHOW.
+local function requestOwnedAuctionsModernOnShow()
+    if aucOwnedQueriedThisOpen then return end
+    if not (C_AuctionHouse and C_AuctionHouse.QueryOwnedAuctions
+            and C_AuctionHouse.IsThrottledMessageSystemReady) then return end
+    if not C_AuctionHouse.IsThrottledMessageSystemReady() then return end
+    sendOwnedAuctionsQueryModern()
+end
+
+-- Not ready at open: deferred to the FIRST AUCTION_HOUSE_THROTTLED_SYSTEM_READY
+-- while still open -- that event IS the readiness signal (never re-checked against
+-- the gate a second time; it is what just became true), capped at one request per
+-- open by the same aucOwnedQueriedThisOpen flag the show-time attempt above uses.
+local function requestOwnedAuctionsModernOnReady()
+    if aucOwnedQueriedThisOpen or not ahOpen then return end
+    if not (C_AuctionHouse and C_AuctionHouse.QueryOwnedAuctions) then return end
+    sendOwnedAuctionsQueryModern()
+end
+
 -- One frame, dispatch by event so each section recomputes only when its data
 -- changed. PLAYER_LOGIN seeds every currently-readable section.
 local handlers = {
@@ -4461,6 +4568,11 @@ local handlers = {
     -- Guarded + slightly delayed (the query can be throttled right at open).
     AUCTION_HOUSE_SHOW = function()
         ahOpen = true
+        -- ADR 0322 D2 -- the modern arm's own proactive owner-list request, capped
+        -- at one per open; a client with no C_AuctionHouse (Era) no-ops here, same
+        -- as every other modern-only guard in this cluster.
+        aucOwnedQueriedThisOpen = false
+        requestOwnedAuctionsModernOnShow()
         if GetOwnerAuctionItems then
             local function requestOwn()
                 if not (ahOpen and GetOwnerAuctionItems) then return end
@@ -4483,6 +4595,14 @@ local handlers = {
     end,
     AUCTION_HOUSE_CLOSED = function() ahOpen = false end,
     AUCTION_OWNED_LIST_UPDATE = captureAuctions,
+    -- ADR 0322 D2 -- the modern arm's own answer event, read through the SAME
+    -- captureAuctions (snapshotOwnerAuctions branches on C_AuctionHouse's own
+    -- existence) -- there is exactly one writer of ["auctions"] either way.
+    OWNED_AUCTIONS_UPDATED = captureAuctions,
+    -- ADR 0322 D2 -- the deferred half of the proactive query above; a no-op
+    -- (requestOwnedAuctionsModernOnReady's own guards) on every client that never
+    -- fires this event at all (Era) or has nothing outstanding to send.
+    AUCTION_HOUSE_THROTTLED_SYSTEM_READY = requestOwnedAuctionsModernOnReady,
     AUCTION_BIDDER_LIST_UPDATE = captureBids,
     -- Inbox mail (ADR 0065): gate on a mailbox being open; CheckInbox() requests the
     -- list (fires MAIL_INBOX_UPDATE), then capture on that update + a short delay so the
