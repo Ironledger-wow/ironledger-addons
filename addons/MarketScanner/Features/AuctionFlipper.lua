@@ -215,11 +215,16 @@ AuctionFlipper = {
 --   quoteItemId/quoteQty/quoteUnitPrice -- frozen at the Start() that opened the
 --                      quote, so a later click/money/bag change can never retarget it
 --   quoteTotal      -- COMMODITY_PRICE_UPDATED's own total, once quoted
+--   priceChangedNotice -- ADR 0323 R9.2 -- a REPORT flag, same discipline as
+--                      notReady: the LAST press refused because the live vendor
+--                      price (never the catalog's) was absent or no longer cleared
+--                      margin. Read by the state line with top priority, cleared by
+--                      the next click (onRowClickModern) or restage (Stage()).
 local modern = {
     itemId = nil, searchInFlight = false, notReady = false,
     kind = nil, tiers = nil, itemKey = nil, itemArmed = nil, itemReason = nil,
     quoteState = "none", quoteItemId = nil, quoteQty = nil,
-    quoteUnitPrice = nil, quoteTotal = nil,
+    quoteUnitPrice = nil, quoteTotal = nil, priceChangedNotice = false,
 }
 
 local function addMessage(msg)
@@ -361,6 +366,12 @@ local function computeModernStateLine()
     local rows = AuctionFlipper.candidates or {}
     if modern.notReady then
         return "The auction house is not ready. Click the row again."
+    end
+    -- ADR 0323 R9.2 -- the last press refused because the vendor price (read live,
+    -- never the catalog's) moved out from under it; wins over every state below,
+    -- same "report flag, not board state" discipline as notReady above.
+    if modern.priceChangedNotice then
+        return "The vendor price for this item changed. Click the row again."
     end
     if modern.quoteState == "quoted" then
         local vendorPrice = MarketScanner.GetVendorPrice(modern.quoteItemId) or 0
@@ -1430,6 +1441,7 @@ local function onRowClickModern(i, button)
         modern.itemKey = nil
         modern.searchInFlight = false
         modern.notReady = false
+        modern.priceChangedNotice = false
         refreshWindow()
         return
     end
@@ -1447,6 +1459,7 @@ local function onRowClickModern(i, button)
     end
 
     modern.notReady = false
+    modern.priceChangedNotice = false
     modern.itemId = c.itemId
     modern.kind = nil
     modern.tiers = nil
@@ -1611,6 +1624,22 @@ local function executeModern()
             refreshWindow()
             return
         end
+
+        -- ADR 0323 R9.2 -- re-read the vendor price LIVE at the press: a stored
+        -- (catalog) price is never enough on its own to spend gold. An absent
+        -- answer, or one that no longer clears margin against this auction's own
+        -- buyout, refuses the buy outright -- never a substitute PlaceBid.
+        local liveVendorPrice = MarketScanner.GetLiveVendorPrice(modern.itemId)
+        if liveVendorPrice == nil or modern.itemArmed.buyoutAmount >= liveVendorPrice then
+            AuctionFlipper.lastAction = { ok = false, reason = "vendor price changed",
+                                          itemId = modern.itemId }
+            modern.itemArmed = nil
+            modern.itemReason = "vendor price changed"
+            modern.priceChangedNotice = true
+            refreshWindow()
+            return
+        end
+
         C_AuctionHouse.PlaceBid(modern.itemArmed.auctionID, modern.itemArmed.buyoutAmount)
         AuctionFlipper.lastAction = { ok = true, itemId = modern.itemId,
                                       quantity = modern.itemArmed.quantity,
@@ -1655,18 +1684,29 @@ local function executeModern()
             return
         elseif modern.quoteState == "quoted" then
             -- D4c: the STRICT inequality -- equal or above cancels and reports
-            -- unprofitable, never a silent drop.
-            local vendorPrice = MarketScanner.GetVendorPrice(modern.quoteItemId) or 0
-            local profitable = modern.quoteTotal < vendorPrice * modern.quoteQty
+            -- unprofitable, never a silent drop. ADR 0323 R9.2 -- the confirm press
+            -- itself re-reads the vendor price LIVE, never the catalog's (possibly
+            -- stale) figure, to decide whether to spend; the catalog price is kept
+            -- ONLY to tell a genuine vendor-price move apart from a quote that was
+            -- unprofitable from the start (that case keeps its existing
+            -- "unprofitable" reason, unchanged by this ADR).
+            local liveVendorPrice = MarketScanner.GetLiveVendorPrice(modern.quoteItemId)
+            local catalogVendorPrice = MarketScanner.GetVendorPrice(modern.quoteItemId) or 0
+            local priceMoved = liveVendorPrice == nil or liveVendorPrice ~= catalogVendorPrice
+            local effectivePrice = liveVendorPrice or 0
+            local profitable = modern.quoteTotal < effectivePrice * modern.quoteQty
             if profitable then
                 C_AuctionHouse.ConfirmCommoditiesPurchase(modern.quoteItemId, modern.quoteQty)
                 modern.quoteState = "confirmed"
             else
                 C_AuctionHouse.CancelCommoditiesPurchase()
-                AuctionFlipper.lastAction = { ok = false, reason = "unprofitable",
-                                              itemId = modern.quoteItemId,
-                                              quantity = modern.quoteQty,
-                                              totalPrice = modern.quoteTotal }
+                AuctionFlipper.lastAction = {
+                    ok = false,
+                    reason = priceMoved and "vendor price changed" or "unprofitable",
+                    itemId = modern.quoteItemId,
+                    quantity = modern.quoteQty,
+                    totalPrice = modern.quoteTotal }
+                if priceMoved then modern.priceChangedNotice = true end
                 modern.quoteState = "none"
                 modern.quoteItemId = nil
                 modern.quoteQty = nil
@@ -1874,6 +1914,7 @@ function AuctionFlipper.Stage(quiet)
     modern.tiers = nil
     modern.itemArmed = nil
     modern.itemReason = nil
+    modern.priceChangedNotice = false
 
     -- D5's scan state covers both the "AHDB/its accessor is missing entirely" and the
     -- "no scan has landed yet" cases alike (the foundation's own D2/D6 fail-loud rail)
@@ -1931,7 +1972,18 @@ function AuctionFlipper.Stage(quiet)
                     totalItems = totalItems + 1
                 end
 
-                local vendorPrice = MarketScanner.GetVendorPrice(itemId)
+                -- ADR 0323 R9.2 -- the modern arm judges margin against the
+                -- client's CURRENT answer, never the recorded catalog (which this
+                -- scan's own catalog rewrite, R9.1, may not have touched at all --
+                -- the client can reprice an item with no rescan in between). Era is
+                -- unaffected: its vendor prices come from AHDB's own catalog, which
+                -- this file never had a live counterpart for.
+                local vendorPrice
+                if C_AuctionHouse then
+                    vendorPrice = MarketScanner.GetLiveVendorPrice(itemId)
+                else
+                    vendorPrice = MarketScanner.GetVendorPrice(itemId)
+                end
                 if not vendorPrice then
                     AuctionFlipper.rejected[#AuctionFlipper.rejected + 1] =
                         { itemId = itemId, reason = "no vendor price" }

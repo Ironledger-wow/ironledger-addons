@@ -181,22 +181,36 @@ local function resolveItemInfo(link)
         minLevel or 0, link)
 end
 
--- AHDB's own `AddToItemDB` (MoLibAH.lua:68-92), reproduced verbatim: `_count_` is
--- every distinct v4key ever seen; `_infoCount_` is however many of those are
--- currently resolved. A resolved (CSV) entry is NEVER downgraded back to a bare
--- link, even if the live accessor stops answering it on a later scan (a client cache
--- quirk) -- it is upgraded exactly once, the first time it resolves.
+-- AHDB's own `AddToItemDB` (MoLibAH.lua:68-92), as AMENDED by ADR 0323 R9.1: a
+-- resolved (CSV) entry's own never-downgrade rule survives (an uncached answer --
+-- a client cache quirk -- still never overwrites it with a bare link), but it is no
+-- longer frozen at its first sighting. Each scan REWRITES an already-resolved entry
+-- from the client's CURRENT `C_Item.GetItemInfo` answer whenever that answer
+-- genuinely differs from the stored one (latest wins -- measured incident: Minor
+-- Wizard Oil's catalog entry stayed pinned at a 500c sell price the client itself had
+-- long since repriced to 100c). `_count_` is every distinct v4key ever seen;
+-- `_infoCount_` is however many of those are currently resolved -- a rewrite of an
+-- already-resolved entry changes neither.
 local function updateItemDBEntry(v4key, link)
     if not link then return end
     MarketScannerDB = MarketScannerDB or {}
     MarketScannerDB[ITEMDB_KEY] = MarketScannerDB[ITEMDB_KEY] or { _count_ = 0, _infoCount_ = 0 }
     local db = MarketScannerDB[ITEMDB_KEY]
     local existing = db[v4key]
-    if type(existing) == "string" and existing:sub(1, 1) ~= "|" then
-        return   -- already resolved -- never downgraded.
-    end
+    local wasResolved = type(existing) == "string" and existing:sub(1, 1) ~= "|"
 
     local resolved = resolveItemInfo(link)
+
+    if wasResolved then
+        -- ADR 0323 R9.1: latest wins, but an uncached answer (resolved == nil) still
+        -- never downgrades a resolved entry back to a bare link -- the entry is left
+        -- exactly as it was.
+        if resolved and resolved ~= existing then
+            db[v4key] = resolved
+        end
+        return
+    end
+
     local isNewKey = existing == nil
     if isNewKey then
         db._count_ = (db._count_ or 0) + 1
@@ -311,6 +325,32 @@ end
 function MarketScanner.GetVendorPrice(itemId)
     local entry = catalogIndexEntry(itemId)
     return entry and entry.vendorPrice or nil
+end
+
+-- ADR 0323 R9.2: "a vendor price is the client's current answer, never a remembered
+-- one." `GetVendorPrice` above answers the recorded catalog -- accurate at scan time,
+-- but stale on a client whose item data is rebalanced while it runs (the measured
+-- incident: the client, its tooltip and Auctionator all answered 100c for an item the
+-- catalog still held at its first-sighting 500c). This is the live counterpart a
+-- feature consults when it is about to spend gold: the item's own known link (so a
+-- scan-time catalog entry survives even if it is later rewritten) resolved through
+-- `C_Item.GetItemInfo` (the global `GetItemInfo` only where `C_Item` is absent) RIGHT
+-- NOW, never the stored figure. Falls back to the bare item id when the catalog holds
+-- no link for it at all (an item never seen on a scan) -- the real client's
+-- `GetItemInfo` already accepts either. `nil` whenever the client has no answer
+-- (uncached), never coerced to 0 (ADR 0289's "absent is not zero" discipline).
+function MarketScanner.GetLiveVendorPrice(itemId)
+    local entry = catalogIndexEntry(itemId)
+    local target = (entry and entry.link) or itemId
+    local sellPrice
+    if C_Item and C_Item.GetItemInfo then
+        local _n, _l, _r, _lv, _ml, _it, _st, _sc, _eq, _ic, sp = C_Item.GetItemInfo(target)
+        sellPrice = sp
+    elseif GetItemInfo then
+        local _n, _l, _r, _lv, _ml, _it, _st, _sc, _eq, _ic, sp = GetItemInfo(target)
+        sellPrice = sp
+    end
+    return sellPrice
 end
 
 local function eraListingsForItem(itemId)
