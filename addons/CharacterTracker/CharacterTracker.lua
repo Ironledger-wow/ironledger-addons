@@ -39,7 +39,8 @@ local _, ns = ...
 --   ["trades"]  — completed face-to-face trades        (ADR 0107; TRADE_ACCEPT_UPDATE snapshot + ERR_TRADE_COMPLETE commit, append-only)
 --   ["dungeons"]— completed instance runs               (ADR 0108; PLAYER_ENTERING_WORLD open/close edge; per-run combat-log kill census + group roster, append-only)
 --   ["openRun"] — write-through open-run scratch slot (latest-wins, sibling of ["dungeons"]) (ADR 0136; mirrors the live in-memory run synchronously on open/roster-refresh/kill-census so a crash/reload/disconnect before the normal close edge is recoverable at the NEXT PLAYER_LOGIN — same instance -> restore into memory and keep the slot; elsewhere -> commit as a ["dungeons"] row with `leftTs` omitted (NULL close) and clear the slot; cleared on every normal close too)
---   ["talents"] — talent allocation (played-role source) (ADR 0108; PLAYER_LOGIN + CHARACTER_POINTS_CHANGED + PLAYER_TALENT_UPDATE, latest-wins; ADR 0115 adds a `gold` field stamped at write time)
+--   ["talents"] — talent allocation (played-role source) (ADR 0108; PLAYER_LOGIN + CHARACTER_POINTS_CHANGED + PLAYER_TALENT_UPDATE, latest-wins; ADR 0115 adds a `gold` field stamped at write time; ADR 0356 adds TRAIT_CONFIG_UPDATED + TRAIT_CONFIG_LIST_UPDATED + ACTIVE_COMBAT_CONFIG_CHANGED and a trait-tree arm: {ts, gold, activeSpecGroup, specGroups={{specGroup, fingerprint, tabs={{name, spent, traitGroupId, talents={{name, rank, max, nodeId, entryId, definitionId, spellId}}}}}}}, the legacy arm {ts, gold, tabs, fingerprint}; a not-ready/staged/unreadable read writes nothing)
+--   ["talentBuilds"] — append-only build store keyed by the D13 fingerprint            (ADR 0356 D14; {fingerprint, arm="T"|"E", firstSeen, lastSeen, ranks}; never pruned; ranks are the allocation that defines the fingerprint)
 --   ["levelups"]— level-up ding ledger                  (ADR 0112; PLAYER_LEVEL_UP; ts/lvl/played/location/stat-deltas/talentPts, append-only)
 --   ["spellLearns"]— spell/ability learn ledger          (ADR 0113; LEARNED_SPELL_IN_SKILL_LINE; ts/spellId/name/rank/source, append-only)
 --   ["trainerSpend"]— RETIRED, no longer written         (ADR 0158: Journalator's TrainingCosts is the canonical training-spend source. The TRAINER_SHOW/TRAINER_CLOSED bracket survives only to stamp ["spellLearns"] source="trainer"; rows written before 0158 may still sit in older saved files)
@@ -55,7 +56,7 @@ local _, ns = ...
 --   ["flightpoints"]— known flight-point set (latest-wins, accumulate-by-name MAP)  (ADR 0127; TAXIMAP_OPENED, merge-accumulate — never cleared; taxi SPEND is intentionally NOT captured here, it is canonical in Journalator's journal_taxi, ADR 0158)
 --   ["mailReceived"]— received-mail item-inflow ledger              (ADR 0129/0243; TakeInboxItem/AutoLootMailItem post-hooks; {ts, sender, itemId, name, qty, subject}, ring capped MAIL_RECEIVED_CAP, append-only)
 --   ["mailMoney"]— received-mail cash-receipt ledger                 (ADR 0202; TakeInboxMoney post-hook; {ts, sender, money, subject, cod}, ring capped MAIL_MONEY_CAP, append-only)
---   ["respecs"]      — talent-respec history (abandoned build + cost)  (ADR 0115; fires INSIDE the CHARACTER_POINTS_CHANGED/PLAYER_TALENT_UPDATE handler, BEFORE the ["talents"] latest-wins overwrite, whenever total spent points regress; {ts, moneyBefore, moneyAfter, priorBuild={tabs={…}}}, unbounded-enough ring — respec_index is a STABLE position, never renumbered, append-only)
+--   ["respecs"]      — talent-respec history (abandoned build + cost)  (ADR 0115; ADR 0356 D6/R2: one entry per REGRESSED SPEC GROUP carrying `specGroup`, moneyAfter re-read at the first PLAYER_MONEY within 2 s of detection; fires INSIDE the CHARACTER_POINTS_CHANGED/PLAYER_TALENT_UPDATE handler, BEFORE the ["talents"] latest-wins overwrite, whenever total spent points regress; {ts, moneyBefore, moneyAfter, priorBuild={tabs={…}}}, unbounded-enough ring — respec_index is a STABLE position, never renumbered, append-only)
 --   ["guild"]        — own guild affiliation (latest-wins)             (ADR 0123; always-on PLAYER_GUILD_UPDATE + PLAYER_LOGIN call GuildRoster(), snapshotted in GUILD_ROSTER_UPDATE; {ts, guildName, rankName, rankIndex}, nil-safe: unguilded writes no block)
 --   ["guildRoster"]  — full guild-roster snapshot (latest-wins)        (ADR 0123; written in the SAME GUILD_ROSTER_UPDATE callback; array of {name, rankName, rankIndex, level, classStr, lastOnline}, overwrites the prior snapshot each flush; roster API calls pcall-guarded)
 --   ["zone_visits"]  — zone/subzone transition log (movement trail)      (ADR 0120; ZONE_CHANGED_NEW_AREA + ZONE_CHANGED + ZONE_CHANGED_INDOORS + ZONE_CHANGED_SUBZONE; {ts, zone, subzone, mapid, x, y} via currentLocation(), ring capped ZONE_VISIT_CAP, append-only)
@@ -142,7 +143,8 @@ local _, ns = ...
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 81  -- ADR 0357: pvpStanding reads the rank-points system on Forever (rankPoints, caps, season)
+local SCHEMA_VERSION = 82  -- ADR 0356: talents are read from the trait tree by id (specGroups, fingerprint, ["talentBuilds"])
+-- (81) ADR 0357: pvpStanding reads the rank-points system on Forever (rankPoints, caps, season)
 -- (80) ADR 0358: spell learns are read from LEARNED_SPELL_IN_SKILL_LINE (the event the client fires)
 -- (79) ADR 0379: the ["legacyTraitTooltips"] Legacy-node tooltip-text table (Legacy.lua)
 -- (78) ADR 0336: the ["trainerLedger"] trainer-purchase ledger (TrainerLedger.lua)
@@ -214,6 +216,14 @@ do
             { "GetCraftDisplaySkillLine" },
         } },
         ["talents"] = { alts = {
+            -- ADR 0356 D1: the trait-tree arm (Forever) ahead of the legacy globals (Era).
+            -- `GetNumSpecGroups` is the GLOBAL: C_SpecializationInfo.GetNumSpecGroups is absent.
+            { "C_ClassTalents.GetActiveConfigID", "C_Traits.GetConfigInfo", "C_Traits.GetTreeNodes",
+              "C_Traits.GetNodeInfo", "C_Traits.GetEntryInfo", "C_Traits.GetDefinitionInfo",
+              "C_Traits.GetGroupDisplayInfoByTreeID", "C_Traits.GetGroupCurrencyInfo",
+              "C_Traits.ConfigHasStagedChanges", "C_Spell.GetSpellName", "GetNumSpecGroups",
+              "C_SpecializationInfo.GetActiveSpecGroup",
+              "C_SpecializationInfo.GetCombatConfigIDForSpecGroup" },
             { "GetNumTalentTabs", "GetTalentTabInfo", "GetTalentInfo" },
         } },
         ["pvpStanding"] = { alts = {
@@ -297,6 +307,21 @@ do
     function capture.ok(key)
         local facet = FACETS[key]
         return facet ~= nil and facetOk(facet)
+    end
+
+    -- Which alternative of facet `key` is the first satisfied one (ADR 0356 D1: the arm the
+    -- facet reads through), or nil when none is.
+    function capture.firstAlt(key)
+        local facet = FACETS[key]
+        if not facet then return nil end
+        for i, alt in ipairs(facet.alts) do
+            local all = true
+            for _, name in ipairs(alt) do
+                if not satisfied(name) then all = false; break end
+            end
+            if all then return i end
+        end
+        return nil
     end
 
     -- Should `event` be registered? Only a shared event has a say: it registers iff at least
@@ -2665,33 +2690,248 @@ local function onTradeComplete(arg1, arg2)
     entry()  -- seed character identity; no ["trades"] write (ADR 0158)
 end
 
--- ── talent allocation (ADR 0108) ──────────────────────────────────────────────
--- Latest-wins snapshot of THIS character's full talent build — per-tab points spent
+-- ── talent allocation (ADR 0108, ADR 0356) ───────────────────────────────────────
+-- Latest-wins snapshot of THIS character's full talent build(s) — per-tab points spent
 -- plus every SPENT talent's rank. Always readable (no window), so it's a "fresh" facet
 -- captured on login + on each point spent, like gear/skills. The dominant tab (most
 -- points) is the spec, from which the host side derives the played-ROLE (tank/dps/healer);
--- other players' talents are unreadable, which is why role is self-only. enUS tab/talent
--- names like the rest of the addon. NEEDS in-game verification (recipe/quest-style): the
--- Classic-Era GetTalentTabInfo/GetTalentInfo return shapes are verified below.
---   ["talents"] = { ts=, gold=, tabs = { { name=, spent=, talents = { { name=, rank=, max=, tier=, col= }, … } }, … } }
--- Only rank>0 talents are recorded (the allocation is where points WENT — a full
--- zero-rank dump would be hundreds of noise rows); talent_index is host-derived from
--- array position. Returns the tabs array, or nil when the talent API isn't ready (a
--- pre-level-10 character has no tabs yet) — the empty-guard, so a not-ready read never
--- clobbers a known snapshot. `gold` (ADR 0115) is GetMoney() stamped at write time, so a
--- LATER respec's moneyBefore reading is reliable.
+-- other players' talents are unreadable, which is why role is self-only.
+--
+-- Two arms, chosen by existence (ADR 0356 D1, the first satisfied alternative of the
+-- requirement row):
+--   trait arm (Forever): the build is a trait config per SPEC GROUP; tabs are the class
+--     tree's trait groups, talents its nodes (read through the shared `ns.readTraitNodes`).
+--     ["talents"] = { ts=, gold=, activeSpecGroup=, specGroups = { { specGroup=, fingerprint=,
+--       tabs = { { name=, spent=, traitGroupId=, talents = { { name=, rank=, max=, nodeId=,
+--       entryId=, definitionId=, spellId= }, … } }, … } }, … } }
+--   legacy arm (Era): the 0108 shape plus the fingerprint:
+--     ["talents"] = { ts=, gold=, tabs = { { name=, spent=, talents = { { name=, rank=, max=, tier=, col= }, … } }, … },
+--       fingerprint= }
+-- Only rank>0 talents are recorded (the allocation is where points WENT); talent_index is
+-- host-derived from array position. A read returns nil — and so writes nothing, keeping the
+-- prior snapshot — when the API is not ready (empty-guard), a config has staged changes
+-- (staged ranks already show in activeRank), or the structure is unreadable (D3): one
+-- failing group withholds every group. A spent node the shared reader cannot read is
+-- skipped, not fatal (R1). `gold` (ADR 0115) is GetMoney() stamped at write time, so a LATER
+-- respec's moneyBefore reading is reliable.
+--
+-- ["talentBuilds"] (D13/D14) is the append-only build store, keyed by the allocation's
+-- FINGERPRINT: { [fp] = { fingerprint=, arm="T"|"E", firstSeen=, lastSeen=, ranks={…} } }.
+-- `ns.talentFingerprint(str)` is the exported hash.
 -- `captureTalents` (a handler export) and `dominantSpec` (called from the dungeon-run
--- capture below) are this cluster's exports; `snapshotTalents`/`totalSpent` are private
--- to it (ADR 0331: a `do...end` block costs no upvalues, so its locals stop counting
--- once `end` is reached).
+-- capture below) are this cluster's exports; everything else is private to it (ADR 0331: a
+-- `do...end` block costs no upvalues, so its locals stop counting once `end` is reached).
 local captureTalents
 local dominantSpec
 do
-    local function snapshotTalents()
-        if not capture.ok("talents") then return nil end
+    -- D13: h = fmod(h * 257 + byte, 17592186044399), the largest prime below 2^44, so every
+    -- intermediate stays below 2^53 and is exact in a double (math.fmod, never %).
+    local FP_PRIME = 17592186044399
+    local function fingerprintOf(canonical)
+        local h = 0
+        for i = 1, #canonical do
+            h = math.fmod(h * 257 + canonical:byte(i), FP_PRIME)
+        end
+        return h
+    end
+    ns.talentFingerprint = fingerprintOf
+
+    -- R2: a paid reset's fee lands after the regression is detected (measured 0.376 s later);
+    -- the first PLAYER_MONEY within this window re-reads the entry's moneyAfter.
+    local FEE_WINDOW_SEC = 2
+    local pendingFee = nil   -- { rows = { respec entry, … }, at = GetTime() at detection }
+
+    local LEGACY_TREE_KEYS = { "LEGACY_TREE_PROFESSIONS_ID", "LEGACY_TREE_ADVENTURE_ID",
+                               "LEGACY_TREE_PROGRESSION_ID" }
+
+    -- The pcall'd first return, or nil when the call raises.
+    local function try(fn, ...)
+        local ok, v = pcall(fn, ...)
+        if ok then return v end
+        return nil
+    end
+
+    -- A table answer that is neither nil nor a secret value.
+    local function plainTable(v)
+        return type(v) == "table" and not ns.isSecret(v)
+    end
+
+    -- D2 item 6: the character's Legacy allocation, for the fingerprint and build store only.
+    -- Returns { { treeId=, ranks = { {nodeId=, rank=}, … } }, … } in ascending tree id (empty
+    -- when the client has no Legacy System), or nil when a piece of it is unreadable (D3).
+    local function readLegacyAllocation()
+        if not (type(Constants) == "table" and type(Constants.LegacyConsts) == "table"
+                and C_Traits and C_Traits.GetConfigIDByTreeID) then
+            return {}
+        end
+        local ids, seen = {}, {}
+        for _, key in ipairs(LEGACY_TREE_KEYS) do
+            local id = ns.cleanNumber(Constants.LegacyConsts[key])
+            if id == nil then return nil end
+            if not seen[id] then seen[id] = true; ids[#ids + 1] = id end
+        end
+        table.sort(ids)
+        local out = {}
+        for _, treeId in ipairs(ids) do
+            local config = ns.cleanNumber(try(C_Traits.GetConfigIDByTreeID, treeId))
+            if config == nil then return nil end
+            local okStaged, staged = pcall(C_Traits.ConfigHasStagedChanges, config)
+            if not okStaged or staged then return nil end
+            -- an empty node list is "not loaded" (D3, R4); readTraitNodes answers {} for it
+            -- and for "nothing spent" alike, so the id list itself is asked
+            local all = try(C_Traits.GetTreeNodes, treeId)
+            if not plainTable(all) or #all == 0 then return nil end
+            local rows = ns.readTraitNodes(config, treeId)
+            if rows == nil then return nil end
+            local ranks = {}
+            for _, r in ipairs(rows) do
+                ranks[#ranks + 1] = { ["nodeId"] = r.nodeId, ["rank"] = r.rank }
+            end
+            table.sort(ranks, function(a, b) return a.nodeId < b.nodeId end)
+            out[#out + 1] = { ["treeId"] = treeId, ["ranks"] = ranks }
+        end
+        return out
+    end
+
+    -- D2: one spec group's class build, or nil when any read is unready/staged/unreadable.
+    local function readClassGroup(group, legacy)
+        local config = ns.cleanNumber(try(C_SpecializationInfo.GetCombatConfigIDForSpecGroup, group))
+        if config == nil then return nil end
+        local info = try(C_Traits.GetConfigInfo, config)
+        if not plainTable(info) or not plainTable(info.treeIDs) then return nil end
+        local tree = ns.cleanNumber(info.treeIDs[1])
+        if tree == nil then return nil end
+        local okStaged, staged = pcall(C_Traits.ConfigHasStagedChanges, config)
+        if not okStaged or staged then return nil end
+
+        local display = try(C_Traits.GetGroupDisplayInfoByTreeID, tree)
+        if not plainTable(display) then return nil end
+        local groups = {}
+        for _, row in ipairs(display) do
+            if plainTable(row) then
+                local gid, order = ns.cleanNumber(row.groupID), ns.cleanNumber(row.orderIndex)
+                if gid and order then
+                    local nm = row.displayName
+                    if type(nm) ~= "string" or ns.isSecret(nm) then nm = nil end
+                    groups[#groups + 1] = { id = gid, order = order, name = nm }
+                end
+            end
+        end
+        if #groups == 0 then return nil end
+        table.sort(groups, function(a, b)
+            if a.order ~= b.order then return a.order < b.order end
+            return a.id < b.id
+        end)
+        local tabOf, groupIds = {}, {}
+        for i, g in ipairs(groups) do tabOf[g.id] = i; groupIds[i] = g.id end
+
+        -- the ONE node walk of this config (R3): every spent node, once
+        local rows = ns.readTraitNodes(config, tree)
+        if rows == nil then return nil end
+        local perTab = {}
+        for i = 1, #groups do perTab[i] = {} end
+        local classRanks = {}
+        for _, r in ipairs(rows) do
+            -- R1: a node whose entry or definition id could not be read is skipped
+            if r.entryId ~= nil and r.definitionId ~= nil then
+                -- D2 item 5: a spent node names exactly one trait group (a duplicate id counts once)
+                local hit, hits, seen = nil, 0, {}
+                if type(r.groupIDs) == "table" then
+                    for _, id in ipairs(r.groupIDs) do
+                        local ti = tabOf[id]
+                        if ti and not seen[ti] then seen[ti] = true; hits = hits + 1; hit = ti end
+                    end
+                end
+                if hits ~= 1 then return nil end
+                local list = perTab[hit]
+                list[#list + 1] = r
+                classRanks[#classRanks + 1] = { ["nodeId"] = r.nodeId, ["traitGroupId"] = groups[hit].id,
+                                                ["rank"] = r.rank }
+            end
+        end
+
+        -- D2 item 2: a tab's spent is the client's own figure; an empty answer is 0
+        local currency = try(C_Traits.GetGroupCurrencyInfo, config, groupIds)
+        if not plainTable(currency) then return nil end
+        local spentBy = {}
+        for _, row in ipairs(currency) do
+            if plainTable(row) and plainTable(row.currencyInfos) then
+                local gid = ns.cleanNumber(row.traitNodeGroupID)
+                local ci = row.currencyInfos[1]
+                local spent = plainTable(ci) and ns.cleanNumber(ci.spent) or nil
+                if gid and spent then spentBy[gid] = spent end
+            end
+        end
+
+        local tabs = {}
+        for i, g in ipairs(groups) do
+            local list = perTab[i]
+            -- D2 item 4: the client's layout order, ascending posY, posX, then node id
+            table.sort(list, function(a, b)
+                local ay, by = a.posY or 0, b.posY or 0
+                if ay ~= by then return ay < by end
+                local ax, bx = a.posX or 0, b.posX or 0
+                if ax ~= bx then return ax < bx end
+                return a.nodeId < b.nodeId
+            end)
+            local talents = {}
+            for _, r in ipairs(list) do
+                talents[#talents + 1] = {
+                    ["name"] = r.name, ["rank"] = r.rank, ["max"] = r.maxRanks,
+                    ["nodeId"] = r.nodeId, ["entryId"] = r.entryId,
+                    ["definitionId"] = r.definitionId, ["spellId"] = r.spellId,
+                }
+            end
+            tabs[i] = { ["name"] = g.name, ["spent"] = spentBy[g.id] or 0,
+                        ["traitGroupId"] = g.id, ["talents"] = talents }
+        end
+
+        -- D13: the canonical string, class part then one segment per Legacy tree with a rank
+        table.sort(classRanks, function(a, b) return a.nodeId < b.nodeId end)
+        local parts = {}
+        for i, r in ipairs(classRanks) do parts[i] = r.nodeId .. ":" .. r.rank end
+        local canonical = "T|" .. table.concat(parts, ",")
+        local ranks = {}
+        for _, r in ipairs(classRanks) do ranks[#ranks + 1] = r end
+        for _, tree in ipairs(legacy) do
+            if #tree.ranks > 0 then
+                local lp = {}
+                for i, r in ipairs(tree.ranks) do
+                    lp[i] = r.nodeId .. ":" .. r.rank
+                    ranks[#ranks + 1] = { ["legacyTreeId"] = tree.treeId, ["nodeId"] = r.nodeId,
+                                          ["rank"] = r.rank }
+                end
+                canonical = canonical .. ";L" .. tree.treeId .. "=" .. table.concat(lp, ",")
+            end
+        end
+        return { specGroup = group, tabs = tabs, ranks = ranks, arm = "T",
+                 fingerprint = fingerprintOf(canonical) }
+    end
+
+    -- The trait arm: every spec group's build, or nil (D3: the whole read is withheld).
+    local function readTraitArm()
+        if ns.cleanNumber(try(C_ClassTalents.GetActiveConfigID)) == nil then return nil end   -- not ready
+        local n = ns.cleanNumber(try(GetNumSpecGroups))
+        if n == nil or n < 1 then return nil end
+        local active = ns.cleanNumber(try(C_SpecializationInfo.GetActiveSpecGroup))
+        if active == nil or active < 1 or active > n then return nil end
+        local legacy = readLegacyAllocation()
+        if legacy == nil then return nil end
+        local groups = {}
+        for g = 1, n do
+            local built = readClassGroup(g, legacy)
+            if built == nil then return nil end
+            groups[#groups + 1] = built
+        end
+        return { arm = "T", active = active, groups = groups }
+    end
+
+    -- The legacy arm (Era): the 0108 reads, unchanged, plus the D13 fingerprint over the
+    -- client's own (tab, index) of each spent talent.
+    local function readLegacyArm()
         local nTabs = GetNumTalentTabs() or 0
         if nTabs == 0 then return nil end
-        local tabs = {}
+        local tabs, ranks, parts = {}, {}, {}
         for tab = 1, nTabs do
             -- Classic Era (Anniversary 4.4.0+): GetTalentTabInfo(tab) ->
             --   id, name, description, icon, pointsSpent, background, previewPointsSpent, isUnlocked
@@ -2704,62 +2944,150 @@ do
                 if rank and rank > 0 then
                     talents[#talents + 1] = { ["name"] = tname, ["rank"] = rank,
                                               ["max"] = maxRank, ["tier"] = tier, ["col"] = col }
+                    parts[#parts + 1] = tab .. "." .. i .. ":" .. rank
+                    ranks[#ranks + 1] = { ["tab"] = tab, ["index"] = i, ["rank"] = rank }
                 end
             end
             tabs[#tabs + 1] = { ["name"] = name, ["spent"] = spent or 0, ["talents"] = talents }
         end
-        return tabs
+        local group = { specGroup = 1, tabs = tabs, ranks = ranks, arm = "E",
+                        fingerprint = fingerprintOf("E|" .. table.concat(parts, ",")) }
+        return { arm = "E", active = 1, groups = { group } }
     end
 
-    -- Sum spent points across a tabs array/table (either the fresh `snapshotTalents()`
-    -- return or a stored `["talents"].tabs` table read back from SavedVariables).
+    -- {arm, active, groups = { {specGroup, tabs, ranks, arm, fingerprint}, … }} or nil.
+    local function snapshotTalents()
+        local alt = capture.firstAlt("talents")
+        if alt == 1 then return readTraitArm() end
+        if alt == 2 then return readLegacyArm() end
+        return nil
+    end
+
+    -- Sum spent points across a tabs array/table (either a fresh read or a stored
+    -- `tabs` table read back from SavedVariables).
     local function totalSpent(tabs)
         local total = 0
         for _, t in pairs(tabs) do total = total + (t["spent"] or 0) end
         return total
     end
 
+    -- The tabs a stored ["talents"] section holds for each spec group: a trait-shaped
+    -- section by its specGroups, a legacy-shaped one (D4) as group 1.
+    local function storedTabsByGroup(section)
+        local out = {}
+        if type(section) ~= "table" then return out end
+        if type(section["specGroups"]) == "table" then
+            for _, g in ipairs(section["specGroups"]) do
+                if type(g) == "table" and type(g["tabs"]) == "table" and g["specGroup"] ~= nil then
+                    out[g["specGroup"]] = g["tabs"]
+                end
+            end
+        elseif type(section["tabs"]) == "table" then
+            out[1] = section["tabs"]
+        end
+        return out
+    end
+
+    -- D14: upsert each group's build into the append-only store, `firstSeen` set once.
+    local function upsertBuilds(c, snap, ts)
+        local store = c["talentBuilds"]
+        if type(store) ~= "table" then store = {}; c["talentBuilds"] = store end
+        for _, g in ipairs(snap.groups) do
+            local e = store[g.fingerprint]
+            if type(e) == "table" then
+                e["lastSeen"] = ts
+            else
+                store[g.fingerprint] = { ["fingerprint"] = g.fingerprint, ["arm"] = g.arm,
+                                         ["firstSeen"] = ts, ["lastSeen"] = ts, ["ranks"] = g.ranks }
+            end
+        end
+    end
+
     captureTalents = function()
-        local tabs = snapshotTalents()
-        if not tabs then return end   -- empty-guard: talent API not ready / no tabs yet
+        local snap = snapshotTalents()
+        if not snap then return end   -- empty-guard: talent API not ready / staged / unreadable
 
         local c = entry()
         local prior = c["talents"]
+        local ts = time()
 
-        -- ADR 0115: BEFORE the latest-wins overwrite below destroys it, check whether the
-        -- new total spent points REGRESSED against the prior in-memory build — the
-        -- class-trainer respec signature. If so, snapshot the prior build (still readable
-        -- here) into the append-only ["respecs"] ring alongside both money readings.
-        if prior and type(prior["tabs"]) == "table" then
-            local priorTotal = totalSpent(prior["tabs"])
-            local newTotal = totalSpent(tabs)
-            if newTotal < priorTotal then
+        -- ADR 0115 / 0356 D6: BEFORE the latest-wins overwrite below destroys it, check per
+        -- spec group whether the new total spent points REGRESSED against the prior build —
+        -- the class-trainer respec signature. A regressed group snapshots its prior tabs into
+        -- the append-only ["respecs"] ring alongside both money readings. A group present in
+        -- only one of the two snapshots is not compared; a switch of the active group changes
+        -- no total.
+        local priorTabs = storedTabsByGroup(prior)
+        local fresh = {}
+        for _, g in ipairs(snap.groups) do
+            local pt = priorTabs[g.specGroup]
+            if pt and totalSpent(g.tabs) < totalSpent(pt) then
                 local log = c["respecs"]
                 if type(log) ~= "table" then log = {}; c["respecs"] = log end
                 -- Do NOT compact/renumber: respec_index (this array position) is the
                 -- stable ingest identity key. Respecs are rare, so an unbounded-enough
                 -- ring is fine — no table.remove(1) eviction here.
-                log[#log + 1] = {
-                    ["ts"]          = time(),
+                local row = {
+                    ["ts"]          = ts,
+                    ["specGroup"]   = g.specGroup,
                     ["moneyBefore"] = prior["gold"] or GetMoney(),
                     ["moneyAfter"]  = GetMoney(),
-                    ["priorBuild"]  = { ["tabs"] = prior["tabs"] },
+                    ["priorBuild"]  = { ["tabs"] = pt },
                 }
+                log[#log + 1] = row
+                fresh[#fresh + 1] = row
             end
         end
+        -- R2: the fee is taken a moment after the detection; remember where to re-read it.
+        if #fresh > 0 then
+            pendingFee = { rows = fresh, at = GetTime and GetTime() or nil }
+        end
 
-        -- The latest-wins overwrite proceeds unchanged, now also stamping `gold` at
-        -- write time (ADR 0115) so a LATER respec's moneyBefore is reliable.
-        c["talents"] = { ["ts"] = time(), ["gold"] = GetMoney(), ["tabs"] = tabs }
+        -- The latest-wins overwrite proceeds, stamping `gold` at write time (ADR 0115).
+        if snap.arm == "T" then
+            local groups = {}
+            for _, g in ipairs(snap.groups) do
+                groups[#groups + 1] = { ["specGroup"] = g.specGroup, ["fingerprint"] = g.fingerprint,
+                                        ["tabs"] = g.tabs }
+            end
+            c["talents"] = { ["ts"] = ts, ["gold"] = GetMoney(), ["activeSpecGroup"] = snap.active,
+                             ["specGroups"] = groups }
+        else
+            local g = snap.groups[1]
+            c["talents"] = { ["ts"] = ts, ["gold"] = GetMoney(), ["tabs"] = g.tabs,
+                             ["fingerprint"] = g.fingerprint }
+        end
+        upsertBuilds(c, snap, ts)
+    end
+
+    -- R2: the first PLAYER_MONEY within FEE_WINDOW_SEC of a detected regression re-reads
+    -- the entry's moneyAfter (the fee); any other PLAYER_MONEY just closes the window.
+    ns.talentFeeWindow = function()
+        local p = pendingFee
+        if not p then return end
+        pendingFee = nil
+        local now = GetTime and GetTime() or nil
+        if now == nil or p.at == nil or now - p.at > FEE_WINDOW_SEC then return end
+        for _, row in ipairs(p.rows) do row["moneyAfter"] = GetMoney() end
     end
 
     -- The character's current spec = the talent tab with the most points spent. Returns
     -- (tabName, points), or (nil, nil) when talents aren't readable. Stamped onto each run at
-    -- close so the played-role is correct even if the character later respecs (the ["talents"]
-    -- facet itself is latest-wins with no history).
+    -- close so the played-role is correct even if the character later respecs. On the trait
+    -- arm it reads the ACTIVE spec group's tabs of the last snapshot written (R7), nil when
+    -- none was written; the legacy arm reads the client live, as before.
     dominantSpec = function()
-        local tabs = snapshotTalents()
-        if not tabs then return nil, nil end
+        local tabs
+        if capture.firstAlt("talents") == 1 then
+            local section = entry()["talents"]
+            if type(section) ~= "table" then return nil, nil end
+            local byGroup = storedTabsByGroup(section)
+            tabs = byGroup[section["activeSpecGroup"] or 1]
+        else
+            local snap = snapshotTalents()
+            tabs = snap and snap.groups[1].tabs or nil
+        end
+        if type(tabs) ~= "table" then return nil, nil end
         local bestName, bestPts = nil, -1
         for _, t in ipairs(tabs) do
             if (t["spent"] or 0) > bestPts then bestName, bestPts = t["name"], t["spent"] end
@@ -4874,6 +5202,12 @@ local handlers = {
     end,
     CHARACTER_POINTS_CHANGED = captureTalents,
     PLAYER_TALENT_UPDATE = captureTalents,   -- modern-core event; pcall-guarded registration if absent
+    -- ADR 0356 D5: any trait config update (the class config's or the Legacy config's; the
+    -- argument is never read) re-snapshots the build; a change of active group lands through
+    -- whichever of these fires. Legacy.lua's own TRAIT_CONFIG_UPDATED listener runs after.
+    TRAIT_CONFIG_UPDATED = function() captureTalents() end,
+    TRAIT_CONFIG_LIST_UPDATED = function() captureTalents() end,
+    ACTIVE_COMBAT_CONFIG_CHANGED = function() captureTalents() end,
     -- Item-destroy capture (ADR 0125): DELETE_ITEM_CONFIRM fires when the player
     -- confirms the destroy popup. The handler reads the cursor FIRST (gotcha 2).
     DELETE_ITEM_CONFIRM = destroyCapture.onConfirm,
@@ -5694,8 +6028,14 @@ do
         if not okIds or type(nodeIds) ~= "table" then return nil end
 
         local out = {}
+        local seenNode = {}
         for _, nodeId in ipairs(nodeIds) do
-            local okInfo, info = pcall(C_Traits.GetNodeInfo, configId, nodeId)
+            -- ADR 0356 R5: a node id GetTreeNodes repeats is read (and emitted) once
+            local okInfo, info
+            if not seenNode[nodeId] then
+                seenNode[nodeId] = true
+                okInfo, info = pcall(C_Traits.GetNodeInfo, configId, nodeId)
+            end
             if okInfo and type(info) == "table" and not isSecretValue(info) then
                 local activeRank = ns.cleanNumber(info.activeRank)
                 if activeRank and activeRank > 0 then
@@ -5720,10 +6060,21 @@ do
                             end
                         end
                     end
+                    -- ADR 0356 R3: groupIDs/posX/posY are additive (0375's callers ignore them)
+                    local groupIDs
+                    if type(info.groupIDs) == "table" and not isSecretValue(info.groupIDs) then
+                        groupIDs = {}
+                        for _, gid in ipairs(info.groupIDs) do
+                            local g = ns.cleanNumber(gid)
+                            if g ~= nil then groupIDs[#groupIDs + 1] = g end
+                        end
+                    end
                     out[#out + 1] = {
                         ["nodeId"] = nodeId, ["entryId"] = entryId,
                         ["definitionId"] = definitionId, ["spellId"] = spellId,
                         ["name"] = name, ["rank"] = activeRank, ["maxRanks"] = info.maxRanks,
+                        ["groupIDs"] = groupIDs, ["posX"] = ns.cleanNumber(info.posX),
+                        ["posY"] = ns.cleanNumber(info.posY),
                     }
                 end
             end
@@ -5792,6 +6143,8 @@ do
     ns.onLedgerEvent = function(event, fn)
         ns.on(event, ledgerGated(fn))
     end
+    -- ADR 0356 R2: a paid talent reset's fee, re-read into the respec entry.
+    ns.on("PLAYER_MONEY", ns.talentFeeWindow)
     -- The hooksecurefunc counterpart: `fn` runs after the global function `globalName`
     -- (which still runs first), behind the same gate, contained by `guarded` so a fault in the
     -- ledger never reaches the caller of the hooked function. Installed only when both the

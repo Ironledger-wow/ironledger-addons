@@ -3659,6 +3659,144 @@ C_Traits.RefundRank = function(...) MOCK.legacyMutatorCalls.RefundRank = MOCK.le
 C_Traits.ResetTree = function(...) MOCK.legacyMutatorCalls.ResetTree = MOCK.legacyMutatorCalls.ResetTree + 1 end
 C_Traits.RollbackConfig = function(...) MOCK.legacyMutatorCalls.RollbackConfig = MOCK.legacyMutatorCalls.RollbackConfig + 1 end
 
+-- ── Class talent trait-tree mock (ADR 0356 harness addition) ─────────────────────
+-- The Forever class-talent surface, measured in forever_beta_1.60.1.70291_talents_probe.json.
+-- CONFIG-KEYED (two spec groups share node ids and differ in rank): the node table is
+-- configId -> nodeId -> staged node. `C_Traits.GetNodeInfo` / `GetEntryInfo` /
+-- `GetDefinitionInfo` / `C_Spell.GetSpellName` answer a class node when one is staged for the
+-- (config, node) / entry / definition / spell, and otherwise fall through to the Legacy
+-- node-keyed model above, so the 0375 Legacy trees keep working beside a class tree.
+-- `GetTreeNodes` and `ConfigHasStagedChanges` are the Legacy model's own tables (one staged
+-- flag per config id, one node-id list per tree id), so a class tree and a Legacy tree share
+-- no id. Every global here is existence-gated through `_TOGGLABLE_API` below.
+MOCK.trait = {
+    num = 1,              -- GetNumSpecGroups(): number | "secret" | "error" | nil
+    active = 1,           -- GetActiveSpecGroup(): number | "secret" | "error" | nil
+    activeConfig = nil,   -- GetActiveConfigID(): number | nil (nil = "not ready")
+    combat = {},          -- specGroup -> config id (a missing key answers nil)
+    configs = {},         -- config id -> { mode = nil|"nil"|"error", treeIDs = list | nil }
+    groups = {},          -- tree id -> list of {groupID, orderIndex, displayName} | "error"
+    nodes = {},           -- config id -> node id -> staged node (see MOCK_TRAIT_SET_NODES)
+    entries = {},         -- entry id -> {definitionID, maxRanks}
+    defs = {},            -- definition id -> {spellID, overrideName}
+    spells = {},          -- spell id -> name
+    currency = {},        -- config id -> { mode = nil|"nil"|"error", spent = {groupID -> n} | nil }
+    nodeReads = {},       -- "config:node" -> GetNodeInfo call count
+}
+function MOCK_TRAIT_SET(key, value) MOCK.trait[key] = value end
+function MOCK_TRAIT_SET_COMBAT(group, config) MOCK.trait.combat[group] = config end
+function MOCK_TRAIT_CLEAR_COMBAT() MOCK.trait.combat = {} end
+function MOCK_TRAIT_SET_CONFIG(config, spec) MOCK.trait.configs[config] = spec end
+function MOCK_TRAIT_SET_GROUPS(tree, value) MOCK.trait.groups[tree] = value end
+function MOCK_TRAIT_SET_CURRENCY(config, spec) MOCK.trait.currency[config] = spec end
+function MOCK_TRAIT_SET_NODES(config, nodes, entries, defs, spells)
+    MOCK.trait.nodes[config] = nodes
+    for k, v in pairs(entries) do MOCK.trait.entries[k] = v end
+    for k, v in pairs(defs) do MOCK.trait.defs[k] = v end
+    for k, v in pairs(spells) do MOCK.trait.spells[k] = v end
+end
+function MOCK_TRAIT_NODE_READS() return MOCK.trait.nodeReads end
+function MOCK_TRAIT_RESET_NODE_READS() MOCK.trait.nodeReads = {} end
+
+local function _traitScalar(v, label)
+    if v == "error" then error("MOCK_TRAIT_ERROR: " .. label) end
+    if v == "secret" then return MOCK.SECRET_VALUE end
+    return v
+end
+
+C_ClassTalents = C_ClassTalents or {}
+C_SpecializationInfo = C_SpecializationInfo or {}
+function GetNumSpecGroups() return _traitScalar(MOCK.trait.num, "GetNumSpecGroups") end
+C_SpecializationInfo.GetActiveSpecGroup = function()
+    return _traitScalar(MOCK.trait.active, "GetActiveSpecGroup")
+end
+C_SpecializationInfo.GetCombatConfigIDForSpecGroup = function(group)
+    return MOCK.trait.combat[group]
+end
+C_ClassTalents.GetActiveConfigID = function() return MOCK.trait.activeConfig end
+C_ClassTalents.CommitConfig = function(...)
+    MOCK.legacyMutatorCalls.CommitConfig = MOCK.legacyMutatorCalls.CommitConfig + 1
+end
+
+C_Traits.GetConfigInfo = function(config)
+    local c = MOCK.trait.configs[config]
+    if not c or c.mode == "nil" then return nil end
+    if c.mode == "error" then error("MOCK_TRAIT_ERROR: GetConfigInfo") end
+    return { ID = config, name = "Class", type = 4, treeIDs = c.treeIDs }
+end
+C_Traits.GetGroupDisplayInfoByTreeID = function(tree)
+    local g = MOCK.trait.groups[tree]
+    if g == "error" then error("MOCK_TRAIT_ERROR: GetGroupDisplayInfoByTreeID") end
+    if g == nil then return nil end
+    local out = {}
+    for i, row in ipairs(g) do
+        out[i] = { groupID = row.groupID, orderIndex = row.orderIndex, displayName = row.displayName,
+                   treeID = tree, icon = 1, skillLineID = 1 }
+    end
+    return out
+end
+C_Traits.GetGroupCurrencyInfo = function(config, groupIDs)
+    local c = MOCK.trait.currency[config]
+    if c and c.mode == "error" then error("MOCK_TRAIT_ERROR: GetGroupCurrencyInfo") end
+    if c and c.mode == "nil" then return nil end
+    local out = {}
+    for _, gid in ipairs(groupIDs or {}) do
+        local spent = 0
+        if c and c.spent and c.spent[gid] ~= nil then
+            spent = c.spent[gid]
+        else
+            for _, n in pairs(MOCK.trait.nodes[config] or {}) do
+                for _, g in ipairs(n.groupIDs or {}) do
+                    if g == gid then spent = spent + (n.activeRank or 0) end
+                end
+            end
+        end
+        -- measured: a group with nothing spent is simply ABSENT from the answer
+        if spent > 0 then
+            out[#out + 1] = { traitNodeGroupID = gid,
+                              currencyInfos = { { traitCurrencyID = 3820, quantity = 0,
+                                                  maxQuantity = 12, spent = spent } } }
+        end
+    end
+    return out
+end
+
+local _legacyGetNodeInfo = C_Traits.GetNodeInfo
+C_Traits.GetNodeInfo = function(config, nodeId)
+    local key = tostring(config) .. ":" .. tostring(nodeId)
+    MOCK.trait.nodeReads[key] = (MOCK.trait.nodeReads[key] or 0) + 1
+    local n = MOCK.trait.nodes[config] and MOCK.trait.nodes[config][nodeId]
+    if not n then return _legacyGetNodeInfo(config, nodeId) end
+    if n.error then error("MOCK_TRAIT_NODE_ERROR: " .. tostring(nodeId)) end
+    if n.secret then return MOCK.SECRET_VALUE end
+    local info = { ID = nodeId, posX = n.posX, posY = n.posY, type = 0, maxRanks = n.maxRanks,
+                   activeRank = n.activeRank, currentRank = n.currentRank,
+                   ranksPurchased = n.ranksPurchased, groupIDs = n.groupIDs }
+    if n.entryId ~= nil then
+        info.activeEntry = { entryID = n.entryId, rank = n.activeRank }
+        info.entryIDs = { n.entryId }
+    end
+    return info
+end
+local _legacyGetEntryInfo = C_Traits.GetEntryInfo
+C_Traits.GetEntryInfo = function(config, entryId)
+    local e = MOCK.trait.entries[entryId]
+    if e then return { definitionID = e.definitionID, maxRanks = e.maxRanks, type = 1 } end
+    return _legacyGetEntryInfo(config, entryId)
+end
+local _legacyGetDefinitionInfo = C_Traits.GetDefinitionInfo
+C_Traits.GetDefinitionInfo = function(definitionId)
+    local d = MOCK.trait.defs[definitionId]
+    if d then return { spellID = d.spellID, overrideName = d.overrideName } end
+    return _legacyGetDefinitionInfo(definitionId)
+end
+local _legacyGetSpellName = C_Spell.GetSpellName
+C_Spell.GetSpellName = function(spellId)
+    local name = MOCK.trait.spells[spellId]
+    if name ~= nil then return name end
+    return _legacyGetSpellName(spellId)
+end
+
 -- Achievement / Legacy Challenges enumeration -- a generic, un-gated client-wide API,
 -- staged purely from MOCK.legacyCategories / MOCK.legacyChallengesByCategory.
 local function _legacyFindChallenge(id)
@@ -3837,6 +3975,19 @@ local _TOGGLABLE_API = {
     -- C_Item/C_AuctionHouse family (0321 D1) -- present on Forever, absent from
     -- every `classic_era*` profile.
     "C_Item.DoesItemExistByID",
+    -- ADR 0356 (talents read from the trait tree): the class-talent readers and the spec-group
+    -- accessors, measured PRESENT on the Forever beta (forever_beta_1.60.1.70291_talents_probe.json
+    -- `api_existence`; `GetNumSpecGroups` is the GLOBAL, C_SpecializationInfo.GetNumSpecGroups is
+    -- measured nil), absent from every `classic_era*` profile (Era keeps the legacy talent
+    -- globals; C_Traits.GetConfigInfo is a function there but C_ClassTalents.GetActiveConfigID
+    -- is nil).
+    "C_ClassTalents", "C_ClassTalents.GetActiveConfigID", "C_SpecializationInfo",
+    "C_SpecializationInfo.GetActiveSpecGroup", "C_SpecializationInfo.GetCombatConfigIDForSpecGroup",
+    "GetNumSpecGroups", "C_Spell.GetSpellName",
+    "C_Traits.GetConfigInfo", "C_Traits.GetTreeNodes", "C_Traits.GetNodeInfo",
+    "C_Traits.GetEntryInfo", "C_Traits.GetDefinitionInfo",
+    "C_Traits.GetGroupDisplayInfoByTreeID", "C_Traits.GetGroupCurrencyInfo",
+    "C_Traits.ConfigHasStagedChanges",
 }
 local function _nilTogglableApi(name)
     local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
@@ -6896,6 +7047,137 @@ class Addon:
         if not isinstance(rows, dict):
             return []
         return [rows[k] for k in sorted(rows)]
+
+    # ── Class talent trait tree (ADR 0356 harness addition) ───────────────────
+    def set_spec_groups(self, num=1, active=1, combat_configs=None, active_config=_UNSET) -> None:
+        """Stage the spec-group surface: the GLOBAL ``GetNumSpecGroups()`` (``num``: a number,
+        ``None`` for nil, ``"secret"``, or ``"error"``), ``C_SpecializationInfo.
+        GetActiveSpecGroup()`` (``active``, same markers), ``C_SpecializationInfo.
+        GetCombatConfigIDForSpecGroup(g)`` (``combat_configs`` = ``{group: config_id}``, a
+        missing group answers nil as a locked group does), and ``C_ClassTalents.
+        GetActiveConfigID()`` (``active_config``; ``None`` = nil = "not ready"; left as it was
+        when omitted)."""
+        self.g.MOCK_TRAIT_SET("num", num)
+        self.g.MOCK_TRAIT_SET("active", active)
+        self.g.MOCK_TRAIT_CLEAR_COMBAT()
+        for group, cfg in (combat_configs or {}).items():
+            self.g.MOCK_TRAIT_SET_COMBAT(group, cfg)
+        if active_config is not _UNSET:
+            self.g.MOCK_TRAIT_SET("activeConfig", active_config)
+
+    def set_trait_config(self, config_id, tree_ids=(1116,), staged: bool = False,
+                         mode: str | None = None) -> None:
+        """Stage one class config: ``C_Traits.GetConfigInfo(config_id)`` answers ``{treeIDs =
+        tree_ids}`` (``tree_ids=None``: the field is absent; ``()``: an empty list), or nil
+        (``mode="nil"``), or raises (``mode="error"``); and ``C_Traits.ConfigHasStagedChanges
+        (config_id)`` answers ``staged`` (the same per-config flag ``set_legacy_staged``
+        writes, so one config id has one staged flag)."""
+        spec = {"mode": mode}
+        if tree_ids is not None:
+            spec["treeIDs"] = list(tree_ids)
+        self.g.MOCK_TRAIT_SET_CONFIG(config_id, self._py_to_lua(spec))
+        self.g.MOCK_SET_LEGACY_STAGED(config_id, staged)
+
+    def set_trait_groups(self, tree_id, groups) -> None:
+        """Stage ``C_Traits.GetGroupDisplayInfoByTreeID(tree_id)``: ``groups`` is a list of
+        ``{group_id, order_index, display_name}`` answered IN THE ORDER GIVEN (so a spec can
+        hand them over unsorted), ``None`` for nil, ``[]`` for an empty table, ``"error"`` to
+        raise."""
+        if groups is None or groups == "error":
+            self.g.MOCK_TRAIT_SET_GROUPS(tree_id, groups)
+            return
+        rows = [{"groupID": g["group_id"], "orderIndex": g["order_index"],
+                 "displayName": g["display_name"]} for g in groups]
+        self.g.MOCK_TRAIT_SET_GROUPS(tree_id, self._py_to_lua(rows))
+
+    def set_trait_nodes(self, config_id, tree_id, nodes, tree_node_ids=None) -> None:
+        """Stage one config's class-tree nodes (CONFIG-KEYED: another config of the same tree
+        may hold the same node id at another rank) and the tree's ``GetTreeNodes(tree_id)``
+        list (the node ids in the order given, or ``tree_node_ids`` verbatim; ``nodes=None``
+        makes ``GetTreeNodes`` answer nil). Each node dict: ``{node_id, group_ids, pos_x=0,
+        pos_y=0, active_rank=0, max_ranks=1, current_rank=<active_rank>, ranks_purchased=
+        <active_rank>, entry_id, definition_id, spell_id, spell_name, override_name=None,
+        entry_max_ranks=<max_ranks>, error=False, secret=False}``. ``error`` makes that
+        node's ``GetNodeInfo`` raise; ``secret`` makes it answer a secret value; a node with
+        no ``entry_id`` has no ``activeEntry`` (an id-less node). Entry, definition and spell
+        resolve by id from these rows."""
+        if nodes is None:
+            self.g.MOCK_SET_LEGACY_TREE_NODES(tree_id, None)
+            self.g.MOCK_TRAIT_SET_NODES(config_id, self.lua.table(), self.lua.table(),
+                                        self.lua.table(), self.lua.table())
+            return
+        staged, entries, defs, spells = {}, {}, {}, {}
+        for n in nodes:
+            rank = n.get("active_rank", 0)
+            staged[n["node_id"]] = {
+                "posX": n.get("pos_x", 0), "posY": n.get("pos_y", 0),
+                "maxRanks": n.get("max_ranks", 1), "activeRank": rank,
+                "currentRank": n.get("current_rank", rank),
+                "ranksPurchased": n.get("ranks_purchased", rank),
+                "groupIDs": list(n.get("group_ids", [])) if n.get("group_ids") is not None else None,
+                "entryId": n.get("entry_id"),
+                "error": bool(n.get("error", False)), "secret": bool(n.get("secret", False)),
+            }
+            if n.get("entry_id") is not None:
+                entries[n["entry_id"]] = {
+                    "definitionID": n.get("definition_id"),
+                    "maxRanks": n.get("entry_max_ranks", n.get("max_ranks", 1))}
+            if n.get("definition_id") is not None:
+                defs[n["definition_id"]] = {
+                    "spellID": n.get("spell_id"), "overrideName": n.get("override_name")}
+            if n.get("spell_id") is not None and n.get("spell_name") is not None:
+                spells[n["spell_id"]] = n["spell_name"]
+        ids = list(tree_node_ids) if tree_node_ids is not None else [n["node_id"] for n in nodes]
+        self.g.MOCK_SET_LEGACY_TREE_NODES(tree_id, self._py_to_lua(ids))
+        self.g.MOCK_TRAIT_SET_NODES(config_id, self._py_to_lua(staged), self._py_to_lua(entries),
+                                    self._py_to_lua(defs), self._py_to_lua(spells))
+
+    def set_group_currency(self, config_id, spent_by_group: dict | None = None,
+                           mode: str | None = None) -> None:
+        """Stage ``C_Traits.GetGroupCurrencyInfo(config_id, groupIDs)``. By default it answers
+        the measured shape: one ``{traitNodeGroupID, currencyInfos = {{spent}}}`` entry per
+        REQUESTED group whose spent is above 0 (the sum of that config's staged node
+        ``activeRank`` in the group), and an EMPTY table when nothing requested was spent.
+        ``spent_by_group`` forces a group's figure (to model disagreement with the rank sum);
+        ``mode="nil"`` answers nil, ``mode="error"`` raises."""
+        spec = {"mode": mode}
+        if spent_by_group:
+            spec["spent"] = dict(spent_by_group)
+        self.g.MOCK_TRAIT_SET_CURRENCY(config_id, self._py_to_lua(spec))
+
+    def trait_node_reads(self) -> dict:
+        """``{"config:node": GetNodeInfo call count}`` since boot / the last reset."""
+        return _to_py(self.g.MOCK_TRAIT_NODE_READS()) or {}
+
+    def reset_trait_node_reads(self) -> None:
+        self.g.MOCK_TRAIT_RESET_NODE_READS()
+
+    def trait_mutator_calls(self) -> dict:
+        """Alias of ``legacy_mutator_calls`` (the class path must never call a mutator either)."""
+        return self.legacy_mutator_calls()
+
+    def talents(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+        """The character's ``["talents"]`` section, or ``None`` when unwritten."""
+        raw = self.char(realm, name).get("talents")
+        return raw if isinstance(raw, dict) else None
+
+    def talent_builds(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The ``["talentBuilds"]`` build store (a MAP keyed by fingerprint, ADR 0356 D14) as a
+        list of its entries ordered by fingerprint, each entry's key asserted equal to its own
+        ``fingerprint``. Empty when unwritten."""
+        raw = self.char(realm, name).get("talentBuilds")
+        if not isinstance(raw, dict):
+            return []
+        for key, entry in raw.items():
+            assert key == entry.get("fingerprint"), f"talentBuilds[{key!r}] is not keyed by its fingerprint"
+        return [raw[k] for k in sorted(raw)]
+
+    def respec_entries(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The ``["respecs"]`` array as a list in key order (empty when unwritten)."""
+        raw = self.char(realm, name).get("respecs")
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
 
     def build_tooltip_lines(self, raw_lines: list[dict] | None):
         """Call the shared ``ns.buildTooltipLines(rawLines)`` helper DIRECTLY (mirrors

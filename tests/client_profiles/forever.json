@@ -76,7 +76,22 @@
     "RepairAllItems",
     "GetRepairAllCost",
     "GetTrainerServiceCost",
-    "GetTrainerServiceSkillLine"
+    "GetTrainerServiceSkillLine",
+    "C_ClassTalents",
+    "C_ClassTalents.GetActiveConfigID",
+    "C_SpecializationInfo",
+    "C_SpecializationInfo.GetActiveSpecGroup",
+    "C_SpecializationInfo.GetCombatConfigIDForSpecGroup",
+    "GetNumSpecGroups",
+    "C_Spell.GetSpellName",
+    "C_Traits.GetConfigInfo",
+    "C_Traits.GetTreeNodes",
+    "C_Traits.GetNodeInfo",
+    "C_Traits.GetEntryInfo",
+    "C_Traits.GetDefinitionInfo",
+    "C_Traits.GetGroupDisplayInfoByTreeID",
+    "C_Traits.GetGroupCurrencyInfo",
+    "C_Traits.ConfigHasStagedChanges"
   ],
   "restricted_events": [
     "COMBAT_LOG_EVENT_UNFILTERED"
