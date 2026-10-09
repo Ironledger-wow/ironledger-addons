@@ -3783,13 +3783,18 @@ class Addon:
         at file-load time. A bare `Path` (every pre-0323 caller) stays a single-file
         boot, byte-identical to before.
 
-        `saved_vars` (ADR 0319, harness addition 3): a `{globalName: value}` dict staged
-        as Lua globals AFTER `_PRELUDE` and BEFORE the addon chunk executes — modelling
-        the real client's load order, where SavedVariables exist before the addon's own
-        `if not X then X = {} end` init guard runs. Defaults to `None` (nothing staged),
-        so every pre-0319 caller is byte-for-byte unaffected. Converted py->Lua via
-        `_py_to_lua` (a `None` field is dropped, i.e. stored as absent — models a
-        genuinely missing key, not an explicit nil).
+        `saved_vars` (ADR 0319, harness addition 3; order corrected for issue #72): a
+        `{globalName: value}` dict staged as Lua globals AFTER the addon chunk(s) have
+        EXECUTED and BEFORE `ADDON_LOADED` fires — modelling the real client's load order,
+        where an addon's files run first (any `if not X then X = {} end` init guard sees
+        X as nil, exactly as on a cold client with no saved file), and only THEN does the
+        client assign the addon's SavedVariables globals from disk, immediately before
+        `ADDON_LOADED`. (An earlier version of this harness staged `saved_vars` BEFORE the
+        chunk — the reverse of the real order — which let a production bug that reads
+        SavedVariables at file-load time go completely unseen by every spec.) Defaults to
+        `None` (nothing staged). Converted py->Lua via `_py_to_lua` (a `None` field is
+        dropped, i.e. stored as absent — models a genuinely missing key, not an explicit
+        nil).
 
         `cvars` (ADR 0319 D15, harness addition 5): a `{cvarName: stringValue}` dict
         staged via `MOCK_SET_CVAR` AFTER `_PRELUDE` and BEFORE the addon chunk executes
@@ -3799,8 +3804,9 @@ class Addon:
 
         `item_catalog` (ADR 0345 D1, harness addition): a `{"<version>": <ids>}` dict
         staged as the global `CharacterTrackerItemCatalog = { ["<version>"] = "<csv>"}`
-        AFTER `saved_vars`/`cvars` and BEFORE the addon chunk executes — modelling the
-        toc's D6 load order (`ItemCatalog.lua` before `CharacterTracker.lua`) without a
+        AFTER `cvars` and BEFORE the addon chunk executes (`saved_vars`, by contrast, now
+        stages AFTER the chunk — see its own paragraph above) — modelling the toc's D6
+        load order (`ItemCatalog.lua` before `CharacterTracker.lua`) without a
         second addon file. `<ids>` is either a `list[int]` (comma-joined, ascending as
         given — no sorting/dedup done by the harness, so a spec can stage duplicates or
         an out-of-order list deliberately) or a raw `str` (staged VERBATIM, letting a
@@ -3857,9 +3863,6 @@ class Addon:
         if client.startswith("forever"):
             for _name, _value in Addon.FOREVER_CLIENT_STRINGS.items():
                 g.MOCK_SET_CLIENT_STRING(_name, _value)
-        if saved_vars:
-            for name, value in saved_vars.items():
-                self.lua.globals()[name] = self._py_to_lua(value)
         if cvars:
             for name, value in cvars.items():
                 self.lua.globals().MOCK_SET_CVAR(name, value)
@@ -3885,6 +3888,15 @@ class Addon:
             self._addon_path = _toc_addon_files()
         self._exec_addon_files()
         self.g = self.lua.globals()
+        # ADR fix for issue #72 (harness fidelity): the REAL client assigns an addon's
+        # SavedVariables only AFTER its files have executed, then fires `ADDON_LOADED` --
+        # so `saved_vars` is staged here, AFTER `_exec_addon_files()`, not before it.
+        # Staging it earlier (the pre-fix order) let a production bug that reads
+        # SavedVariables at file-load time go completely unseen by every spec.
+        if saved_vars:
+            for name, value in saved_vars.items():
+                self.lua.globals()[name] = self._py_to_lua(value)
+        self._fire_addon_loaded()
 
     def _addon_files(self) -> list[Path]:
         """`self._addon_path` normalized to a list (ADR 0323 harness addition 1): a bare
@@ -3907,6 +3919,36 @@ class Addon:
         self._ns = self.lua.table()
         for p in self._addon_files():
             run(p.read_text(), self._ns)
+
+    def _addon_folder_name(self) -> str:
+        """This boot's real client addon identity (fix for issue #72): the first addon
+        file's parent directory name -- "CharacterTracker", "ChatWatcher",
+        "MarketScanner" -- exactly the name a real client fires `ADDON_LOADED` with, and
+        the name its own `.toc` lives under (`<name>/<name>.toc`)."""
+        return self._addon_files()[0].parent.name
+
+    def _toc_saved_variable_names(self) -> list[str]:
+        """The SavedVariables global names THIS boot's own `.toc` declares (`##
+        SavedVariables:` and `## SavedVariablesPerCharacter:`, comma-separated per the toc
+        format) -- used by `reload()` (fix for issue #72) to nil them out while the addon's
+        files re-execute, then restore them just before `ADDON_LOADED`, the same order
+        `__init__` now models on first boot."""
+        toc = self._addon_files()[0].parent / f"{self._addon_folder_name()}.toc"
+        names: list[str] = []
+        for line in toc.read_text().splitlines():
+            line = line.strip()
+            for prefix in ("## SavedVariables:", "## SavedVariablesPerCharacter:"):
+                if line.startswith(prefix):
+                    names.extend(n.strip() for n in line[len(prefix):].split(",") if n.strip())
+        return names
+
+    def _fire_addon_loaded(self) -> None:
+        """Fire `ADDON_LOADED` with this boot's own addon folder name -- the real client's
+        signal (fix for issue #72) that this addon's SavedVariables now hold their final,
+        file-backed value. Dispatched through `FIRE`, so only a frame that actually
+        registered for the event reacts, exactly like every other event this harness
+        fires -- no shipped addon registers `ADDON_LOADED` yet."""
+        self.g.FIRE("ADDON_LOADED", self._addon_folder_name())
 
     # ADR 0353 harness additions ---------------------------------------------
     @staticmethod
@@ -5270,11 +5312,17 @@ class Addon:
         """Model a ``/reload`` (or a hard disconnect + relogin) by RE-EXECUTING the addon
         Lua chunk in the SAME ``self.lua`` runtime (ADR 0136). Every addon file-local —
         ``openRun``, ``frame``, ``DYNAMIC_EVENTS``, the money/session/stat caches, … — resets
-        to its initial value, while the ``CharacterTrackerDB`` SavedVariables global (guarded
-        by the addon's own ``if not CharacterTrackerDB`` init) and ALL ``MOCK.*`` world state
-        PERSIST — exactly the state a real reload leaves (SV on disk, client world unchanged).
-        The re-run ``CreateFrame(...)`` yields a FRESH mock frame, so ``is_registered()`` /
-        ``fire()`` reflect the fresh registration slate the re-executed file repopulates.
+        to its initial value, while the SavedVariables globals THIS addon's own ``.toc``
+        declares and ALL ``MOCK.*`` world state PERSIST — exactly the state a real reload
+        leaves (SV on disk, client world unchanged). Order corrected for issue #72 to match
+        the real client, the same fix `__init__` carries: the SavedVariables globals are
+        stashed and set to ``nil`` BEFORE the files re-execute (so a file-load-time read, or
+        the addon's own ``if not X then X = {} end`` init guard, sees exactly what a cold
+        client load sees — nothing), then restored to their pre-reload value, THEN
+        ``ADDON_LOADED`` fires — never staged before the re-execute, the reverse order that
+        let the same production bug `__init__`'s fix exposes hide from every reload spec
+        too. The re-run ``CreateFrame(...)`` yields a FRESH mock frame, so ``is_registered()``
+        / ``fire()`` reflect the fresh registration slate the re-executed file repopulates.
         Queued ``C_Timer.After`` closures AND ``C_Timer.NewTicker`` entries from before the
         reload are DISCARDED (a real reload drops pre-reload timers, one-shot or repeating
         alike — ADR 0291 D15). ``self.g`` is refreshed.
@@ -5288,8 +5336,15 @@ class Addon:
         harness addition 1) — CharacterTracker for every pre-0291 caller, unaffected."""
         self.g.MOCK_RESET_FRAMES()   # the pre-reload frame must stop receiving events
         self.g.MOCK_RESET_HOOKS()    # a real reload drops every hook the old chunk installed
+        sv_names = self._toc_saved_variable_names()
+        prior = {name: self.g[name] for name in sv_names}
+        for name in sv_names:
+            self.g[name] = None   # nil -- the files must re-execute seeing it absent
         self._exec_addon_files()
         self.g = self.lua.globals()
+        for name, value in prior.items():
+            self.g[name] = value   # restore from the "SV store", just before ADDON_LOADED
+        self._fire_addon_loaded()
         self.g._PENDING_TIMERS = self.lua.table()    # drop pre-reload timer closures
         self.g._PENDING_TIMER_DELAYS = self.lua.table()
         self.g._PENDING_TICKERS = self.lua.table()   # drop pre-reload ticker entries too

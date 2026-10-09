@@ -11,8 +11,16 @@
 -- position): captured data stays in CharacterTrackerDB. Globals only, never the vararg addon
 -- name.
 
+-- issue #72: the real client assigns an addon's SavedVariables globals only AFTER its
+-- files have finished executing, immediately before firing `ADDON_LOADED` -- so
+-- `CaptureWalkDB` is still nil at THIS point in file load. This shell only keeps the
+-- rest of the file (`createWindow()` below, run unconditionally at file load) from
+-- indexing a nil global; it carries no data the client's own assignment doesn't
+-- immediately overwrite. The minimapAngle default/repair -- the part that would
+-- otherwise hide the actual saved value -- moves to the ADDON_LOADED handler near the
+-- minimap button below, which re-applies this same table-shell guard to the REAL,
+-- file-backed value.
 CaptureWalkDB = type(CaptureWalkDB) == "table" and CaptureWalkDB or {}
-if type(CaptureWalkDB.minimapAngle) ~= "number" then CaptureWalkDB.minimapAngle = 225 end
 
 CaptureWalk = { kinds = {}, ui = {} }
 
@@ -289,7 +297,6 @@ end
 
 local atan2 = math.atan2 or math.atan
 local dragAngle = nil
-placeMapButton(CaptureWalkDB.minimapAngle)
 mapButton:RegisterForDrag("LeftButton")
 mapButton:SetScript("OnDragStart", function(self)
     self:SetScript("OnUpdate", function()
@@ -323,6 +330,25 @@ mapButton:SetScript("OnEnter", function(self)
     GameTooltip:Show()
 end)
 mapButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+-- issue #72: `CaptureWalkDB.minimapAngle` is still nil/absent at file-load time (the
+-- real client assigns an addon's SavedVariables globals only AFTER its files finish
+-- executing, immediately before firing `ADDON_LOADED`) -- so a top-level
+-- `placeMapButton(CaptureWalkDB.minimapAngle)` here would always place the button at
+-- the hardcoded default, never the saved angle. CaptureWalk's own toc declares
+-- `## Dependencies: CharacterTracker`, so CharacterTracker has always finished loading
+-- (and fired its own ADDON_LOADED already) by the time this frame is even created --
+-- the first ADDON_LOADED this frame ever observes is therefore always this addon's own
+-- load, with no addon-name check needed. Unregisters itself right after, so the saved
+-- angle is read and the shell repaired exactly once.
+local capturewalkLoadFrame = CreateFrame("Frame")
+capturewalkLoadFrame:RegisterEvent("ADDON_LOADED")
+capturewalkLoadFrame:SetScript("OnEvent", function(self)
+    CaptureWalkDB = type(CaptureWalkDB) == "table" and CaptureWalkDB or {}
+    if type(CaptureWalkDB.minimapAngle) ~= "number" then CaptureWalkDB.minimapAngle = 225 end
+    placeMapButton(CaptureWalkDB.minimapAngle)
+    self:UnregisterEvent("ADDON_LOADED")
+end)
 
 -- ── Built-in kind: item tooltips ──────────────────────────────────────────────
 CaptureWalk.register({

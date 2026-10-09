@@ -190,7 +190,12 @@ local function initActiveSetFromSavedVariables()
     end
 end
 
-initActiveSetFromSavedVariables()
+-- issue #72: the real client assigns an addon's SavedVariables globals only AFTER its
+-- files have finished executing, immediately before firing `ADDON_LOADED` for that
+-- addon's own folder name -- so `ChatWatcherCharDB` is still nil at this point in file
+-- load, and a top-level call here would always build `activeSet` from nothing. The
+-- actual initialization now runs from the ADDON_LOADED handler below (watcherFrame's
+-- OnEvent), which fires once SavedVariables genuinely hold their file-backed value.
 
 function ChatWatcher.activeRules()
     local names = {}
@@ -582,6 +587,11 @@ watcherFrame:RegisterEvent("CHAT_MSG_YELL")
 -- D15 -- PLAYER_LOGIN is the one-time hook this addon uses to warn (if needed) that
 -- background sound is off; unrelated to D5/D6's chat-event scope above.
 watcherFrame:RegisterEvent("PLAYER_LOGIN")
+-- issue #72 -- the real client's own signal that ChatWatcherCharDB now holds its final,
+-- file-backed value (or is genuinely absent on a first-ever login). Reading it any
+-- earlier always sees nil, which is exactly the production bug: a previously opted-in
+-- rule stopped alerting after every login/reload.
+watcherFrame:RegisterEvent("ADDON_LOADED")
 watcherFrame:SetScript("OnEvent", function(_, event, ...)
     if event == "CHAT_MSG_CHANNEL" then
         local message, sender = ...
@@ -592,5 +602,10 @@ watcherFrame:SetScript("OnEvent", function(_, event, ...)
         processMessage(message, sender, "yell", nil, GetTime())
     elseif event == "PLAYER_LOGIN" then
         warnIfBackgroundSoundOff()
+    elseif event == "ADDON_LOADED" then
+        local addonName = ...
+        if addonName == "ChatWatcher" then
+            initActiveSetFromSavedVariables()
+        end
     end
 end)

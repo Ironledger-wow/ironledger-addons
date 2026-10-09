@@ -636,7 +636,18 @@ local function installAHendOfScanWrap()
 end
 
 -- ── restore the latest scan after /reload (D4, modern arm only) ─────────────────
-if isModern and MarketScannerDB and type(MarketScannerDB.ah) == "table" then
+-- issue #72: the real client assigns an addon's SavedVariables globals only AFTER its
+-- files have finished executing, immediately before firing `ADDON_LOADED` for that
+-- addon's own folder name -- so `MarketScannerDB` is still nil at this point in file
+-- load, and a top-level read here always misses. The restore now runs from the
+-- ADDON_LOADED handler below (foundationFrame's OnEvent), which fires once
+-- SavedVariables genuinely hold their file-backed value. It runs the scan callbacks
+-- right after restoring so a feature module (AuctionFlipper) restages from the
+-- restored scan exactly as it would from a freshly landed one.
+local function restoreLatestScanFromSavedVariables()
+    if not (isModern and MarketScannerDB and type(MarketScannerDB.ah) == "table") then
+        return
+    end
     local ah = MarketScannerDB.ah
     local last = ah[#ah]
     if last then
@@ -645,6 +656,7 @@ if isModern and MarketScannerDB and type(MarketScannerDB.ah) == "table" then
             realm = last.realm,
             listingsByItemId = decodeDataBlobToListings(last.data),
         }
+        runScanCallbacks()
     end
 end
 
@@ -655,6 +667,9 @@ foundationFrame:RegisterEvent("AUCTION_HOUSE_CLOSED")
 if isModern then
     foundationFrame:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
 end
+-- issue #72 -- the real client's own signal that MarketScannerDB now holds its final,
+-- file-backed value (or is genuinely absent on a first-ever login).
+foundationFrame:RegisterEvent("ADDON_LOADED")
 
 -- ADR 0323 R1: AUCTION_HOUSE_SHOW only tracks whether the AH is open (so RequestScan's
 -- guard and Era's AHDB wrap keep working) -- it never requests a snapshot itself, and
@@ -677,6 +692,11 @@ foundationFrame:SetScript("OnEvent", function(self, event, ...)
         end
     elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
         handleReplicateUpdate()
+    elseif event == "ADDON_LOADED" then
+        local addonName = ...
+        if addonName == "MarketScanner" then
+            restoreLatestScanFromSavedVariables()
+        end
     end
 end)
 
