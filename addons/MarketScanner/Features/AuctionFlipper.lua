@@ -346,15 +346,19 @@ end
 
 -- computeModernStateLine() (ADR 0322 -- the modern arm's own state line, replacing
 -- STATE_LINE_UNAVAILABLE wholesale: buying exists on this arm, so every line below
--- names a REAL thing a click or a press would do). Priority: an empty board shows
--- nothing; a just-refused click's not-ready report wins next (same "report flag, not
--- board state" discipline as the legacy arm's searchRefused); then the two-press
--- quote states (quoted's own line already says whether it is still profitable);
--- then "still searching"; then whichever kind the last answer named; then, with
--- nothing ever clicked, an invitation to click a row.
+-- names a REAL thing a click or a press would do). Priority: a just-refused click's
+-- not-ready report wins first (same "report flag, not board state" discipline as the
+-- legacy arm's searchRefused); then the two-press quote states (quoted's own line
+-- already says whether it is still profitable); then "still searching"; then
+-- whichever kind the last answer named -- ADR 0323 R8: a no-profit click's own
+-- outcome line is read from `modern.kind`/`tiers`/`itemArmed`/`itemReason`, which a
+-- removal (`removeModernRow`) deliberately leaves untouched, so the line still
+-- names why for that click even once its row is gone and the board reads empty;
+-- then an empty board shows nothing; then, with nothing ever clicked, an invitation
+-- to click a row. A restage (`AuctionFlipper.Stage`) clears the pending kind, so a
+-- stale click outcome never survives a fresh scan.
 local function computeModernStateLine()
     local rows = AuctionFlipper.candidates or {}
-    if #rows == 0 then return "" end
     if modern.notReady then
         return "The auction house is not ready. Click the row again."
     end
@@ -395,6 +399,7 @@ local function computeModernStateLine()
         end
         return "No profitable listing is up now."
     end
+    if #rows == 0 then return "" end
     return "Click a row to search the auction house for it."
 end
 
@@ -1144,26 +1149,29 @@ local function evaluateItemListings(itemId, itemLink, vendorPrice, money, budget
     return nil, reason
 end
 
--- ADR 0323 R7 -- group one item's qualifying listings (evaluateItemListings()'s own
--- per-listing rows above) into the ONE board row the modern arm boards for that
--- item: named by its profitable-listing count, its cheapest listing's own per-unit
--- price and per-unit margin (reusing the per-listing `quantity`/`buyoutTotal`/
--- `listingMargin` field NAMES so the existing render loop in refreshWindow() needs
--- no modern-arm branch of its own), and the item's TOTAL margin across every
--- qualifying listing in a separate `totalMargin` field -- read only by Stage()'s own
--- sort below, never rendered (R7: "rows sort by the item's total margin ...
--- descending", a distinct quantity from any one listing's own margin).
+-- ADR 0323 R7, counted in UNITS by R8 -- group one item's qualifying listings
+-- (evaluateItemListings()'s own per-listing rows above) into the ONE board row the
+-- modern arm boards for that item: named by its profitable UNIT count (the sum of
+-- every qualifying listing's own `quantity`, never the listing count -- a 3-stack
+-- plus a 6-stack is "x9", not "x2"), its cheapest listing's own per-unit price and
+-- per-unit margin (reusing the per-listing `quantity`/`buyoutTotal`/`listingMargin`
+-- field NAMES so the existing render loop in refreshWindow() needs no modern-arm
+-- branch of its own), and the item's TOTAL margin across every qualifying listing in
+-- a separate `totalMargin` field -- read only by Stage()'s own sort below, never
+-- rendered (R7: "rows sort by the item's total margin ... descending", a distinct
+-- quantity from any one listing's own margin).
 local function groupItemRowsForModernBoard(rows)
-    local cheapest, totalMargin = rows[1], 0
+    local cheapest, totalMargin, totalUnits = rows[1], 0, 0
     for _, r in ipairs(rows) do
         totalMargin = totalMargin + r.listingMargin
+        totalUnits = totalUnits + (r.quantity or 0)
         if r.buyoutPerUnit < cheapest.buyoutPerUnit then cheapest = r end
     end
     return {
         itemId = cheapest.itemId,
         name = cheapest.name,
         link = cheapest.link,
-        quantity = #rows,
+        quantity = totalUnits,
         buyoutTotal = cheapest.buyoutPerUnit,
         vendorPrice = cheapest.vendorPrice,
         listingMargin = cheapest.unitMargin,
@@ -1341,22 +1349,42 @@ end
 
 -- ── the modern arm's action helpers (ADR 0322 D4b) ───────────────────────────────
 
--- Retire ONE purchase off `itemId`'s row, found BY IDENTITY (never by a
--- remembered index, which the live browse's own churn could have shifted) -- the
--- same "retire by identity" discipline as the legacy arm's own
--- retireListing/table.remove(idx). ADR 0323 R7 -- the modern board holds one row
--- per item grouping several profitable listings/units (`quantity` is that group's
--- own count, never a single auction's stack size here), so a landed purchase
--- DECREMENTS that count by one rather than removing the row outright -- the row
--- disappears only once its count reaches zero, with no rescan either way.
-local function retireModernRow(itemId)
+-- Remove `itemId`'s row outright, found BY IDENTITY (never by a remembered index,
+-- which the live browse's own churn could have shifted). ADR 0323 R8 -- a row whose
+-- live search answer finds no profitable listing/result at all (bought out, or
+-- priced up since the scan) leaves the board until the next scan restages it;
+-- shared by retireModernRow below (a purchase that exhausts the row's units) and the
+-- two live no-profit branches in onCommoditySearchResultsUpdated/
+-- onItemSearchResultsUpdated further down.
+local function removeModernRow(itemId)
     local rows = AuctionFlipper.candidates
     if type(rows) ~= "table" then return end
     for idx = 1, #rows do
+        if rows[idx] and rows[idx].itemId == itemId then
+            table.remove(rows, idx)
+            return
+        end
+    end
+end
+
+-- Retire a LANDED purchase off `itemId`'s row, found BY IDENTITY (never by a
+-- remembered index, which the live browse's own churn could have shifted) -- the
+-- same "retire by identity" discipline as the legacy arm's own
+-- retireListing/table.remove(idx). ADR 0323 R7/R8 -- the modern board holds one row
+-- per item grouping several profitable listings' UNITS (`quantity` is that group's
+-- own unit count, never a listing count), so a landed purchase DECREMENTS that count
+-- by `unitsBought` -- a commodity buy's confirmed quantity, an item buy one
+-- auction's own units -- rather than always by one. The row disappears once its
+-- count reaches zero (or below, defensively), with no rescan either way.
+local function retireModernRow(itemId, unitsBought)
+    local rows = AuctionFlipper.candidates
+    if type(rows) ~= "table" then return end
+    local bought = unitsBought or 1
+    for idx = 1, #rows do
         local row = rows[idx]
         if row and row.itemId == itemId then
-            if type(row.quantity) == "number" and row.quantity > 1 then
-                row.quantity = row.quantity - 1
+            if type(row.quantity) == "number" and row.quantity - bought > 0 then
+                row.quantity = row.quantity - bought
             else
                 table.remove(rows, idx)
             end
@@ -1452,6 +1480,15 @@ local function onCommoditySearchResultsUpdated(itemID)
         if r then tiers[#tiers + 1] = { unitPrice = r.unitPrice, quantity = r.quantity } end
     end
     modern.tiers = tiers
+
+    -- ADR 0323 R8 -- a live answer with no profitable tier at all (bought out, or
+    -- priced up since the scan) retires the row outright; capped-to-zero by bag
+    -- space or gold alone (computeCommodityPlan's other two reasons) leaves the row
+    -- in place with its existing limit line.
+    local _, _, reason = computeCommodityPlan(itemID, tiers)
+    if reason == "no profit" then
+        removeModernRow(itemID)
+    end
     refreshWindow()
 end
 
@@ -1515,6 +1552,12 @@ local function onItemSearchResultsUpdated(itemKey)
     end
     modern.itemArmed = best
     modern.itemReason = best and nil or reason
+    -- ADR 0323 R8 -- no profitable result at all (bought out, priced up, or every
+    -- listing failed on margin/no-buyout) retires the row outright; capped-to-zero
+    -- by bag space or gold alone leaves the row in place with its existing reason.
+    if not best and reason ~= "bag space" and reason ~= "unaffordable" then
+        removeModernRow(itemID)
+    end
     refreshWindow()
 end
 
@@ -1534,7 +1577,7 @@ local function onCommodityPurchaseSucceeded()
     if modern.quoteState ~= "confirmed" then return end
     AuctionFlipper.lastAction = { ok = true, itemId = modern.quoteItemId,
                                   quantity = modern.quoteQty, totalPrice = modern.quoteTotal }
-    retireModernRow(modern.quoteItemId)
+    retireModernRow(modern.quoteItemId, modern.quoteQty)
     clearQuoteFields()
     modern.itemId = nil
     modern.kind = nil
@@ -1572,7 +1615,13 @@ local function executeModern()
         AuctionFlipper.lastAction = { ok = true, itemId = modern.itemId,
                                       quantity = modern.itemArmed.quantity,
                                       totalPrice = modern.itemArmed.buyoutAmount }
-        retireModernRow(modern.itemId)
+        -- R8: an item buy removes ONE auction's units -- and an item search result's
+        -- own `quantity` is the GROUP's total across several identical one-unit
+        -- auctions, never one auction's own unit count (D4d above: margin is judged
+        -- on a single unit precisely because a stacking item's per-auction unit
+        -- count is unmeasured) -- so the board decrements by 1, not by
+        -- `modern.itemArmed.quantity`.
+        retireModernRow(modern.itemId, 1)
         modern.kind = nil
         modern.itemArmed = nil
         modern.itemReason = nil
@@ -1816,6 +1865,15 @@ function AuctionFlipper.Stage(quiet)
     -- AUCTION_HOUSE_CLOSED, both below). A no-op on Era (quoteState never leaves
     -- "none" there) and on the modern client whenever nothing is outstanding.
     cancelOutstandingQuote()
+    -- ADR 0323 R8 -- a restage clears any pending click outcome (the last answer's
+    -- kind/tiers/armed result/reason): the next paint reflects the fresh scan, never
+    -- a verdict from before it landed. `itemId`/`itemKey`/`searchInFlight` are left
+    -- alone -- a search still in flight when a restage lands must still be matched
+    -- to its own answer by beginModernAnswer() when it arrives.
+    modern.kind = nil
+    modern.tiers = nil
+    modern.itemArmed = nil
+    modern.itemReason = nil
 
     -- D5's scan state covers both the "AHDB/its accessor is missing entirely" and the
     -- "no scan has landed yet" cases alike (the foundation's own D2/D6 fail-loud rail)
