@@ -3963,6 +3963,233 @@ C_Traits.GetTraitCurrencyForAchievement = function(currencyId, achievementId)
     return row.points
 end
 
+-- ── C_EquipmentSet (ADR 0359 harness addition) ───────────────────────────────
+-- The saved-equipment-set surface, modelled on the Forever beta ForeverProbe measurements
+-- (forever_beta_1.60.1.70291_loadout_probe.json): ids start at 0 and the lowest free id is
+-- reused after a delete; a rename keeps the id; `GetEquipmentSetInfo` answers nine values;
+-- `GetItemIDs` is slot-keyed with holes; `GetIgnoredSlots` answers a boolean for each of the
+-- 19 slots; `GetEquipmentSetAssignedSpec` answers nothing for an unassigned set; a set reads
+-- `isEquipped` when every non-ignored slot item is worn (so overlapping sets both read
+-- equipped); a swap fires PENDING, FINISHED(result, setID), then one PLAYER_EQUIPMENT_CHANGED
+-- per changed slot; a swap with a missing item still reports result true; a refused swap
+-- fires only UI_ERROR_MESSAGE. The control surface is the MOCK_EQS_* functions (these do NOT
+-- go through C_EquipmentSet, so the call log below records only what the ADDON called).
+MOCK.eqs = { sets = {}, worn = {}, canUse = true, cold = false, secret = {}, calls = {} }
+local function _eqLog(name) local c = MOCK.eqs.calls; c[#c + 1] = name end
+local function _eqIsSecret(kind, id, slot)
+    local s = MOCK.eqs.secret
+    if s[kind] then return true end
+    if id ~= nil and s[kind .. ":" .. tostring(id)] then return true end
+    if id ~= nil and slot ~= nil and s[kind .. ":" .. tostring(id) .. ":" .. tostring(slot)] then
+        return true
+    end
+    return false
+end
+local function _eqCounts(id)
+    local set = MOCK.eqs.sets[id]
+    local nItems, nEquipped, nIgnored = 0, 0, 0
+    for slot, item in pairs(set.items) do
+        if set.ignored[slot] then
+            nIgnored = nIgnored + 1
+        else
+            nItems = nItems + 1
+            if MOCK.eqs.worn[slot] == item then nEquipped = nEquipped + 1 end
+        end
+    end
+    for slot in pairs(set.ignored) do
+        if set.items[slot] == nil then nIgnored = nIgnored + 1 end
+    end
+    local lost = set.lost or 0
+    local inBags = nItems - nEquipped - lost
+    if inBags < 0 then inBags = 0 end
+    if MOCK.eqs.cold then
+        -- the measured fresh-login skew: bag-held items read as lost, numInInventory 0
+        lost = lost + inBags
+        inBags = 0
+    end
+    return nItems, nEquipped, inBags, lost, nIgnored
+end
+local function _eqIsEquipped(id)
+    local nItems, nEquipped = _eqCounts(id)
+    return nItems > 0 and nEquipped == nItems
+end
+local function _eqKnown(id)
+    return type(id) == "number" and MOCK.eqs.sets[id] ~= nil
+end
+C_EquipmentSet = {
+    CanUseEquipmentSets = function() _eqLog("CanUseEquipmentSets"); return MOCK.eqs.canUse end,
+    GetNumEquipmentSets = function()
+        _eqLog("GetNumEquipmentSets")
+        local n = 0
+        for _ in pairs(MOCK.eqs.sets) do n = n + 1 end
+        return n
+    end,
+    GetEquipmentSetIDs = function()
+        _eqLog("GetEquipmentSetIDs")
+        local out = {}
+        if not MOCK.eqs.canUse then return out end
+        local ids = {}
+        for id in pairs(MOCK.eqs.sets) do ids[#ids + 1] = id end
+        table.sort(ids)
+        for _, id in ipairs(ids) do
+            if _eqIsSecret("ids", id) then out[#out + 1] = MOCK.SECRET_VALUE
+            else out[#out + 1] = id end
+        end
+        return out
+    end,
+    GetEquipmentSetInfo = function(id)
+        _eqLog("GetEquipmentSetInfo")
+        if not _eqKnown(id) then return end
+        local set = MOCK.eqs.sets[id]
+        local nItems, nEq, nInv, nLost, nIgn = _eqCounts(id)
+        local name, equipped, lost = set.name, _eqIsEquipped(id), nLost
+        if _eqIsSecret("name", id) then name = MOCK.SECRET_VALUE end
+        if _eqIsSecret("isEquipped", id) then equipped = MOCK.SECRET_VALUE end
+        if _eqIsSecret("numLost", id) then lost = MOCK.SECRET_VALUE end
+        return name, set.icon, id, equipped, nItems, nEq, nInv, lost, nIgn
+    end,
+    GetItemIDs = function(id)
+        _eqLog("GetItemIDs")
+        if not _eqKnown(id) then return end
+        local out = {}
+        for slot, item in pairs(MOCK.eqs.sets[id].items) do
+            if _eqIsSecret("items", id, slot) then out[slot] = MOCK.SECRET_VALUE
+            else out[slot] = item end
+        end
+        return out
+    end,
+    GetIgnoredSlots = function(id)
+        _eqLog("GetIgnoredSlots")
+        if not _eqKnown(id) then return end
+        local out = {}
+        for slot = 1, 19 do out[slot] = MOCK.eqs.sets[id].ignored[slot] and true or false end
+        return out
+    end,
+    IsSlotIgnoredForSave = function(slot) _eqLog("IsSlotIgnoredForSave"); return false end,
+    GetEquipmentSetAssignedSpec = function(id)
+        _eqLog("GetEquipmentSetAssignedSpec")
+        if not _eqKnown(id) then return end
+        if _eqIsSecret("assignedSpec", id) then return MOCK.SECRET_VALUE end
+        return MOCK.eqs.sets[id].assigned
+    end,
+    GetEquipmentSetForSpec = function(spec)
+        _eqLog("GetEquipmentSetForSpec")
+        for id, set in pairs(MOCK.eqs.sets) do
+            if set.assigned == spec then return id end
+        end
+    end,
+    GetEquipmentSetID = function(name)
+        _eqLog("GetEquipmentSetID")
+        for id, set in pairs(MOCK.eqs.sets) do
+            if set.name == name then return id end
+        end
+    end,
+    GetItemLocations = function(id) _eqLog("GetItemLocations"); return {} end,
+    EquipmentSetContainsLockedItems = function(id)
+        _eqLog("EquipmentSetContainsLockedItems"); return false
+    end,
+}
+-- the mutators: logged and inert (the addon must never call one, ADR 0359 D13)
+for _, mutator in ipairs({ "AssignSpecToEquipmentSet", "ClearIgnoredSlotsForSave",
+        "CreateEquipmentSet", "DeleteEquipmentSet", "IgnoreSlotForSave", "ModifyEquipmentSet",
+        "PickupEquipmentSet", "SaveEquipmentSet", "UnassignEquipmentSetSpec",
+        "UnignoreSlotForSave", "UseEquipmentSet" }) do
+    C_EquipmentSet[mutator] = function() _eqLog(mutator) end
+end
+local function _eqSlotSet(t)
+    local out = {}
+    for _, slot in pairs(t or {}) do out[slot] = true end
+    return out
+end
+function MOCK_EQS_CREATE(name, items, ignored, icon, assigned, fire)
+    local id = 0
+    while MOCK.eqs.sets[id] ~= nil do id = id + 1 end
+    local copy = {}
+    for slot, item in pairs(items or {}) do copy[slot] = item end
+    MOCK.eqs.sets[id] = { name = name, icon = icon, items = copy, ignored = _eqSlotSet(ignored),
+                          assigned = assigned, lost = 0 }
+    if fire then FIRE("EQUIPMENT_SETS_CHANGED") end
+    return id
+end
+function MOCK_EQS_DELETE(id, fire)
+    MOCK.eqs.sets[id] = nil
+    if fire then FIRE("EQUIPMENT_SETS_CHANGED") end
+end
+function MOCK_EQS_RENAME(id, name, fire)
+    MOCK.eqs.sets[id].name = name
+    if fire then FIRE("EQUIPMENT_SETS_CHANGED") end
+end
+function MOCK_EQS_MODIFY(id, items, ignored, fire)
+    local set = MOCK.eqs.sets[id]
+    if items ~= nil then
+        set.items = {}
+        for slot, item in pairs(items) do set.items[slot] = item end
+    end
+    if ignored ~= nil then set.ignored = _eqSlotSet(ignored) end
+    if fire then FIRE("EQUIPMENT_SETS_CHANGED") end
+end
+function MOCK_EQS_ASSIGN(id, spec, fire)
+    MOCK.eqs.sets[id].assigned = spec
+    if fire then FIRE("EQUIPMENT_SETS_CHANGED") end
+end
+function MOCK_EQS_LOST(id, n) MOCK.eqs.sets[id].lost = n end
+function MOCK_EQS_WEAR(id)
+    for slot, item in pairs(MOCK.eqs.sets[id].items) do MOCK.eqs.worn[slot] = item end
+end
+function MOCK_EQS_SET_WORN(slot, item)
+    MOCK.eqs.worn[slot] = item
+    FIRE("PLAYER_EQUIPMENT_CHANGED", slot, item ~= nil)
+end
+function MOCK_EQS_SWAP(id, ok, missing)
+    local e = MOCK.eqs
+    FIRE("EQUIPMENT_SWAP_PENDING")
+    local changed = {}
+    if ok and id ~= nil and e.sets[id] then
+        local set = e.sets[id]
+        local slots = {}
+        for slot in pairs(set.items) do
+            if not set.ignored[slot] then slots[#slots + 1] = slot end
+        end
+        table.sort(slots)
+        local skip = missing and slots[#slots] or nil
+        if missing then set.lost = 1 end
+        for _, slot in ipairs(slots) do
+            if slot ~= skip and e.worn[slot] ~= set.items[slot] then
+                e.worn[slot] = set.items[slot]
+                changed[#changed + 1] = slot
+            end
+        end
+    end
+    local result, sid = ok, id
+    if e.secret["swap_result"] then result = MOCK.SECRET_VALUE end
+    if e.secret["swap_setid"] then sid = MOCK.SECRET_VALUE end
+    FIRE("EQUIPMENT_SWAP_FINISHED", result, sid)
+    for _, slot in ipairs(changed) do FIRE("PLAYER_EQUIPMENT_CHANGED", slot, true) end
+end
+function MOCK_EQS_REFUSE()
+    FIRE("UI_ERROR_MESSAGE", 50, "You can't do that right now.")
+end
+function MOCK_EQS_CAN_USE(flag) MOCK.eqs.canUse = flag end
+function MOCK_EQS_COLD(flag) MOCK.eqs.cold = flag end
+function MOCK_EQS_SECRET(key, flag) MOCK.eqs.secret[key] = flag or nil end
+function MOCK_EQS_CALLS() return MOCK.eqs.calls end
+function MOCK_EQS_RESET_CALLS() MOCK.eqs.calls = {} end
+-- does the booted SavedVariables table hold the secret sentinel anywhere? (`_to_py` DROPS a
+-- secret, so a stored secret would otherwise read as an absent key and pass vacuously)
+function MOCK_DB_HOLDS_SECRET()
+    local seen = {}
+    local function walk(t)
+        if seen[t] then return false end
+        seen[t] = true
+        for k, v in pairs(t) do
+            if v == MOCK.SECRET_VALUE or k == MOCK.SECRET_VALUE then return true end
+            if type(v) == "table" and walk(v) then return true end
+        end
+        return false
+    end
+    return type(CharacterTrackerDB) == "table" and walk(CharacterTrackerDB)
+end
+
 -- ── Client-profile API existence (ADR 0321 D6) ───────────────────────────────
 -- The single mechanism `Addon(client=...)` uses to model "this client build lacks X",
 -- replacing four ad-hoc switches that predate it (`Addon(c_timer=False)`, the
@@ -4087,11 +4314,6 @@ local _TOGGLABLE_API = {
     -- ADR 0336 (trainer ledger): the per-service cost and skill-line accessors, measured PRESENT on
     -- the Forever beta (forever_beta_1.60.1.69913_ledger_pass.json `trainer_spend`), unmeasured on Era.
     "GetTrainerServiceCost", "GetTrainerServiceSkillLine",
-    -- ADR 0323 R11: the modern replicate-scan reader's "does this item exist at
-    -- all" accessor, existence-gated alongside the rest of the modern-only
-    -- C_Item/C_AuctionHouse family (0321 D1) -- present on Forever, absent from
-    -- every `classic_era*` profile.
-    "C_Item.DoesItemExistByID",
     -- ADR 0356 (talents read from the trait tree): the class-talent readers and the spec-group
     -- accessors, measured PRESENT on the Forever beta (forever_beta_1.60.1.70291_talents_probe.json
     -- `api_existence`; `GetNumSpecGroups` is the GLOBAL, C_SpecializationInfo.GetNumSpecGroups is
@@ -4101,13 +4323,34 @@ local _TOGGLABLE_API = {
     "C_ClassTalents", "C_ClassTalents.GetActiveConfigID", "C_SpecializationInfo",
     "C_SpecializationInfo.GetActiveSpecGroup", "C_SpecializationInfo.GetCombatConfigIDForSpecGroup",
     "GetNumSpecGroups", "C_Spell.GetSpellName",
+    -- ADR 0355: the death recap, measured present on the Forever beta (69913 `namespaces`,
+    -- 70291 kill probe `api_existence`), absent from every `classic_era*` profile.
+    "C_DeathRecap", "C_DeathRecap.GetRecapEvents",
+    -- ADR 0359: the saved-equipment-set namespace, measured PRESENT on the Forever beta
+    -- (forever_beta_1.60.1.70291_loadout_probe.json `api_existence`, the whole namespace in
+    -- the ClientProbe) and listed on Classic Era too (D11); absent from `all_absent`.
+    "C_EquipmentSet", "C_EquipmentSet.AssignSpecToEquipmentSet",
+    "C_EquipmentSet.CanUseEquipmentSets", "C_EquipmentSet.ClearIgnoredSlotsForSave",
+    "C_EquipmentSet.CreateEquipmentSet", "C_EquipmentSet.DeleteEquipmentSet",
+    "C_EquipmentSet.EquipmentSetContainsLockedItems",
+    "C_EquipmentSet.GetEquipmentSetAssignedSpec", "C_EquipmentSet.GetEquipmentSetForSpec",
+    "C_EquipmentSet.GetEquipmentSetID", "C_EquipmentSet.GetEquipmentSetIDs",
+    "C_EquipmentSet.GetEquipmentSetInfo", "C_EquipmentSet.GetIgnoredSlots",
+    "C_EquipmentSet.GetItemIDs", "C_EquipmentSet.GetItemLocations",
+    "C_EquipmentSet.GetNumEquipmentSets", "C_EquipmentSet.IgnoreSlotForSave",
+    "C_EquipmentSet.IsSlotIgnoredForSave", "C_EquipmentSet.ModifyEquipmentSet",
+    "C_EquipmentSet.PickupEquipmentSet", "C_EquipmentSet.SaveEquipmentSet",
+    "C_EquipmentSet.UnassignEquipmentSetSpec", "C_EquipmentSet.UnignoreSlotForSave",
+    "C_EquipmentSet.UseEquipmentSet",
     "C_Traits.GetConfigInfo", "C_Traits.GetTreeNodes", "C_Traits.GetNodeInfo",
     "C_Traits.GetEntryInfo", "C_Traits.GetDefinitionInfo",
     "C_Traits.GetGroupDisplayInfoByTreeID", "C_Traits.GetGroupCurrencyInfo",
     "C_Traits.ConfigHasStagedChanges",
-    -- ADR 0355: the death recap, measured present on the Forever beta (69913 `namespaces`,
-    -- 70291 kill probe `api_existence`), absent from every `classic_era*` profile.
-    "C_DeathRecap", "C_DeathRecap.GetRecapEvents",
+    -- ADR 0323 R11: the modern replicate-scan reader's "does this item exist at
+    -- all" accessor, existence-gated alongside the rest of the modern-only
+    -- C_Item/C_AuctionHouse family (0321 D1) -- present on Forever, absent from
+    -- every `classic_era*` profile.
+    "C_Item.DoesItemExistByID",
 }
 local function _nilTogglableApi(name)
     local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
@@ -7041,6 +7284,116 @@ class Addon:
         """The `sec` argument of every queued `C_Timer.After`, in arming order (ADR 0336) --
         `flush_timers()` hides the delay value; this pins the settle window itself."""
         raw = _to_py(self.g._PENDING_TIMER_DELAYS)
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
+
+    # ── ADR 0359 harness additions: the C_EquipmentSet mock ───────────────────────
+    def create_equipment_set(self, name, items=None, ignored=(), icon=132341,
+                             assigned_spec=None, fire_events=True) -> int:
+        """Save a set: the LOWEST FREE id from 0 (a deleted id is reused, measured), `items`
+        a `{slot: item_id}` dict, `ignored` the ignored slots. Fires EQUIPMENT_SETS_CHANGED
+        unless `fire_events=False` (a change the addon does not see). Returns the id."""
+        return int(self.g.MOCK_EQS_CREATE(
+            name, self._py_to_lua(dict(items or {})), self._py_to_lua(list(ignored)),
+            icon, assigned_spec, bool(fire_events)))
+
+    def delete_equipment_set(self, set_id, fire_events=True) -> None:
+        self.g.MOCK_EQS_DELETE(set_id, bool(fire_events))
+
+    def rename_equipment_set(self, set_id, name, fire_events=True) -> None:
+        """A rename keeps the id (measured)."""
+        self.g.MOCK_EQS_RENAME(set_id, name, bool(fire_events))
+
+    def modify_equipment_set(self, set_id, items=None, ignored=None, fire_events=True) -> None:
+        """Replace the set's `{slot: item_id}` items and/or its ignored slots."""
+        self.g.MOCK_EQS_MODIFY(
+            set_id, None if items is None else self._py_to_lua(dict(items)),
+            None if ignored is None else self._py_to_lua(list(ignored)), bool(fire_events))
+
+    def assign_spec_to_set(self, set_id, spec, fire_events=True) -> None:
+        """`AssignSpecToEquipmentSet(set_id, spec)`; `None` clears the assignment."""
+        self.g.MOCK_EQS_ASSIGN(set_id, spec, bool(fire_events))
+
+    def set_equipment_set_lost(self, set_id, n: int) -> None:
+        """The set's settled `numLost` (items neither worn nor in the bags)."""
+        self.g.MOCK_EQS_LOST(set_id, n)
+
+    def wear_equipment_set(self, set_id) -> None:
+        """Put every item of the set on the worn-slot table, firing nothing (the start state
+        'this set is worn')."""
+        self.g.MOCK_EQS_WEAR(set_id)
+
+    def set_worn(self, slot: int, item_id) -> None:
+        """A HAND change of one slot (`item_id=None` unequips): fires only
+        PLAYER_EQUIPMENT_CHANGED(slot), never a swap event (measured)."""
+        self.g.MOCK_EQS_SET_WORN(slot, item_id)
+
+    def swap_equipment_set(self, set_id, ok: bool = True, missing_item: bool = False) -> None:
+        """A swap: EQUIPMENT_SWAP_PENDING, the worn slots change to the set's non-ignored
+        items, EQUIPMENT_SWAP_FINISHED(ok, set_id), then one PLAYER_EQUIPMENT_CHANGED per
+        changed slot. `set_id=None` is the nil-payload swap; `ok=False` changes nothing;
+        `missing_item=True` leaves one slot unequipped, raises the set's numLost to 1 and
+        still reports result true (measured)."""
+        self.g.MOCK_EQS_SWAP(set_id, bool(ok), bool(missing_item))
+
+    def refuse_swap(self, set_id=None) -> None:
+        """A swap the client refuses: only UI_ERROR_MESSAGE fires (measured)."""
+        self.g.MOCK_EQS_REFUSE()
+
+    def set_can_use_equipment_sets(self, flag: bool) -> None:
+        """`CanUseEquipmentSets()` answers `flag`; when False the id list also answers empty."""
+        self.g.MOCK_EQS_CAN_USE(bool(flag))
+
+    def set_bags_cold(self, flag: bool = True) -> None:
+        """The measured fresh-login skew: while cold, a set's bag-held items read as lost
+        (`numInInventory` 0, `numLost` raised). `settle_item_data()` ends it."""
+        self.g.MOCK_EQS_COLD(bool(flag))
+
+    def settle_item_data(self) -> None:
+        self.g.MOCK_EQS_COLD(False)
+
+    def set_equipment_secret(self, *what: str) -> None:
+        """Make reads secret. Each `what` is `kind`, `kind:setId` or `items:setId:slot` with
+        kind in ids, isEquipped, name, numLost, assignedSpec, items; plus the bare
+        `swap_setid` / `swap_result` (the EQUIPMENT_SWAP_FINISHED payload)."""
+        for key in what:
+            self.g.MOCK_EQS_SECRET(key, True)
+
+    def clear_equipment_secret(self, *what: str) -> None:
+        for key in what:
+            self.g.MOCK_EQS_SECRET(key, False)
+
+    def equipment_set_calls(self) -> list[str]:
+        """Every `C_EquipmentSet.<name>` call the ADDON has made, by name, in order."""
+        raw = _to_py(self.g.MOCK_EQS_CALLS())
+        return [raw[k] for k in sorted(raw)] if isinstance(raw, dict) else []
+
+    def db_holds_secret(self) -> bool:
+        """True when the SavedVariables table holds the secret sentinel anywhere (`db()` drops
+        a secret, so a stored one would read as an absent key)."""
+        return bool(self.g.MOCK_DB_HOLDS_SECRET())
+
+    def equipment_sets(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+        """The `["equipmentSets"]` section, or None when unwritten. Lua arrays are flattened:
+        `sets` is a list (in written order), each set's `ignored` a list, `items` a
+        `{slot: item_id}` dict (an empty table reads `{}`, an absent key stays absent)."""
+        raw = self.char(realm, name).get("equipmentSets")
+        if not isinstance(raw, dict):
+            return None
+        out = dict(raw)
+        if "sets" in out:
+            sets = out["sets"]
+            out["sets"] = [dict(sets[k]) for k in sorted(sets)] if isinstance(sets, dict) else sets
+            for s in out["sets"]:
+                if isinstance(s.get("ignored"), dict):
+                    ig = s["ignored"]
+                    s["ignored"] = [ig[k] for k in sorted(ig)]
+        return out
+
+    def equipment_swaps(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The `["equipmentSwaps"]` array as a list (empty when unwritten)."""
+        raw = self.char(realm, name).get("equipmentSwaps")
         if not isinstance(raw, dict):
             return []
         return [raw[k] for k in sorted(raw)]

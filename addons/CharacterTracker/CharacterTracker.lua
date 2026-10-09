@@ -46,6 +46,9 @@ local _, ns = ...
 --   ["trainerSpend"]— RETIRED, no longer written         (ADR 0158: Journalator's TrainingCosts is the canonical training-spend source. The TRAINER_SHOW/TRAINER_CLOSED bracket survives only to stamp ["spellLearns"] source="trainer"; rows written before 0158 may still sit in older saved files)
 --   ["xp_gains"]  — XP-grant event ledger                (ADR 0117; CHAT_MSG_COMBAT_XP_GAIN; ts/amount/restedBonus/source/mob, append-only; ADR 0281 D1/D2/D3 adds the unnamed party-kill shape, deferred behind a QUEST_TURNED_IN suppression window, source='kill'/mob='')
 --   ["deaths"]    — death-event ledger                   (ADR 0114; PLAYER_DEAD open + PLAYER_ALIVE/PLAYER_UNGHOST close + PLAYER_LOGOUT flush; always-on self-damage ring, or on a client with no combat log the death recap's first entry by GUID (ADR 0355); ts/level/zone/subzone/x/y/mapid/killerGuid/killerName/spellId/spellName/rezTs, append-only)
+--   ["equipmentSets"]  — saved equipment sets (latest-wins)      (ADR 0359; C_EquipmentSet read 6 s after the session's first PLAYER_ENTERING_WORLD, then EQUIPMENT_SETS_CHANGED + EQUIPMENT_SWAP_FINISHED + PLAYER_EQUIPMENT_CHANGED; {ts, canUse, equipped={set, since}, lastSwap={set, since}, sets={{set, since, name, icon, assignedSpec, numLost, present, equipped, items, ignored}}}, every generation kept, a set is identified by its id plus `since`)
+--   ["equipmentSwaps"] — equipment-set swap ledger               (ADR 0359; EQUIPMENT_SWAP_FINISHED; ts/set/since/ok/build, append-only, uncapped)
+--   a nested ["loadout"] stamp {build, set, setSince} rides each ["deaths"] entry (PLAYER_DEAD) and each kill ["xp_gains"] entry (ADR 0359 D5)
 --   ["world_kills"]— open-world mob-kill census (flat dict keyed by "npcID:zoneID") (ADR 0119; PARTY_KILL outside a dungeon run, player/pet source only; {npc,name,zone,n,firstTs,lastTs}, cap-bounded; uses PARTY_KILL not UNIT_DIED because Era UNIT_DIED carries no source; ADR 0355: on a client with no combat log (Forever) a UNIT_DIED victim credited by a player PARTY_KILL or a kill XP line within 1 s)
 --   ["lootCoords"] — loot coordinate-context stream (ADR 0118; CHAT_MSG_LOOT self "loot" lines, open-world only; {ts, x, y, mapid}, coalesced ≤1/sec, append-only)
 --   ["consumables"]— consumable-use ledger                   (ADR 0122, trigger rewritten by ADR 0352; UNIT_SPELLCAST_SUCCEEDED from player, spellId→candidate-list cache-hit, a shared spell resolved by which candidate's bag count fell at the next BAG_UPDATE_DELAYED; {ts, itemId, itemName, spellId}, ring capped CONSUMABLE_BUFFER_CAP, append-only)
@@ -118,6 +121,8 @@ local _, ns = ...
 -- app/ingest_training.py (["spellLearns"]/["trainerSpend"] -> character_spell_learn/character_training_spend),
 -- app/ingest_xp.py (["xp_gains"] -> character_xp),
 -- app/ingest_death.py (["deaths"] -> character_death),
+-- app/ingest_equipment_sets.py (["equipmentSets"] -> character_equipment_set/_item/character_loadout, ADR 0359),
+-- app/ingest_equipment_swaps.py (["equipmentSwaps"] -> character_equipment_swap, ADR 0359).
 -- app/ingest_consumables.py (["consumables"] -> character_consumable_use),
 -- app/ingest_craft.py (["crafts"] -> character_craft/character_craft_reagent),
 -- app/ingest_group.py (["groupSessions"] -> character_group_session/character_group_member),
@@ -143,7 +148,8 @@ local _, ns = ...
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 84  -- ADR 0355: kills and the death killer are read from the client's own kill and death events
+local SCHEMA_VERSION = 85  -- ADR 0359: the equipment sets, the swap ledger and the loadout stamp on deaths and kill XP
+-- (84) ADR 0355: kills and the death killer are read from the client's own kill and death events
 -- (83) ADR 0380 D3: legacyBuild records every node's drawing inputs (states, hideSingleRankNumbers)
 -- (82) ADR 0356: talents are read from the trait tree by id (specGroups, fingerprint, ["talentBuilds"])
 -- (81) ADR 0357: pvpStanding reads the rank-points system on Forever (rankPoints, caps, season)
@@ -292,7 +298,20 @@ do
         ["dungeons.kills"]    = { alts = { clog } },   -- ADR 0364 owns its second alternative
         ["deaths.killer"]     = { alts = { clog,
                                            { "C_DeathRecap.GetRecapEvents", "C_Spell.GetSpellName" } } },
+        -- ADR 0359 D1: the saved equipment sets, their swap ledger and the two stamp fields.
+        ["equipmentSets"] = { alts = {
+            { "C_EquipmentSet.CanUseEquipmentSets", "C_EquipmentSet.GetEquipmentSetIDs",
+              "C_EquipmentSet.GetEquipmentSetInfo", "C_EquipmentSet.GetItemIDs",
+              "C_EquipmentSet.GetIgnoredSlots", "C_EquipmentSet.GetEquipmentSetAssignedSpec",
+              "event:EQUIPMENT_SETS_CHANGED" },
+        } },
+        ["equipmentSwaps"] = { alts = { { "event:EQUIPMENT_SWAP_FINISHED" } } },
+        ["loadout.equipmentSet"] = { alts = {
+            { "C_EquipmentSet.GetEquipmentSetIDs", "C_EquipmentSet.GetEquipmentSetInfo" },
+        } },
     }
+    -- the stamp's build half needs exactly what the talents row needs (either alternative)
+    FACETS["loadout.build"] = { alts = FACETS["talents"].alts }
 
     -- Resolve a dotted path through _G one segment at a time; a missing namespace, a missing
     -- field, or a value that is neither function nor table is simply unsatisfied.
@@ -2335,6 +2354,13 @@ do
            and type(lastKill.level) == "number"
            and (ts - lastKill.t) <= 5 then
             newEntry["mobLevel"] = lastKill.level
+        end
+        -- ADR 0359 D5: a kill row records the loadout it happened under; an exploration row
+        -- records discovering a place, not something the loadout did. The stamp is contained:
+        -- a fault in it costs the stamp, never the row.
+        if source == "kill" and ns.loadoutStamp then
+            local okStamp, stamp = pcall(ns.loadoutStamp)
+            if okStamp and stamp then newEntry["loadout"] = stamp end
         end
         log[#log + 1] = newEntry
         while #log > XP_GAIN_CAP do table.remove(log, 1) end
@@ -4909,7 +4935,14 @@ do
             end
         end
         local zone, subzone, x, y, mapid = currentLocation()
+        -- ADR 0359 D5: the loadout stamp is taken as the row opens (contained, as on a kill row)
+        local loadout
+        if ns.loadoutStamp then
+            local okStamp, stamp = pcall(ns.loadoutStamp)
+            if okStamp then loadout = stamp end
+        end
         openDeath = {
+            ["loadout"]    = loadout,
             ["ts"]         = time(),
             ["level"]      = UnitLevel("player"),
             ["zone"]       = zone,
@@ -6451,6 +6484,315 @@ do
         end
     end)
 end
+
+-- ── the active loadout: equipment sets, the swap ledger and the stamp (ADR 0359) ───────────
+-- A loadout is the pair (exact talent allocation, gear set). Three things live here:
+--   ["equipmentSets"]  latest-wins snapshot of every saved set, each identified by its
+--                      GENERATION (the client's setID plus `since`, because the client reuses a
+--                      deleted set's id, D2). The first write waits GATE_SEC after the session's
+--                      first PLAYER_ENTERING_WORLD: on a fresh login the bag-held items read as
+--                      lost earlier and nothing marks that read as not ready (measured).
+--   ["equipmentSwaps"] append-only ledger, one row per EQUIPMENT_SWAP_FINISHED (D3).
+--   ns.loadoutStamp()  the `{build, set, setSince}` stamp a death and a kill XP row carry (D5);
+--                      the worn set is decided by `equippedSet` ONLY (D4).
+-- Capture only: the addon never calls a mutating C_EquipmentSet function (D13). Every read goes
+-- through `isSecret` before it is compared or stored (D6). Own function scope: the main chunk
+-- sits at Lua 5.1's local limit (ADR 0331).
+;(function()
+    local GATE_SEC = 6
+    local isSecret = ns.isSecret
+    local armed = false        -- the session's first PLAYER_ENTERING_WORLD has started the gate
+    local loginRead = false    -- the gated first read has run: events may now write the section
+    local swapMem = nil        -- { set =, since = } of the latest successful swap, until a write lands it
+
+    -- v when it is a plain value of `kind`, else nil.
+    local function clean(v, kind)
+        if v == nil or isSecret(v) or type(v) ~= kind then return nil end
+        return v
+    end
+
+    -- The ids GetEquipmentSetIDs answers (a secret id dropped), and whether any id was secret;
+    -- nil when the list itself cannot be read.
+    local function readIds()
+        local ok, list = pcall(C_EquipmentSet.GetEquipmentSetIDs)
+        if not ok or isSecret(list) or type(list) ~= "table" then return nil end
+        local ids, secretSeen = {}, false
+        for _, id in ipairs(list) do
+            if isSecret(id) then
+                secretSeen = true
+            elseif type(id) == "number" then
+                ids[#ids + 1] = id
+            end
+        end
+        return ids, secretSeen
+    end
+
+    -- id -> { set =, since = } for the present generation of each id in a stored section.
+    local function presentGens(section)
+        local out = {}
+        if type(section) == "table" and type(section["sets"]) == "table" then
+            for _, s in ipairs(section["sets"]) do
+                if type(s) == "table" and s["present"] == true and type(s["set"]) == "number" then
+                    local prev = out[s["set"]]
+                    if prev == nil or (s["since"] or 0) > prev.since then
+                        out[s["set"]] = { set = s["set"], since = s["since"] or 0 }
+                    end
+                end
+            end
+        end
+        return out
+    end
+
+    -- D4: the worn set, as a generation { set =, since = } or nil. Exactly one equipped set is
+    -- the worn one; several (overlapping sets): the last swap's generation when it is among
+    -- them, else none; none equipped: none. `gens` maps id -> generation, `lastSwap` is a
+    -- generation or nil. A worn set with no generation yet cannot be named, so it answers nil.
+    local function equippedSet(gens, lastSwap)
+        local okUse, canUse = pcall(C_EquipmentSet.CanUseEquipmentSets)
+        if okUse and clean(canUse, "boolean") == false then return nil end
+        local ids = readIds()
+        if not ids then return nil end
+        local worn = {}
+        for _, id in ipairs(ids) do
+            local ok, _, _, _, isEquipped = pcall(C_EquipmentSet.GetEquipmentSetInfo, id)
+            if ok and clean(isEquipped, "boolean") == true then worn[#worn + 1] = id end
+        end
+        if #worn == 0 then return nil end
+        if #worn == 1 then return gens[worn[1]] end
+        if lastSwap then
+            for _, id in ipairs(worn) do
+                local g = gens[id]
+                if g and g.set == lastSwap.set and g.since == lastSwap.since then return g end
+            end
+        end
+        return nil
+    end
+
+    -- The fingerprint of the ACTIVE spec group's build in the latest ["talents"] snapshot written
+    -- (the Era arm's single build when the section has no spec groups), or nil.
+    local function activeBuild()
+        local section = ns.entry()["talents"]
+        if type(section) ~= "table" then return nil end
+        if type(section["specGroups"]) == "table" then
+            local active = section["activeSpecGroup"] or 1
+            for _, g in ipairs(section["specGroups"]) do
+                if type(g) == "table" and g["specGroup"] == active then return g["fingerprint"] end
+            end
+            return nil
+        end
+        return section["fingerprint"]
+    end
+
+    -- The generation a stored section names as the last successful swap (the in-memory one wins
+    -- until a write lands it).
+    local function currentLastSwap(section)
+        if swapMem then return swapMem end
+        if type(section) == "table" and type(section["lastSwap"]) == "table" then
+            return section["lastSwap"]
+        end
+        return nil
+    end
+
+    -- D5: the stamp for a row opening now. Each field is written when its 0353 key is capturable
+    -- and the read answers a plain value; the table is nil when no field is.
+    ns.loadoutStamp = function()
+        local out = {}
+        if capture.ok("loadout.build") then
+            local build = activeBuild()
+            if build ~= nil then out["build"] = build end
+        end
+        if capture.ok("loadout.equipmentSet") then
+            local section = ns.entry()["equipmentSets"]
+            local gen = equippedSet(presentGens(section), currentLastSwap(section))
+            if gen then
+                out["set"] = gen.set
+                out["setSince"] = gen.since
+            end
+        end
+        if next(out) == nil then return nil end
+        return out
+    end
+
+    -- One set's fields as the client answers them now; a field the client will not state
+    -- plainly is omitted. `prev` is the generation's previous entry (its items are kept when
+    -- the item read is unreadable).
+    local function readSet(id, prev)
+        local s = { ["present"] = true }
+        local ok, name, icon, _, isEquipped, _, _, _, numLost =
+            pcall(C_EquipmentSet.GetEquipmentSetInfo, id)
+        if ok then
+            s["name"] = clean(name, "string")
+            s["icon"] = clean(icon, "number")
+            s["numLost"] = clean(numLost, "number")
+            s["equipped"] = clean(isEquipped, "boolean") == true
+        else
+            s["equipped"] = false
+        end
+
+        local items, readable = {}, false
+        local okItems, raw = pcall(C_EquipmentSet.GetItemIDs, id)
+        if okItems and not isSecret(raw) and type(raw) == "table" then
+            readable = true
+            for slot, item in pairs(raw) do
+                local sl, it = clean(slot, "number"), clean(item, "number")
+                if sl and it and it > 0 then items[sl] = it end
+            end
+        elseif prev and type(prev["items"]) == "table" then
+            items = prev["items"]
+        end
+        s["items"] = items
+
+        local ignored = {}
+        local okIgn, rawIgn = pcall(C_EquipmentSet.GetIgnoredSlots, id)
+        if okIgn and not isSecret(rawIgn) and type(rawIgn) == "table" then
+            for slot, flag in pairs(rawIgn) do
+                local sl = clean(slot, "number")
+                if sl and clean(flag, "boolean") == true then ignored[#ignored + 1] = sl end
+            end
+            table.sort(ignored)
+        elseif prev and type(prev["ignored"]) == "table" then
+            ignored = prev["ignored"]
+        end
+        s["ignored"] = ignored
+
+        local okSpec, spec = pcall(C_EquipmentSet.GetEquipmentSetAssignedSpec, id)
+        if okSpec then s["assignedSpec"] = clean(spec, "number") end
+        return s
+    end
+
+    -- D2: rewrite the ["equipmentSets"] section.
+    local function captureEquipmentSets()
+        if not capture.ok("equipmentSets") then return end
+        local c = ns.entry()
+        local prior = c["equipmentSets"]
+        local priorSets = (type(prior) == "table" and type(prior["sets"]) == "table") and prior["sets"] or {}
+        local ts = time()
+
+        local okUse, canUse = pcall(C_EquipmentSet.CanUseEquipmentSets)
+        if okUse then canUse = clean(canUse, "boolean") else canUse = nil end
+
+        local sets, equipped
+        local lastSwap = currentLastSwap(prior)
+        if canUse == false then
+            -- R4: the sets are carried forward unchanged, and no set is worn as far as we know
+            sets = priorSets
+        else
+            local ids, secretSeen = readIds()
+            if not ids then return end   -- an unreadable list writes nothing, keeping the prior section
+
+            -- every stored generation, indexed; the present one of each id continues
+            local presentOf, maxSince, others = {}, {}, {}
+            for _, s in ipairs(priorSets) do
+                if type(s) == "table" and type(s["set"]) == "number" then
+                    local since = s["since"] or 0
+                    if maxSince[s["set"]] == nil or since > maxSince[s["set"]] then
+                        maxSince[s["set"]] = since
+                    end
+                    if s["present"] == true then
+                        presentOf[s["set"]] = s
+                    else
+                        others[#others + 1] = s
+                    end
+                end
+            end
+
+            local readable = {}
+            sets = {}
+            for _, id in ipairs(ids) do
+                readable[id] = true
+                local prev = presentOf[id]
+                local s = readSet(id, prev)
+                s["set"] = id
+                if prev then
+                    s["since"] = prev["since"]
+                else
+                    -- a new generation: strictly later than any earlier one of this id (R2)
+                    local since = ts
+                    if maxSince[id] ~= nil and since <= maxSince[id] then since = maxSince[id] + 1 end
+                    s["since"] = since
+                end
+                sets[#sets + 1] = s
+            end
+            for id, prev in pairs(presentOf) do
+                if not readable[id] then
+                    if secretSeen then
+                        -- a secret id could be this one: carry the generation forward unchanged (D6)
+                        sets[#sets + 1] = prev
+                    else
+                        prev["present"] = false
+                        sets[#sets + 1] = prev
+                    end
+                end
+            end
+            for _, s in ipairs(others) do sets[#sets + 1] = s end
+            table.sort(sets, function(a, b)
+                local pa, pb = a["present"] == true, b["present"] == true
+                if pa ~= pb then return pa end
+                if a["set"] ~= b["set"] then return a["set"] < b["set"] end
+                return (a["since"] or 0) > (b["since"] or 0)
+            end)
+
+            -- a swap seen before any generation existed lands on the generation now present
+            if lastSwap and lastSwap["since"] == nil then
+                local g = presentGens({ ["sets"] = sets })[lastSwap["set"]]
+                lastSwap = { set = lastSwap["set"], since = g and g.since or nil }
+            end
+            equipped = equippedSet(presentGens({ ["sets"] = sets }), lastSwap)
+        end
+
+        local section = { ["ts"] = ts, ["canUse"] = canUse, ["sets"] = sets }
+        if equipped then section["equipped"] = { ["set"] = equipped.set, ["since"] = equipped.since } end
+        if lastSwap and lastSwap["since"] ~= nil then
+            section["lastSwap"] = { ["set"] = lastSwap["set"], ["since"] = lastSwap["since"] }
+        end
+        c["equipmentSets"] = section
+        swapMem = nil
+    end
+
+    -- D3: EQUIPMENT_SWAP_FINISHED(result, setID) appends one ledger row (a duplicate fire
+    -- included); only a successful swap with a plain set id moves `lastSwap`.
+    local function onSwapFinished(result, setID)
+        local c = ns.entry()
+        local row = { ["ts"] = time() }
+        local id = clean(setID, "number")
+        local gen = nil
+        if id ~= nil then
+            row["set"] = id
+            gen = presentGens(c["equipmentSets"])[id]
+            if gen then row["since"] = gen.since end
+        end
+        local ok = clean(result, "boolean")
+        if ok ~= nil then row["ok"] = ok end
+        if capture.ok("loadout.build") then
+            local build = activeBuild()
+            if build ~= nil then row["build"] = build end
+        end
+        local log = c["equipmentSwaps"]
+        if type(log) ~= "table" then log = {}; c["equipmentSwaps"] = log end
+        log[#log + 1] = row
+        if ok == true and id ~= nil then
+            swapMem = { set = id, since = gen and gen.since or nil }
+        end
+        if loginRead then captureEquipmentSets() end
+    end
+
+    local function snapshotOnEvent()
+        if loginRead then captureEquipmentSets() end
+    end
+
+    ns.on("PLAYER_ENTERING_WORLD", function()
+        if armed then return end
+        armed = true
+        if not (C_Timer and C_Timer.After) then return end   -- no clock, no readiness gate
+        C_Timer.After(GATE_SEC, function()
+            loginRead = true
+            ns.guarded(captureEquipmentSets)
+        end)
+    end)
+    ns.on("EQUIPMENT_SETS_CHANGED", snapshotOnEvent)
+    ns.on("PLAYER_EQUIPMENT_CHANGED", snapshotOnEvent)
+    ns.on("EQUIPMENT_SWAP_FINISHED", onSwapFinished)
+end)()
 
 -- Money liveness heartbeat (ADR 0046): append the current balance on a ~15-min tick
 -- even when unchanged, so a quiet session still leaves anchors (the net-worth series
