@@ -212,6 +212,7 @@
       "TaxiNodeName(2)": "Orgrimmar, Durotar",
       "TaxiNodeCost(2)": 48,
       "TaxiNodeGetType(2)": "REACHABLE",
+      "C_TaxiMap.GetAllTaxiNodes(C_Map.GetBestMapForUnit)": "called with the city map (1456) it answered all 22 nodes; each entry carries slotIndex equal to the legacy TaxiNode* slot, nodeID, name and state (0 on the current node, 2 on a reachable one): slot 1 Thunder Bluff nodeID 22 state 0, slot 2 Orgrimmar nodeID 23 state 2. Read from the archived LedgerProbe save of 2026-09-21 22:15, TAXIMAP_OPENED snapshot.",
       "current_node": {
         "index": 1,
         "name": "Thunder Bluff, Mulgore"
