@@ -89,7 +89,8 @@
   },
   "secrecy": "No read returned a secret value.",
   "not_measured": [
-    "a point being earned (disabled on the beta)"
+    "a point being earned (disabled on the beta)",
+    "C_TooltipInfo.GetTraitEntry for the next rank of a partly bought node (ADR 0379 Q3)"
   ],
   "second_character": {
     "_about": "A level 11 character on the same account and realm, 19:58.",
@@ -134,5 +135,55 @@
     "reconciles": "65 one-point challenges plus the 16-point beta grant is 81, the window's 'out of' figure (GetMaxAvailableTraitCurrency(4225, false)).",
     "progressive": "GetPreviousAchievement answered nothing for every challenge: no challenge is part of a progressive chain, so the client's progressive-points sum never applies.",
     "earned_example": "'Explore Durotar' read completed true and wasEarnedByMe true with 0 points."
+  },
+  "trait_tooltips": {
+    "_about": "ADR 0379 Q1. C_TooltipInfo.GetTraitEntry(entryID, rank), the call the client's own talent button makes (Blizzard_TalentDisplay: tooltip:AppendInfo(\"GetTraitEntry\", entryID, rank)), read by LegacyProbe in its login+5s snapshot on a level 16 character on 2026-10-09 09:34 local, the Legacy window not open. Every node read: taken nodes at their rank (and rank + 1 when not maxed), untaken nodes at rank 1.",
+    "answers_outside_the_window": "Yes: it answered at login, with Blizzard_LegacySystem not loaded.",
+    "shape": "A table { id, type = 1, dataInstanceID, lines = { {type, leftText, rightText, leftColor, rightColor}, ... } }.",
+    "taken_current_rank": {
+      "Talented 5/5 (entry 137371)": [
+        {
+          "type": 0,
+          "leftText": "",
+          "rightText": ""
+        },
+        {
+          "type": 33,
+          "leftText": "Passive"
+        },
+        {
+          "type": 34,
+          "leftText": "You gain talent points every level starting at level 5 instead of starting at level 10, but you still may not have more than 51 total talent points.",
+          "leftColor": [
+            1,
+            0.8235294222831726,
+            0
+          ]
+        }
+      ],
+      "Well Rested 5/5 (entry 136855)": [
+        {
+          "type": 0,
+          "leftText": "",
+          "rightText": ""
+        },
+        {
+          "type": 33,
+          "leftText": "Passive"
+        },
+        {
+          "type": 34,
+          "leftText": "Your rested experience accumulates 20% faster and your rested experience cap is increased by 20%.",
+          "leftColor": [
+            1,
+            0.8235294222831726,
+            0
+          ]
+        }
+      ]
+    },
+    "untaken_rank_one": "Answered WITHOUT a description line: Thrill of Adventure, Bountiful Harvest and Reagent Economy gave only the blank line and 'Passive'; Dedicated Study gave the blank line and '25 sec cast' | '23 hour cooldown'. Whether a not-yet-bought rank's description is withheld or merely not loaded yet is unmeasured.",
+    "next_rank_of_a_partly_bought_node": "Not measured: no node on the character was partly bought.",
+    "secrecy": "No line was secret."
   }
 }
