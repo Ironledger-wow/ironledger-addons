@@ -60,7 +60,7 @@ local _, ns = ...
 --   ["guildRoster"]  — full guild-roster snapshot (latest-wins)        (ADR 0123; written in the SAME GUILD_ROSTER_UPDATE callback; array of {name, rankName, rankIndex, level, classStr, lastOnline}, overwrites the prior snapshot each flush; roster API calls pcall-guarded)
 --   ["zone_visits"]  — zone/subzone transition log (movement trail)      (ADR 0120; ZONE_CHANGED_NEW_AREA + ZONE_CHANGED + ZONE_CHANGED_INDOORS + ZONE_CHANGED_SUBZONE; {ts, zone, subzone, mapid, x, y} via currentLocation(), ring capped ZONE_VISIT_CAP, append-only)
 --   ["pvpKills"]     — honor-kill event ledger (append-only)              (ADR 0124; CHAT_MSG_COMBAT_HONOR_GAIN, parsed from the combat-log message; {ts, victim, victimRank, honor}, ring capped PVP_KILL_CAP, append-only)
---   ["pvpStanding"]  — rank/honor standing snapshot (latest-wins)         (ADR 0124; PLAYER_LOGIN + HONOR_XP_UPDATE, fallback PLAYER_ENTERING_WORLD; {ts, rank, rankName, rankProgress, honorThisWeek, honorLastWeek, honorCurrency, kills, killsToday, killsYesterday}; all Era honor API reads pcall-guarded — a missing/erroring core rank read skips the write without clobbering a prior snapshot)
+--   ["pvpStanding"]  — rank/honor standing snapshot (latest-wins)         (ADR 0124; PLAYER_LOGIN + HONOR_XP_UPDATE, fallback PLAYER_ENTERING_WORLD; {ts, rank, rankName, rankProgress, honorThisWeek, honorLastWeek, honorCurrency, kills, killsToday, killsYesterday}; all Era honor API reads pcall-guarded — a missing/erroring core rank read skips the write without clobbering a prior snapshot; ADR 0357: on Forever the row is read from C_MajorFactions.GetMajorFactionProgressionInfo(2800) and carries {ts, rank, rankName, rankPoints, rankPointsNeeded, weekRankCap, seasonRankCap, season, kills, killsToday, killsYesterday} with no honor keys; also refreshed on UPDATE_FACTION once PLAYER_LOGIN has fired)
 --   ["bgResults"]    — battleground result ledger (append-only)          (ADR 0124; UPDATE_BATTLEFIELD_SCORE at confirmed BG end (GetBattlefieldWinner() ~= nil); {ts, map, win, objectives, honorEarned, kills, deaths, healingDone, damageDone}, ring capped BG_RESULT_CAP, append-only)
 --   ["stats"]        — resolved stat-sheet snapshot (latest-wins)          (ADR 0126, corrected by ADR 0300; DEBOUNCED — a single shared one-shot ~0.5s timer collapses PLAYER_LOGIN/PLAYER_EQUIPMENT_CHANGED/UNIT_STATS/COMBAT_RATING_UPDATE bursts into one settled write; {ts, str, agi, sta, int, spi, ap, rap, meleeCritPct, rangedCritPct, meleeHitPct, spellHitPct, defense, dodgePct, parryPct, blockPct, armor, fireRes, frostRes, arcaneRes, shadowRes, natureRes, hpMax, manaMax, schools = { [1..7] = {sp=, critPct=} }, degraded = { accessor names that pcall-failed this capture }}, wholesale overwrite, no ring; reads through the real Classic Era 1.15.9 accessors — GetCritChance/GetRangedCritChance/GetHitModifier/GetSpellHitModifier/GetDodgeChance/GetParryChance/GetBlockChance/GetSpellBonusDamage(school)/GetSpellCritChance(school) — never the TBC+ combat-rating or pre-8.0 unit accessors)
 --   ["weapon_skills"] — weapon-proficiency training + ranks (latest-wins)   (ADR 0169; PLAYER_LOGIN + SKILL_LINES_CHANGED, same one-walk header expansion as ["skills"]; { [weaponType] = {rank=, max=} }, sibling facet — extends, not replaces, ["skills"])
@@ -142,7 +142,8 @@ local _, ns = ...
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 80  -- ADR 0358: spell learns are read from LEARNED_SPELL_IN_SKILL_LINE (the event the client fires)
+local SCHEMA_VERSION = 81  -- ADR 0357: pvpStanding reads the rank-points system on Forever (rankPoints, caps, season)
+-- (80) ADR 0358: spell learns are read from LEARNED_SPELL_IN_SKILL_LINE (the event the client fires)
 -- (79) ADR 0379: the ["legacyTraitTooltips"] Legacy-node tooltip-text table (Legacy.lua)
 -- (78) ADR 0336: the ["trainerLedger"] trainer-purchase ledger (TrainerLedger.lua)
 -- (77) ADR 0336: the ["repairLedger"] repair ledger (RepairLedger.lua)
@@ -216,6 +217,7 @@ do
             { "GetNumTalentTabs", "GetTalentTabInfo", "GetTalentInfo" },
         } },
         ["pvpStanding"] = { alts = {
+            { "C_MajorFactions.GetMajorFactionProgressionInfo" },   -- ADR 0357 D1: Forever rank points
             { "UnitPVPRank", "GetPVPRankInfo" },
         } },
         ["spellLearns"] = { alts = {
@@ -3484,53 +3486,143 @@ end
 -- absent-API client) or resolve to no rank name at all (never engaged in PvP), nothing is
 -- written and any prior snapshot is left exactly as it was. Every subsequent stat read is
 -- pcall-guarded on its own so one absent stat API doesn't lose the whole row.
-captureStanding = function()
-    if not capture.ok("pvpStanding") then return end   -- ADR 0353: the rank accessors are absent
-    local okRank, rank = pcall(UnitPVPRank, "player")
-    if not okRank or rank == nil then return end
-    local okName, rankName = pcall(GetPVPRankInfo, rank, "player")
-    if not okName or not rankName then return end   -- pcall-guard: skip, preserve prior
+do  -- ADR 0357: own scope, the main chunk is at Lua's local limit (ADR 0331)
+    local RANK_POINTS_FACTION_ID = 2800   -- the Forever rank-points "major faction" (measured)
 
-    local rankProgress
-    local okProgress, v = pcall(GetPVPRankProgress)
-    if okProgress then rankProgress = v end
+    -- Era arm (ADR 0124), unchanged.
+    local function captureEraStanding()
+        local okRank, rank = pcall(UnitPVPRank, "player")
+        if not okRank or rank == nil then return end
+        local okName, rankName = pcall(GetPVPRankInfo, rank, "player")
+        if not okName or not rankName then return end   -- pcall-guard: skip, preserve prior
 
-    local honorCurrency
-    local okCurrency, vc = pcall(GetHonorCurrency)
-    if okCurrency then honorCurrency = vc end
+        local rankProgress
+        local okProgress, v = pcall(GetPVPRankProgress)
+        if okProgress then rankProgress = v end
 
-    local honorThisWeek
-    local okWeek, _, hw = pcall(GetPVPThisWeekStats)
-    if okWeek then honorThisWeek = hw end
+        local honorCurrency
+        local okCurrency, vc = pcall(GetHonorCurrency)
+        if okCurrency then honorCurrency = vc end
 
-    local honorLastWeek
-    local okLastWeek, _, hlw = pcall(GetPVPLastWeekStats)
-    if okLastWeek then honorLastWeek = hlw end
+        local honorThisWeek
+        local okWeek, _, hw = pcall(GetPVPThisWeekStats)
+        if okWeek then honorThisWeek = hw end
 
-    local killsToday
-    local okToday, kt = pcall(GetPVPSessionStats)
-    if okToday then killsToday = kt end
+        local honorLastWeek
+        local okLastWeek, _, hlw = pcall(GetPVPLastWeekStats)
+        if okLastWeek then honorLastWeek = hlw end
 
-    local killsYesterday
-    local okYesterday, ky = pcall(GetPVPYesterdayStats)
-    if okYesterday then killsYesterday = ky end
+        local killsToday
+        local okToday, kt = pcall(GetPVPSessionStats)
+        if okToday then killsToday = kt end
 
-    local kills
-    local okLifetime, kl = pcall(GetPVPLifetimeStats)
-    if okLifetime then kills = kl end
+        local killsYesterday
+        local okYesterday, ky = pcall(GetPVPYesterdayStats)
+        if okYesterday then killsYesterday = ky end
 
-    entry()["pvpStanding"] = {
-        ["ts"]              = time(),
-        ["rank"]            = rank,
-        ["rankName"]        = rankName,
-        ["rankProgress"]    = rankProgress,
-        ["honorThisWeek"]   = honorThisWeek,
-        ["honorLastWeek"]   = honorLastWeek,
-        ["honorCurrency"]   = honorCurrency,
-        ["kills"]           = kills,
-        ["killsToday"]      = killsToday,
-        ["killsYesterday"]  = killsYesterday,
-    }
+        local kills
+        local okLifetime, kl = pcall(GetPVPLifetimeStats)
+        if okLifetime then kills = kl end
+
+        entry()["pvpStanding"] = {
+            ["ts"]              = time(),
+            ["rank"]            = rank,
+            ["rankName"]        = rankName,
+            ["rankProgress"]    = rankProgress,
+            ["honorThisWeek"]   = honorThisWeek,
+            ["honorLastWeek"]   = honorLastWeek,
+            ["honorCurrency"]   = honorCurrency,
+            ["kills"]           = kills,
+            ["killsToday"]      = killsToday,
+            ["killsYesterday"]  = killsYesterday,
+        }
+    end
+
+    local function numberOrNil(v)
+        if type(v) == "number" then return v end
+        return nil
+    end
+
+    -- Guarded first return of a tally accessor; nil on error or a non-number.
+    local function tally(fn)
+        if type(fn) ~= "function" then return nil end
+        local ok, v = pcall(fn)
+        if ok then return numberOrNil(v) end
+        return nil
+    end
+
+    -- Forever arm (ADR 0357 D1-D4): rank points from the major-faction progression record.
+    -- renownLevel is the core read; every other field is individually guarded and omitted
+    -- on failure, never 0.
+    local function captureForeverStanding()
+        local okInfo, info = pcall(C_MajorFactions.GetMajorFactionProgressionInfo,
+                                   RANK_POINTS_FACTION_ID)
+        if not okInfo or type(info) ~= "table" then return end
+        local renown = info["renownLevel"]
+        if type(renown) ~= "number" then return end
+
+        local earned = numberOrNil(info["renownReputationEarned"])
+        local kills = tally(GetPVPLifetimeStats)
+
+        local c = entry()
+        if c["pvpStanding"] == nil then   -- D4: the first row waits for a signal (R1)
+            if not (renown > 0 or (earned or 0) > 0 or (kills or 0) > 0) then return end
+        end
+
+        local rank
+        if renown == 0 then
+            rank = 0
+        elseif type(Enum) == "table" and type(Enum.PvPRanks) == "table"
+               and type(Enum.PvPRanks.Rank_1) == "number" then
+            rank = Enum.PvPRanks.Rank_1 + renown - 1
+        end
+
+        local rankName
+        if rank == 0 then
+            if type(PVP_RANK_0_NAME) == "string" then rankName = PVP_RANK_0_NAME end
+        elseif rank and GetText then
+            local suffix = 1
+            local okF, faction = pcall(UnitFactionGroup, "player")
+            if okF and faction == "Horde" then suffix = 0 end
+            local okSex, sex = pcall(UnitSex, "player")
+            if not okSex then sex = nil end
+            local okT, title = pcall(GetText, "PVP_RANK_" .. rank .. "_" .. suffix, sex)
+            if okT and type(title) == "string" then rankName = title end
+        end
+
+        local season
+        if GetCurrentArenaSeason then
+            local okS, v = pcall(GetCurrentArenaSeason)
+            if okS then season = numberOrNil(v) end
+        end
+
+        c["pvpStanding"] = {
+            ["ts"]              = time(),
+            ["rank"]            = rank,
+            ["rankName"]        = rankName,
+            ["rankPoints"]      = earned,
+            ["rankPointsNeeded"] = numberOrNil(info["renownLevelThreshold"]),
+            ["weekRankCap"]     = numberOrNil(info["currentWeekProgressiveMaxLevel"]),
+            ["seasonRankCap"]   = numberOrNil(info["maxLevel"]),
+            ["season"]          = season,
+            ["kills"]           = kills,
+            ["killsToday"]      = tally(GetPVPSessionStats),
+            ["killsYesterday"]  = tally(GetPVPYesterdayStats),
+        }
+    end
+
+    captureStanding = function()
+        if not capture.ok("pvpStanding") then return end   -- ADR 0353: no rank system here
+        local mf = C_MajorFactions
+        if type(mf) == "table" and type(mf.GetMajorFactionProgressionInfo) == "function" then
+            return captureForeverStanding()
+        end
+        return captureEraStanding()
+    end
+
+    -- ADR 0357 D5: the UPDATE_FACTION handler also refreshes the standing, in its own guard
+    -- beside the reputation capture, ignored until PLAYER_LOGIN has fired (this flag).
+    capture.loginFired = false
 end
 
 -- UPDATE_BATTLEFIELD_SCORE: append one completed BG row when the scoreboard shows an
@@ -4565,6 +4657,7 @@ local handlers = {
         -- every login. Writes nothing to CharacterTrackerDB — its only output is the client's
         -- own Logs/WoWChatLog.txt, kept live for the out-of-client whisper notifier.
         if LoggingChat then LoggingChat(true) end
+        capture.loginFired = true        -- ADR 0357 D5: UPDATE_FACTION refreshes the standing from here on
         guarded(captureStanding)         -- ADR 0124: PvP rank/honor standing snapshot
         guarded(armStatsSnapshot)        -- ADR 0126: resolved stat-sheet snapshot (debounced)
         guarded(armQuestLogSnapshot)     -- ADR 0211: active quest-log snapshot (debounced)
@@ -4740,7 +4833,10 @@ local handlers = {
     QUEST_LOG_UPDATE = armQuestLogSnapshot,
     UNIT_QUEST_LOG_CHANGED = function(unit) if unit == "player" then armQuestLogSnapshot() end end,
     -- Reputation (ADR 0100): standings refresh on UPDATE_FACTION (and the login seed).
-    UPDATE_FACTION = captureReputation,
+    UPDATE_FACTION = function()   -- ADR 0357 D5: reputation + standing, each in its own guard
+        guarded(captureReputation)
+        if capture.loginFired then guarded(captureStanding) end
+    end,
     -- Trade completion (ADR 0158: retired capture): seeds the character identity section
     -- so the addon still produces a well-formed character row when a trade completes;
     -- no ["trades"] write. TRADE_SHOW/TRADE_ACCEPT_UPDATE/TRADE_CLOSED handlers removed.

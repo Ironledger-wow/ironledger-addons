@@ -2841,9 +2841,24 @@ function GetPVPRankProgress() return MOCK.pvp.rankProgress end
 function GetHonorCurrency() return MOCK.pvp.honorCurrency end
 function GetPVPThisWeekStats()  return MOCK.pvp.kills, MOCK.pvp.honorThisWeek end
 function GetPVPLastWeekStats()  return MOCK.pvp.kills, MOCK.pvp.honorLastWeek, MOCK.pvp.rank end
-function GetPVPSessionStats()   return MOCK.pvp.killsToday, 0 end
-function GetPVPYesterdayStats() return MOCK.pvp.killsYesterday, 0, 0 end
-function GetPVPLifetimeStats()  return MOCK.pvp.kills, 0, MOCK.pvp.rank end
+-- ADR 0357 harness addition: a staged override per tally accessor (`lifetime`/`today`/
+-- `yesterday`), consulted BEFORE the MOCK.pvp defaults, so the Forever rank-points arm
+-- can stage an exact multi-return, a non-number first return, or a raise. An unset key
+-- leaves every pre-0357 spec byte-for-byte unaffected.
+MOCK.pvpTally = {}
+local function _pvpTally(key, d1, d2, d3)
+    local o = MOCK.pvpTally[key]
+    if o == nil then return d1, d2, d3 end
+    if o.raise then error("MOCK_PVP_TALLY_ERROR: " .. key) end
+    return (table.unpack or unpack)(o.vals, 1, o.n)
+end
+function MOCK_SET_PVP_TALLY(key, vals, n) MOCK.pvpTally[key] = { vals = vals, n = n } end
+function MOCK_SET_PVP_TALLY_RAISES(key, b)
+    if b then MOCK.pvpTally[key] = { raise = true } else MOCK.pvpTally[key] = nil end
+end
+function GetPVPSessionStats()   return _pvpTally("today", MOCK.pvp.killsToday, 0) end
+function GetPVPYesterdayStats() return _pvpTally("yesterday", MOCK.pvp.killsYesterday, 0, 0) end
+function GetPVPLifetimeStats()  return _pvpTally("lifetime", MOCK.pvp.kills, 0, MOCK.pvp.rank) end
 
 -- Battleground scoreboard globals the bgResults capture reads (ADR 0124). End-state is
 -- confirmed via GetBattlefieldWinner() ~= nil (nil = still in progress / no BG). The
@@ -3544,6 +3559,45 @@ C_MajorFactions.GetCurrentRenownLevel = function(factionId)
     return resolveLegacyValue(v, "GetCurrentRenownLevel")
 end
 
+-- ── PvP rank points (ADR 0357 harness addition) ───────────────────────────────
+-- The Forever rank system, measured in forever_beta_1.60.1.70291_pvp_probe.json. All of it is
+-- existence-gated through `_TOGGLABLE_API` below (present on `forever`, absent on every
+-- `classic_era*` profile). `C_MajorFactions.GetMajorFactionProgressionInfo` answers a staged
+-- table ONLY for faction 2800 (nil for any other id); unstaged it answers nil.
+MOCK.rankPoints = nil      -- nil | table | "raise"
+MOCK.arenaSeason = 1       -- value | "raise"
+MOCK.getText = {}          -- token -> value
+MOCK.getTextRaises = false
+MOCK.getTextCalls = {}
+C_MajorFactions.GetMajorFactionProgressionInfo = function(factionId)
+    if factionId ~= 2800 then return nil end
+    if MOCK.rankPoints == "raise" then error("MOCK_RANK_POINTS_ERROR") end
+    return MOCK.rankPoints
+end
+C_MajorFactions.GetMajorFactionData = function(factionId)
+    if factionId ~= 2800 then return nil end
+    return { factionID = 2800, name = "PvP Rank Points", maxLevel = 14 }
+end
+function MOCK_SET_RANK_POINTS(t) MOCK.rankPoints = t end
+function MOCK_SET_RANK_POINTS_RAISES() MOCK.rankPoints = "raise" end
+Enum.PvPRanks = { RankNone = 0, RankPariah = 1, RankOutlaw = 2, RankExiled = 3,
+    RankDishonored = 4, Rank_1 = 5, Rank_2 = 6, Rank_3 = 7, Rank_4 = 8, Rank_5 = 9,
+    Rank_6 = 10, Rank_7 = 11, Rank_8 = 12, Rank_9 = 13, Rank_10 = 14, Rank_11 = 15,
+    Rank_12 = 16, Rank_13 = 17, Rank_14 = 18 }
+PVP_RANK_0_NAME = "Civilian"
+function GetText(token, sex)
+    MOCK.getTextCalls[#MOCK.getTextCalls + 1] = { token, sex }
+    if MOCK.getTextRaises then error("MOCK_GETTEXT_ERROR") end
+    return MOCK.getText[token]
+end
+function MOCK_SET_RANK_TITLES(t) MOCK.getText = t end
+function MOCK_SET_GETTEXT_RAISES(b) MOCK.getTextRaises = b and true or false end
+function GetCurrentArenaSeason()
+    if MOCK.arenaSeason == "raise" then error("MOCK_ARENA_SEASON_ERROR") end
+    return MOCK.arenaSeason
+end
+function MOCK_SET_ARENA_SEASON(v) MOCK.arenaSeason = v end
+
 C_Traits.GetTreeNodes = function(treeId) return MOCK.legacyTreeNodes[treeId] end
 C_Traits.GetNodeInfo = function(configId, nodeId)
     local info = MOCK.legacyNodeInfo[nodeId]
@@ -3733,6 +3787,11 @@ local _TOGGLABLE_API = {
     -- Measured present on the Forever beta (forever_beta_1.60.1.70291_legacy.json),
     -- absent from every `classic_era*` profile (Legacy does not exist pre-Cataclysm).
     "Constants.LegacyConsts", "C_Traits", "C_MajorFactions",
+    -- ADR 0357: the Forever PvP rank-points surface, measured PRESENT on the Forever beta
+    -- (forever_beta_1.60.1.70291_pvp_probe.json `api_existence`), absent from every
+    -- `classic_era*` profile (unmeasured there; Era keeps the UnitPVPRank arm).
+    "C_MajorFactions.GetMajorFactionProgressionInfo", "C_MajorFactions.GetMajorFactionData",
+    "Enum.PvPRanks", "PVP_RANK_0_NAME", "GetText", "GetCurrentArenaSeason",
     -- ADR 0379 (Legacy System tooltips): the trait-entry tooltip read, measured present on
     -- the Forever beta (forever_beta_1.60.1.70291_legacy.json `trait_tooltips`), absent from
     -- every `classic_era*` profile (Legacy does not exist pre-Cataclysm, same gate as above).
@@ -6201,6 +6260,60 @@ class Addon:
         self.g.MOCK_SET_PVP_STANDING(rank, rank_name, rank_progress, honor_this_week,
                                      honor_last_week, honor_currency, kills, kills_today,
                                      kills_yesterday)
+
+    # ADR 0357 harness additions: the Forever rank-points surface --------------
+    def set_rank_points(self, renown_level=0, earned=0, threshold=750, week_cap=None,
+                        season_cap=14) -> None:
+        """Stage ``C_MajorFactions.GetMajorFactionProgressionInfo(2800)`` (nil for any other
+        id) as a table with keys ``renownLevel``, ``renownReputationEarned``,
+        ``renownLevelThreshold``, ``currentWeekProgressiveMaxLevel``, ``maxLevel``. A ``None``
+        argument OMITS its key; any other value (a string, say) is passed through verbatim."""
+        t = {"renownLevel": renown_level, "renownReputationEarned": earned,
+             "renownLevelThreshold": threshold, "currentWeekProgressiveMaxLevel": week_cap,
+             "maxLevel": season_cap}
+        t = {k: v for k, v in t.items() if v is not None}
+        self.g.MOCK_SET_RANK_POINTS(self._py_to_lua(t))
+
+    def set_rank_points_answer(self, answer=None) -> None:
+        """Make the progression call answer ``answer`` (default nil) outright."""
+        self.g.MOCK_SET_RANK_POINTS(None if answer is None else self._py_to_lua(answer))
+
+    def set_rank_points_raises(self) -> None:
+        """Make the progression call RAISE."""
+        self.g.MOCK_SET_RANK_POINTS_RAISES()
+
+    def set_rank_titles(self, titles: dict) -> None:
+        """Stage ``GetText(token, sex)``: ``{"PVP_RANK_5_0": "Scout", ...}``; unknown tokens
+        answer nil. A non-string value is passed through verbatim."""
+        self.g.MOCK_SET_RANK_TITLES(self._py_to_lua(titles))
+
+    def set_get_text_raises(self, raises: bool = True) -> None:
+        self.g.MOCK_SET_GETTEXT_RAISES(raises)
+
+    def get_text_calls(self) -> list[tuple]:
+        """Every ``GetText(token, sex)`` call so far, in order, as ``(token, sex)``."""
+        raw = _to_py(self.g.MOCK.getTextCalls)
+        return [(raw[k][1], raw[k][2]) for k in sorted(raw)] if isinstance(raw, dict) else []
+
+    def set_arena_season(self, value=1) -> None:
+        """Stage ``GetCurrentArenaSeason()``: a number, a non-number, ``None`` (nil) or the
+        string ``"raise"``, which makes it raise."""
+        self.g.MOCK_SET_ARENA_SEASON(value)
+
+    def set_pvp_tallies(self, lifetime=None, today=None, yesterday=None) -> None:
+        """Stage the multi-return of ``GetPVPLifetimeStats`` / ``GetPVPSessionStats`` /
+        ``GetPVPYesterdayStats`` as tuples (first element is the honorable-kill count; a
+        non-number first element stages a malformed answer; ``()`` answers nothing). ``None``
+        leaves that accessor as it was."""
+        for key, vals in (("lifetime", lifetime), ("today", today), ("yesterday", yesterday)):
+            if vals is not None:
+                vals = tuple(vals)
+                self.g.MOCK_SET_PVP_TALLY(key, self._py_to_lua(
+                    {i + 1: v for i, v in enumerate(vals)}), len(vals))
+
+    def set_pvp_tally_raises(self, which: str, raises: bool = True) -> None:
+        """Make one tally accessor (``"lifetime"``/``"today"``/``"yesterday"``) RAISE."""
+        self.g.MOCK_SET_PVP_TALLY_RAISES(which, raises)
 
     def set_pvp_api_absent(self, absent: bool = True) -> None:
         """Make the CORE rank reads (``UnitPVPRank`` / ``GetPVPRankInfo``) ERROR, modelling
