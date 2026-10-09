@@ -1324,6 +1324,12 @@ local ahOpen
 -- or deferred to the first AUCTION_HOUSE_THROTTLED_SYSTEM_READY while still open --
 -- never both, and never a second time off a later READY in the same open.
 local aucOwnedQueriedThisOpen = false
+-- ADR 0322 R7 -- a post (AUCTION_HOUSE_AUCTION_CREATED) asks for the owner list
+-- AGAIN, independent of the once-per-open flag above: ready now sends immediately,
+-- not ready marks this pending so the NEXT AUCTION_HOUSE_THROTTLED_SYSTEM_READY (while
+-- still open) flushes it. Several posts before the flush set the same flag more than
+-- once, so they coalesce into exactly one pending (hence one flushed) request.
+local aucOwnedPostQueryPending = false
 local captureAuctions
 local captureBids
 local captureGear
@@ -4447,9 +4453,36 @@ end
 -- the gate a second time; it is what just became true), capped at one request per
 -- open by the same aucOwnedQueriedThisOpen flag the show-time attempt above uses.
 local function requestOwnedAuctionsModernOnReady()
+    -- ADR 0322 R7: a coalesced post-query pending from while the throttle was not
+    -- ready takes priority over (and satisfies) the once-per-open initial request --
+    -- this IS a QueryOwnedAuctions, so there is nothing further to send below.
+    if ahOpen and aucOwnedPostQueryPending
+            and (C_AuctionHouse and C_AuctionHouse.QueryOwnedAuctions) then
+        aucOwnedPostQueryPending = false
+        sendOwnedAuctionsQueryModern()
+        return
+    end
     if aucOwnedQueriedThisOpen or not ahOpen then return end
     if not (C_AuctionHouse and C_AuctionHouse.QueryOwnedAuctions) then return end
     sendOwnedAuctionsQueryModern()
+end
+
+-- ADR 0322 R7 -- a listing posted while the auction house is open is never picked up
+-- by GetOwnedAuctions() until it's asked for again (measured: the Era client sends
+-- this query itself after a post; this one does not). Gated the same way as the
+-- show-time request (R4's throttle rule), but via the independent pending flag above
+-- so it can fire even after the once-per-open request has already gone out. No-ops
+-- outright while the auction house is closed (never even sets the pending flag), so a
+-- stray event after close plus a later READY never sends anything.
+local function requestOwnedAuctionsModernOnPost()
+    if not ahOpen then return end
+    if not (C_AuctionHouse and C_AuctionHouse.QueryOwnedAuctions
+            and C_AuctionHouse.IsThrottledMessageSystemReady) then return end
+    if C_AuctionHouse.IsThrottledMessageSystemReady() then
+        sendOwnedAuctionsQueryModern()
+    else
+        aucOwnedPostQueryPending = true
+    end
 end
 
 -- One frame, dispatch by event so each section recomputes only when its data
@@ -4620,6 +4653,7 @@ local handlers = {
         -- at one per open; a client with no C_AuctionHouse (Era) no-ops here, same
         -- as every other modern-only guard in this cluster.
         aucOwnedQueriedThisOpen = false
+        aucOwnedPostQueryPending = false
         requestOwnedAuctionsModernOnShow()
         if GetOwnerAuctionItems then
             local function requestOwn()
@@ -4651,6 +4685,10 @@ local handlers = {
     -- (requestOwnedAuctionsModernOnReady's own guards) on every client that never
     -- fires this event at all (Era) or has nothing outstanding to send.
     AUCTION_HOUSE_THROTTLED_SYSTEM_READY = requestOwnedAuctionsModernOnReady,
+    -- ADR 0322 R7 -- a post while the auction house is open asks for the owner list
+    -- again (see requestOwnedAuctionsModernOnPost); a no-op on every client that
+    -- never fires this event (Era) or has the auction house closed.
+    AUCTION_HOUSE_AUCTION_CREATED = requestOwnedAuctionsModernOnPost,
     AUCTION_BIDDER_LIST_UPDATE = captureBids,
     -- Inbox mail (ADR 0065): gate on a mailbox being open; CheckInbox() requests the
     -- list (fires MAIL_INBOX_UPDATE), then capture on that update + a short delay so the

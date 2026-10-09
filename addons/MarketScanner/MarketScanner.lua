@@ -492,7 +492,10 @@ end
 -- ── decode a recorded data blob back into GetListings' row shape ────────────────
 -- Needed only to restore `latestScan` after `/reload` (D4): the in-memory state is
 -- gone, but the just-recorded `MarketScannerDB.ah` entry carries everything needed
--- to rebuild it without a new scan.
+-- to rebuild it without a new scan. The blob's tokens are written in first-seen
+-- v4key order (`groupOrder`, see `handleReplicateUpdate`), so replaying each token's
+-- itemId through the SAME `noteItemId()` a fresh scan uses rebuilds `itemIdOrder`
+-- (hence `GetItemIds()`) to match the pre-/reload board, not just `latestScan`.
 local function decodeDataBlobToListings(blob)
     local out = {}
     if type(blob) ~= "string" or blob == "" then return out end
@@ -505,6 +508,7 @@ local function decodeDataBlobToListings(blob)
         if v4key and rest then
             local itemId = tonumber(v4key:match("^i(%d+)"))
             if itemId then
+                noteItemId(itemId)
                 for sellerGroup in rest:gmatch("[^!]+") do
                     local _seller, aucs = sellerGroup:match("^(.-)/(.*)$")
                     if aucs then
