@@ -220,6 +220,26 @@ function MOCK_FLIPPER_BUY_BUTTON_TEXT()
     return btn:GetText()
 end
 
+-- ADR 0323 R7 harness fidelity fix (red-phase, ADR 0139), same shape as the R6 fix
+-- immediately below: `MOCK_FLIPPER_ROW_NAME_TEXT` (ADR 0306 D6) was defined only in
+-- `_FLIPPER_MOCK_TEMPLATE`'s own body (the legacy/Era AHDB mock), never in this shared
+-- `ROW_CLICK_LUA` prelude -- so no modern ("forever") boot has ever had it either. R7's
+-- own grouped-item tests are the FIRST to read a row's name text on the modern arm at
+-- all, and without this they would TypeError on a missing global (a harness gap,
+-- wrong-reason red) rather than reach a genuine assertion. Duplicated here VERBATIM
+-- (never modified) -- harmless on a legacy boot, where `_FLIPPER_MOCK_TEMPLATE` still
+-- also defines it (Lua simply reassigns the same global to an identical function a
+-- second time).
+function MOCK_FLIPPER_ROW_NAME_TEXT(i)
+    local f = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. i)
+    if not f then return nil end
+    local fs = f.nameText
+    if type(fs) ~= "table" then return nil end
+    local mt = getmetatable(fs)
+    if mt and mt.__call then return nil end
+    return fs:GetText()
+end
+
 -- ADR 0323 R6 harness fidelity fix: `MOCK_FLIPPER_SCAN_AGE_TEXT` (ADR 0291 D15) was
 -- defined only in `_FLIPPER_MOCK_TEMPLATE`'s own body (the legacy/Era AHDB mock), never
 -- in this shared `ROW_CLICK_LUA` prelude -- so no modern ("forever") boot has ever had
@@ -258,6 +278,42 @@ function MOCK_FLIPPER_SCAN_SUMMARY_TEXT()
     local mt = getmetatable(fs)
     if mt and mt.__call then return nil end   -- the _noop stand-in, not a real FontString
     return fs:GetText()
+end
+
+-- ADR 0323 R7 (red-phase, ADR 0139): a row's INFO FontString text via `row.infoText`
+-- -- the price/margin half of a row's display, the modern grouped-item counterpart
+-- to `row.nameText`'s own field reference (`MOCK_FLIPPER_ROW_NAME_TEXT` above). SAME
+-- lookup/discriminator idiom. `nil` when the row/field doesn't exist -- today (RED)
+-- `rowInfo[i]` is never cross-referenced onto the row widget at all (only
+-- `rowName[i]` gained that reference, under ADR 0306 D6), so this answers nil for
+-- every row until that reference is added alongside it.
+function MOCK_FLIPPER_ROW_INFO_TEXT(i)
+    local f = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. i)
+    if not f then return nil end
+    local fs = f.infoText
+    if type(fs) ~= "table" then return nil end
+    local mt = getmetatable(fs)
+    if mt and mt.__call then return nil end
+    return fs:GetText()
+end
+
+-- ADR 0323 R7 (red-phase, ADR 0139): the new scan-summary FontString's own TOP anchor
+-- Y offset -- its FIRST recorded `SetPoint` call, read straight off the harness's own
+-- `_points` recording (`tests/wow_addon_harness.py`'s `CreateFrame` mock frame, ADR
+-- 0319 D13 harness addition 4) rather than a second, Python-side copy of the offset.
+-- `nil` when the window/field doesn't exist or was never anchored at all.
+function MOCK_FLIPPER_SCAN_SUMMARY_ANCHOR_Y()
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    local fs = w.scanSummaryText
+    if type(fs) ~= "table" then return nil end
+    local mt = getmetatable(fs)
+    if mt and mt.__call then return nil end
+    local pts = fs._points
+    if type(pts) ~= "table" then return nil end
+    local p = pts[1]
+    if not p then return nil end
+    return p.y
 end
 
 """
@@ -518,22 +574,6 @@ function MOCK_FLIPPER_ROW_REGISTERED_FOR_BOTH_BUTTONS(i)
         if v == "RightButtonUp" or v == "RightButtonDown" then right = true end
     end
     return any or (left and right)
-end
-
--- ADR 0306 D6: read a row's name FontString TEXT via `row.nameText` -- the new field
--- reference onto the SAME object `rowName[i]` already holds (the ratified interface's
--- ONLY new addon-side reachability besides `window.stateText`). Looked up by row
--- widget name (`AuctionFlipperRow<i>`, ADR 0306 D1's clickable Button), never by a
--- direct index into the addon's own private `rowName` array, which no spec can reach.
--- Same discriminator idiom as the state-line pair above.
-function MOCK_FLIPPER_ROW_NAME_TEXT(i)
-    local f = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. i)
-    if not f then return nil end
-    local fs = f.nameText
-    if type(fs) ~= "table" then return nil end
-    local mt = getmetatable(fs)
-    if mt and mt.__call then return nil end
-    return fs:GetText()
 end
 
 -- ADR 0306 D6: a row's name FontString COLOUR -- same lookup as
@@ -908,6 +948,15 @@ def candidates(a: Addon) -> list:
     return _rows(flipper_state(a).get("candidates"))
 
 
+def row_of(a: Addon, item_id: int) -> int:
+    """The 1-based board position `item_id` landed at. Board order is margin-sorted,
+    so specs resolve a row by item rather than assuming its position."""
+    for i, c in enumerate(candidates(a), start=1):
+        if c.get("itemId") == item_id:
+            return i
+    raise AssertionError(f"item {item_id} is not on the board: {candidates(a)!r}")
+
+
 def rejected(a: Addon) -> list:
     return _rows(flipper_state(a).get("rejected"))
 
@@ -1075,6 +1124,23 @@ def scan_summary_text(a: Addon) -> str | None:
     stand-in. Same "absent means None" idiom as `scan_age_text`/`empty_text` above."""
     text = a.g.MOCK_FLIPPER_SCAN_SUMMARY_TEXT()
     return text if isinstance(text, str) else None
+
+
+def row_info_text(a: Addon, visual_row: int) -> str | None:
+    """Row `visual_row`'s info FontString's REAL rendered text via `row.infoText` (ADR
+    0323 R7's new field reference onto the SAME object the addon's private
+    `rowInfo[i]` already holds, mirroring `row_name_text`'s `row.nameText`), or `None`
+    when the row/field doesn't exist."""
+    text = a.g.MOCK_FLIPPER_ROW_INFO_TEXT(visual_row)
+    return text if isinstance(text, str) else None
+
+
+def scan_summary_anchor_y(a: Addon) -> float | None:
+    """`window.scanSummaryText`'s first registered `SetPoint` Y offset (ADR 0323 R7's
+    layout ruling: the summary line must sit wholly below the title bar), or `None`
+    when the window/field doesn't exist or has never been anchored at all."""
+    val = a.g.MOCK_FLIPPER_SCAN_SUMMARY_ANCHOR_Y()
+    return float(val) if isinstance(val, (int, float)) else None
 
 
 def last_action(a: Addon):

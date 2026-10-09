@@ -200,6 +200,16 @@ AuctionFlipper = {
 --                      with, reused to read the item arm's own results back
 --   itemArmed       -- item: {auctionID, buyoutAmount, quantity} of the best live
 --                      buyable result, or nil ("no profitable listing is up now")
+--   itemReason      -- ADR 0322 R6 -- which rail refused EVERY live result when
+--                      itemArmed is nil ("no buyout" | "below margin" | "unaffordable"
+--                      | "bag space", ranked the same way REASON_RANK already ranks
+--                      the legacy per-listing rejection -- the reason closest to a
+--                      buy wins). Only "bag space" gets its own state-line wording
+--                      (LIMIT_LINES); only "bag space"/"unaffordable" get their own
+--                      named `lastAction.reason` at Execute() -- "no buyout"/"below
+--                      margin" keep the existing generic "nothing armed" there, so
+--                      the pre-existing margin-failure spec (which already pins
+--                      "nothing armed") stays true.
 --   quoteState      -- "none" | "awaiting" | "quoted" | "confirmed" (D4b's two-press
 --                      state machine)
 --   quoteItemId/quoteQty/quoteUnitPrice -- frozen at the Start() that opened the
@@ -207,7 +217,7 @@ AuctionFlipper = {
 --   quoteTotal      -- COMMODITY_PRICE_UPDATED's own total, once quoted
 local modern = {
     itemId = nil, searchInFlight = false, notReady = false,
-    kind = nil, tiers = nil, itemKey = nil, itemArmed = nil,
+    kind = nil, tiers = nil, itemKey = nil, itemArmed = nil, itemReason = nil,
     quoteState = "none", quoteItemId = nil, quoteQty = nil,
     quoteUnitPrice = nil, quoteTotal = nil,
 }
@@ -376,6 +386,13 @@ local function computeModernStateLine()
         if modern.itemArmed then
             return "Press to buy for " .. moneyString(modern.itemArmed.buyoutAmount) .. "."
         end
+        -- ADR 0322 R6 -- bag space is the one item-branch refusal with its own
+        -- wording (reusing the SAME "No bag space for this item." copy the
+        -- commodity branch's LIMIT_LINES already prints); every other refusal keeps
+        -- the existing generic line.
+        if modern.itemReason == "bag space" then
+            return LIMIT_LINES["bag space"]
+        end
         return "No profitable listing is up now."
     end
     return "Click a row to search the auction house for it."
@@ -498,8 +515,11 @@ end
 
 local WINDOW_ROWS = 14
 -- ADR 0323 R6 -- rows start 30px lower than ADR 0306's original -34, making room
--- above them for the new summary line without touching WINDOW_ROWS.
-local ROW_START_Y = -64
+-- above them for the new summary line without touching WINDOW_ROWS. ADR 0323 R7
+-- pushes a further 10px (-64 -> -74), the SAME 10px the summary line's own anchor
+-- moves below by (-22 -> -32, see buildWindow() below) -- preserving the exact gap
+-- between the two the R6 layout already established.
+local ROW_START_Y = -74
 local window, rowName, rowInfo, rowButton, emptyText = nil, {}, {}, {}, nil
 
 -- ADR 0291 D15 -- the one-second repaint ticker for the scan-age indicator, started
@@ -544,8 +564,11 @@ local function buildWindow()
     -- further 30px (414 -> 444) for the new summary line under the title: the rows
     -- below shift down by the SAME 30px (`ROW_START_Y`), so every other anchor's own
     -- offset from the window's edges (the state line/Buy/Scan buttons, all anchored
-    -- from BOTTOM) keeps the exact gap it always had.
-    window:SetSize(360, 444)
+    -- from BOTTOM) keeps the exact gap it always had. ADR 0323 R7 grows it a further
+    -- 10px (444 -> 454), matching the summary line's own 10px move further below the
+    -- title bar (-22 -> -32) and ROW_START_Y's matching shift, so the rows keep the
+    -- exact same clearance below the summary line they always had.
+    window:SetSize(360, 454)
     window:SetPoint("CENTER", UIParent, "CENTER", 300, 0)
     window:SetFrameStrata("HIGH")
     window:SetMovable(true)
@@ -629,6 +652,10 @@ local function buildWindow()
         info:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
         info:SetJustifyH("RIGHT")
         rowInfo[i] = info
+        -- ADR 0323 R7 -- an ADDITIONAL field reference onto this SAME FontString,
+        -- the info-half counterpart to row.nameText above: makes a row's rendered
+        -- price/margin text reachable from outside the file.
+        row.infoText = info
     end
 
     local buy = CreateFrame("Button", "AuctionFlipperBuyButton", window,
@@ -667,19 +694,22 @@ local function buildWindow()
         end)
         window.scanButton = scan
 
-        -- ADR 0323 R6 -- the scan-progress summary line, modern arm only (Era's
+        -- ADR 0323 R6/R7 -- the scan-progress summary line, modern arm only (Era's
         -- own scan is AHDB's -- this window drives no request there, so it has no
         -- progress to summarize). Left-aligned under the title bar (matching the
-        -- rows' own 16px left margin) and well clear of it (the title bar's own
-        -- text/close button sit above y=-24; this starts at -22, 8px clear). Wide
-        -- enough to wrap within the window (328px, matching a row's own width)
-        -- rather than run under the rows that start at ROW_START_Y below -- the
-        -- longest message this line ever prints (the 30s-timeout sentence) wraps
-        -- to at most three lines at this face/width, comfortably inside the 42px
-        -- gap between this anchor and ROW_START_Y.
+        -- rows' own 16px left margin) and WHOLLY below it, never under its border
+        -- art (R7): the title bar's own text/close button sit above y=-24, and R6's
+        -- original -22 landed only 2px past that boundary, too shallow to count as
+        -- clear of it. -32 keeps the SAME established 8px of clearance below that
+        -- y=-24 boundary this file already reasons from elsewhere. Wide enough to
+        -- wrap within the window (328px, matching a row's own width) rather than
+        -- run under the rows that start at ROW_START_Y below -- the longest message
+        -- this line ever prints (the 30s-timeout sentence) wraps to at most three
+        -- lines at this face/width, comfortably inside the 42px gap between this
+        -- anchor and ROW_START_Y.
         window.scanSummaryText =
             window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-        window.scanSummaryText:SetPoint("TOPLEFT", window, "TOPLEFT", 16, -22)
+        window.scanSummaryText:SetPoint("TOPLEFT", window, "TOPLEFT", 16, -32)
         window.scanSummaryText:SetWidth(328)
         window.scanSummaryText:SetJustifyH("LEFT")
         window.scanSummaryText:SetText("")
@@ -1044,8 +1074,11 @@ end
 -- Rank of each pinned rejected reason by how close it is to a buy -- higher
 -- ranks a listing CLOSER to qualifying (R5: "unaffordable" over "below margin"
 -- over "no buyout"), so the item's reported reason is its MOST PROMISING
--- listing's failure, never just the first listing to fail.
-local REASON_RANK = { ["unaffordable"] = 3, ["below margin"] = 2, ["no buyout"] = 1 }
+-- listing's failure, never just the first listing to fail. "bag space" (ADR 0322
+-- R6, the modern item-search branch only) ranks above all three: it is the one
+-- rail a result can fail only after margin AND affordability already passed.
+local REASON_RANK = { ["bag space"] = 4, ["unaffordable"] = 3, ["below margin"] = 2,
+                       ["no buyout"] = 1 }
 
 -- Evaluate every listing `MarketScanner.GetListings(itemId)` (D5) answers against the
 -- D6 predicate + D7 affordability, and keep the qualifying listing with the greatest
@@ -1109,6 +1142,33 @@ local function evaluateItemListings(itemId, itemLink, vendorPrice, money, budget
 
     if #rows > 0 then return rows, nil end
     return nil, reason
+end
+
+-- ADR 0323 R7 -- group one item's qualifying listings (evaluateItemListings()'s own
+-- per-listing rows above) into the ONE board row the modern arm boards for that
+-- item: named by its profitable-listing count, its cheapest listing's own per-unit
+-- price and per-unit margin (reusing the per-listing `quantity`/`buyoutTotal`/
+-- `listingMargin` field NAMES so the existing render loop in refreshWindow() needs
+-- no modern-arm branch of its own), and the item's TOTAL margin across every
+-- qualifying listing in a separate `totalMargin` field -- read only by Stage()'s own
+-- sort below, never rendered (R7: "rows sort by the item's total margin ...
+-- descending", a distinct quantity from any one listing's own margin).
+local function groupItemRowsForModernBoard(rows)
+    local cheapest, totalMargin = rows[1], 0
+    for _, r in ipairs(rows) do
+        totalMargin = totalMargin + r.listingMargin
+        if r.buyoutPerUnit < cheapest.buyoutPerUnit then cheapest = r end
+    end
+    return {
+        itemId = cheapest.itemId,
+        name = cheapest.name,
+        link = cheapest.link,
+        quantity = #rows,
+        buyoutTotal = cheapest.buyoutPerUnit,
+        vendorPrice = cheapest.vendorPrice,
+        listingMargin = cheapest.unitMargin,
+        totalMargin = totalMargin,
+    }
 end
 
 -- Does the CURRENT live "list" browse still hold `candidate` at its staged
@@ -1281,15 +1341,25 @@ end
 
 -- ── the modern arm's action helpers (ADR 0322 D4b) ───────────────────────────────
 
--- Remove `itemId`'s row from the board BY IDENTITY (never by a remembered index,
--- which the live browse's own churn could have shifted) -- the same "retire by
--- identity" discipline as the legacy arm's own retireListing/table.remove(idx).
+-- Retire ONE purchase off `itemId`'s row, found BY IDENTITY (never by a
+-- remembered index, which the live browse's own churn could have shifted) -- the
+-- same "retire by identity" discipline as the legacy arm's own
+-- retireListing/table.remove(idx). ADR 0323 R7 -- the modern board holds one row
+-- per item grouping several profitable listings/units (`quantity` is that group's
+-- own count, never a single auction's stack size here), so a landed purchase
+-- DECREMENTS that count by one rather than removing the row outright -- the row
+-- disappears only once its count reaches zero, with no rescan either way.
 local function retireModernRow(itemId)
     local rows = AuctionFlipper.candidates
     if type(rows) ~= "table" then return end
     for idx = 1, #rows do
-        if rows[idx] and rows[idx].itemId == itemId then
-            table.remove(rows, idx)
+        local row = rows[idx]
+        if row and row.itemId == itemId then
+            if type(row.quantity) == "number" and row.quantity > 1 then
+                row.quantity = row.quantity - 1
+            else
+                table.remove(rows, idx)
+            end
             return
         end
     end
@@ -1328,6 +1398,7 @@ local function onRowClickModern(i, button)
         modern.kind = nil
         modern.tiers = nil
         modern.itemArmed = nil
+        modern.itemReason = nil
         modern.itemKey = nil
         modern.searchInFlight = false
         modern.notReady = false
@@ -1352,6 +1423,7 @@ local function onRowClickModern(i, button)
     modern.kind = nil
     modern.tiers = nil
     modern.itemArmed = nil
+    modern.itemReason = nil
     modern.itemKey = C_AuctionHouse.MakeItemKey(c.itemId)
     modern.searchInFlight = true
     C_AuctionHouse.SendSearchQuery(modern.itemKey, {}, false)
@@ -1383,10 +1455,22 @@ local function onCommoditySearchResultsUpdated(itemID)
     refreshWindow()
 end
 
--- D4d -- the item (non-commodity) mirror of the above: pick the live result with
--- the greatest margin that is actually buyable (a positive buyout below vendor
--- value, affordable, and the bags have room for its whole stack); `nil` when none
--- qualifies, which is itself the "no profitable listing is up now" answer.
+-- D4d, corrected by ADR 0322 R6 (measured: an item search result is a GROUP of
+-- identical one-auction listings -- `buyoutAmount` is ONE auction's buyout,
+-- `quantity` counts units across the whole group, never one auction's own units).
+-- So the margin and bag checks below are judged on ONE auction, never scaled by the
+-- group's `quantity`:
+--   * margin: a non-stacking item's auction is one unit, and a stacking item's own
+--     per-auction unit count is unmeasured, so EVERY item's margin is judged on a
+--     single unit -- `buyout < vendorPrice` -- the cautious formula for either case.
+--   * bag room: a non-stacking item needs room for 1 unit; a stacking item's
+--     per-auction unit count being unmeasured means the cautious upper bound is a
+--     FULL STACK (the item's own stack size) -- which collapses to the SAME
+--     `computeBagCap(itemID) >= maxStack` check either way, since a non-stacking
+--     item's own stack size is 1.
+-- Pick the live result with the greatest one-auction margin that clears every
+-- rail; `nil` when none qualifies, with `itemReason` naming the closest-to-a-buy
+-- rail any result hit (R5's existing ranked-reason discipline, reused).
 local function onItemSearchResultsUpdated(itemKey)
     local itemID = (type(itemKey) == "table") and itemKey.itemID or itemKey
     if not beginModernAnswer(itemID, "item") then return end
@@ -1394,24 +1478,43 @@ local function onItemSearchResultsUpdated(itemKey)
 
     local vendorPrice = MarketScanner.GetVendorPrice(itemID)
     local money = GetMoney and GetMoney() or 0
+    local maxStack = select(8, C_Item.GetItemInfo(itemID)) or 1
+    if type(maxStack) ~= "number" or maxStack < 1 then maxStack = 1 end
+    local bagCap = computeBagCap(itemID)
     local n = C_AuctionHouse.GetNumItemSearchResults(modern.itemKey)
-    local best, bestMargin = nil, nil
+    local best, bestMargin, reason, reasonRank = nil, nil, nil, 0
     for i = 1, n do
         local r = C_AuctionHouse.GetItemSearchResultInfo(modern.itemKey, i)
         if r then
             local buyout = r.buyoutAmount
-            local qty = r.quantity or 1
-            if buyout and buyout > 0 and vendorPrice and buyout < vendorPrice * qty
-                    and money >= buyout and computeBagCap(itemID) >= qty then
-                local margin = vendorPrice * qty - buyout
+            if not buyout or buyout <= 0 then
+                if REASON_RANK["no buyout"] > reasonRank then
+                    reason, reasonRank = "no buyout", REASON_RANK["no buyout"]
+                end
+            elseif not vendorPrice or buyout >= vendorPrice then
+                if REASON_RANK["below margin"] > reasonRank then
+                    reason, reasonRank = "below margin", REASON_RANK["below margin"]
+                end
+            elseif money < buyout then
+                if REASON_RANK["unaffordable"] > reasonRank then
+                    reason, reasonRank = "unaffordable", REASON_RANK["unaffordable"]
+                end
+            elseif bagCap < maxStack then
+                if REASON_RANK["bag space"] > reasonRank then
+                    reason, reasonRank = "bag space", REASON_RANK["bag space"]
+                end
+            else
+                local margin = vendorPrice - buyout
                 if not bestMargin or margin > bestMargin then
-                    best = { auctionID = r.auctionID, buyoutAmount = buyout, quantity = qty }
+                    best = { auctionID = r.auctionID, buyoutAmount = buyout,
+                              quantity = r.quantity or 1 }
                     bestMargin = margin
                 end
             end
         end
     end
     modern.itemArmed = best
+    modern.itemReason = best and nil or reason
     refreshWindow()
 end
 
@@ -1451,7 +1554,17 @@ local function executeModern()
 
     if modern.kind == "item" then
         if not modern.itemArmed then
-            AuctionFlipper.lastAction = { ok = false, reason = "nothing armed" }
+            -- ADR 0322 R6 -- only "bag space"/"unaffordable" get a granular,
+            -- itemId-bearing reason (reusing this file's own REASON_RANK
+            -- vocabulary); every other cause ("below margin", "no buyout", or no
+            -- live results at all) keeps the existing generic "nothing armed",
+            -- unchanged from before R6.
+            if modern.itemReason == "bag space" or modern.itemReason == "unaffordable" then
+                AuctionFlipper.lastAction = { ok = false, reason = modern.itemReason,
+                                              itemId = modern.itemId }
+            else
+                AuctionFlipper.lastAction = { ok = false, reason = "nothing armed" }
+            end
             refreshWindow()
             return
         end
@@ -1462,6 +1575,7 @@ local function executeModern()
         retireModernRow(modern.itemId)
         modern.kind = nil
         modern.itemArmed = nil
+        modern.itemReason = nil
         modern.itemKey = nil
         refreshWindow()
         return
@@ -1767,7 +1881,14 @@ function AuctionFlipper.Stage(quiet)
                     local itemRows, reason =
                         evaluateItemListings(itemId, itemLink, vendorPrice, money, budget)
                     if itemRows then
-                        for _, row in ipairs(itemRows) do staged[#staged + 1] = row end
+                        -- ADR 0323 R7 -- the modern arm boards ONE row per item
+                        -- (never one per listing, the exact incident R7 names);
+                        -- Era keeps its existing per-listing rows unchanged.
+                        if C_AuctionHouse then
+                            staged[#staged + 1] = groupItemRowsForModernBoard(itemRows)
+                        else
+                            for _, row in ipairs(itemRows) do staged[#staged + 1] = row end
+                        end
                     elseif reason then
                         AuctionFlipper.rejected[#AuctionFlipper.rejected + 1] =
                             { itemId = itemId, reason = reason }
@@ -1780,7 +1901,13 @@ function AuctionFlipper.Stage(quiet)
         end
     end
 
-    table.sort(staged, function(x, y) return x.listingMargin > y.listingMargin end)
+    -- ADR 0323 R7 -- sort by the ITEM's total margin where one is known (the
+    -- modern arm's grouped rows); a legacy per-listing row carries no
+    -- `totalMargin` at all, so it falls back to its own `listingMargin`, exactly
+    -- the pre-R7 order.
+    table.sort(staged, function(x, y)
+        return (x.totalMargin or x.listingMargin) > (y.totalMargin or y.listingMargin)
+    end)
     AuctionFlipper.candidates = staged
 
     addMessage(string.format(
