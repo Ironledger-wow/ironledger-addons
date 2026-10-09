@@ -220,6 +220,46 @@ function MOCK_FLIPPER_BUY_BUTTON_TEXT()
     return btn:GetText()
 end
 
+-- ADR 0323 R6 harness fidelity fix: `MOCK_FLIPPER_SCAN_AGE_TEXT` (ADR 0291 D15) was
+-- defined only in `_FLIPPER_MOCK_TEMPLATE`'s own body (the legacy/Era AHDB mock), never
+-- in this shared `ROW_CLICK_LUA` prelude -- so no modern ("forever") boot has ever had
+-- it. R6's own tests are the FIRST to read the scan-age label on the modern arm at all,
+-- and without this they would TypeError on a missing global (a harness gap, wrong-reason
+-- red) rather than reach a genuine assertion. Duplicated here VERBATIM (never modified)
+-- -- harmless on a legacy boot, where `_FLIPPER_MOCK_TEMPLATE` still also defines it
+-- (Lua simply reassigns the same global to an identical function a second time).
+function MOCK_FLIPPER_SCAN_AGE_TEXT()
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    local fs = w.scanAgeText
+    if type(fs) ~= "table" then return nil end
+    local mt = getmetatable(fs)
+    if mt and mt.__call then return nil end   -- the _noop stand-in, not a real FontString
+    return fs:GetText()
+end
+
+-- ADR 0323 R6: read the new summary-line FontString `window.scanSummaryText` -- SAME
+-- lookup + discriminator idiom as `MOCK_FLIPPER_SCAN_AGE_TEXT` above (a real
+-- FontString's mock table is only indexable; the harness's self-returning `_noop`
+-- stand-in is ALSO callable, so checking the resolved value's own metatable for
+-- `__call` is what tells them apart). `nil` when the window doesn't exist, the field
+-- was never assigned (today, RED -- the summary line does not exist yet), or it
+-- resolved to the `_noop` stand-in. Shared with the modern arm (the only arm R6
+-- applies to) for the same reason as the Buy-button accessors above: this prelude is
+-- loaded for BOTH a legacy boot (embedded in `_FLIPPER_MOCK_TEMPLATE`) and a modern
+-- boot (`marketscanner_mock.boot_market_scanner`, which loads `ROW_CLICK_LUA`
+-- directly), so one accessor serves both, and the GUARD spec on Era simply finds the
+-- field never created at all.
+function MOCK_FLIPPER_SCAN_SUMMARY_TEXT()
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    local fs = w.scanSummaryText
+    if type(fs) ~= "table" then return nil end
+    local mt = getmetatable(fs)
+    if mt and mt.__call then return nil end   -- the _noop stand-in, not a real FontString
+    return fs:GetText()
+end
+
 """
 
 _FLIPPER_MOCK_TEMPLATE = r"""
@@ -440,24 +480,6 @@ end
 -- malformed string. The mock's AuctionDB has no `tickerInterval` field until this is
 -- called at all, which already models "absent" faithfully.
 function MOCK_FLIPPER_SET_TICKER_INTERVAL(v) AuctionDB.tickerInterval = v end
-
--- ADR 0291 D15: read the age FontString `RepaintScanAge` writes into. `window.scanAgeText`
--- resolves through `_frame_mt.__index` (wow_addon_harness.py's generic mock) to the
--- self-returning `_noop` stand-in when the addon hasn't assigned the field yet, and `_noop`
--- is BOTH indexable and CALLABLE (its own metatable sets __call), so `fs:GetText()` on it
--- does not error -- it just returns `_noop` again, never a string. A real FontString's
--- table (built by CreateFrame/CreateFontString) is only indexable (`_frame_mt` sets no
--- __call), so checking the resolved value's own metatable for `__call` is what tells a
--- genuine unassigned FontString apart from that stand-in.
-function MOCK_FLIPPER_SCAN_AGE_TEXT()
-    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
-    if not w then return nil end
-    local fs = w.scanAgeText
-    if type(fs) ~= "table" then return nil end
-    local mt = getmetatable(fs)
-    if mt and mt.__call then return nil end   -- the _noop stand-in, not a real FontString
-    return fs:GetText()
-end
 
 -- ADR 0306 D3: stage AHDB's own scan-in-flight flags directly on the shared
 -- `AuctionDB` table -- these are AHDB's own published state, never something this
@@ -1043,6 +1065,15 @@ def scan_age_text(a: Addon) -> str | None:
     stand-in by metatable (`_noop` alone is callable) -- see its definition above for why a
     plain `GetText()` read cannot make that call on its own."""
     text = a.g.MOCK_FLIPPER_SCAN_AGE_TEXT()
+    return text if isinstance(text, str) else None
+
+
+def scan_summary_text(a: Addon) -> str | None:
+    """The new summary line's REAL rendered text (ADR 0323 R6), read via
+    `window.scanSummaryText` -- `None` when the window isn't built yet, the field
+    was never assigned (today, RED), or it resolved to the harness's `_noop` widget
+    stand-in. Same "absent means None" idiom as `scan_age_text`/`empty_text` above."""
+    text = a.g.MOCK_FLIPPER_SCAN_SUMMARY_TEXT()
     return text if isinstance(text, str) else None
 
 

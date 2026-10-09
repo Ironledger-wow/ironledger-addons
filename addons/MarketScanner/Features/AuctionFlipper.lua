@@ -55,6 +55,11 @@ local MIN_UNIT_MARGIN = 0
 
 local NO_FLIP_MESSAGE = "Nothing to flip."
 
+-- ADR 0323 R6: the summary line's own wording once a requested scan has run past
+-- the foundation's 30s timeout with no answer.
+local NO_ANSWER_SUMMARY = "The auction house did not answer. It refuses scans sent "
+    .. "too soon after the last one; try again in a few minutes."
+
 local MESSAGE_CAP = 50
 
 -- ADR 0306 D6 -- the window's own state-line copy. FOUR distinct strings across FIVE
@@ -492,11 +497,33 @@ end
 -- cannot succeed.
 
 local WINDOW_ROWS = 14
+-- ADR 0323 R6 -- rows start 30px lower than ADR 0306's original -34, making room
+-- above them for the new summary line without touching WINDOW_ROWS.
+local ROW_START_Y = -64
 local window, rowName, rowInfo, rowButton, emptyText = nil, {}, {}, {}, nil
 
 -- ADR 0291 D15 -- the one-second repaint ticker for the scan-age indicator, started
 -- (idempotently) by ShowWindow() and cancelled by HideWindow().
 local scanAgeTicker = nil
+
+-- ADR 0323 R6 -- the on-screen Scan button's own request/timeout rendering state.
+-- `pendingScanStartedAt` mirrors the foundation's own `requestStartedAt` (D5's
+-- `MarketScanner.GetRequestState()`) for exactly as long as THIS file still
+-- believes a request is outstanding -- it is what lets RepaintScanAge tell "the
+-- request landed" (a fresh scan's `ts` is at or after it) apart from "the request
+-- was abandoned" (timed out, or the auction house closed) once the foundation's own
+-- `outstanding` flag drops. `scanRequestTimedOut` is sticky once set -- it stays
+-- true, rendering "No answer", until the NEXT request (which clears it) -- never
+-- re-derived from the age alone, since nothing else distinguishes "never asked" from
+-- "asked and refused".
+local pendingScanStartedAt, scanRequestTimedOut = nil, false
+
+-- Forward-declared: RepaintScanAge (immediately below) needs setScanSummaryText to
+-- write the "No answer" summary wording, but setScanSummaryText's own definition
+-- sits later in the file, next to the other summary-line helpers it belongs with
+-- (formatThousands/pluralize/formatScanSummary) -- same reasoning as findLiveIndex's
+-- own forward declaration below.
+local setScanSummaryText
 
 -- Forward-declared: refreshWindow() (immediately below) needs findLiveIndex() to
 -- gate the Buy button on a SELECTED row's live state (ADR 0306 D4), but
@@ -513,8 +540,12 @@ local function buildWindow()
                          "BasicFrameTemplateWithInset")
     -- ADR 0306 D6 -- grown by 24px (390 -> 414) to make room for the new state line
     -- above the Buy button WITHOUT taking a row slot away from WINDOW_ROWS (14 stays
-    -- 14; see test_window_rows_boundary_stays_fourteen).
-    window:SetSize(360, 414)
+    -- 14; see test_window_rows_boundary_stays_fourteen). ADR 0323 R6 grows it a
+    -- further 30px (414 -> 444) for the new summary line under the title: the rows
+    -- below shift down by the SAME 30px (`ROW_START_Y`), so every other anchor's own
+    -- offset from the window's edges (the state line/Buy/Scan buttons, all anchored
+    -- from BOTTOM) keeps the exact gap it always had.
+    window:SetSize(360, 444)
     window:SetPoint("CENTER", UIParent, "CENTER", 300, 0)
     window:SetFrameStrata("HIGH")
     window:SetMovable(true)
@@ -566,7 +597,7 @@ local function buildWindow()
         -- OnClick already satisfies PlaceAuctionBid's hardware-event gate two beats
         -- later in Execute().
         local row = CreateFrame("Button", "AuctionFlipperRow" .. i, window)
-        row:SetPoint("TOPLEFT", window, "TOPLEFT", 16, -34 - (i - 1) * 22)
+        row:SetPoint("TOPLEFT", window, "TOPLEFT", 16, ROW_START_Y - (i - 1) * 22)
         row:SetSize(328, 20)
         -- "AnyUp" already covers BOTH mouse buttons (ADR 0318 D2 -- right-click
         -- clears a selection, so every row must hear it too, not just the left
@@ -626,8 +657,32 @@ local function buildWindow()
         scan:SetSize(80, 24)
         scan:SetPoint("BOTTOMRIGHT", window, "BOTTOMRIGHT", -16, 14)
         scan:SetText("Scan")
-        scan:SetScript("OnClick", function() MarketScanner.RequestScan() end)
+        scan:SetScript("OnClick", function()
+            MarketScanner.RequestScan()
+            -- ADR 0323 R6 -- a press renders "Scanning, 0s" and disables this
+            -- button IMMEDIATELY, not up to a second late waiting on the 1s
+            -- ticker (same synchronous-first-paint reasoning as ShowWindow()'s
+            -- own call below).
+            AuctionFlipper.RepaintScanAge()
+        end)
         window.scanButton = scan
+
+        -- ADR 0323 R6 -- the scan-progress summary line, modern arm only (Era's
+        -- own scan is AHDB's -- this window drives no request there, so it has no
+        -- progress to summarize). Left-aligned under the title bar (matching the
+        -- rows' own 16px left margin) and well clear of it (the title bar's own
+        -- text/close button sit above y=-24; this starts at -22, 8px clear). Wide
+        -- enough to wrap within the window (328px, matching a row's own width)
+        -- rather than run under the rows that start at ROW_START_Y below -- the
+        -- longest message this line ever prints (the 30s-timeout sentence) wraps
+        -- to at most three lines at this face/width, comfortably inside the 42px
+        -- gap between this anchor and ROW_START_Y.
+        window.scanSummaryText =
+            window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+        window.scanSummaryText:SetPoint("TOPLEFT", window, "TOPLEFT", 16, -22)
+        window.scanSummaryText:SetWidth(328)
+        window.scanSummaryText:SetJustifyH("LEFT")
+        window.scanSummaryText:SetText("")
     end
 
     return window
@@ -855,17 +910,77 @@ local function refreshWindow()
     end
 end
 
--- RepaintScanAge (ADR 0291 D15, re-plumbed onto the foundation by ADR 0323) -- reads
--- the CAPTURED staging state (never re-reads the foundation live) but the cadence LIVE
--- off `MarketScanner.GetIntervalSeconds()`, every time, since the ADR scopes "captured
--- at staging time" to the timestamp only and treats the cadence as an ongoing property
+-- ADR 0323 R6 -- the Scan button's own "Scanning"/"Scan" label + enabled state,
+-- read back nowhere but this one function (and the guard it already shares with
+-- RepaintScanAge below: no window, or no button on Era, is a silent no-op).
+local function setScanButtonState(scanning)
+    if not window or not window.scanButton then return end
+    if scanning then
+        window.scanButton:SetText("Scanning")
+        window.scanButton:Disable()
+    else
+        window.scanButton:SetText("Scan")
+        window.scanButton:Enable()
+    end
+end
+
+-- RepaintScanAge (ADR 0291 D15, re-plumbed onto the foundation by ADR 0323, extended
+-- by R6's scan-progress rendering) -- reads the CAPTURED staging state (never
+-- re-reads the foundation live) but the cadence LIVE off
+-- `MarketScanner.GetIntervalSeconds()`, every time, since the ADR scopes "captured at
+-- staging time" to the timestamp only and treats the cadence as an ongoing property
 -- of the scanner's own configuration (D6: on Era this already reads straight through
 -- to AHDB's own `tickerInterval`, unchanged). Public so a spec (or the ticker below)
 -- can force a repaint without touching event plumbing. No-ops before the window/
 -- FontString exists.
+--
+-- R6: while the foundation reports a request outstanding, this label and the Scan
+-- button both answer to IT alone (`MarketScanner.GetRequestState()`), never to the
+-- staged age -- that state is lazily self-abandoning past the foundation's own 30s
+-- timeout (ADR 0323 R6's `REQUEST_TIMEOUT_SECONDS`), so this read can never show
+-- "Scanning" past the deadline. Once it reports not-outstanding, this function makes
+-- the ONE judgment the foundation cannot: did the request this file was waiting on
+-- actually land (a fresh scan at or after `pendingScanStartedAt`), or was it
+-- abandoned with nothing to show (timed out, or the auction house closed)? The
+-- latter renders "No answer" and stays that way until the next request.
 function AuctionFlipper.RepaintScanAge()
     if not window or not window.scanAgeText then return end
     local now = GetServerTime()
+
+    local reqState = MarketScanner.GetRequestState and MarketScanner.GetRequestState()
+        or { outstanding = false }
+
+    if reqState.outstanding then
+        pendingScanStartedAt = reqState.startedAt
+        local elapsed = pendingScanStartedAt and (now - pendingScanStartedAt) or 0
+        if elapsed < 0 then elapsed = 0 end
+        setScanButtonState(true)
+        window.scanAgeText:SetText(
+            SCAN_AGE_COLOR_AGING .. "Scanning, " .. elapsed .. "s|r")
+        return
+    end
+
+    if pendingScanStartedAt ~= nil then
+        -- No longer outstanding: either the answer landed and Stage() already
+        -- refreshed stagedScanState/stagedScanTs (the scan callback runs
+        -- synchronously, strictly before this repaint -- ADR 0291 D15's own
+        -- "completed sweep repaints immediately" call at the end of Stage()), or
+        -- it was abandoned with nothing new to show.
+        local scanState = MarketScanner.GetScanState()
+        local landed = scanState.state == "ok" and scanState.ts
+            and scanState.ts >= pendingScanStartedAt
+        pendingScanStartedAt = nil
+        scanRequestTimedOut = not landed
+    end
+
+    setScanButtonState(false)
+
+    if scanRequestTimedOut then
+        window.scanAgeText:SetText(SCAN_AGE_COLOR_STALE .. "No answer|r")
+        setScanSummaryText(NO_ANSWER_SUMMARY)
+        return
+    end
+
     local tickerInterval = MarketScanner.GetIntervalSeconds()
     local text, color = AuctionFlipper.FormatScanAge(
         AuctionFlipper.stagedScanState, AuctionFlipper.stagedScanTs, now, tickerInterval)
@@ -1514,6 +1629,52 @@ function AuctionFlipper.SelectionState()
     return "searching"
 end
 
+-- ── the scan-progress summary line (ADR 0323 R6) ────────────────────────────────
+--
+-- `formatThousands`/`pluralize` are the ONE helper each for the two small text jobs
+-- the summary line needs across its three counts (listings/items/flips) plus the
+-- "needs more gold" verb agreement -- never a fourth inline copy of either job.
+
+local function formatThousands(n)
+    local s = tostring(math.floor(n))
+    local reversed = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+    return (reversed:gsub("^,", ""))
+end
+
+local function pluralize(n, singular, plural)
+    if n == 1 then return singular end
+    return plural
+end
+
+-- Pure over the counts Stage() already tallies in its own single pass (never a
+-- second walk over the catalog at render time). `flipCount` is `#staged`'s own
+-- count; `unaffordableCount` is how many items R5's own ranked rejection reason
+-- named "unaffordable" -- the ONLY rejection reason this line calls out by name,
+-- per the operator's ruling.
+local function formatScanSummary(totalListings, totalItems, flipCount, unaffordableCount)
+    local prefix = formatThousands(totalListings) .. " "
+        .. pluralize(totalListings, "listing", "listings") .. ", "
+        .. formatThousands(totalItems) .. " " .. pluralize(totalItems, "item", "items")
+        .. ". "
+    if flipCount > 0 then
+        return prefix .. formatThousands(flipCount) .. " "
+            .. pluralize(flipCount, "flip", "flips") .. "."
+    end
+    if unaffordableCount > 0 then
+        return prefix .. "No flips you can afford (" .. formatThousands(unaffordableCount)
+            .. " " .. pluralize(unaffordableCount, "needs more gold", "need more gold") .. ")."
+    end
+    return prefix .. "No flips in this scan."
+end
+
+-- Writes the summary FontString when it exists (modern arm only -- Era's window
+-- never builds `window.scanSummaryText`, D1's own guard at buildWindow()). A no-op
+-- everywhere else, same idiom as RepaintScanAge's own window/FontString guard.
+setScanSummaryText = function(text)
+    if not window or not window.scanSummaryText then return end
+    window.scanSummaryText:SetText(text)
+end
+
 -- Stage() -- pure over the foundation's in-memory scan (D5), issues NO query (D3).
 -- Reads ONLY `MarketScanner.*` (ADR 0323 D1.7) -- never AHDB or MarketScannerDB
 -- directly, on either client.
@@ -1561,6 +1722,7 @@ function AuctionFlipper.Stage(quiet)
         if not quiet then
             addMessage("AuctionFlipper: no AHDB scan available to stage from.")
         end
+        setScanSummaryText("")
         return
     end
 
@@ -1574,6 +1736,10 @@ function AuctionFlipper.Stage(quiet)
 
     local money = GetMoney and GetMoney() or 0
     local staged = {}
+    -- ADR 0323 R6 -- the summary line's raw counts, tallied in this SAME pass (never a
+    -- second walk over the catalog): every listing the latest scan actually holds for
+    -- an item, and how many distinct items hold at least one.
+    local totalListings, totalItems, unaffordableCount = 0, 0, 0
 
     -- The item UNIVERSE comes from the foundation's own catalog (D5), never a scan
     -- entry's `items` field (no such concept exists any more) -- identity is always
@@ -1586,6 +1752,13 @@ function AuctionFlipper.Stage(quiet)
                 AuctionFlipper.rejected[#AuctionFlipper.rejected + 1] =
                     { itemId = itemId, reason = "scan realm mismatch" }
             else
+                local listings = MarketScanner.GetListings(itemId)
+                local listingCount = (type(listings) == "table") and #listings or 0
+                if listingCount > 0 then
+                    totalListings = totalListings + listingCount
+                    totalItems = totalItems + 1
+                end
+
                 local vendorPrice = MarketScanner.GetVendorPrice(itemId)
                 if not vendorPrice then
                     AuctionFlipper.rejected[#AuctionFlipper.rejected + 1] =
@@ -1598,6 +1771,9 @@ function AuctionFlipper.Stage(quiet)
                     elseif reason then
                         AuctionFlipper.rejected[#AuctionFlipper.rejected + 1] =
                             { itemId = itemId, reason = reason }
+                        if reason == "unaffordable" then
+                            unaffordableCount = unaffordableCount + 1
+                        end
                     end
                 end
             end
@@ -1610,6 +1786,16 @@ function AuctionFlipper.Stage(quiet)
     addMessage(string.format(
         "AuctionFlipper: staged %d candidate(s), %d rejected.",
         #staged, #AuctionFlipper.rejected))
+
+    -- ADR 0323 R6 -- the Vendor Flips window's own summary line, under the title.
+    -- Blank on a realm mismatch: those counts are another realm's scan, not this
+    -- one's, and the board is already emptied for the same reason.
+    if realmMismatch then
+        setScanSummaryText("")
+    else
+        setScanSummaryText(
+            formatScanSummary(totalListings, totalItems, #staged, unaffordableCount))
+    end
 
     -- ADR 0305 D2/D3 -- compute what a press would buy RIGHT NOW from the live "list"
     -- results already held (set by AHDB's own last browse, or by nothing at all): NO
@@ -1833,6 +2019,17 @@ button:SetScript("OnEvent", function(self, event, ...)
         -- ADR 0322 D4b -- the modern arm's own equivalent: an outstanding commodity
         -- quote cannot survive the auction house closing either.
         cancelOutstandingQuote()
+        -- ADR 0323 R6 -- closing the auction house abandons an outstanding scan
+        -- request the same way the 30s timeout does, except the label reverts to
+        -- the PREVIOUS landed scan's age rather than "No answer" (voluntarily
+        -- abandoned, never refused), and the clock stops (HideWindow() above
+        -- already cancelled the repaint ticker). Never leave this file believing a
+        -- request is still outstanding once the window that would show its
+        -- answer is gone.
+        if pendingScanStartedAt ~= nil then
+            pendingScanStartedAt = nil
+            AuctionFlipper.RepaintScanAge()
+        end
     elseif event == "AUCTION_ITEM_LIST_UPDATE" then
         onAuctionItemListUpdate()
     elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" then

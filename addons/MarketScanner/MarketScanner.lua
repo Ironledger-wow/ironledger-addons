@@ -42,6 +42,15 @@ local requestOutstanding = false  -- modern arm only (ADR 0323 R2): set by Reque
                                    -- the first REPLICATE_ITEM_LIST_UPDATE that follows.
                                    -- An answer that lands with nothing outstanding --
                                    -- another addon's own request -- is never read.
+local requestStartedAt = nil      -- modern arm only (ADR 0323 R6): GetServerTime() when
+                                   -- the CURRENTLY outstanding request was sent; nil
+                                   -- whenever nothing is outstanding. Drives the Vendor
+                                   -- Flips window's "Scanning, Ns" label.
+
+-- ADR 0323 R6 (operator ruling, 2026-10-08): about five times the one measured 5.7s
+-- answer. How long the Vendor Flips window waits for an answer before reporting "No
+-- answer" and abandoning the request, so a later answer is never recorded (R2).
+local REQUEST_TIMEOUT_SECONDS = 30
 
 -- D5's "the item universe", in FIRST-DISCOVERED order (never re-sorted): the order a
 -- v4key's item id was first seen across every scan this addon load has processed,
@@ -400,7 +409,8 @@ end
 -- ADR 0323 R3: a request announces its start in chat, naming the scan and the
 -- existing last-answer age (D1.4's wording); R2: this is also the ONLY place that
 -- sets `requestOutstanding`, so `handleReplicateUpdate` below can tell its own
--- request's answer apart from one nobody here asked for.
+-- request's answer apart from one nobody here asked for. R6: also stamps
+-- `requestStartedAt`, the clock `GetRequestState()` below counts up against.
 function MarketScanner.RequestScan()
     if not isModern then
         say("MarketScanner: this client scans through AHDB. Open the auction house "
@@ -413,6 +423,7 @@ function MarketScanner.RequestScan()
     end
     requestReplicateScan()
     requestOutstanding = true
+    requestStartedAt = GetServerTime and GetServerTime() or nil
     local state = MarketScanner.GetScanState()
     if state.state == "ok" and state.ts then
         local now = GetServerTime and GetServerTime() or state.ts
@@ -423,6 +434,32 @@ function MarketScanner.RequestScan()
     else
         say("MarketScanner: scan began. No answer has landed yet.")
     end
+end
+
+-- ADR 0323 R6: abandon an outstanding request once it has run past
+-- `REQUEST_TIMEOUT_SECONDS` with no answer -- the SAME flag `handleReplicateUpdate`
+-- gates on, so a late answer after this fires is never recorded (R2).
+local function abandonTimedOutRequest()
+    if requestOutstanding and requestStartedAt then
+        local now = GetServerTime and GetServerTime() or requestStartedAt
+        if now - requestStartedAt >= REQUEST_TIMEOUT_SECONDS then
+            requestOutstanding = false
+            requestStartedAt = nil
+        end
+    end
+end
+
+-- ADR 0323 R6: the Vendor Flips window's "Scanning, Ns"/"No answer" rendering reads
+-- this -- the one place that answers whether a request is still genuinely
+-- outstanding, lazily abandoning one that has run past the timeout above first, so a
+-- caller can never observe a request as outstanding past its own deadline. Always
+-- "not outstanding" on the legacy arm, which has no request/answer round trip at all.
+function MarketScanner.GetRequestState()
+    if not isModern then
+        return { outstanding = false, startedAt = nil }
+    end
+    abandonTimedOutRequest()
+    return { outstanding = requestOutstanding, startedAt = requestStartedAt }
 end
 
 local function eraScanState()
@@ -632,6 +669,11 @@ foundationFrame:SetScript("OnEvent", function(self, event, ...)
     elseif event == "AUCTION_HOUSE_CLOSED" then
         if isModern then
             ahOpen = false
+            -- ADR 0323 R6: closing the auction house abandons an outstanding
+            -- request the same way the 30s timeout does, so a late answer after
+            -- the close is never recorded either (R2).
+            requestOutstanding = false
+            requestStartedAt = nil
         end
     elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
         handleReplicateUpdate()
