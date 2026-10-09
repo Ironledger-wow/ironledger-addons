@@ -1,0 +1,108 @@
+{
+ "_about": "Event-registration answers for the two spell-learn events on Classic Era 1.15.9, distilled from the Era account's existing ClientProbe SavedVariables (WTF/Account/<account>/SavedVariables/ClientProbe.lua), for ADR 0358 (operator ruling 2026-10-07: the existing sweeps are filed as the Era measurement record, no new in-game work). Each sweep registers the event on a frame under pcall: 'known' means the registration took, 'unknown' means the client refused the event name. ClientProbeDB.runs are login sweeps and carry GetBuildInfo; ClientProbeDB.events44 registration rows carry no build of their own (their times fall between login sweeps on the builds listed). Registration only: whether LEARNED_SPELL_IN_SKILL_LINE fires on Era is not measured, and stays so (Classic Era is out of scope for new measurement).",
+ "client": "wow_classic_era",
+ "adr": "0358",
+ "sweeps": [
+  {
+   "source": "ClientProbeDB.runs[1].events",
+   "at_utc": "2026-09-24T04:42:08Z",
+   "reason": "login",
+   "build": "1.15.9.69722",
+   "LEARNED_SPELL_IN_TAB": "unknown",
+   "LEARNED_SPELL_IN_SKILL_LINE": "known"
+  },
+  {
+   "source": "ClientProbeDB.runs[2].events",
+   "at_utc": "2026-09-24T16:11:56Z",
+   "reason": "login",
+   "build": "1.15.9.69722",
+   "LEARNED_SPELL_IN_TAB": "unknown",
+   "LEARNED_SPELL_IN_SKILL_LINE": "known"
+  },
+  {
+   "source": "ClientProbeDB.runs[3].events",
+   "at_utc": "2026-09-24T20:02:50Z",
+   "reason": "login",
+   "build": "1.15.9.69722",
+   "LEARNED_SPELL_IN_TAB": "unknown",
+   "LEARNED_SPELL_IN_SKILL_LINE": "known"
+  },
+  {
+   "source": "ClientProbeDB.runs[4].events",
+   "at_utc": "2026-09-24T20:05:26Z",
+   "reason": "login",
+   "build": "1.15.9.69722",
+   "LEARNED_SPELL_IN_TAB": "unknown",
+   "LEARNED_SPELL_IN_SKILL_LINE": "known"
+  },
+  {
+   "source": "ClientProbeDB.runs[5].events",
+   "at_utc": "2026-09-24T20:12:04Z",
+   "reason": "login",
+   "build": "1.15.9.69722",
+   "LEARNED_SPELL_IN_TAB": "unknown",
+   "LEARNED_SPELL_IN_SKILL_LINE": "known"
+  },
+  {
+   "source": "ClientProbeDB.events44[45].known",
+   "at_utc": "2026-09-25T03:10:34Z",
+   "reason": "registration",
+   "build": null,
+   "LEARNED_SPELL_IN_TAB": "unknown",
+   "LEARNED_SPELL_IN_SKILL_LINE": "known"
+  },
+  {
+   "source": "ClientProbeDB.runs[6].events",
+   "at_utc": "2026-09-25T03:10:37Z",
+   "reason": "login",
+   "build": "1.15.9.69722",
+   "LEARNED_SPELL_IN_TAB": "unknown",
+   "LEARNED_SPELL_IN_SKILL_LINE": "known"
+  },
+  {
+   "source": "ClientProbeDB.events44[108].known",
+   "at_utc": "2026-10-01T03:04:06Z",
+   "reason": "registration",
+   "build": null,
+   "LEARNED_SPELL_IN_TAB": "unknown",
+   "LEARNED_SPELL_IN_SKILL_LINE": "known"
+  },
+  {
+   "source": "ClientProbeDB.runs[7].events",
+   "at_utc": "2026-10-01T03:04:08Z",
+   "reason": "login",
+   "build": "1.15.9.70003",
+   "LEARNED_SPELL_IN_TAB": "unknown",
+   "LEARNED_SPELL_IN_SKILL_LINE": "known"
+  },
+  {
+   "source": "ClientProbeDB.events44[116].known",
+   "at_utc": "2026-10-02T20:19:00Z",
+   "reason": "registration",
+   "build": null,
+   "LEARNED_SPELL_IN_TAB": "unknown",
+   "LEARNED_SPELL_IN_SKILL_LINE": "known"
+  },
+  {
+   "source": "ClientProbeDB.runs[8].events",
+   "at_utc": "2026-10-02T20:19:03Z",
+   "reason": "login",
+   "build": "1.15.9.70003",
+   "LEARNED_SPELL_IN_TAB": "unknown",
+   "LEARNED_SPELL_IN_SKILL_LINE": "known"
+  }
+ ],
+ "summary": {
+  "sweeps": 11,
+  "LEARNED_SPELL_IN_TAB": [
+   "unknown"
+  ],
+  "LEARNED_SPELL_IN_SKILL_LINE": [
+   "known"
+  ],
+  "builds": [
+   "1.15.9.69722",
+   "1.15.9.70003"
+  ]
+ }
+}

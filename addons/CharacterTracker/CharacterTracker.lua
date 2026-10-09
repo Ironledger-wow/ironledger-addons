@@ -41,7 +41,7 @@ local _, ns = ...
 --   ["openRun"] — write-through open-run scratch slot (latest-wins, sibling of ["dungeons"]) (ADR 0136; mirrors the live in-memory run synchronously on open/roster-refresh/kill-census so a crash/reload/disconnect before the normal close edge is recoverable at the NEXT PLAYER_LOGIN — same instance -> restore into memory and keep the slot; elsewhere -> commit as a ["dungeons"] row with `leftTs` omitted (NULL close) and clear the slot; cleared on every normal close too)
 --   ["talents"] — talent allocation (played-role source) (ADR 0108; PLAYER_LOGIN + CHARACTER_POINTS_CHANGED + PLAYER_TALENT_UPDATE, latest-wins; ADR 0115 adds a `gold` field stamped at write time)
 --   ["levelups"]— level-up ding ledger                  (ADR 0112; PLAYER_LEVEL_UP; ts/lvl/played/location/stat-deltas/talentPts, append-only)
---   ["spellLearns"]— spell/ability learn ledger          (ADR 0113; LEARNED_SPELL_IN_TAB; ts/spellId/name/rank/source, append-only)
+--   ["spellLearns"]— spell/ability learn ledger          (ADR 0113; LEARNED_SPELL_IN_SKILL_LINE; ts/spellId/name/rank/source, append-only)
 --   ["trainerSpend"]— RETIRED, no longer written         (ADR 0158: Journalator's TrainingCosts is the canonical training-spend source. The TRAINER_SHOW/TRAINER_CLOSED bracket survives only to stamp ["spellLearns"] source="trainer"; rows written before 0158 may still sit in older saved files)
 --   ["xp_gains"]  — XP-grant event ledger                (ADR 0117; CHAT_MSG_COMBAT_XP_GAIN; ts/amount/restedBonus/source/mob, append-only; ADR 0281 D1/D2/D3 adds the unnamed party-kill shape, deferred behind a QUEST_TURNED_IN suppression window, source='kill'/mob='')
 --   ["deaths"]    — death-event ledger                   (ADR 0114; PLAYER_DEAD open + PLAYER_ALIVE/PLAYER_UNGHOST close + PLAYER_LOGOUT flush; always-on self-damage ring; ts/level/zone/subzone/x/y/mapid/killerGuid/killerName/spellId/spellName/rezTs, append-only)
@@ -142,7 +142,8 @@ local _, ns = ...
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 79  -- ADR 0379: the ["legacyTraitTooltips"] Legacy-node tooltip-text table (Legacy.lua)
+local SCHEMA_VERSION = 80  -- ADR 0358: spell learns are read from LEARNED_SPELL_IN_SKILL_LINE (the event the client fires)
+-- (79) ADR 0379: the ["legacyTraitTooltips"] Legacy-node tooltip-text table (Legacy.lua)
 -- (78) ADR 0336: the ["trainerLedger"] trainer-purchase ledger (TrainerLedger.lua)
 -- (77) ADR 0336: the ["repairLedger"] repair ledger (RepairLedger.lua)
 -- (76) ADR 0336: the ["taxiLedger"] flight ledger (TaxiLedger.lua)
@@ -218,7 +219,7 @@ do
             { "UnitPVPRank", "GetPVPRankInfo" },
         } },
         ["spellLearns"] = { alts = {
-            { "event:LEARNED_SPELL_IN_TAB" },
+            { "event:LEARNED_SPELL_IN_SKILL_LINE" },
         } },
         -- ADR 0336: reputation, map and title accessors degrade to absent and are not
         -- requirements; the Journalator gate is not a capability gap either.
@@ -2147,7 +2148,7 @@ end
 
 -- ── spell-learn ledger (ADR 0113; its trainer-spend half retired by ADR 0158) ─
 -- One append-only section:
---   ["spellLearns"] — one entry per LEARNED_SPELL_IN_TAB: { ts, spellId, name, rank, source }
+--   ["spellLearns"] — one entry per LEARNED_SPELL_IN_SKILL_LINE (ADR 0358): { ts, spellId, name, rank, source }
 -- ["trainerSpend"] is NO LONGER WRITTEN (ADR 0158: Journalator's TrainingCosts is the
 -- canonical training-spend source), so its absence from a saved file is by design.
 --
@@ -2155,7 +2156,7 @@ end
 -- D3 — modern C_Spell preferred, legacy GetSpellInfo fallback); source heuristic:
 -- "trainer" when the trainer frame bracket is open, "unknown" otherwise (gotcha 1:
 -- best-effort). PURE log[#log+1] append — NO same-second coalescing (gotcha 2: a
--- multi-service session fires several LEARNED_SPELL_IN_TAB in one second; each is
+-- multi-service session fires several LEARNED_SPELL_IN_SKILL_LINE in one second; each is
 -- its own entry).
 --
 -- Trainer bracket: TRAINER_SHOW/TRAINER_CLOSED still set `trainerOpen`, which is all
@@ -2177,8 +2178,10 @@ do
     local trainerOpenMoney = nil
     local trainerPendingService = nil
 
-    onSpellLearned = function(spellID)
-        if not spellID then return end
+    -- ADR 0358: args are (spellID, skillLineIndex, isGuildPerkSpell); only the spellID
+    -- is stored. A non-number spellID writes nothing.
+    onSpellLearned = function(spellID, skillLineIndex, isGuildPerkSpell)
+        if type(spellID) ~= "number" then return end
         local name, rank = spellInfoByID(spellID)
         local source = trainerOpen and "trainer" or "unknown"
         local c = entry()
@@ -4745,10 +4748,10 @@ local handlers = {
     -- Level-up ding (ADR 0112): synchronous PLAYER_LEVEL_UP capture — appends one entry to
     -- ["levelups"] with the Classic Era arg order (talentPts at arg4, stat deltas at args5–9).
     PLAYER_LEVEL_UP = onLevelUp,
-    -- Spell-learn (ADR 0113): LEARNED_SPELL_IN_TAB fires on every learn; TRAINER_SHOW/
+    -- Spell-learn (ADR 0113/0358): LEARNED_SPELL_IN_SKILL_LINE fires on every learn; TRAINER_SHOW/
     -- TRAINER_CLOSED bracket the trainer window so a learn inside it is stamped
     -- source="trainer". The trainer-spend write itself is retired (ADR 0158).
-    LEARNED_SPELL_IN_TAB = onSpellLearned,
+    LEARNED_SPELL_IN_SKILL_LINE = onSpellLearned,
     TRAINER_SHOW = onTrainerShow,
     TRAINER_CLOSED = onTrainerClosed,
     -- Death-event capture (ADR 0114): PLAYER_DEAD opens; PLAYER_ALIVE / PLAYER_UNGHOST close

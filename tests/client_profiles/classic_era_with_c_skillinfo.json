@@ -59,7 +59,8 @@
     "GetTrainerServiceSkillLine"
   ],
   "unknown_events": [
-    "BANK_TABS_CHANGED"
+    "BANK_TABS_CHANGED",
+    "LEARNED_SPELL_IN_TAB"
   ],
   "enum_bag_index": {
     "Accountbanktab": -5,

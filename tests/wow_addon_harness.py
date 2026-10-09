@@ -3853,8 +3853,14 @@ class Addon:
                  item_catalog: dict[str, "list[int] | str"] | None = None,
                  absent_api: tuple = (), absent_events: tuple = (),
                  restricted_events: tuple = (), present_api: tuple = (),
-                 capture_walk: bool = False, start_walk: bool = False):
-        """`capture_walk` (ADR 0377): when True and no explicit `addon_path` is given, boot
+                 capture_walk: bool = False, start_walk: bool = False,
+                 known_events: tuple = ()):
+        """`known_events` (ADR 0358 harness addition): event names REMOVED from the profile's
+        own `unknown_events` for this boot, so a test can model a hypothetical client that
+        knows an event the profile measures unknown (e.g. one that knows BOTH spell-learn
+        events). Mirror of `absent_events`; default nothing.
+
+        `capture_walk` (ADR 0377): when True and no explicit `addon_path` is given, boot
         CharacterTracker's toc files THEN CaptureWalk's toc files into the one runtime
         (`ItemCatalog.lua` skipped in both: `item_catalog=` stands in). `start_walk` (ADR
         0377): when True, `login()` also calls `start_walk()` right after PLAYER_LOGIN, so a
@@ -3966,7 +3972,8 @@ class Addon:
         g.MOCK_SET_RESTRICTED_EVENTS(self.lua.table_from(
             list(profile["restricted_events"]) + list(restricted_events)))
         g.MOCK_SET_UNKNOWN_EVENTS(self.lua.table_from(
-            list(profile["unknown_events"]) + list(absent_events)))
+            [e for e in profile["unknown_events"] if e not in set(known_events)]
+            + list(absent_events)))
         # ADR 0334 harness additions 2/3: the Edit Mode preset-name roster and
         # Enum.EditModeSystem, staged the SAME way as Enum.BagIndex above — a real
         # client-wide namespace/manager, only its entries/roster vary per profile.
@@ -4510,10 +4517,18 @@ class Addon:
         self.fire("PLAYER_LEVEL_UP", new_level, hp_delta, mana_delta, talent_pts,
                   str_delta, agi_delta, sta_delta, int_delta, spi_delta)
 
-    def learn_spell(self, spell_id: int) -> None:
-        """Fire LEARNED_SPELL_IN_TAB(spellID) — one spell learn (ADR 0113). The handler
-        resolves name+rank synchronously via the addon's spell resolver and stamps `source`
-        ("trainer" if a trainer frame is open, else "unknown")."""
+    def learn_spell(self, spell_id, skill_line_index=2, is_guild_perk=False) -> None:
+        """Fire LEARNED_SPELL_IN_SKILL_LINE(spellID, skillLineIndex, isGuildPerkSpell) — one
+        spell learn (ADRs 0113/0358). Measured payloads on Forever 1.60.1.69913: (8017, 2,
+        false) for a level 1 shaman's trainer learn; (5232, 2, false), (8924, 2, false)
+        and (1058, 2, false) for a druid's three-spell visit (third arg false throughout); the second argument took 2 and 3 (a spellbook tab
+        index). The handler resolves name+rank synchronously via the addon's spell resolver
+        and stamps `source` ("trainer" if a trainer frame is open, else "unknown")."""
+        self.fire("LEARNED_SPELL_IN_SKILL_LINE", spell_id, skill_line_index, is_guild_perk)
+
+    def fire_legacy_learn(self, spell_id) -> None:
+        """Fire the RETIRED LEARNED_SPELL_IN_TAB(spellID) (ADR 0358 D1). It exists only so a
+        test can prove the old event writes nothing: no measured client knows it."""
         self.fire("LEARNED_SPELL_IN_TAB", spell_id)
 
     def trainer_show(self) -> None:
@@ -7272,7 +7287,8 @@ def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
                saved_vars: dict | None = None,
                absent_api: tuple = (), absent_events: tuple = (),
                restricted_events: tuple = (), present_api: tuple = (),
-               capture_walk: bool = False, start_walk: bool = False) -> Addon:
+               capture_walk: bool = False, start_walk: bool = False,
+               known_events: tuple = ()) -> Addon:
     """Boot the addon with a player unit already present (the minimum every capture path
     needs: `entry()` reads realm/name/class to key the SavedVariables row). Pass
     ``client="classic_era_no_timer"`` to model a client build lacking ``C_Timer``
@@ -7288,7 +7304,8 @@ def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
     a = Addon(client=client, item_catalog=item_catalog, saved_vars=saved_vars,
               absent_api=absent_api, absent_events=absent_events,
               restricted_events=restricted_events, present_api=present_api,
-              capture_walk=capture_walk, start_walk=start_walk)
+              capture_walk=capture_walk, start_walk=start_walk,
+              known_events=known_events)
     a.g.MOCK_SET_REALM(realm)   # wire the advertised realm kwarg to GetRealmName()
     a.add_unit("player", player_guid, player_name, player_class, player_level, player_race,
                player_surname, sex=player_sex)
