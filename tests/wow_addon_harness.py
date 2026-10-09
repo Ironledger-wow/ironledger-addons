@@ -3365,6 +3365,171 @@ function MOCK_SET_REPUTATION_API(which)
 end
 _applyRepApi()
 
+-- ── Legacy System mock (ADR 0375 harness addition, red-phase #1) ────────────────
+-- `Constants.LegacyConsts` / `C_Traits` / `C_MajorFactions` are the three surfaces ADR
+-- 0375's capture gates on (D1) and reads (D2/D3/D4); all three are whole-namespace
+-- togglable below (`_TOGGLABLE_API`), ABSENT by construction on every `classic_era*`
+-- profile and PRESENT on `forever` (forever.json's own `api` list). Achievement/Legacy
+-- Challenges enumeration (`GetCategoryList` and its siblings) is a generic, un-gated
+-- Blizzard API that exists on every client (achievements predate Legacy), so those bare
+-- globals stay UNCONDITIONAL here, exactly like `C_Timer`/`print`.
+Constants = Constants or {}
+C_Traits = C_Traits or {}
+C_MajorFactions = C_MajorFactions or {}
+
+function MOCK_SET_LEGACY_CONSTANTS(t) Constants.LegacyConsts = t end
+
+-- config id per tree (`GetConfigIDByTreeID`), staged flag, pool (committed/staged), nodes.
+MOCK.legacyConfigByTree = {}
+MOCK.legacyStaged = {}
+MOCK.legacyPool = {}          -- configId -> {committed={quantity,maxQuantity,spent}, staged=nil|{...}}
+MOCK.legacyTreeNodes = {}     -- treeId -> array of node ids (nil = "not ready" / unset)
+MOCK.legacyNodeInfo = {}      -- nodeId -> {activeRank, maxRanks, entryId, definitionId, spellId,
+                               --            spellName, overrideName, error}
+MOCK.legacyRenown = {}        -- factionId -> number | "secret" | "error"
+MOCK.legacyCurrency = {}      -- currencyId -> {outOf=, cap=} (each number | "secret" | "error")
+MOCK.legacyCategories = {}    -- array {id, name, parent}, GetCategoryList order
+MOCK.legacyChallengesByCategory = {}   -- categoryId -> array of challenge rows
+MOCK.legacyMutatorCalls = { CommitConfig = 0, PurchaseRank = 0, RefundRank = 0,
+                            ResetTree = 0, RollbackConfig = 0 }
+
+function MOCK_SET_LEGACY_TREE_CONFIG(treeId, configId) MOCK.legacyConfigByTree[treeId] = configId end
+function MOCK_SET_LEGACY_STAGED(configId, flag) MOCK.legacyStaged[configId] = flag and true or false end
+function MOCK_SET_LEGACY_POOL(configId, cq, cmq, cs, sq, smq, ss)
+    local staged = nil
+    if sq ~= nil then staged = { quantity = sq, maxQuantity = smq, spent = ss } end
+    MOCK.legacyPool[configId] = { committed = { quantity = cq, maxQuantity = cmq, spent = cs },
+                                  staged = staged }
+end
+function MOCK_SET_LEGACY_TREE_NODES(treeId, ids) MOCK.legacyTreeNodes[treeId] = ids end
+function MOCK_SET_LEGACY_NODE_INFO(nodeId, info) MOCK.legacyNodeInfo[nodeId] = info end
+function MOCK_SET_LEGACY_RENOWN(factionId, v) MOCK.legacyRenown[factionId] = v end
+function MOCK_SET_LEGACY_CURRENCY(currencyId, outOf, cap)
+    MOCK.legacyCurrency[currencyId] = { outOf = outOf, cap = cap }
+end
+function MOCK_SET_LEGACY_CATEGORIES(list) MOCK.legacyCategories = list end
+function MOCK_SET_LEGACY_CHALLENGES(categoryId, list) MOCK.legacyChallengesByCategory[categoryId] = list end
+function MOCK_LEGACY_MUTATOR_CALLS() return MOCK.legacyMutatorCalls end
+
+-- "secret"/"error" are the two reserved string markers `set_legacy_account` (and friends)
+-- pass for a figure that should come back as `MOCK.SECRET_VALUE` or raise -- never a real
+-- reading (earned/outOf/cap are always a number or one of these two strings).
+local function resolveLegacyValue(v, label)
+    if v == "error" then error("MOCK_LEGACY_ERROR: " .. label) end
+    if v == "secret" then return MOCK.SECRET_VALUE end
+    return v
+end
+
+C_Traits.GetConfigIDByTreeID = function(treeId) return MOCK.legacyConfigByTree[treeId] end
+C_Traits.ConfigHasStagedChanges = function(configId) return MOCK.legacyStaged[configId] or false end
+C_Traits.GetTreeCurrencyInfo = function(configId, treeId, excludeStagedChanges)
+    local p = MOCK.legacyPool[configId]
+    if not p then return nil end
+    local chosen = excludeStagedChanges and p.committed or (p.staged or p.committed)
+    return { [1] = chosen }
+end
+C_Traits.GetMaxAvailableTraitCurrency = function(currencyId, respectCap)
+    local c = MOCK.legacyCurrency[currencyId]
+    if not c then return nil end
+    return resolveLegacyValue(respectCap and c.cap or c.outOf, "GetMaxAvailableTraitCurrency")
+end
+C_MajorFactions.GetCurrentRenownLevel = function(factionId)
+    local v = MOCK.legacyRenown[factionId]
+    if v == nil then return nil end
+    return resolveLegacyValue(v, "GetCurrentRenownLevel")
+end
+
+C_Traits.GetTreeNodes = function(treeId) return MOCK.legacyTreeNodes[treeId] end
+C_Traits.GetNodeInfo = function(configId, nodeId)
+    local info = MOCK.legacyNodeInfo[nodeId]
+    if not info then return nil end
+    if info.error then error("MOCK_LEGACY_NODE_ERROR: " .. tostring(nodeId)) end
+    return { activeRank = info.activeRank or 0, maxRanks = info.maxRanks,
+             activeEntry = { entryID = info.entryId } }
+end
+C_Traits.GetEntryInfo = function(configId, entryId)
+    for _, info in pairs(MOCK.legacyNodeInfo) do
+        if info.entryId == entryId then return { definitionID = info.definitionId } end
+    end
+    return nil
+end
+C_Traits.GetDefinitionInfo = function(definitionId)
+    for _, info in pairs(MOCK.legacyNodeInfo) do
+        if info.definitionId == definitionId then
+            return { spellID = info.spellId, overrideName = info.overrideName or "" }
+        end
+    end
+    return nil
+end
+C_Spell.GetSpellName = function(spellId)
+    for _, info in pairs(MOCK.legacyNodeInfo) do
+        if info.spellId == spellId then return info.spellName end
+    end
+    return nil
+end
+
+-- Mutating entry points (ADR 0375 D4: the capture must never call any of these) -- spies
+-- only, recording a call count; a correctly read-only capture leaves every one at 0.
+C_Traits.CommitConfig = function(...) MOCK.legacyMutatorCalls.CommitConfig = MOCK.legacyMutatorCalls.CommitConfig + 1 end
+C_Traits.PurchaseRank = function(...) MOCK.legacyMutatorCalls.PurchaseRank = MOCK.legacyMutatorCalls.PurchaseRank + 1 end
+C_Traits.RefundRank = function(...) MOCK.legacyMutatorCalls.RefundRank = MOCK.legacyMutatorCalls.RefundRank + 1 end
+C_Traits.ResetTree = function(...) MOCK.legacyMutatorCalls.ResetTree = MOCK.legacyMutatorCalls.ResetTree + 1 end
+C_Traits.RollbackConfig = function(...) MOCK.legacyMutatorCalls.RollbackConfig = MOCK.legacyMutatorCalls.RollbackConfig + 1 end
+
+-- Achievement / Legacy Challenges enumeration -- a generic, un-gated client-wide API,
+-- staged purely from MOCK.legacyCategories / MOCK.legacyChallengesByCategory.
+local function _legacyFindChallenge(id)
+    for _, list in pairs(MOCK.legacyChallengesByCategory) do
+        for i = 1, #list do
+            if list[i].id == id then return list[i] end
+        end
+    end
+    return nil
+end
+function GetCategoryList()
+    local out = {}
+    for i = 1, #MOCK.legacyCategories do out[i] = MOCK.legacyCategories[i].id end
+    return out
+end
+function GetCategoryInfo(id)
+    for i = 1, #MOCK.legacyCategories do
+        local c = MOCK.legacyCategories[i]
+        if c.id == id then return c.name, c.parent end
+    end
+    return nil
+end
+function GetCategoryNumAchievements(categoryId)
+    local list = MOCK.legacyChallengesByCategory[categoryId]
+    return list and #list or 0
+end
+function GetAchievementInfo(categoryId, index)
+    local list = MOCK.legacyChallengesByCategory[categoryId]
+    local row = list and list[index]
+    if not row or row.unreadable then return nil end
+    return row.id, row.name, 0, row.completed or false, row.month, row.day, row.year,
+           row.description or "", 0, row.icon or 0, "", false, row.wasEarnedByMe or false,
+           nil, false
+end
+function GetAchievementNumCriteria(id)
+    local row = _legacyFindChallenge(id)
+    if not row then return 0 end
+    if row.criteria == "error" then error("MOCK_LEGACY_CRITERIA_ERROR: " .. tostring(id)) end
+    return row.criteria and #row.criteria or 0
+end
+function GetAchievementCriteriaInfo(id, k)
+    local row = _legacyFindChallenge(id)
+    if not row or row.criteria == "error" then return nil end
+    local c = row.criteria[k]
+    if not c then return nil end
+    return c.text, 0, c.completed or false, c.quantity or 0, c.required or 0
+end
+C_Traits.GetTraitCurrencyForAchievement = function(currencyId, achievementId)
+    local row = _legacyFindChallenge(achievementId)
+    if not row then return nil end
+    if row.points == "error" then error("MOCK_LEGACY_POINTS_ERROR: " .. tostring(achievementId)) end
+    return row.points
+end
+
 -- ── Client-profile API existence (ADR 0321 D6) ───────────────────────────────
 -- The single mechanism `Addon(client=...)` uses to model "this client build lacks X",
 -- replacing four ad-hoc switches that predate it (`Addon(c_timer=False)`, the
@@ -3457,6 +3622,12 @@ local _TOGGLABLE_API = {
     -- ADR 0376: the client's tooltip-data kind enum; measured PRESENT on the Forever beta,
     -- absent from every classic_era* profile.
     "Enum.TooltipDataType",
+    -- ADR 0375 (Legacy System capture, red-phase #1): the three whole-namespace/dotted
+    -- surfaces the facet's D1 existence gate (Constants.LegacyConsts AND
+    -- C_Traits.GetConfigIDByTreeID) and D3 account reads (C_MajorFactions) depend on.
+    -- Measured present on the Forever beta (forever_beta_1.60.1.70291_legacy.json),
+    -- absent from every `classic_era*` profile (Legacy does not exist pre-Cataclysm).
+    "Constants.LegacyConsts", "C_Traits", "C_MajorFactions",
 }
 local function _nilTogglableApi(name)
     local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
@@ -3653,6 +3824,11 @@ class Addon:
         api_set = self.lua.table_from({name: True for name in
                                          list(profile["api"]) + list(present_api)})
         g.MOCK_APPLY_API_PROFILE(api_set)
+        # ADR 0375: a client whose profile carries `Constants.LegacyConsts` publishes it
+        # populated (measured on Forever: the table is always there with the five ids), so a
+        # booted Forever client models the real one; `set_legacy_constants` overrides it.
+        if "Constants.LegacyConsts" in list(profile["api"]) + list(present_api):
+            g.MOCK_SET_LEGACY_CONSTANTS(self.lua.table_from(dict(self._LEGACY_DEFAULT_IDS)))
         # ADR 0333 D6: the modern container-numbering surface, staged right after the
         # API-existence pass (Enum.BagIndex is a REAL client-wide namespace, not one of
         # the togglable API names above — every profile gets it, only its entries vary).
@@ -6066,6 +6242,232 @@ class Addon:
             out["factions"] = [factions[k] for k in sorted(factions)]
         elif factions is None:
             out["factions"] = []
+        return out
+
+    # ── Legacy System (ADR 0375, red-phase #1 harness addition) ─────────────
+    # Measured ids (forever_beta_1.60.1.70291_legacy.json `constants`): the professions/
+    # adventure/progression tree ids, the points trait-currency id, and the reward-track
+    # (renown) faction id. `set_legacy_constants` remembers the last-staged ids on the
+    # instance so `set_legacy_config`/`set_legacy_account` can default to "whichever tree/
+    # currency/faction id Constants.LegacyConsts currently names" without repeating them.
+    _LEGACY_DEFAULT_IDS = {
+        "LEGACY_TREE_PROFESSIONS_ID": 1187,
+        "LEGACY_TREE_ADVENTURE_ID": 1188,
+        "LEGACY_TREE_PROGRESSION_ID": 1189,
+        "LEGACY_POINTS_TRAIT_CURRENCY_ID": 4225,
+        "LEGACY_REWARD_TRACK_FACTION_ID": 2802,
+    }
+
+    def set_legacy_constants(self, **overrides) -> None:
+        """Stage ``Constants.LegacyConsts`` (ADR 0375 D2): defaults to the measured ids
+        (professions 1187, adventure 1188, progression 1189, currency 4225, faction 2802)
+        — override any by keyword; pass ``None`` for a key to model it MISSING from the
+        table entirely (D2: "any nil... that capture pass writes nothing"). Remembered on
+        this instance so later ``set_legacy_config``/``set_legacy_account`` calls default
+        to the CURRENT ids without repeating them."""
+        invalid = set(overrides) - set(self._LEGACY_DEFAULT_IDS)
+        if invalid:
+            raise TypeError("set_legacy_constants() got unexpected keyword argument(s): "
+                             f"{sorted(invalid)}")
+        ids = dict(self._LEGACY_DEFAULT_IDS)
+        ids.update(overrides)
+        self._legacy_ids = ids
+        self.g.MOCK_SET_LEGACY_CONSTANTS(self._py_to_lua(ids))
+
+    def _legacy_current_ids(self) -> dict:
+        return getattr(self, "_legacy_ids", dict(self._LEGACY_DEFAULT_IDS))
+
+    def set_legacy_account(self, *, earned=16, out_of=81, cap=16) -> None:
+        """Stage ``C_MajorFactions.GetCurrentRenownLevel``/``C_Traits.
+        GetMaxAvailableTraitCurrency`` (ADR 0375 D3) for the CURRENT faction/currency id
+        (``set_legacy_constants``'s last staging, or the measured defaults) — the measured
+        beta grant (16 earned / 81 out of / 16 cap) is the bare-call default. Any of the
+        three may be the literal string ``"secret"`` (the accessor answers
+        ``MOCK.SECRET_VALUE``) or ``"error"`` (the accessor raises)."""
+        ids = self._legacy_current_ids()
+        self.g.MOCK_SET_LEGACY_RENOWN(ids.get("LEGACY_REWARD_TRACK_FACTION_ID"), earned)
+        self.g.MOCK_SET_LEGACY_CURRENCY(ids.get("LEGACY_POINTS_TRAIT_CURRENCY_ID"), out_of, cap)
+
+    def set_legacy_config(self, config_id, trees: dict | None = None) -> None:
+        """Stage ``C_Traits.GetConfigIDByTreeID(treeId)`` (ADR 0375 D4): every one of the
+        CURRENT three Legacy tree ids answers ``config_id`` unless ``trees`` overrides
+        specific tree ids with their own answer — a ``{treeId: configId}`` dict (a
+        ``configId`` of ``None`` models that tree's config as nil; a dict lets a spec model
+        disagreement across trees)."""
+        ids = self._legacy_current_ids()
+        tree_ids = [ids.get("LEGACY_TREE_PROFESSIONS_ID"), ids.get("LEGACY_TREE_ADVENTURE_ID"),
+                    ids.get("LEGACY_TREE_PROGRESSION_ID")]
+        answers = {t: config_id for t in tree_ids if t is not None}
+        if trees:
+            answers.update(trees)
+        for tree_id, cfg in answers.items():
+            self.g.MOCK_SET_LEGACY_TREE_CONFIG(tree_id, cfg)
+
+    def set_legacy_pool(self, config_id, quantity, max_quantity, spent, staged: dict | None = None) -> None:
+        """Stage ``C_Traits.GetTreeCurrencyInfo(config_id, treeId, excludeStagedChanges)[1]``
+        (ADR 0375 D4): the committed ``{quantity, maxQuantity, spent}`` triple answers when
+        ``excludeStagedChanges`` is truthy; ``staged`` (a like-shaped dict, or ``None`` to
+        mean "nothing staged yet") answers otherwise. The ``treeId`` argument is IGNORED —
+        measured: one shared pool answers for all three trees."""
+        sq = smq = ss = None
+        if staged is not None:
+            sq, smq, ss = staged["quantity"], staged["maxQuantity"], staged["spent"]
+        self.g.MOCK_SET_LEGACY_POOL(config_id, quantity, max_quantity, spent, sq, smq, ss)
+
+    def set_legacy_staged(self, config_id, flag: bool) -> None:
+        """Stage ``C_Traits.ConfigHasStagedChanges(config_id)`` (ADR 0375 D4/0356 D3:
+        a staged, uncommitted edit withholds the whole build read)."""
+        self.g.MOCK_SET_LEGACY_STAGED(config_id, flag)
+
+    def set_legacy_nodes(self, tree_id: int, nodes: list[dict] | None) -> None:
+        """Stage ``C_Traits.GetTreeNodes(tree_id)`` plus each listed node's ``GetNodeInfo``/
+        ``GetEntryInfo``/``GetDefinitionInfo``/``C_Spell.GetSpellName`` (ADR 0375 D4, the
+        shared ``ns.readTraitNodes`` read). ``nodes=None`` makes ``GetTreeNodes`` answer nil
+        (the tree answered no nodes at all — D4's "no snapshot for the whole read" input);
+        ``nodes=[]`` makes it answer an empty array (a tree that genuinely has zero node
+        ids). Each dict: ``{node_id, active_rank, max_ranks, entry_id=, definition_id=,
+        spell_id=, spell_name=, override_name=, error=False}`` — ``error=True`` makes THAT
+        node's ``GetNodeInfo`` raise (a per-node fault, D4's "a single node ... is dropped,
+        not fatal to the build"); ``name`` resolves to a non-empty ``override_name`` else
+        ``C_Spell.GetSpellName(spell_id)`` (``spell_name``)."""
+        if nodes is None:
+            self.g.MOCK_SET_LEGACY_TREE_NODES(tree_id, None)
+            return
+        ids = [n["node_id"] for n in nodes]
+        self.g.MOCK_SET_LEGACY_TREE_NODES(tree_id, self._py_to_lua(ids))
+        for n in nodes:
+            info = {
+                "activeRank": n.get("active_rank", 0),
+                "maxRanks": n.get("max_ranks"),
+                "entryId": n.get("entry_id"),
+                "definitionId": n.get("definition_id"),
+                "spellId": n.get("spell_id"),
+                "spellName": n.get("spell_name"),
+                "overrideName": n.get("override_name"),
+                "error": bool(n.get("error", False)),
+            }
+            self.g.MOCK_SET_LEGACY_NODE_INFO(n["node_id"], self._py_to_lua(info))
+
+    def set_legacy_categories(self, categories: list[dict]) -> None:
+        """Stage ``GetCategoryList()``/``GetCategoryInfo(id)`` (ADR 0375 D5), in
+        ENUMERATION order. Each entry ``{id, name, parent}``. ``[]`` models the list not
+        having loaded yet (D5: write nothing, treated as absent)."""
+        self.g.MOCK_SET_LEGACY_CATEGORIES(self._py_to_lua(categories))
+
+    def set_legacy_challenges(self, category_id: int, challenges: list[dict]) -> None:
+        """Stage one category's achievement walk (ADR 0375 D5):
+        ``GetCategoryNumAchievements``/``GetAchievementInfo(category_id, index)``/
+        ``GetAchievementNumCriteria``/``GetAchievementCriteriaInfo``/``C_Traits.
+        GetTraitCurrencyForAchievement``. Each dict: ``{id, name, description=, icon=,
+        completed=False, month=, day=, year=, was_earned_by_me=False, points=0 (or
+        ``"error"`` to make the points read raise), criteria=[{text, completed, quantity,
+        required}] (or ``"error"`` to make the criteria reads raise), unreadable=False
+        (``GetAchievementInfo`` answers nil for this index, modelling a nil mid-walk)}``."""
+        rows = []
+        for c in challenges:
+            row = {
+                "id": c["id"], "name": c.get("name"), "description": c.get("description", ""),
+                "icon": c.get("icon", 0), "completed": bool(c.get("completed", False)),
+                "month": c.get("month"), "day": c.get("day"), "year": c.get("year"),
+                "wasEarnedByMe": bool(c.get("was_earned_by_me", False)),
+                "points": c.get("points", 0),
+                "unreadable": bool(c.get("unreadable", False)),
+            }
+            criteria = c.get("criteria", [])
+            if criteria == "error":
+                row["criteria"] = "error"
+            else:
+                row["criteria"] = [
+                    {"text": cc.get("text"), "completed": bool(cc.get("completed", False)),
+                     "quantity": cc.get("quantity", 0), "required": cc.get("required", 0)}
+                    for cc in criteria
+                ]
+            rows.append(row)
+        self.g.MOCK_SET_LEGACY_CHALLENGES(category_id, self._py_to_lua(rows))
+
+    def legacy_mutator_calls(self) -> dict:
+        """Call counts for the five MUTATING ``C_Traits`` entry points (ADR 0375 D4: the
+        capture must never call any of them) since boot: ``{CommitConfig, PurchaseRank,
+        RefundRank, ResetTree, RollbackConfig}``."""
+        return _to_py(self.g.MOCK_LEGACY_MUTATOR_CALLS())
+
+    def read_trait_nodes(self, config_id, tree_id):
+        """Call the shared ``ns.readTraitNodes(configId, treeId)`` helper DIRECTLY (ADR
+        0375 D4) — published on the addon's private ``ns`` table alongside ``ns.entry``/
+        ``ns.guarded``, for 0356 to reuse. Returns ``None`` when the real function answers
+        nil (tree not ready), else a Python list of ``{nodeId, entryId, definitionId,
+        spellId, name=?, rank, maxRanks}`` rows in call order. Raises ``AttributeError`` if
+        ``ns.readTraitNodes`` is not published yet (the feature-missing red reason)."""
+        fn = self._ns.readTraitNodes
+        if fn is None:
+            raise AttributeError("ns.readTraitNodes is not published (ADR 0375 D4 not yet "
+                                  "implemented)")
+        result = fn(config_id, tree_id)
+        if result is None:
+            return None
+        rows = _to_py(result)
+        if not isinstance(rows, dict):
+            return []
+        return [rows[k] for k in sorted(rows)]
+
+    def legacy_points(self) -> list[dict]:
+        """The ACCOUNT-WIDE, append-only ``CharacterTrackerDB.legacyPoints`` array (ADR
+        0375 D3/D8) as a Python list, in append order. ``[]`` if unwritten."""
+        raw = self.db().get("legacyPoints")
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
+
+    def legacy_build(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+        """The character's ``["legacyBuild"]`` latest-wins snapshot (ADR 0375 D4) as a
+        Python dict ``{ts, ids, config, pool, trees}``, with ``trees`` keyed by PYTHON INT
+        tree id (never trust lupa's own key typing) and each tree's ``nodes`` flattened from
+        the Lua-array-as-dict shape into a Python list in node order (mirrors
+        ``reputation()``'s ``factions`` flatten). ``None`` if no snapshot has been written."""
+        raw = self.char(realm, name).get("legacyBuild")
+        if not isinstance(raw, dict):
+            return None
+        out = dict(raw)
+        trees = out.get("trees")
+        if isinstance(trees, dict):
+            new_trees = {}
+            for k, v in trees.items():
+                tv = dict(v) if isinstance(v, dict) else {}
+                nodes = tv.get("nodes")
+                if isinstance(nodes, dict):
+                    tv["nodes"] = [nodes[i] for i in sorted(nodes)]
+                elif nodes is None:
+                    tv["nodes"] = []
+                new_trees[int(k)] = tv
+            out["trees"] = new_trees
+        return out
+
+    def legacy_challenges(self) -> dict | None:
+        """The ACCOUNT-WIDE ``CharacterTrackerDB.legacyChallenges`` latest-wins snapshot
+        (ADR 0375 D5) as a Python dict ``{ts, categories, challenges}``: ``categories``
+        flattened to a list in stored order; ``challenges`` keyed by PYTHON INT achievement
+        id, each with its ``criteria`` array flattened the same way. ``None`` if unwritten."""
+        raw = self.db().get("legacyChallenges")
+        if not isinstance(raw, dict):
+            return None
+        out = dict(raw)
+        cats = out.get("categories")
+        if isinstance(cats, dict):
+            out["categories"] = [cats[k] for k in sorted(cats)]
+        elif cats is None:
+            out["categories"] = []
+        challenges = out.get("challenges")
+        if isinstance(challenges, dict):
+            new_ch = {}
+            for k, v in challenges.items():
+                cv = dict(v) if isinstance(v, dict) else {}
+                crit = cv.get("criteria")
+                if isinstance(crit, dict):
+                    cv["criteria"] = [crit[i] for i in sorted(crit)]
+                elif crit is None:
+                    cv["criteria"] = []
+                new_ch[int(k)] = cv
+            out["challenges"] = new_ch
         return out
 
     # action bars, resolved UI geometry, Edit Mode metadata (ADR 0260) -----

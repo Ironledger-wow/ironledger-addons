@@ -73,6 +73,10 @@ local _, ns = ...
 --   ["questTurnIns"] — quest turn-in ledger (append-only)                (ADR 0336; written by QuestLedger.lua, ONLY while the global `Journalator` is nil; QUEST_TURNED_IN opens a record, QUEST_LOOT_RECEIVED rewards join it by questID, a QUEST_COMPLETE reputation baseline is diffed at a ~1s settle; {ts, questId, questName, xp, money, mapId, rewards={{itemId, qty}}, rep={{factionId, change}} | ABSENT = unknown}, ring capped QUEST_TURNIN_CAP, append-only)
 --   ["lootLedger"]   — loot ledger (append-only)                         (ADR 0336; written by LootLedger.lua, ONLY while the global `Journalator` is nil; a window runs LOOT_OPENED..first LOOT_CLOSED, slots snapshotted at open and marked taken by LOOT_SLOT_CLEARED; one row per source GUID with a taken item or coin: {ts, sourceType = "npc"|"world"|"item" | ABSENT, npcId?, objectId?, mapId?, money?, items={{itemId?, qty}}}, ring capped LOOT_LEDGER_CAP, never a sourceName)
 --
+--   ["legacyPoints"]    — ROOT (account-wide), the Legacy System's account points reading (append-only)   (ADR 0375; written by Legacy.lua, Forever only -- D1 arm: Constants.LegacyConsts + C_Traits.GetConfigIDByTreeID both exist; one row whenever the (earned, outOf, cap) triple changes, read at PLAYER_LOGIN, the filtered TRAIT_CONFIG_UPDATED and every settled challenge walk; {ts, earned, outOf, cap, currencyId, factionId, realm, name} -- realm/name is the OBSERVING character; ring capped LEGACY_POINTS_CAP, append-only)
+--   ["legacyBuild"]     — per character, the Legacy System's committed trait-tree spend (latest-wins)      (ADR 0375; written by Legacy.lua; ids read fresh from Constants.LegacyConsts each capture; withheld whole (prior kept) on any missing id, a nil/disagreeing per-tree config, staged (uncommitted) changes, or a tree with no nodes; {ts, ids={professions,adventure,progression,currency,faction}, config, pool={quantity,maxQuantity,spent} (one shared pool, read once), trees={[treeId]={nodes=ns.readTraitNodes(config,treeId)}}} -- a tree's own spend is DERIVED from its nodes' ranks, never stored as a second figure; wholesale overwrite)
+--   ["legacyChallenges"]— ROOT (account-wide), the Legacy Challenges set (latest-wins)                      (ADR 0375; written by Legacy.lua; the generic, un-gated achievement API (GetCategoryList/GetAchievementInfo/GetAchievementCriteriaInfo), read under pcall per call -- an empty/nil category list is "not loaded yet", writes nothing; refreshed on RECEIVED_ACHIEVEMENT_LIST/ACHIEVEMENT_EARNED/CRITERIA_UPDATE through ONE shared debounce (LEGACY_CHALLENGE_DEBOUNCE_SEC), which also re-reads ["legacyPoints"]; {ts, categories=[{id,name,parent}], challenges={[achievementId]={category,index,name,description,icon,points,completed,month?,day?,year?,wasEarnedByMe,criteria=[{text,completed,quantity,required}]}}} -- points come ONLY from C_Traits.GetTraitCurrencyForAchievement, never the reward text; a duplicate achievement id across categories keeps the LATER category's row; wholesale overwrite)
+--
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
 -- ["spellLearns"], ["xp_gains"], ["deaths"], ["consumables"], ["destroyed"],
 -- ["crafts"], ["groupSessions"], ["skill_events"], ["mailReceived"], ["mailMoney"], ["respecs"],
@@ -134,7 +138,8 @@ local _, ns = ...
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 74  -- ADR 0374: a captured tooltip is complete (D5) + carries meta; bag/gear links are captured (D9)
+local SCHEMA_VERSION = 75  -- ADR 0375: the Legacy System is captured (points/build/challenges, Legacy.lua)
+-- (74) ADR 0374: a captured tooltip is complete (D5) + carries meta; bag/gear links are captured (D9)
 -- (73) ADR 0373: a profession row carries its skill category (modern arm)
 -- (72) ADR 0369: the profile carries UnitSex (c["sex"])
 -- (71) ADR 0336: the ["lootLedger"] loot ledger (LootLedger.lua)
@@ -218,6 +223,16 @@ do
             { "event:LOOT_OPENED", "event:LOOT_SLOT_CLEARED", "event:LOOT_CLOSED",
               "GetLootSlotInfo", "GetLootSlotType", "GetLootSourceInfo" },
         } },
+        -- ADR 0375 D1: the Legacy System (account points, per-character build and the
+        -- Legacy Challenges walk, all gated together by Legacy.lua's own `legacyArmed()`),
+        -- chosen by existence (ADR 0321). `absentSystemWhenNoneExist`: Classic Era has
+        -- NEITHER requirement at all -- D1's "Classic Era has neither and writes nothing" --
+        -- which is the client simply not having the Legacy System, never a capture gap to
+        -- report; capture.report() (below) omits a facet entirely when none of its
+        -- requirement names exist, rather than listing both as missing.
+        ["legacy"] = { absentSystemWhenNoneExist = true, alts = {
+            { "Constants.LegacyConsts", "C_Traits.GetConfigIDByTreeID" },
+        } },
         ["xp_gains.mobLevel"] = { feeds = COMBAT_LOG, alts = { clog } },
         ["dungeons.kills"]    = { feeds = COMBAT_LOG, alts = { clog } },
         ["deaths.killer"]     = { feeds = COMBAT_LOG, alts = { clog } },
@@ -270,22 +285,32 @@ do
     end
 
     -- {facetKey = {sorted, de-duplicated names unsatisfied across ALL alternatives}} for every
-    -- facet that is not capturable; {} when everything is.
+    -- facet that is not capturable; {} when everything is. A facet flagged
+    -- `absentSystemWhenNoneExist` (ADR 0375 D1) is OMITTED entirely when NONE of its
+    -- requirement names exist anywhere -- that client simply lacks the whole system, not a
+    -- capture gap -- but still reported normally the moment at least one name exists (a
+    -- genuine partial-requirement gap on a client that does have the system).
     function capture.report()
         local out = {}
         for key, facet in pairs(FACETS) do
             if not facetOk(facet) then
                 local seen, names = {}, {}
+                local anySatisfied = false
                 for _, alt in ipairs(facet.alts) do
                     for _, name in ipairs(alt) do
-                        if not seen[name] and not satisfied(name) then
+                        if satisfied(name) then
+                            anySatisfied = true
+                        elseif not seen[name] then
                             seen[name] = true
                             names[#names + 1] = name
                         end
                     end
                 end
-                table.sort(names)
-                out[key] = names
+                local wholeSystemAbsent = facet.absentSystemWhenNoneExist and not anySatisfied
+                if not wholeSystemAbsent then
+                    table.sort(names)
+                    out[key] = names
+                end
             end
         end
         return out
@@ -5477,6 +5502,68 @@ do
     ns.guarded = guarded
     ns.snapshotReputation = snapshotReputation
     ns.isSecret = isSecretValue
+    -- ADR 0375 D4, shared with ADR 0356: the ONE trait-node read, published here so either
+    -- ADR reuses the other's implementation rather than a second copy. Walks
+    -- `C_Traits.GetTreeNodes(treeId)` in order; for each node, `GetNodeInfo(configId, nodeId)`,
+    -- emitting a row ONLY when `activeRank > 0`: {nodeId, entryId, definitionId, spellId,
+    -- name=?, rank, maxRanks} -- `entryId` from `info.activeEntry.entryID`, `definitionId`
+    -- from `GetEntryInfo(configId, entryId).definitionID`, `spellId` from
+    -- `GetDefinitionInfo(definitionId).spellID`, `name` from a non-empty `overrideName` else
+    -- `C_Spell.GetSpellName(spellId)`. Returns `nil` (never `{}`) when the accessors are
+    -- absent or `GetTreeNodes` raises/answers nil (the tree isn't ready -- 0356 D3); `{}`
+    -- when `GetTreeNodes` answers a real (possibly EMPTY) array -- zero node ids and zero
+    -- spent nodes both read as ready-but-empty, never "not ready". A single node whose GetNodeInfo/
+    -- GetEntryInfo/GetDefinitionInfo read raises or answers secret is DROPPED (a field-level
+    -- fault), never fatal to the rest of the tree.
+    ns.readTraitNodes = function(configId, treeId)
+        if not (C_Traits and C_Traits.GetTreeNodes and C_Traits.GetNodeInfo
+                and C_Traits.GetEntryInfo and C_Traits.GetDefinitionInfo) then
+            return nil
+        end
+        local okIds, nodeIds = pcall(C_Traits.GetTreeNodes, treeId)
+        -- A real (possibly empty) array means the tree IS ready -- "zero node ids" and
+        -- "zero spent" both answer `{}`; only a raise/absent-accessor/nil answer is "not
+        -- ready" (measured: `test_build_skipped_when_a_tree_has_no_nodes` stages ONE tree as
+        -- nil specifically to distinguish it from its two siblings staged `{}`).
+        if not okIds or type(nodeIds) ~= "table" then return nil end
+
+        local out = {}
+        for _, nodeId in ipairs(nodeIds) do
+            local okInfo, info = pcall(C_Traits.GetNodeInfo, configId, nodeId)
+            if okInfo and type(info) == "table" and not isSecretValue(info) then
+                local activeRank = ns.cleanNumber(info.activeRank)
+                if activeRank and activeRank > 0 then
+                    local entryId = info.activeEntry and info.activeEntry.entryID
+                    local definitionId, spellId, name
+                    if entryId ~= nil and not isSecretValue(entryId) then
+                        local okEntry, entryInfo = pcall(C_Traits.GetEntryInfo, configId, entryId)
+                        if okEntry and type(entryInfo) == "table" then
+                            definitionId = entryInfo.definitionID
+                        end
+                    end
+                    if definitionId ~= nil and not isSecretValue(definitionId) then
+                        local okDef, defInfo = pcall(C_Traits.GetDefinitionInfo, definitionId)
+                        if okDef and type(defInfo) == "table" then
+                            spellId = defInfo.spellID
+                            local override = defInfo.overrideName
+                            if type(override) == "string" and override ~= "" then
+                                name = override
+                            elseif spellId ~= nil and C_Spell and C_Spell.GetSpellName then
+                                local okName, spellName = pcall(C_Spell.GetSpellName, spellId)
+                                if okName and type(spellName) == "string" then name = spellName end
+                            end
+                        end
+                    end
+                    out[#out + 1] = {
+                        ["nodeId"] = nodeId, ["entryId"] = entryId,
+                        ["definitionId"] = definitionId, ["spellId"] = spellId,
+                        ["name"] = name, ["rank"] = activeRank, ["maxRanks"] = info.maxRanks,
+                    }
+                end
+            end
+        end
+        return out
+    end
     -- ADR 0336 LR10: the helpers every first-party ledger file shares (one definition each).
     -- A number that is not secret, else nil.
     ns.cleanNumber = function(v)
@@ -5498,12 +5585,13 @@ do
         if not ok then return nil end
         return ns.cleanNumber(m)
     end
-    -- Append `row` to the character's ring section `sectionName`, evicting the oldest rows
-    -- (FIFO) beyond `cap`.
-    ns.ringAppend = function(sectionName, row, cap)
-        local c = entry()
-        local log = c[sectionName]
-        if type(log) ~= "table" then log = {}; c[sectionName] = log end
+    -- Append `row` to `target[sectionName]` (any table -- a character entry OR the
+    -- account-wide root), evicting the oldest rows (FIFO) beyond `cap`. `ns.ringAppend`
+    -- (below) is the character-scoped caller every existing ledger file uses; ADR 0375's
+    -- ROOT-level ["legacyPoints"] reuses this same eviction logic rather than a second copy.
+    ns.ringAppendTo = function(target, sectionName, row, cap)
+        local log = target[sectionName]
+        if type(log) ~= "table" then log = {}; target[sectionName] = log end
         log[#log + 1] = row
         local excess = #log - cap
         if excess > 0 then
@@ -5511,6 +5599,11 @@ do
             for i = 1, n - excess do log[i] = log[i + excess] end
             for i = n, n - excess + 1, -1 do log[i] = nil end
         end
+    end
+    -- Append `row` to the character's ring section `sectionName`, evicting the oldest rows
+    -- (FIFO) beyond `cap`.
+    ns.ringAppend = function(sectionName, row, cap)
+        ns.ringAppendTo(entry(), sectionName, row, cap)
     end
     ns.on = function(event, fn)
         local list = listeners[event]

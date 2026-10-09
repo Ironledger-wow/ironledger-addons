@@ -54,7 +54,10 @@
     "GetLootSlotType",
     "GetLootSlotInfo",
     "GetLootSlotLink",
-    "GetLootSourceInfo"
+    "GetLootSourceInfo",
+    "Constants.LegacyConsts",
+    "C_Traits",
+    "C_MajorFactions"
   ],
   "restricted_events": [
     "COMBAT_LOG_EVENT_UNFILTERED"

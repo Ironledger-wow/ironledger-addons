@@ -7,3 +7,4 @@
 CharacterTracker.lua
 QuestLedger.lua
 LootLedger.lua
+Legacy.lua
