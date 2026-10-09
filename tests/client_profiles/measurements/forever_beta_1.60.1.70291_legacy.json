@@ -1,5 +1,5 @@
 {
-  "_about": "In-game measurement of the Legacy System on the Forever beta client, build 1.60.1.70291 (interface 16001), 2026-10-08 19:23 to 20:00 local, for ADR 0375 Q1. Two Horde characters on Classic Beta PvP 2 (levels 13 and 11), whose account had been granted 16 Legacy points by the 2026-10-08 build. Taken by LegacyProbe, a throwaway read-only addon (events observed, C_Traits calls observed with hooksecurefunc post-hooks, every read a pure getter under pcall, a secret value recorded as '<secret>'). The probe read exactly what the client's own Blizzard_LegacySystem code reads (extracted from CASC at the same build). Player names and GUIDs are dropped.",
+  "_about": "In-game measurement of the Legacy System on the Forever beta client, build 1.60.1.70291 (interface 16001), 2026-10-08 19:23 to 20:02 local, for ADR 0375 Q1. Three Horde characters on Classic Beta PvP 2 (levels 13, 11 and 16), whose account had been granted 16 Legacy points by the 2026-10-08 build. Taken by LegacyProbe, a throwaway read-only addon (events observed, C_Traits calls observed with hooksecurefunc post-hooks, every read a pure getter under pcall, a secret value recorded as '<secret>'). The probe read exactly what the client's own Blizzard_LegacySystem code reads (extracted from CASC at the same build). Player names and GUIDs are dropped.",
   "product": "wow_classic_beta",
   "build": [
     "1.60.1",
@@ -90,8 +90,7 @@
   "secrecy": "No read returned a secret value.",
   "not_measured": [
     "a point being earned (disabled on the beta)",
-    "a committed reset (the respec cost and what is refunded)",
-    "a character whose Legacy window has never been opened"
+    "a committed reset (the respec cost and what is refunded)"
   ],
   "second_character": {
     "_about": "A level 11 character on the same account and realm, 19:58.",
@@ -101,5 +100,11 @@
     "committed": "10 points in Adventure (Talented 5/5, Well Rested 5/5), 6 left unspent."
   },
   "refund": "Every Legacy node read canRefundRank false and every tree cannotRefund true: a point is returned only by C_Traits.ResetTree on a whole tree, never per rank.",
-  "earning": "Not measurable on the beta: Legacy point earning is disabled there, and the 16 points were granted by the developers for testing (operator, 2026-10-08)."
+  "earning": "Not measurable on the beta: Legacy point earning is disabled there, and the 16 points were granted by the developers for testing (operator, 2026-10-08).",
+  "never_opened_character": {
+    "_about": "A level 16 character whose Legacy window had never been opened, logged in at 20:01 and read with /lgp before the window was opened (operator).",
+    "config_at_PLAYER_LOGIN": "Its own config (11985454) answered GetConfigIDByTreeID for all three trees in the PLAYER_LOGIN handler, with the pool 16/16/0 and no staged changes.",
+    "nodes": "All three trees' 9 nodes were readable through GetTreeNodes and GetNodeInfo in the login+5s snapshot.",
+    "legacy_ui_not_loaded": "C_AddOns.IsAddOnLoaded('Blizzard_LegacySystem') was false throughout: the reads do not depend on the client's Legacy window ever having been loaded."
+  }
 }
