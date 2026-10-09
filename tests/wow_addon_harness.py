@@ -387,6 +387,23 @@ function MOCK_SET_RESTED(rested, resting, reststate)
 end
 -- Spell learning + trainer spend setters (ADR 0113). --------------------------
 function MOCK_SET_MONEY(c) MOCK.money = c end
+-- ADR 0336 (repair ledger): GetMoney can answer the secret sentinel; GetRepairAllCost answers
+-- (cost, canRepair) with cost a number / nil / the sentinel / a string, or raises; the BASE
+-- RepairAllItems records each call (so a spec proves the ledger hook is a post-hook); UnitGUID("npc")
+-- is staged WITHOUT touching the group size (MOCK_ADD_UNIT counts non-player units as members).
+MOCK.moneySecret = false
+MOCK.repairCost = 0
+MOCK.repairCan = false
+MOCK.repairErr = false
+MOCK.repairReads = 0
+MOCK.repairCalls = 0
+function MOCK_SET_MONEY_SECRET(f) MOCK.moneySecret = f and true or false end
+function MOCK_SET_REPAIR_COST(cost, can, err)
+    MOCK.repairCost = cost; MOCK.repairCan = can and true or false; MOCK.repairErr = err and true or false
+end
+function MOCK_SET_NPC_GUID(guid)
+    if guid == nil then MOCK.units["npc"] = nil else MOCK.units["npc"] = { guid = guid } end
+end
 -- Register a spell so legacy GetSpellInfo(id) resolves it (name, rank). C_Spell is left
 -- undefined for spells so the addon's resolver falls through to the legacy multi-return.
 function MOCK_SET_SPELL(id, name, rank)
@@ -693,7 +710,17 @@ function GetTalentInfo(t, i)
 end
 
 -- harmless stubs so teardown paths (PLAYER_LOGOUT → appendMoney/appendSession) don't error
-function GetMoney() return MOCK.money end
+function GetMoney()
+    if MOCK.moneySecret then return MOCK.SECRET_VALUE end
+    return MOCK.money
+end
+-- ADR 0336 (repair ledger): togglable (Forever lists both; see _TOGGLABLE_API).
+function GetRepairAllCost()
+    MOCK.repairReads = MOCK.repairReads + 1
+    if MOCK.repairErr then error("GetRepairAllCost (mock repair error)", 0) end
+    return MOCK.repairCost, MOCK.repairCan
+end
+function RepairAllItems() MOCK.repairCalls = MOCK.repairCalls + 1 end
 -- Session XP reads (ADR 0080): driven off the player unit's mock state when a test sets it,
 -- defaulting to 0 when unset so existing dungeon/teardown specs (which never set XP) keep the
 -- old behaviour the addon's zero-read guard expects.
@@ -3666,6 +3693,10 @@ local _TOGGLABLE_API = {
     -- `taxi`), unmeasured on Era (out of scope). TaxiNodeName/TaxiNodeGetType/NumTaxiNodes stay
     -- unconditional (the 0127 flight-points facet predates this).
     "TakeTaxiNode", "TaxiNodeCost", "C_TaxiMap", "C_TaxiMap.GetAllTaxiNodes",
+    -- ADR 0336 (repair ledger): the repair-all call the ledger post-hooks and its cost accessor,
+    -- measured PRESENT on the Forever beta (forever_beta_1.60.1.69913_ledger_pass.json `repair`),
+    -- unmeasured on Era (out of scope).
+    "RepairAllItems", "GetRepairAllCost",
 }
 local function _nilTogglableApi(name)
     local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
@@ -5390,6 +5421,47 @@ class Addon:
     def control_gained(self) -> None:
         """Fire PLAYER_CONTROL_GAINED (the landing)."""
         self.fire("PLAYER_CONTROL_GAINED")
+
+    # repair ledger (ADR 0336) -------------------------------------------------
+    def set_repair_cost(self, cost, can_repair: bool = True, raises: bool = False) -> None:
+        """What ``GetRepairAllCost()`` answers: ``(cost, can_repair)``. ``cost`` may be a number,
+        ``None`` (nil), ``"secret"`` (the secret sentinel) or any other value verbatim (a string,
+        a negative). ``raises=True`` makes the accessor raise on every call."""
+        self.g.MOCK_SET_REPAIR_COST(self._taxi_val(cost), can_repair, raises)
+
+    def set_money_secret(self, flag: bool = True) -> None:
+        """Make ``GetMoney()`` answer the secret sentinel (``False`` restores the number)."""
+        self.g.MOCK_SET_MONEY_SECRET(flag)
+
+    def set_npc_guid(self, guid) -> None:
+        """What ``UnitGUID("npc")`` answers (``None`` -> nil, ``"secret"`` -> the sentinel, any
+        other value verbatim). Does not touch the group size."""
+        self.g.MOCK_SET_NPC_GUID(self._taxi_val(guid))
+
+    def repair_all_items(self) -> None:
+        """Call the global ``RepairAllItems()`` DIRECTLY so the addon's post-hook fires. A Lua
+        error from the hook propagates."""
+        self.g.RepairAllItems()
+
+    def repair_all_calls(self) -> int:
+        """How many times the BASE ``RepairAllItems`` ran (proves the hook is a post-hook)."""
+        return int(self.g.MOCK.repairCalls)
+
+    def repair_api_reads(self) -> int:
+        """How many ``GetRepairAllCost`` calls were made so far (the "inert means no reads" spec)."""
+        return int(self.g.MOCK.repairReads)
+
+    def player_money(self) -> None:
+        """Fire PLAYER_MONEY (set the new balance with ``set_money`` first)."""
+        self.fire("PLAYER_MONEY")
+
+    def repair_ledger(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's ``["repairLedger"]`` ring (ADR 0336) as a Python list in key order;
+        empty when the section is unwritten."""
+        raw = self.char(realm, name).get("repairLedger")
+        if not isinstance(raw, dict):
+            return []
+        return [dict(raw[k]) for k in sorted(raw)]
 
     def taxi_ledger(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
         """The character's ``["taxiLedger"]`` ring (ADR 0336) as a Python list in key order;

@@ -64,7 +64,9 @@
     "TaxiNodeGetType",
     "NumTaxiNodes",
     "C_TaxiMap",
-    "C_TaxiMap.GetAllTaxiNodes"
+    "C_TaxiMap.GetAllTaxiNodes",
+    "RepairAllItems",
+    "GetRepairAllCost"
   ],
   "restricted_events": [
     "COMBAT_LOG_EVENT_UNFILTERED"

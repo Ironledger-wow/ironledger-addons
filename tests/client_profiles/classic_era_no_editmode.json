@@ -50,7 +50,9 @@
     "GetLootSlotType",
     "GetLootSourceInfo",
     "TakeTaxiNode",
-    "TaxiNodeCost"
+    "TaxiNodeCost",
+    "RepairAllItems",
+    "GetRepairAllCost"
   ],
   "unknown_events": [
     "BANK_TABS_CHANGED"
