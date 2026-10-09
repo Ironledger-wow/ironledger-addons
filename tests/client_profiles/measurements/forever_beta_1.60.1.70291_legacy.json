@@ -89,8 +89,7 @@
   },
   "secrecy": "No read returned a secret value.",
   "not_measured": [
-    "a point being earned (disabled on the beta)",
-    "C_TooltipInfo.GetTraitEntry for the next rank of a partly bought node (ADR 0379 Q3)"
+    "a point being earned (disabled on the beta)"
   ],
   "second_character": {
     "_about": "A level 11 character on the same account and realm, 19:58.",
@@ -182,8 +181,41 @@
         }
       ]
     },
-    "untaken_rank_one": "Answered WITHOUT a description line: Thrill of Adventure, Bountiful Harvest and Reagent Economy gave only the blank line and 'Passive'; Dedicated Study gave the blank line and '25 sec cast' | '23 hour cooldown'. Whether a not-yet-bought rank's description is withheld or merely not loaded yet is unmeasured.",
-    "next_rank_of_a_partly_bought_node": "Not measured: no node on the character was partly bought.",
+    "untaken_rank_one": "Answered WITHOUT a description line: Thrill of Adventure, Bountiful Harvest and Reagent Economy gave only the blank line and 'Passive'; Dedicated Study gave the blank line and '25 sec cast' | '23 hour cooldown'. A partly bought node's next rank does answer (below), so the gap is limited to nodes with no rank bought, which the game shows no next rank for either.",
+    "next_rank_of_a_partly_bought_node": {
+      "_about": "Measured 2026-10-09 09:36 on the same character after buying one rank of Working Overtime (node 110290) and reloading.",
+      "Working Overtime 1/5, rank 1": [
+        {
+          "type": 0,
+          "leftText": "",
+          "rightText": ""
+        },
+        {
+          "type": 33,
+          "leftText": "Passive"
+        },
+        {
+          "type": 34,
+          "leftText": "Increases your chance to gain a skill increase from using any primary, secondary, or class-based tradeskill by 4%."
+        }
+      ],
+      "Working Overtime, rank 2 (next)": [
+        {
+          "type": 0,
+          "leftText": "",
+          "rightText": ""
+        },
+        {
+          "type": 33,
+          "leftText": "Passive"
+        },
+        {
+          "type": 34,
+          "leftText": "Increases your chance to gain a skill increase from using any primary, secondary, or class-based tradeskill by 8%."
+        }
+      ],
+      "result": "The next rank of a partly bought node answers with its own description (the value at that rank), so the game's 'Next rank' line can be reproduced. Only a node with no rank bought answered without a description."
+    },
     "secrecy": "No line was secret."
   }
 }
