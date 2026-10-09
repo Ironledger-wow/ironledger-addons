@@ -904,6 +904,11 @@ function MOCK_CLEAR_ITEM_INFO_FULL(key) MOCK.itemInfoFull[key] = nil end
 MOCK.replicateCalls = 0
 MOCK.getNumReplicateItemsCalls = 0   -- ADR 0323 R2: proves an unrequested answer is
                                       -- never even READ (no GetNumReplicateItems call)
+-- ADR 0323 R10 harness addition: how many times `GetReplicateItemInfo(i)` has been
+-- called so far -- the only way to prove a large answer is read a BATCH at a time
+-- (at most 250 rows read before a spec flushes the next scheduled frame), never the
+-- whole ~90,000-row snapshot in one pass.
+MOCK.getReplicateItemInfoCalls = 0
 MOCK.replicateRows = {}   -- 1-indexed array of row tables (18 fields + link + timeLeftBand)
 C_AuctionHouse = {
     ReplicateItems = function() MOCK.replicateCalls = MOCK.replicateCalls + 1 end,
@@ -912,6 +917,7 @@ C_AuctionHouse = {
         return #MOCK.replicateRows
     end,
     GetReplicateItemInfo = function(i)
+        MOCK.getReplicateItemInfoCalls = MOCK.getReplicateItemInfoCalls + 1
         local r = MOCK.replicateRows[i]
         if not r then return end
         return r.name, r.texture, r.count, r.qualityID, r.usable, r.level, r.levelType,
@@ -934,6 +940,10 @@ function MOCK_REPLICATE_CALL_COUNT() return MOCK.replicateCalls end
 -- an unrequested REPLICATE_ITEM_LIST_UPDATE must leave this at its pre-fire value,
 -- proving the answer was never read at all, not merely "read but not recorded".
 function MOCK_GET_NUM_REPLICATE_ITEMS_CALL_COUNT() return MOCK.getNumReplicateItemsCalls end
+-- ADR 0323 R10 harness addition (additive): how many times GetReplicateItemInfo(i)
+-- has been called so far -- see the MOCK.getReplicateItemInfoCalls struct comment
+-- above.
+function MOCK_GET_REPLICATE_ITEM_INFO_CALL_COUNT() return MOCK.getReplicateItemInfoCalls end
 
 -- ── C_AuctionHouse modern search/buy/owned surface (ADR 0322 harness addition 1) ──
 -- Added onto the SAME `C_AuctionHouse` table defined above (ADR 0323 harness addition
@@ -1051,6 +1061,20 @@ C_Item.RequestLoadItemDataByID = function(id)
 end
 C_Item.IsItemDataCachedByID = function(id) return MOCK.itemDataCached[id] == true end
 function MOCK_SET_ITEM_DATA_CACHED(id, cached) MOCK.itemDataCached[id] = cached end
+-- ADR 0323 R11 harness addition: `C_Item.DoesItemExistByID` -- the accessor the
+-- foundation's batched replicate reader consults to tell "this item's data simply
+-- hasn't loaded yet" (keep waiting / request it) apart from "the client says this
+-- item id does not exist at all" (skip it outright, never request). Defaults to
+-- `true` (an unstaged id "exists" -- the common case every test that never calls
+-- `MOCK_SET_ITEM_EXISTS` keeps working unchanged); a spec stages `false` explicitly
+-- to model the ghost-item case.
+MOCK.itemExists = {}
+C_Item.DoesItemExistByID = function(id)
+    local v = MOCK.itemExists[id]
+    if v == nil then return true end
+    return v
+end
+function MOCK_SET_ITEM_EXISTS(id, exists) MOCK.itemExists[id] = exists and true or false end
 -- ADR 0374 harness additions: per-id read counter + a read SEQUENCE (the nth GetItemByID
 -- call answers reads[n], the last repeating; a `false` entry answers nil), so a spec can
 -- model a tooltip whose lines load in late or flap. `set_tooltip_data` (the static answer)
@@ -3808,6 +3832,11 @@ local _TOGGLABLE_API = {
     -- ADR 0336 (trainer ledger): the per-service cost and skill-line accessors, measured PRESENT on
     -- the Forever beta (forever_beta_1.60.1.69913_ledger_pass.json `trainer_spend`), unmeasured on Era.
     "GetTrainerServiceCost", "GetTrainerServiceSkillLine",
+    -- ADR 0323 R11: the modern replicate-scan reader's "does this item exist at
+    -- all" accessor, existence-gated alongside the rest of the modern-only
+    -- C_Item/C_AuctionHouse family (0321 D1) -- present on Forever, absent from
+    -- every `classic_era*` profile.
+    "C_Item.DoesItemExistByID",
 }
 local function _nilTogglableApi(name)
     local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
@@ -7077,6 +7106,13 @@ class Addon:
         """Back ``C_Item.IsItemDataCachedByID(item_id)``'s return from here on (default
         ``False``/unset for any id never staged)."""
         self.g.MOCK_SET_ITEM_DATA_CACHED(item_id, cached)
+
+    def set_item_exists(self, item_id: int, exists: bool = True) -> None:
+        """Back ``C_Item.DoesItemExistByID(item_id)``'s return from here on (ADR 0323
+        R11 harness addition) — default ``True``/unset for any id never staged (the
+        common case); stage ``False`` to model a ghost item id the client says does
+        not exist at all."""
+        self.g.MOCK_SET_ITEM_EXISTS(item_id, exists)
 
     def set_tooltip_data(self, item_id: int, lines: list[dict] | None) -> None:
         """Back ``C_TooltipInfo.GetItemByID(item_id)``'s return: ``None`` models "no

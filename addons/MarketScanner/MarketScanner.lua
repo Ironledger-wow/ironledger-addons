@@ -37,20 +37,45 @@ MarketScanner = MarketScanner or {}
 local scanCallbacks = {}          -- D5: RegisterScanCallback registrants, in order.
 local latestScan = nil            -- modern arm only: { ts, realm, listingsByItemId }.
 local ahOpen = false              -- modern arm only: is the auction house open now.
-local requestOutstanding = false  -- modern arm only (ADR 0323 R2): set by RequestScan
-                                   -- when it actually calls ReplicateItems; cleared by
-                                   -- the first REPLICATE_ITEM_LIST_UPDATE that follows.
-                                   -- An answer that lands with nothing outstanding --
+local requestOutstanding = false  -- modern arm only (ADR 0323 R2/R10): set by
+                                   -- RequestScan when it actually calls ReplicateItems;
+                                   -- stays true across the WHOLE batched read (R10) so
+                                   -- the Vendor Flips window's "Scanning, Ns" label keeps
+                                   -- counting up while a large answer is still being
+                                   -- read, and only drops once the scan truly finishes
+                                   -- (or is abandoned by the 30s timeout/AH close). An
+                                   -- answer that lands with nothing outstanding --
                                    -- another addon's own request -- is never read.
 local requestStartedAt = nil      -- modern arm only (ADR 0323 R6): GetServerTime() when
                                    -- the CURRENTLY outstanding request was sent; nil
                                    -- whenever nothing is outstanding. Drives the Vendor
                                    -- Flips window's "Scanning, Ns" label.
+local readState = nil             -- modern arm only (ADR 0323 R10/R11): the active
+                                   -- batched-read accumulator, nil whenever no answer is
+                                   -- currently being read. Its presence is what refuses a
+                                   -- further RequestScan() while one is mid-read (R10),
+                                   -- and every deferred callback (a later batch, a late
+                                   -- ITEM_DATA_LOAD_RESULT, the grace timeout) checks it
+                                   -- is STILL the active session (by identity) before
+                                   -- acting, so an abandoned read's stale closures are
+                                   -- harmless no-ops.
 
 -- ADR 0323 R6 (operator ruling, 2026-10-08): about five times the one measured 5.7s
 -- answer. How long the Vendor Flips window waits for an answer before reporting "No
 -- answer" and abandoning the request, so a later answer is never recorded (R2).
 local REQUEST_TIMEOUT_SECONDS = 30
+
+-- ADR 0323 R10 (operator ruling, 2026-10-09): a requested scan's answer is read this
+-- many rows per frame, each next batch scheduled on a LATER frame (C_Timer.After),
+-- never the whole ~90,000-row snapshot in one pass -- what "script ran too long"
+-- warned of.
+local REPLICATE_BATCH_SIZE = 250
+
+-- ADR 0323 R11 (operator ruling, 2026-10-09): matches what Auctionator ships on this
+-- client. How long a batched read waits, after its last scheduled batch, for every
+-- still-pending row's item data (requested via C_Item.RequestLoadItemDataByID) to
+-- finish loading before giving up and recording whatever each one currently answers.
+local REPLICATE_GRACE_SECONDS = 2
 
 -- D5's "the item universe", in FIRST-DISCOVERED order (never re-sorted): the order a
 -- v4key's item id was first seen across every scan this addon load has processed,
@@ -461,6 +486,12 @@ function MarketScanner.RequestScan()
         say("MarketScanner: open the auction house to request a scan.")
         return
     end
+    -- ADR 0323 R10: a request made while the last one is still outstanding --
+    -- waiting on its first answer, or already mid-batch reading it -- is refused
+    -- exactly like an already-in-flight request: no further ReplicateItems() call.
+    if requestOutstanding then
+        return
+    end
     requestReplicateScan()
     requestOutstanding = true
     requestStartedAt = GetServerTime and GetServerTime() or nil
@@ -485,6 +516,10 @@ local function abandonTimedOutRequest()
         if now - requestStartedAt >= REQUEST_TIMEOUT_SECONDS then
             requestOutstanding = false
             requestStartedAt = nil
+            -- ADR 0323 R10: the clock covers reading too -- a batched read still
+            -- mid-flight past the timeout is abandoned the same way, so its stale
+            -- scheduled batches/grace timer become no-ops (checked by identity).
+            readState = nil
         end
     end
 end
@@ -571,52 +606,81 @@ local DATA_FORMAT_INFO = "v4key!seller1/timeleft,itemCount,minBid,buyoutPrice,cu
     .. "&auction2&auction3!seller2/a1&a2 ...\\n(grouped by itemKey, seller) with "
     .. "auction units being timeleft,itemCount,minBid,buyoutPrice,curBid"
 
--- ADR 0323 R2: `REPLICATE_ITEM_LIST_UPDATE` carries no requester, and the game fires it
--- MANY times per snapshot (measured on the Forever beta). Only the answer to THIS
--- addon's own outstanding request is read at all -- an update with nothing outstanding
--- returns before even calling `GetNumReplicateItems`, and the flag is cleared here so
--- every further firing is ignored until the next `RequestScan()`.
-local function handleReplicateUpdate()
-    if not requestOutstanding then
+-- Record one fully-read row (its item's data loaded, or -- at the grace timeout --
+-- whatever it currently answers regardless) into the read session's accumulators.
+-- Shared by the normal batch walk, the late re-read after ITEM_DATA_LOAD_RESULT, and
+-- the grace timeout's own "record whatever it answers" sweep (ADR 0323 R10/R11).
+local function recordReplicateRow(rs, i, itemID, count, buyoutPrice, minBid, bidAmount)
+    local link = C_AuctionHouse.GetReplicateItemLink and C_AuctionHouse.GetReplicateItemLink(i) or nil
+    local rawTimeLeft = C_AuctionHouse.GetReplicateItemTimeLeft and C_AuctionHouse.GetReplicateItemTimeLeft(i) or nil
+    local v4key = (link and itemLinkToV4Key(link)) or ("i" .. tostring(itemID))
+
+    if not rs.groupAuctions[v4key] then
+        rs.groupAuctions[v4key] = {}
+        rs.groupOrder[#rs.groupOrder + 1] = v4key
+        rs.groupLink[v4key] = link
+    end
+
+    local legacyTimeLeft = replicateTimeLeftToLegacy(rawTimeLeft)
+    rs.groupAuctions[v4key][#rs.groupAuctions[v4key] + 1] = table.concat({
+        ze(legacyTimeLeft), ze(count), ze(minBid), ze(buyoutPrice), ze(bidAmount),
+    }, ",")
+
+    rs.listingsByItemId[itemID] = rs.listingsByItemId[itemID] or {}
+    rs.listingsByItemId[itemID][#rs.listingsByItemId[itemID] + 1] =
+        listingRow(count, buyoutPrice, minBid, bidAmount, legacyTimeLeft)
+
+    noteItemId(itemID)
+end
+
+-- Read one row by index (ADR 0323 R11): a row whose `hasAllInfo` (18th return) is
+-- false is neither recorded nor skipped yet -- its item's data is requested (once
+-- per item id) and the row is parked in `rs.pending`, to be read again by index once
+-- `ITEM_DATA_LOAD_RESULT` reports that item loaded (`onItemDataLoadResult` below).
+-- `C_Item.DoesItemExistByID` false skips the row outright: the client says that item
+-- id does not exist at all, so it is counted and never recorded, never requested.
+local function readRowAtIndex(rs, i)
+    local _name, _texture, count, _qualityID, _usable, _level, _levelType, minBid,
+          _minIncrement, buyoutPrice, bidAmount, _highBidder, _bidderFullName,
+          _owner, _ownerFullName, _saleStatus, itemID, hasAllInfo =
+        C_AuctionHouse.GetReplicateItemInfo(i)
+    if itemID == nil then return end
+
+    if not hasAllInfo then
+        local exists = true
+        if C_Item and C_Item.DoesItemExistByID then
+            exists = C_Item.DoesItemExistByID(itemID)
+        end
+        if not exists then
+            rs.skippedCount = rs.skippedCount + 1
+            return
+        end
+        if not rs.requestedItemIds[itemID] then
+            rs.requestedItemIds[itemID] = true
+            if C_Item and C_Item.RequestLoadItemDataByID then
+                C_Item.RequestLoadItemDataByID(itemID)
+            end
+        end
+        rs.pending[#rs.pending + 1] = { index = i, itemID = itemID }
         return
     end
+
+    recordReplicateRow(rs, i, itemID, count, buyoutPrice, minBid, bidAmount)
+end
+
+-- Land the record/in-memory scan/callbacks ONCE, after the last batch -- exactly as
+-- one scan did before batching existed (ADR 0323 R10). Idempotent by identity
+-- (`readState == rs`): a stale closure from an abandoned read is a no-op.
+local function finishScanRead(rs)
+    if readState ~= rs then return end
+    readState = nil
     requestOutstanding = false
-
-    local n = C_AuctionHouse.GetNumReplicateItems and C_AuctionHouse.GetNumReplicateItems() or 0
-    local groupOrder, groupAuctions, groupLink = {}, {}, {}
-    local listingsByItemId = {}
-
-    for i = 1, n do
-        local _name, _texture, count, _qualityID, _usable, _level, _levelType, minBid,
-              _minIncrement, buyoutPrice, bidAmount, _highBidder, _bidderFullName,
-              _owner, _ownerFullName, _saleStatus, itemID, _hasAllInfo =
-            C_AuctionHouse.GetReplicateItemInfo(i)
-        local link = C_AuctionHouse.GetReplicateItemLink and C_AuctionHouse.GetReplicateItemLink(i) or nil
-        local rawTimeLeft = C_AuctionHouse.GetReplicateItemTimeLeft and C_AuctionHouse.GetReplicateItemTimeLeft(i) or nil
-        local v4key = (link and itemLinkToV4Key(link)) or ("i" .. tostring(itemID))
-
-        if not groupAuctions[v4key] then
-            groupAuctions[v4key] = {}
-            groupOrder[#groupOrder + 1] = v4key
-            groupLink[v4key] = link
-        end
-
-        local legacyTimeLeft = replicateTimeLeftToLegacy(rawTimeLeft)
-        groupAuctions[v4key][#groupAuctions[v4key] + 1] = table.concat({
-            ze(legacyTimeLeft), ze(count), ze(minBid), ze(buyoutPrice), ze(bidAmount),
-        }, ",")
-
-        listingsByItemId[itemID] = listingsByItemId[itemID] or {}
-        listingsByItemId[itemID][#listingsByItemId[itemID] + 1] =
-            listingRow(count, buyoutPrice, minBid, bidAmount, legacyTimeLeft)
-
-        noteItemId(itemID)
-    end
+    requestStartedAt = nil
 
     local tokens = {}
-    for i = 1, #groupOrder do
-        local v4key = groupOrder[i]
-        tokens[#tokens + 1] = v4key .. "!/" .. table.concat(groupAuctions[v4key], "&")
+    for i = 1, #rs.groupOrder do
+        local v4key = rs.groupOrder[i]
+        tokens[#tokens + 1] = v4key .. "!/" .. table.concat(rs.groupAuctions[v4key], "&")
     end
     local dataBlob = table.concat(tokens, " ")
 
@@ -624,14 +688,18 @@ local function handleReplicateUpdate()
     MarketScannerDB.ah = MarketScannerDB.ah or {}
     local ah = MarketScannerDB.ah
 
-    for i = 1, #groupOrder do
-        local v4key = groupOrder[i]
-        updateItemDBEntry(v4key, groupLink[v4key])
+    for i = 1, #rs.groupOrder do
+        local v4key = rs.groupOrder[i]
+        updateItemDBEntry(v4key, rs.groupLink[v4key])
     end
 
     local realm = GetRealmName and GetRealmName() or nil
     local faction = UnitFactionGroup and UnitFactionGroup("player") or nil
     local charName = UnitName and UnitName("player") or nil
+    -- ADR 0323 R11: a skipped row never lands in the record at all, so the listing
+    -- count reported (and recorded) is the total MINUS whatever was skipped -- every
+    -- other row ends up recorded, late or not.
+    local recordedCount = rs.total - rs.skippedCount
     local record = {
         ts = GetServerTime and GetServerTime() or 0,
         realm = realm,
@@ -639,8 +707,8 @@ local function handleReplicateUpdate()
         region = tostring(GetCurrentRegion and GetCurrentRegion() or ""),
         char = (charName and realm) and (charName .. "-" .. realm) or charName,
         shortChar = charName,
-        count = n,
-        itemsCount = #groupOrder,
+        count = recordedCount,
+        itemsCount = #rs.groupOrder,
         dataFormatVersion = 6,
         dataFormatInfo = DATA_FORMAT_INFO,
         data = dataBlob,
@@ -650,16 +718,120 @@ local function handleReplicateUpdate()
     latestScan = {
         ts = record.ts,
         realm = record.realm,
-        listingsByItemId = listingsByItemId,
+        listingsByItemId = rs.listingsByItemId,
     }
 
     runScanCallbacks()
 
-    -- ADR 0323 R3: the finish line, naming the listing count and the distinct item
-    -- (v4key) count -- the absence of this line (a silent refusal, or an ignored
-    -- further firing) is itself the report that no answer came/was recorded.
-    say("MarketScanner: scan finished. " .. tostring(n) .. " listings, "
-        .. tostring(#groupOrder) .. " items.")
+    -- ADR 0323 R3/R11: the finish line, naming the listing count and the distinct
+    -- item (v4key) count -- gaining ", <n> skipped"/", <n> late" clauses, each only
+    -- when its count is non-zero, before the trailing period. The absence of this
+    -- line entirely (a silent refusal, or an ignored further firing) is itself the
+    -- report that no answer came/was recorded.
+    local msg = "MarketScanner: scan finished. " .. tostring(recordedCount)
+        .. " listings, " .. tostring(#rs.groupOrder) .. " items"
+    if rs.skippedCount > 0 then
+        msg = msg .. ", " .. tostring(rs.skippedCount) .. " skipped"
+    end
+    if rs.lateCount > 0 then
+        msg = msg .. ", " .. tostring(rs.lateCount) .. " late"
+    end
+    say(msg .. ".")
+end
+
+-- ADR 0323 R11: once the last batch has landed, finish immediately if nothing is
+-- still pending, or arm the 2s grace timer (once) if something is. Called both right
+-- after the last batch lands and whenever a pending row resolves early (so a scan
+-- whose last pending row loads before the grace timer fires finishes right then,
+-- never waiting out the rest of the window).
+local function checkReadProgress(rs)
+    if rs.nextIndex <= rs.total then return end
+    if #rs.pending == 0 then
+        finishScanRead(rs)
+        return
+    end
+    if rs.graceArmed then return end
+    rs.graceArmed = true
+    C_Timer.After(REPLICATE_GRACE_SECONDS, function()
+        if readState ~= rs then return end
+        for _, entry in ipairs(rs.pending) do
+            local _name, _texture, count, _qualityID, _usable, _level, _levelType,
+                  minBid, _minIncrement, buyoutPrice, bidAmount, _highBidder,
+                  _bidderFullName, _owner, _ownerFullName, _saleStatus, itemID =
+                C_AuctionHouse.GetReplicateItemInfo(entry.index)
+            if itemID ~= nil then
+                recordReplicateRow(rs, entry.index, itemID, count, buyoutPrice,
+                    minBid, bidAmount)
+                rs.lateCount = rs.lateCount + 1
+            end
+        end
+        rs.pending = {}
+        finishScanRead(rs)
+    end)
+end
+
+-- ADR 0323 R10: read at most REPLICATE_BATCH_SIZE rows, then -- if more remain --
+-- schedule the next batch on a LATER frame (C_Timer.After) rather than looping
+-- through the whole answer in one pass.
+local function readNextBatch(rs)
+    if readState ~= rs then return end
+    local endIndex = math.min(rs.nextIndex + REPLICATE_BATCH_SIZE - 1, rs.total)
+    for i = rs.nextIndex, endIndex do
+        readRowAtIndex(rs, i)
+    end
+    rs.nextIndex = endIndex + 1
+
+    if rs.nextIndex <= rs.total then
+        C_Timer.After(0, function() readNextBatch(rs) end)
+        return
+    end
+    checkReadProgress(rs)
+end
+
+-- ADR 0323 R11: a pending row's item finished loading (or definitively failed to) --
+-- re-read it by index. Only a report of SUCCESS retries the read (a failure leaves
+-- it pending for the grace timeout to record whatever it answers); an item id with
+-- no pending row at all (a different item, or already resolved) is a no-op.
+local function onItemDataLoadResult(itemID, success)
+    local rs = readState
+    if not rs or not success then return end
+
+    local toRetry, remaining = {}, {}
+    for _, entry in ipairs(rs.pending) do
+        if entry.itemID == itemID then
+            toRetry[#toRetry + 1] = entry
+        else
+            remaining[#remaining + 1] = entry
+        end
+    end
+    if #toRetry == 0 then return end
+    rs.pending = remaining
+
+    for _, entry in ipairs(toRetry) do
+        readRowAtIndex(rs, entry.index)
+    end
+    checkReadProgress(rs)
+end
+
+-- ADR 0323 R2/R10: `REPLICATE_ITEM_LIST_UPDATE` carries no requester, and the game
+-- fires it MANY times per snapshot (measured on the Forever beta). Only the FIRST
+-- firing that follows this addon's own outstanding request starts a read at all --
+-- every further firing (another addon's own request, or one landing mid-read/after
+-- this one already finished) is ignored outright, never even calling
+-- `GetNumReplicateItems`.
+local function handleReplicateUpdate()
+    if readState ~= nil then return end
+    if not requestOutstanding then return end
+
+    local n = C_AuctionHouse.GetNumReplicateItems and C_AuctionHouse.GetNumReplicateItems() or 0
+    local rs = {
+        total = n, nextIndex = 1,
+        groupOrder = {}, groupAuctions = {}, groupLink = {}, listingsByItemId = {},
+        pending = {}, requestedItemIds = {}, skippedCount = 0, lateCount = 0,
+        graceArmed = false,
+    }
+    readState = rs
+    readNextBatch(rs)
 end
 
 -- ── LEGACY arm: AHDB's own end-of-scan hook, wrapped (moved from AuctionFlipper,
@@ -710,6 +882,8 @@ foundationFrame:RegisterEvent("AUCTION_HOUSE_SHOW")
 foundationFrame:RegisterEvent("AUCTION_HOUSE_CLOSED")
 if isModern then
     foundationFrame:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
+    -- ADR 0323 R11: a pending row's item data finishing (or failing to) load.
+    foundationFrame:RegisterEvent("ITEM_DATA_LOAD_RESULT")
 end
 -- issue #72 -- the real client's own signal that MarketScannerDB now holds its final,
 -- file-backed value (or is genuinely absent on a first-ever login).
@@ -733,9 +907,14 @@ foundationFrame:SetScript("OnEvent", function(self, event, ...)
             -- the close is never recorded either (R2).
             requestOutstanding = false
             requestStartedAt = nil
+            -- ADR 0323 R10: a batched read still mid-flight when the AH closes is
+            -- abandoned the same way (see abandonTimedOutRequest's own comment).
+            readState = nil
         end
     elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
         handleReplicateUpdate()
+    elseif event == "ITEM_DATA_LOAD_RESULT" then
+        onItemDataLoadResult(...)
     elseif event == "ADDON_LOADED" then
         local addonName = ...
         if addonName == "MarketScanner" then

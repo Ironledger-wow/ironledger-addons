@@ -37,6 +37,7 @@
     "C_TooltipInfo.GetItemByID",
     "C_Item.RequestLoadItemDataByID",
     "C_Item.IsItemDataCachedByID",
+    "C_Item.DoesItemExistByID",
     "C_Item.GetItemNameByID",
     "C_Item.GetItemQualityByID",
     "C_Item.GetItemIconByID",

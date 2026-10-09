@@ -220,11 +220,19 @@ AuctionFlipper = {
 --                      price (never the catalog's) was absent or no longer cleared
 --                      margin. Read by the state line with top priority, cleared by
 --                      the next click (onRowClickModern) or restage (Stage()).
+--   queuedItemId    -- ADR 0322 R8 -- a click's item id while the throttle was not
+--                      ready, waiting to be searched on the next
+--                      AUCTION_HOUSE_THROTTLED_SYSTEM_READY. Only the LATEST click
+--                      survives: a further click (on any row) overwrites this
+--                      outright, never queues a second one. Distinct from
+--                      `notReady` (a report for the "search already in flight"
+--                      refusal, which stays immediate and unqueued).
 local modern = {
     itemId = nil, searchInFlight = false, notReady = false,
     kind = nil, tiers = nil, itemKey = nil, itemArmed = nil, itemReason = nil,
     quoteState = "none", quoteItemId = nil, quoteQty = nil,
     quoteUnitPrice = nil, quoteTotal = nil, priceChangedNotice = false,
+    queuedItemId = nil,
 }
 
 local function addMessage(msg)
@@ -364,6 +372,12 @@ end
 -- stale click outcome never survives a fresh scan.
 local function computeModernStateLine()
     local rows = AuctionFlipper.candidates or {}
+    -- ADR 0322 R8 -- a queued click (the throttle was not ready) wins over every
+    -- state below except nothing: the search has not been sent yet, so there is
+    -- nothing else to report about it.
+    if modern.queuedItemId ~= nil then
+        return "Waiting for the auction house to be ready."
+    end
     if modern.notReady then
         return "The auction house is not ready. Click the row again."
     end
@@ -432,6 +446,7 @@ end
 local function computeModernBuyButton()
     local rows = AuctionFlipper.candidates or {}
     if #rows == 0 then return false, "Buy" end
+    if modern.queuedItemId ~= nil then return false, "Buy" end
     if modern.notReady then return false, "Buy" end
     if modern.quoteState == "quoted" then
         local vendorPrice = MarketScanner.GetVendorPrice(modern.quoteItemId) or 0
@@ -1428,7 +1443,26 @@ local function cancelOutstandingQuote()
     clearQuoteFields()
 end
 
--- R1/R4 -- the ONLY place this arm ever selects a row and sends a search.
+-- Shared by a live click and the queued click's own flush on
+-- AUCTION_HOUSE_THROTTLED_SYSTEM_READY (ADR 0322 R8) -- arms `itemId` and sends its
+-- search. R9: separateOwnerItems is ALWAYS false, the value the client's own UI
+-- sends -- a row's kind (commodity/item) is unknown until the answer names it, so
+-- the argument can never differ by kind.
+local function startModernSearch(itemId)
+    modern.notReady = false
+    modern.priceChangedNotice = false
+    modern.itemId = itemId
+    modern.kind = nil
+    modern.tiers = nil
+    modern.itemArmed = nil
+    modern.itemReason = nil
+    modern.itemKey = C_AuctionHouse.MakeItemKey(itemId)
+    modern.searchInFlight = true
+    C_AuctionHouse.SendSearchQuery(modern.itemKey, {}, false)
+end
+
+-- R1/R4/R8 -- the ONLY place this arm ever selects a row and sends (or queues) a
+-- search.
 local function onRowClickModern(i, button)
     cancelOutstandingQuote()
 
@@ -1442,6 +1476,7 @@ local function onRowClickModern(i, button)
         modern.searchInFlight = false
         modern.notReady = false
         modern.priceChangedNotice = false
+        modern.queuedItemId = nil
         refreshWindow()
         return
     end
@@ -1449,25 +1484,41 @@ local function onRowClickModern(i, button)
     local c = AuctionFlipper.candidates and AuctionFlipper.candidates[i]
     if not c then return end
 
-    -- R4: the search is sent ONLY while the throttle is ready, and never while a
-    -- search this addon already sent is still outstanding -- either refuses with no
-    -- call at all, reported as not ready rather than silently doing nothing.
-    if not C_AuctionHouse.IsThrottledMessageSystemReady() or modern.searchInFlight then
+    -- R4 (unchanged): a search already in flight refuses a further click outright
+    -- -- there is no later event to flush a QUEUED click against here, only the
+    -- in-flight search's own answer, so queuing would never be flushed.
+    if modern.searchInFlight then
         modern.notReady = true
         refreshWindow()
         return
     end
 
-    modern.notReady = false
-    modern.priceChangedNotice = false
-    modern.itemId = c.itemId
-    modern.kind = nil
-    modern.tiers = nil
-    modern.itemArmed = nil
-    modern.itemReason = nil
-    modern.itemKey = C_AuctionHouse.MakeItemKey(c.itemId)
-    modern.searchInFlight = true
-    C_AuctionHouse.SendSearchQuery(modern.itemKey, {}, false)
+    -- ADR 0322 R8 (amending R4): the throttle not being ready no longer refuses
+    -- the click outright -- it queues this row's search, replacing whatever was
+    -- queued before (only the LATEST click survives the wait), and sends it on the
+    -- next AUCTION_HOUSE_THROTTLED_SYSTEM_READY (onThrottleReady below).
+    if not C_AuctionHouse.IsThrottledMessageSystemReady() then
+        modern.notReady = false
+        modern.queuedItemId = c.itemId
+        refreshWindow()
+        return
+    end
+
+    modern.queuedItemId = nil
+    startModernSearch(c.itemId)
+    refreshWindow()
+end
+
+-- ADR 0322 R8 -- flush a queued click's search once the throttle reports ready. A
+-- stray/duplicate READY event with nothing queued (or a search already somehow in
+-- flight) is a no-op.
+local function onThrottleReady()
+    if modern.queuedItemId == nil then return end
+    if modern.searchInFlight then return end
+    if not C_AuctionHouse.IsThrottledMessageSystemReady() then return end
+    local itemId = modern.queuedItemId
+    modern.queuedItemId = nil
+    startModernSearch(itemId)
     refreshWindow()
 end
 
@@ -1490,7 +1541,12 @@ local function onCommoditySearchResultsUpdated(itemID)
     local tiers = {}
     for i = 1, n do
         local r = C_AuctionHouse.GetCommoditySearchResultInfo(itemID, i)
-        if r then tiers[#tiers + 1] = { unitPrice = r.unitPrice, quantity = r.quantity } end
+        -- ADR 0322 R9 -- a tier carrying the operator's own (or account-wide) stock
+        -- is excluded from D4a's quantity/price computation entirely, never merely
+        -- deprioritized: it is not this addon's to buy out from under itself.
+        if r and not r.containsOwnerItem and not r.containsAccountItem then
+            tiers[#tiers + 1] = { unitPrice = r.unitPrice, quantity = r.quantity }
+        end
     end
     modern.tiers = tiers
 
@@ -1535,7 +1591,10 @@ local function onItemSearchResultsUpdated(itemKey)
     local best, bestMargin, reason, reasonRank = nil, nil, nil, 0
     for i = 1, n do
         local r = C_AuctionHouse.GetItemSearchResultInfo(modern.itemKey, i)
-        if r then
+        -- ADR 0322 R9 -- the client refuses "You can't buy your own auction": a
+        -- result carrying the operator's own (or account-wide) stock is never
+        -- buyable, excluded here before any rail below ever judges it.
+        if r and not r.containsOwnerItem and not r.containsAccountItem then
             local buyout = r.buyoutAmount
             if not buyout or buyout <= 0 then
                 if REASON_RANK["no buyout"] > reasonRank then
@@ -2241,6 +2300,8 @@ else
     button:RegisterEvent("ITEM_SEARCH_RESULTS_UPDATED")
     button:RegisterEvent("COMMODITY_PRICE_UPDATED")
     button:RegisterEvent("COMMODITY_PURCHASE_SUCCEEDED")
+    -- ADR 0322 R8 -- flushes a click queued while the throttle was not ready.
+    button:RegisterEvent("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
 end
 button:SetScript("OnEvent", function(self, event, ...)
     if event == "AUCTION_HOUSE_SHOW" then
@@ -2256,6 +2317,9 @@ button:SetScript("OnEvent", function(self, event, ...)
         -- ADR 0322 D4b -- the modern arm's own equivalent: an outstanding commodity
         -- quote cannot survive the auction house closing either.
         cancelOutstandingQuote()
+        -- ADR 0322 R8 -- a click queued against the throttle cannot survive the
+        -- auction house closing either; nothing is left to send it to.
+        modern.queuedItemId = nil
         -- ADR 0323 R6 -- closing the auction house abandons an outstanding scan
         -- request the same way the 30s timeout does, except the label reverts to
         -- the PREVIOUS landed scan's age rather than "No answer" (voluntarily
@@ -2277,6 +2341,8 @@ button:SetScript("OnEvent", function(self, event, ...)
         onCommodityPriceUpdated(...)
     elseif event == "COMMODITY_PURCHASE_SUCCEEDED" then
         onCommodityPurchaseSucceeded()
+    elseif event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" then
+        onThrottleReady()
     end
 end)
 button:SetScript("OnClick", function() AuctionFlipper.Execute() end)
