@@ -1,7 +1,11 @@
 {
-  "_about": "In-game measurement of the Legacy System on the Forever beta client, build 1.60.1.70291 (interface 16001), 2026-10-08 19:23 to 19:30 local, for ADR 0375 Q1. One level 13 Horde character on Classic Beta PvP 2, whose account had been granted 16 Legacy points by the 2026-10-08 build. Taken by LegacyProbe, a throwaway read-only addon (events observed, C_Traits calls observed with hooksecurefunc post-hooks, every read a pure getter under pcall, a secret value recorded as '<secret>'). The probe read exactly what the client's own Blizzard_LegacySystem code reads (extracted from CASC at the same build). Player names and GUIDs are dropped.",
+  "_about": "In-game measurement of the Legacy System on the Forever beta client, build 1.60.1.70291 (interface 16001), 2026-10-08 19:23 to 20:00 local, for ADR 0375 Q1. Two Horde characters on Classic Beta PvP 2 (levels 13 and 11), whose account had been granted 16 Legacy points by the 2026-10-08 build. Taken by LegacyProbe, a throwaway read-only addon (events observed, C_Traits calls observed with hooksecurefunc post-hooks, every read a pure getter under pcall, a secret value recorded as '<secret>'). The probe read exactly what the client's own Blizzard_LegacySystem code reads (extracted from CASC at the same build). Player names and GUIDs are dropped.",
   "product": "wow_classic_beta",
-  "build": ["1.60.1", "70291", 16001],
+  "build": [
+    "1.60.1",
+    "70291",
+    16001
+  ],
   "constants": {
     "_about": "Constants.LegacyConsts, read in game; identical to LegacyConstantsDocumentation.lua at this build.",
     "LEGACY_REWARD_TRACK_FACTION_ID": 2802,
@@ -13,10 +17,23 @@
   },
   "account": {
     "C_MajorFactions.GetCurrentRenownLevel(2802)": 16,
-    "C_MajorFactions.GetMajorFactionData(2802)": {"name": "Legacy Track", "factionID": 2802, "renownLevel": 16, "maxLevel": 90, "isUnlocked": true, "renownLevelThreshold": 1, "hideRenownLevelUpToast": true},
+    "C_MajorFactions.GetMajorFactionData(2802)": {
+      "name": "Legacy Track",
+      "factionID": 2802,
+      "renownLevel": 16,
+      "maxLevel": 90,
+      "isUnlocked": true,
+      "renownLevelThreshold": 1,
+      "hideRenownLevelUpToast": true
+    },
     "C_Traits.GetMaxAvailableTraitCurrency(4225, false)": 81,
     "C_Traits.GetMaxAvailableTraitCurrency(4225, true)": 16,
-    "C_Traits.GetTraitCurrencyInfo(4225)": [0, 2, null, 135884],
+    "C_Traits.GetTraitCurrencyInfo(4225)": [
+      0,
+      2,
+      null,
+      135884
+    ],
     "meaning": "The renown level (16) is the points earned, which the client's window stores as renownCurrency. The client's window shows 'renownCurrency / GetMaxAvailableTraitCurrency(4225, false)', here 16 / 81, so 81 is the window's 'out of' figure, not what can be spent. GetMaxAvailableTraitCurrency(4225, true) answered 16, equal to the tree currency's maxQuantity below."
   },
   "config": {
@@ -30,20 +47,39 @@
     "PurchaseRank": "C_Traits.PurchaseRank(config, node) stages a rank: ConfigHasStagedChanges turns true, GetTreeCurrencyInfo(config, tree, false) moves by one point, GetTreeCurrencyInfo(config, tree, true) does not.",
     "RollbackConfig": "C_Traits.RollbackConfig(config) discards every staged rank: both currency reads return to the committed values and ConfigHasStagedChanges turns false.",
     "CommitConfig": "C_Traits.CommitConfig(config) applies the staged ranks; TRAIT_CONFIG_UPDATED(config) fired once 0.3 s later, at which point ConfigHasStagedChanges was false and the committed (excludeStaged) currency had moved.",
-    "ResetTree": "C_Traits.ResetTree(config, 1187) staged a refund of the Professions tree only (spent 16 to 10, the 6 points in it), leaving the committed spend at 16. It was not committed in this session, so the respec cost was not observed (money unchanged).",
+    "ResetTree": "C_Traits.ResetTree(config, 1187) staged a refund of the Professions tree only (spent 16 to 10, the 6 points in it), leaving the committed spend at 16. It was not committed in this session, so the respec cost was not observed (money unchanged). A relog 11 minutes later read the committed build with the Professions points still spent (Bountiful Harvest 5/5, Luremaster 1/2): a staged reset not committed is discarded at logout.",
     "node_reads_show_staged_state": "C_Traits.GetNodeInfo(config, node) reported the staged ranks: after the staged reset, the two Professions nodes read activeRank 0 while the committed spend still counted them."
   },
   "events": {
     "TRAIT_NODE_CHANGED": "fired 103 times, on every staged change",
     "TRAIT_TREE_CURRENCY_INFO_UPDATED": "fired 72 times, on every staged change",
-    "TRAIT_CONFIG_UPDATED": "fired once, after CommitConfig, carrying the config id",
+    "TRAIT_CONFIG_UPDATED": "fired once after each CommitConfig, carrying the committed config's id. It ALSO fired for the second character's class-talent config (9962034, nodes 105774 and 105779) when talent points were committed in the same session, so a Legacy capture triggered by it must act only for the Legacy config id.",
     "not_seen": "No point was earned in the session, so MAJOR_FACTION_RENOWN_LEVEL_CHANGED and ACHIEVEMENT_EARNED were not observed; TRAIT_CONFIG_LIST_UPDATED, TRAIT_CONFIG_CREATED and TRAIT_TREE_CHANGED did not fire."
   },
   "nodes_committed": {
     "_about": "The build committed at 19:28: 16 points. Read through GetNodeInfo, GetEntryInfo, GetDefinitionInfo and C_Spell.GetSpellName after the staged reset, so only the Adventure nodes show; the Professions spend (6 points, nodes 110291 x5 and 110293 x1) is known from the PurchaseRank calls and the committed currency.",
     "adventure": [
-      {"nodeID": 110298, "activeRank": 5, "maxRanks": 5, "entryID": 137371, "spellName": "Talented", "groupIDs": [12445, 12449]},
-      {"nodeID": 110301, "activeRank": 5, "maxRanks": 5, "entryID": 136855, "spellName": "Well Rested", "groupIDs": [12449]}
+      {
+        "nodeID": 110298,
+        "activeRank": 5,
+        "maxRanks": 5,
+        "entryID": 137371,
+        "spellName": "Talented",
+        "groupIDs": [
+          12445,
+          12449
+        ]
+      },
+      {
+        "nodeID": 110301,
+        "activeRank": 5,
+        "maxRanks": 5,
+        "entryID": 136855,
+        "spellName": "Well Rested",
+        "groupIDs": [
+          12449
+        ]
+      }
     ]
   },
   "challenges": {
@@ -53,9 +89,17 @@
   },
   "secrecy": "No read returned a secret value.",
   "not_measured": [
-    "a second character on the same account (whether its config is its own, and its spend independent)",
-    "a point being earned (which events fire, and what changes)",
+    "a point being earned (disabled on the beta)",
     "a committed reset (the respec cost and what is refunded)",
-    "a character whose Legacy window has never opened on any session, and one below any unlock level"
-  ]
+    "a character whose Legacy window has never been opened"
+  ],
+  "second_character": {
+    "_about": "A level 11 character on the same account and realm, 19:58.",
+    "own_config": "GetConfigIDByTreeID answered 9962037 for all three trees, a different config from the first character's 6714372.",
+    "own_pool": "Its pool read 16/16/0 at login while the first character's was fully spent (0/16/16): each character spends its own copy of the points, independently.",
+    "account_figures_identical": "Renown level 16, GetMaxAvailableTraitCurrency(4225, false) 81 and (4225, true) 16, the same as on the first character.",
+    "committed": "10 points in Adventure (Talented 5/5, Well Rested 5/5), 6 left unspent."
+  },
+  "refund": "Every Legacy node read canRefundRank false and every tree cannotRefund true: a point is returned only by C_Traits.ResetTree on a whole tree, never per rank.",
+  "earning": "Not measurable on the beta: Legacy point earning is disabled there, and the 16 points were granted by the developers for testing (operator, 2026-10-08)."
 }
