@@ -217,5 +217,607 @@
       "result": "The next rank of a partly bought node answers with its own description (the value at that rank), so the game's 'Next rank' line can be reproduced. Only a node with no rank bought answered without a description."
     },
     "secrecy": "No line was secret."
+  },
+  "visual_states": {
+    "_about": "ADR 0380 Q1. Each Legacy talent button's own state, number, number colour and frame, read off the OPEN Legacy window by LegacyProbe /lgp ui (2026-10-09 13:29-13:30) on a character with 0 of 16 points left (3 Professions, 10 Adventure, 3 Progression), with the same login's GetNodeInfo read (window closed) as inputs. State names are TalentButtonUtil.BaseVisualState (1 normal, 2 gated, 3 disabled, 4 locked, 5 selectable, 6 maxed).",
+    "cost": "Every node's C_Traits.GetNodeCost and the button's own GetTraitCurrenciesCost is one point of currency 4225 per rank; CanAfford is false for every node with 0 points left. canPurchaseRank stays true with 0 points left (it does not include the cost).",
+    "colours": "The Legacy window draws normal (bought, not buyable now) with a GREEN number (0.1, 1, 0.1) and the Legacy-Tree-Frame-icon-frame-Green frame, unlike the shared GetColorForBaseVisualState, which names yellow for normal. Maxed: yellow (1, 1, 0) and Legacy-Tree-Frame-icon-frame. Gated, locked and disabled: no number, Legacy-Tree-Frame-icon-frame-disable. Selectable (seen on the 12:30 read with points left, and the operator's screenshot): a green number and the Green frame.",
+    "rule_check": "CalculateVisualState's order over the GetNodeInfo inputs, with 'affordable' = the build's unspent points >= the node's cost, gives the window's state for all 27 buttons.",
+    "buttons": [
+      {
+        "tree": "professions",
+        "nodeID": 110284,
+        "state": "gated",
+        "number": null,
+        "numberColor": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame-disable",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 0,
+          "ranksPurchased": 0,
+          "maxRanks": 1,
+          "canPurchaseRank": false,
+          "isAvailable": false,
+          "meetsEdgeRequirements": false,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "professions",
+        "nodeID": 110286,
+        "state": "gated",
+        "number": null,
+        "numberColor": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame-disable",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 0,
+          "ranksPurchased": 0,
+          "maxRanks": 2,
+          "canPurchaseRank": false,
+          "isAvailable": false,
+          "meetsEdgeRequirements": true,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "professions",
+        "nodeID": 110289,
+        "state": "gated",
+        "number": null,
+        "numberColor": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame-disable",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 0,
+          "ranksPurchased": 0,
+          "maxRanks": 5,
+          "canPurchaseRank": false,
+          "isAvailable": false,
+          "meetsEdgeRequirements": true,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "professions",
+        "nodeID": 110290,
+        "state": "disabled",
+        "number": null,
+        "numberColor": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame-disable",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 0,
+          "ranksPurchased": 0,
+          "maxRanks": 5,
+          "canPurchaseRank": true,
+          "isAvailable": true,
+          "meetsEdgeRequirements": true,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "professions",
+        "nodeID": 110291,
+        "state": "normal",
+        "number": "3",
+        "numberColor": [
+          0.1,
+          1,
+          0.1
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame-Green",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 3,
+          "ranksPurchased": 3,
+          "maxRanks": 5,
+          "canPurchaseRank": true,
+          "isAvailable": true,
+          "meetsEdgeRequirements": true,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "professions",
+        "nodeID": 110292,
+        "state": "gated",
+        "number": null,
+        "numberColor": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame-disable",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 0,
+          "ranksPurchased": 0,
+          "maxRanks": 3,
+          "canPurchaseRank": false,
+          "isAvailable": false,
+          "meetsEdgeRequirements": false,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "professions",
+        "nodeID": 110293,
+        "state": "gated",
+        "number": null,
+        "numberColor": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame-disable",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 0,
+          "ranksPurchased": 0,
+          "maxRanks": 2,
+          "canPurchaseRank": false,
+          "isAvailable": false,
+          "meetsEdgeRequirements": true,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "professions",
+        "nodeID": 113506,
+        "state": "locked",
+        "number": null,
+        "numberColor": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame-disable",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 0,
+          "ranksPurchased": 0,
+          "maxRanks": 1,
+          "canPurchaseRank": false,
+          "isAvailable": true,
+          "meetsEdgeRequirements": false,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "professions",
+        "nodeID": 113508,
+        "state": "disabled",
+        "number": null,
+        "numberColor": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame-disable",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 0,
+          "ranksPurchased": 0,
+          "maxRanks": 1,
+          "canPurchaseRank": false,
+          "isAvailable": true,
+          "meetsEdgeRequirements": true,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "adventure",
+        "nodeID": 110296,
+        "state": "disabled",
+        "number": null,
+        "numberColor": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame-disable",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 0,
+          "ranksPurchased": 0,
+          "maxRanks": 5,
+          "canPurchaseRank": true,
+          "isAvailable": true,
+          "meetsEdgeRequirements": true,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "adventure",
+        "nodeID": 110298,
+        "state": "maxed",
+        "number": "5",
+        "numberColor": [
+          1,
+          1,
+          0
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 5,
+          "ranksPurchased": 5,
+          "maxRanks": 5,
+          "canPurchaseRank": false,
+          "isAvailable": true,
+          "meetsEdgeRequirements": true,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "adventure",
+        "nodeID": 110300,
+        "state": "locked",
+        "number": null,
+        "numberColor": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame-disable",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 0,
+          "ranksPurchased": 0,
+          "maxRanks": 1,
+          "canPurchaseRank": false,
+          "isAvailable": true,
+          "meetsEdgeRequirements": false,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "adventure",
+        "nodeID": 110301,
+        "state": "maxed",
+        "number": "5",
+        "numberColor": [
+          1,
+          1,
+          0
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 5,
+          "ranksPurchased": 5,
+          "maxRanks": 5,
+          "canPurchaseRank": false,
+          "isAvailable": true,
+          "meetsEdgeRequirements": true,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "adventure",
+        "nodeID": 110303,
+        "state": "disabled",
+        "number": null,
+        "numberColor": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame-disable",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 0,
+          "ranksPurchased": 0,
+          "maxRanks": 2,
+          "canPurchaseRank": true,
+          "isAvailable": true,
+          "meetsEdgeRequirements": true,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "adventure",
+        "nodeID": 110304,
+        "state": "disabled",
+        "number": null,
+        "numberColor": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame-disable",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 0,
+          "ranksPurchased": 0,
+          "maxRanks": 3,
+          "canPurchaseRank": true,
+          "isAvailable": true,
+          "meetsEdgeRequirements": true,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "adventure",
+        "nodeID": 110305,
+        "state": "disabled",
+        "number": null,
+        "numberColor": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame-disable",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 0,
+          "ranksPurchased": 0,
+          "maxRanks": 2,
+          "canPurchaseRank": true,
+          "isAvailable": true,
+          "meetsEdgeRequirements": true,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "adventure",
+        "nodeID": 113510,
+        "state": "locked",
+        "number": null,
+        "numberColor": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame-disable",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 0,
+          "ranksPurchased": 0,
+          "maxRanks": 1,
+          "canPurchaseRank": false,
+          "isAvailable": true,
+          "meetsEdgeRequirements": false,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "adventure",
+        "nodeID": 113511,
+        "state": "disabled",
+        "number": null,
+        "numberColor": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame-disable",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 0,
+          "ranksPurchased": 0,
+          "maxRanks": 1,
+          "canPurchaseRank": false,
+          "isAvailable": true,
+          "meetsEdgeRequirements": true,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "progression",
+        "nodeID": 110309,
+        "state": "gated",
+        "number": null,
+        "numberColor": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame-disable",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 0,
+          "ranksPurchased": 0,
+          "maxRanks": 1,
+          "canPurchaseRank": false,
+          "isAvailable": false,
+          "meetsEdgeRequirements": false,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "progression",
+        "nodeID": 110313,
+        "state": "maxed",
+        "number": "3",
+        "numberColor": [
+          1,
+          1,
+          0
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 3,
+          "ranksPurchased": 3,
+          "maxRanks": 3,
+          "canPurchaseRank": false,
+          "isAvailable": true,
+          "meetsEdgeRequirements": true,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "progression",
+        "nodeID": 110314,
+        "state": "gated",
+        "number": null,
+        "numberColor": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame-disable",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 0,
+          "ranksPurchased": 0,
+          "maxRanks": 5,
+          "canPurchaseRank": false,
+          "isAvailable": false,
+          "meetsEdgeRequirements": true,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "progression",
+        "nodeID": 110315,
+        "state": "disabled",
+        "number": null,
+        "numberColor": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame-disable",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 0,
+          "ranksPurchased": 0,
+          "maxRanks": 2,
+          "canPurchaseRank": true,
+          "isAvailable": true,
+          "meetsEdgeRequirements": true,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "progression",
+        "nodeID": 110316,
+        "state": "gated",
+        "number": null,
+        "numberColor": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame-disable",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 0,
+          "ranksPurchased": 0,
+          "maxRanks": 2,
+          "canPurchaseRank": false,
+          "isAvailable": false,
+          "meetsEdgeRequirements": true,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "progression",
+        "nodeID": 110318,
+        "state": "disabled",
+        "number": null,
+        "numberColor": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame-disable",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 0,
+          "ranksPurchased": 0,
+          "maxRanks": 5,
+          "canPurchaseRank": true,
+          "isAvailable": true,
+          "meetsEdgeRequirements": true,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "progression",
+        "nodeID": 110319,
+        "state": "gated",
+        "number": null,
+        "numberColor": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame-disable",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 0,
+          "ranksPurchased": 0,
+          "maxRanks": 5,
+          "canPurchaseRank": false,
+          "isAvailable": false,
+          "meetsEdgeRequirements": true,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "progression",
+        "nodeID": 113512,
+        "state": "locked",
+        "number": null,
+        "numberColor": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame-disable",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 0,
+          "ranksPurchased": 0,
+          "maxRanks": 1,
+          "canPurchaseRank": false,
+          "isAvailable": true,
+          "meetsEdgeRequirements": false,
+          "isVisible": true
+        }
+      },
+      {
+        "tree": "progression",
+        "nodeID": 113513,
+        "state": "disabled",
+        "number": null,
+        "numberColor": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "frame": "Legacy-Tree-Frame-icon-frame-disable",
+        "cost": 1,
+        "inputs": {
+          "activeRank": 0,
+          "ranksPurchased": 0,
+          "maxRanks": 1,
+          "canPurchaseRank": false,
+          "isAvailable": true,
+          "meetsEdgeRequirements": true,
+          "isVisible": true
+        }
+      }
+    ]
   }
 }
