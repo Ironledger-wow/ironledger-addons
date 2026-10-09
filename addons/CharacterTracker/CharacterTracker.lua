@@ -4909,7 +4909,11 @@ local handlers = {
         if type(tips) ~= "table" then return false end
         local forBuild = tips[build]
         if type(forBuild) ~= "table" then return false end
-        return forBuild[id] ~= nil
+        -- Only an entry in the D2 shape was stored through the D5 completeness checks;
+        -- a 0345 bare line array saved earlier on this same build never was, so it is
+        -- walked again and the complete capture replaces it.
+        local entry = forBuild[id]
+        return type(entry) == "table" and entry.lines ~= nil
     end
 
     -- D7: drop the transmog-appearance lines (exact equality on the left text, present
