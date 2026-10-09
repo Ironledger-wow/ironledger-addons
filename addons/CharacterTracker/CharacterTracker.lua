@@ -4754,13 +4754,13 @@ local handlers = {
 }
 
 -- ── Item tooltip capture walk (ADR 0345 D1-D3) ────────────────────────────────
--- Walks a generated catalog of item ids (`CharacterTrackerItemCatalog`, staged by
--- ItemCatalog.lua ahead of this file, D6), capturing each item's rendered
--- tooltip via C_TooltipInfo.GetItemByID once the client has actually cached its
--- data (C_Item.RequestLoadItemDataByID / C_Item.IsItemDataCachedByID).
--- Existence-gated (0321 D1): a client lacking any of the three APIs, or with no
--- catalog entry at all for its own running version, never touches
--- CharacterTrackerDB.itemTooltips.
+-- Walks a list of item ids handed to `CharacterTrackerWalkAPI.start(ids)` (ADR 0377 D2;
+-- the list and the window live in the separate CaptureWalk addon, and PLAYER_LOGIN starts
+-- nothing), capturing each item's rendered tooltip via C_TooltipInfo.GetItemByID once the
+-- client has actually cached its data (C_Item.RequestLoadItemDataByID /
+-- C_Item.IsItemDataCachedByID).
+-- Existence-gated (0321 D1): a client lacking any of the walk's APIs answers
+-- start() 'unsupported' and never touches CharacterTrackerDB.itemTooltips.
 --
 -- Hung ENTIRELY off `handlers` (an EXISTING top-level local) rather than adding a
 -- new persistent top-level local of its own: the main chunk sits near Lua 5.1's
@@ -4786,7 +4786,6 @@ local handlers = {
         "TRANSMOGRIFY_TOOLTIP_ITEM_UNKNOWN_APPEARANCE_KNOWN",
     }
 
-    local walkStarted = false
     local build = nil
     local catalogIds = {}
     local cursor = 1
@@ -4805,6 +4804,15 @@ local handlers = {
     local failed = {}     -- itemID -> "not_found" | "not_loaded": finished for the session
     local awaited = {}    -- product itemID -> { [host key] = onFail }: hosts waiting on it
     local clocks = { walk = 0, link = 0 }   -- non-combat ticks per ticker
+    -- ADR 0377 D2: the walk's run state. mode: idle | active | manual (operator paused) |
+    -- stopped | done; 'paused_combat' is never stored, it is derived live from the lockdown.
+    local walkMode = "idle"
+    local walkIds = {}      -- itemID -> true: in this walk's list (after the resume check)
+    local counted = {}      -- itemID -> true: captured or skipped this walk
+    local capturedCount, alreadyCount = 0, 0
+    local skipCount = { placeholder = 0, spell = 0, unstable = 0, no_tooltip = 0,
+                        not_found = 0, not_loaded = 0 }
+    local activeAcc, segStart = 0, nil   -- walking seconds banked, and the open segment's start
 
     -- The client's item tooltip-data type (D7), or nil when the client has no such enum
     -- (the capture then does nothing: an embedded item could not be recognised).
@@ -5053,8 +5061,16 @@ local handlers = {
         return clocks[owner] - at >= NOT_LOADED_TICKS
     end
 
+    -- A walk id that ended without a capture: count it once under its reason.
+    local function countSkip(key, reason)
+        if not (walkIds[key] and not counted[key] and skipCount[reason] ~= nil) then return end
+        counted[key] = true
+        skipCount[reason] = skipCount[reason] + 1
+    end
+
     -- Record a finished-for-the-session failure under `key` (item id or item string).
     local function failKey(key, reason)
+        countSkip(key, reason)
         ensureSection("itemTooltipSkipped")[key] = reason
         local st = tracks[key]
         if not st then st = { n = 0 }; tracks[key] = st end
@@ -5150,6 +5166,7 @@ local handlers = {
         end
         if not waiting and st.n >= MAX_TOOLTIP_ATTEMPTS then
             ensureSection("itemTooltipSkipped")[key] = failedCheck
+            countSkip(key, failedCheck)
             st.done = true
             return true
         end
@@ -5164,6 +5181,10 @@ local handlers = {
         entry["quality"] = meta.quality
         entry["icon"] = meta.icon
         ensureSection("itemTooltips")[id] = entry
+        if walkIds[id] and not counted[id] then
+            counted[id] = true
+            capturedCount = capturedCount + 1
+        end
     end
 
     local function finish(id)
@@ -5188,20 +5209,34 @@ local handlers = {
             function() return C_TooltipInfo.GetItemByID(id) end,
             function(mapped) return storeItem(id, mapped) end, "walk", true,
             function() finish(id) end)
-        if done then finish(id) end
+        if done then
+            countSkip(id, "no_tooltip")   -- finished with neither a capture nor a reason (secret value)
+            finish(id)
+        end
     end
 
     local function walkComplete()
         return cursor > #catalogIds and next(pending) == nil
     end
 
-    -- One tick (R6): out of combat only. (a) re-check every still-pending id for
-    -- a cache flip a poll must discover even with no ITEM_DATA_LOAD_RESULT ever
-    -- firing; (b) request the next up to BATCH_SIZE NEW ids, skipping ids
-    -- already stored for this build (that skip costs no batch budget). Each id runs
-    -- under its own pcall so one raising item never unwinds its neighbours.
+    -- ADR 0377 D2: walking seconds are banked in segments; a segment is open only while the
+    -- walk is active (not operator-paused) and the client is out of combat.
+    local function now() return GetTime and GetTime() or 0 end
+    local function accrue()
+        if segStart then activeAcc = activeAcc + (now() - segStart); segStart = nil end
+    end
+    local function beginSegment()
+        if walkMode == "active" and segStart == nil and not InCombatLockdown() then
+            segStart = now()
+        end
+    end
+
+    -- One tick (R6): out of combat, and not operator-paused, only. (a) re-check every
+    -- still-pending id for a cache flip a poll must discover even with no
+    -- ITEM_DATA_LOAD_RESULT ever firing; (b) request the next up to BATCH_SIZE NEW ids.
+    -- Each id runs under its own pcall so one raising item never unwinds its neighbours.
     local function tick()
-        if InCombatLockdown() then return end
+        if walkMode ~= "active" or InCombatLockdown() then return end
         clocks.walk = clocks.walk + 1
         for id in pairs(pending) do pcall(tryCapture, id) end
         local requestedThisTick = 0
@@ -5209,44 +5244,17 @@ local handlers = {
             local id = catalogIds[cursor]
             cursor = cursor + 1
             if not finished[id] then
-                if alreadyStored(id) then
-                    finish(id)
-                else
-                    requestOnce(id, "walk")
-                    requestedThisTick = requestedThisTick + 1
-                    pending[id] = true
-                    pcall(tryCapture, id)   -- may already be cached this same tick
-                end
+                requestOnce(id, "walk")
+                requestedThisTick = requestedThisTick + 1
+                pending[id] = true
+                pcall(tryCapture, id)   -- may already be cached this same tick
             end
         end
-        if walkComplete() and ticker then
-            ticker:Cancel()
-            ticker = nil
+        if walkComplete() then
+            accrue()
+            walkMode = "done"
+            if ticker then ticker:Cancel(); ticker = nil end
         end
-    end
-
-    -- R1: parse the catalog CSV once at walk start -- non-integer tokens
-    -- skipped, duplicates walked once, order preserved.
-    local function parseCatalog(csv)
-        local ids, seen = {}, {}
-        local start, len = 1, #csv
-        while start <= len + 1 do
-            local commaPos = string.find(csv, ",", start, true)
-            local token
-            if commaPos then
-                token = string.sub(csv, start, commaPos - 1)
-                start = commaPos + 1
-            else
-                token = string.sub(csv, start)
-                start = len + 2
-            end
-            local n = tonumber(token)
-            if n and n == math.floor(n) and not seen[n] then
-                seen[n] = true
-                ids[#ids + 1] = n
-            end
-        end
-        return ids
     end
 
     local function spellApisPresent()
@@ -5254,28 +5262,114 @@ local handlers = {
             and C_Spell.IsSpellDataCached and C_Spell.RequestLoadSpellData
     end
 
-    local function startItemTooltipWalk()
-        if walkStarted then return end
+    -- D2: the engine gate. Returns the running build number, or nil when the walk cannot run.
+    local function walkGate()
         if not (C_TooltipInfo and C_TooltipInfo.GetItemByID
                 and C_Item and C_Item.RequestLoadItemDataByID
-                and C_Item.IsItemDataCachedByID and spellApisPresent()) then
-            return
+                and C_Item.IsItemDataCachedByID and spellApisPresent()
+                and C_Timer and C_Timer.NewTicker) then
+            return nil
         end
-        if type(CharacterTrackerItemCatalog) ~= "table" then return end
-        if itemDataType() == nil then return end   -- D7 gate: no way to recognise a product
-        local version, buildNumber = GetBuildInfo()
-        if buildNumber == nil then return end
-        local csv = CharacterTrackerItemCatalog[version]
-        if type(csv) ~= "string" then return end
-        walkStarted = true
-        build = buildNumber
-        writeStrings()
-        catalogIds = parseCatalog(csv)
-        if #catalogIds == 0 then return end
-        if C_Timer and C_Timer.NewTicker then
-            ticker = C_Timer.NewTicker(0.2, tick)
-        end
+        if itemDataType() == nil then return nil end   -- D7 gate: no way to recognise a product
+        local _, buildNumber = GetBuildInfo()
+        return buildNumber
     end
+
+    local function startWalk(ids)
+        if type(ids) ~= "table" then return false, "invalid" end
+        if walkMode == "active" or walkMode == "manual" then return false, "already_running" end
+        local buildNumber = walkGate()
+        if buildNumber == nil then return false, "unsupported" end
+        build = buildNumber
+        -- the walk's own copy: positive integers, once each, first-seen order
+        local listed, seen = {}, {}
+        for i = 1, #ids do
+            local n = ids[i]
+            if type(n) == "number" and n > 0 and n == math.floor(n) and not seen[n] then
+                seen[n] = true
+                listed[#listed + 1] = n
+            end
+        end
+        -- the resume check: ids already stored for this build are not walked again
+        catalogIds, walkIds, counted, pending, finished = {}, {}, {}, {}, {}
+        capturedCount, alreadyCount, cursor = 0, 0, 1
+        for k in pairs(skipCount) do skipCount[k] = 0 end
+        for _, id in ipairs(listed) do
+            if alreadyStored(id) then
+                alreadyCount = alreadyCount + 1
+            else
+                catalogIds[#catalogIds + 1] = id
+                walkIds[id] = true
+                tracks[id] = nil
+            end
+        end
+        writeStrings()
+        activeAcc, segStart = 0, nil
+        if ticker then ticker:Cancel(); ticker = nil end
+        if #catalogIds == 0 then
+            walkMode = "done"
+            return true
+        end
+        walkMode = "active"
+        beginSegment()
+        ticker = C_Timer.NewTicker(0.2, tick)
+        return true
+    end
+
+    local function walkState()
+        local mode = walkMode
+        if mode == "active" then
+            mode = InCombatLockdown() and "paused_combat" or "running"
+        elseif mode == "manual" then
+            mode = "paused"
+        end
+        local skipped, skippedTotal = {}, 0
+        for k, v in pairs(skipCount) do skipped[k] = v; skippedTotal = skippedTotal + v end
+        local done = capturedCount + skippedTotal
+        local seconds = activeAcc + (segStart and (now() - segStart) or 0)
+        return {
+            state = mode, total = #catalogIds, alreadyStored = alreadyCount,
+            captured = capturedCount, finished = done, remaining = #catalogIds - done,
+            activeSeconds = seconds, skipped = skipped,
+        }
+    end
+
+    -- D2: the public engine API; the CaptureWalk addon (and any future walk starter) calls it.
+    CharacterTrackerWalkAPI = {
+        start = function(ids)
+            local ok, res, reason = pcall(startWalk, ids)
+            if ok then return res, reason end
+            return false, "unsupported"
+        end,
+        pause = function()
+            if walkMode ~= "active" then return false end
+            accrue()
+            walkMode = "manual"
+            return true
+        end,
+        resume = function()
+            if walkMode ~= "manual" then return false end
+            walkMode = "active"
+            beginSegment()
+            return true
+        end,
+        stop = function()
+            if walkMode ~= "active" and walkMode ~= "manual" then return false end
+            accrue()
+            walkMode = "stopped"
+            if ticker then ticker:Cancel(); ticker = nil end
+            return true
+        end,
+        state = walkState,
+    }
+
+    -- Combat boundaries close and reopen the walking segment (ADR 0377 D2, 0345 D2).
+    local originalRegenEnabled = handlers.PLAYER_REGEN_ENABLED
+    handlers.PLAYER_REGEN_ENABLED = function(...)
+        if originalRegenEnabled then originalRegenEnabled(...) end
+        pcall(beginSegment)
+    end
+    handlers.PLAYER_REGEN_DISABLED = function() pcall(accrue) end
 
     -- ── D9: links written by bag/bank/gear capture ────────────────────────────
     local function linkTick()
@@ -5320,11 +5414,6 @@ local handlers = {
         end)
     end
 
-    local originalPlayerLogin = handlers.PLAYER_LOGIN
-    handlers.PLAYER_LOGIN = function()
-        originalPlayerLogin()
-        guarded(startItemTooltipWalk)
-    end
     handlers.ITEM_DATA_LOAD_RESULT = function(itemID, success)
         if isSecretValue(itemID) or type(itemID) ~= "number" or itemID <= 0 then return end
         if success == false then

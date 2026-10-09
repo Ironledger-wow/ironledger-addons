@@ -56,6 +56,27 @@ def addon_files_from_toc() -> list[Path]:
 
 _toc_addon_files = addon_files_from_toc
 
+_CAPTUREWALK_DIR = Path(__file__).resolve().parent.parent / "addons" / "CaptureWalk"
+_CAPTUREWALK_TOC = _CAPTUREWALK_DIR / "CaptureWalk.toc"
+
+
+def capture_walk_files_from_toc() -> list[Path]:
+    """The CaptureWalk `.lua` files its toc lists, in toc order (ADR 0377), as paths.
+    `ItemCatalog.lua` is skipped for the same reason `addon_files_from_toc` skips it: the
+    harness stages `CharacterTrackerItemCatalog` itself (`item_catalog=`), and the real file is
+    generated and gitignored (absent on a fresh clone). A missing toc is NOT papered over:
+    reading it raises, so a spec booting `capture_walk=True` before the addon exists reds
+    on the missing file."""
+    out = []
+    for line in _CAPTUREWALK_TOC.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or not line.endswith(".lua"):
+            continue
+        if line == "ItemCatalog.lua":
+            continue
+        out.append(_CAPTUREWALK_DIR / line)
+    return out
+
 # Single source of truth for the addon schema version. The addon's `SCHEMA_VERSION`
 # (bumped once per new facet) is the ONLY place this number lives; specs derive the
 # expected `CharacterTrackerDB["v"]` from it here, so a schema bump touches exactly one
@@ -2268,6 +2289,8 @@ function CreateFrame(kind, name, parent, template)
         _events = {},
         _onevent = nil,
         _onclick = nil,
+        _scripts = {},
+        _parent = parent,
         _shown = true,
         _text = nil,
         -- Starts as an explicit `false`, never a bare absent key: a Lua table
@@ -2309,15 +2332,36 @@ function CreateFrame(kind, name, parent, template)
             end
             if which == "OnEvent" then self._onevent = fn
             elseif which == "OnClick" then self._onclick = fn end
+            -- ADR 0377 harness addition: EVERY script name is stored (OnUpdate, OnEnter,
+            -- OnDragStart, OnShow, ...), readable through GetScript and runnable through
+            -- MOCK_RUN_SCRIPT. The OnEvent/OnClick mirrors above stay.
+            self._scripts[which] = fn
         end,
         GetScript       = function(self, which)
-            if which == "OnEvent" then return self._onevent
-            elseif which == "OnClick" then return self._onclick end
+            return self._scripts[which]
         end,
         IsEventRegistered = function(self, e) return self._events[e] == true end,
-        Show   = function(self) self._shown = true end,
-        Hide   = function(self) self._shown = false end,
+        -- ADR 0377: a real Show/Hide fires OnShow/OnHide when the shown state CHANGES.
+        Show   = function(self)
+            local was = self._shown
+            self._shown = true
+            if not was and self._scripts.OnShow then self._scripts.OnShow(self) end
+        end,
+        Hide   = function(self)
+            local was = self._shown
+            self._shown = false
+            if was and self._scripts.OnHide then self._scripts.OnHide(self) end
+        end,
+        SetShown = function(self, shown) if shown then self:Show() else self:Hide() end end,
         IsShown = function(self) return self._shown end,
+        -- ADR 0377: anchoring geometry the minimap button and window read.
+        ClearAllPoints = function(self) self._points = {} end,
+        GetParent = function(self) return self._parent end,
+        GetCenter = function(self)
+            if self._center then return self._center[1], self._center[2] end
+            return nil
+        end,
+        GetEffectiveScale = function(self) return 1 end,
         -- ADR 0305: a real Blizzard button defaults to enabled until something calls
         -- :Disable() on it. Without these, an addon's `:Enable()`/`:Disable()` call
         -- resolves through `_frame_mt`'s no-op stand-in and is swallowed unreadably --
@@ -2325,6 +2369,7 @@ function CreateFrame(kind, name, parent, template)
         Enable    = function(self) self._enabled = true end,
         Disable   = function(self) self._enabled = false end,
         IsEnabled = function(self) return self._enabled end,
+        SetEnabled = function(self, enabled) self._enabled = enabled and true or false end,
         SetText = function(self, t) self._text = t end,
         GetText = function(self) return self._text end,
         -- ADR 0306 D6: a real FontString's `SetTextColor(r, g, b, a)`/`GetTextColor()`
@@ -2434,6 +2479,50 @@ function MOCK_FRAME_BY_NAME(name)
         if _MOCK_FRAMES[i]._name == name then return _MOCK_FRAMES[i] end
     end
     return nil
+end
+-- ADR 0377 harness additions: run ANY stored script (OnUpdate/OnEnter/OnDragStart/...) the
+-- way the client would, and the globals a minimap button + status window read.
+function MOCK_RUN_SCRIPT(frame, which, ...)
+    local fn = frame._scripts[which]
+    if not fn then error("no " .. tostring(which) .. " script on " .. tostring(frame._name), 2) end
+    return fn(frame, ...)
+end
+MOCK.mouse = { 0, 0 }   -- the screen pointer (MOCK.cursor is the item held on the cursor)
+function GetCursorPosition() return MOCK.mouse[1], MOCK.mouse[2] end
+function MOCK_SET_CURSOR_POSITION(x, y) MOCK.mouse = { x, y } end
+do
+    local keepFrames, keepFrame = _MOCK_FRAMES, _MOCK_FRAME
+    -- Minimap: a frame with a settable centre and size (the addon positions a button on it).
+    Minimap = CreateFrame("Frame", "Minimap")
+    Minimap._center = { 500, 500 }
+    Minimap._width, Minimap._height = 140, 140
+    Minimap._shown = true
+    function MOCK_SET_MINIMAP(cx, cy, w, h)
+        Minimap._center = { cx, cy }
+        if w then Minimap._width = w end
+        if h then Minimap._height = h end
+    end
+    -- GameTooltip: SetOwner clears; AddLine/SetText/AddDoubleLine record lines in order.
+    GameTooltip = CreateFrame("GameTooltip", "GameTooltip")
+    GameTooltip._shown = false
+    GameTooltip._lines = {}
+    GameTooltip.SetOwner = function(self, owner, anchor)
+        self._lines = {}
+        self._owner = owner
+        self._anchor = anchor
+    end
+    GameTooltip.ClearLines = function(self) self._lines = {} end
+    GameTooltip.SetText = function(self, text) self._lines[#self._lines + 1] = text end
+    GameTooltip.AddLine = function(self, text) self._lines[#self._lines + 1] = text end
+    GameTooltip.AddDoubleLine = function(self, l, r)
+        self._lines[#self._lines + 1] = tostring(l) .. "\t" .. tostring(r)
+    end
+    -- the addon under test creates its own frames; keep these two out of the "first frame" slot
+    _MOCK_FRAMES, _MOCK_FRAME = keepFrames, keepFrame
+    for i = #_MOCK_FRAMES, 1, -1 do
+        local n = _MOCK_FRAMES[i]._name
+        if n == "Minimap" or n == "GameTooltip" then table.remove(_MOCK_FRAMES, i) end
+    end
 end
 -- C_Timer.After is delivered asynchronously by the live client; the harness can't run a
 -- real event loop (ADR 0110). Instead of discarding the callback (the pre-0126 no-op), we
@@ -3471,8 +3560,17 @@ class Addon:
                  saved_vars: dict | None = None, cvars: dict | None = None,
                  item_catalog: dict[str, "list[int] | str"] | None = None,
                  absent_api: tuple = (), absent_events: tuple = (),
-                 restricted_events: tuple = (), present_api: tuple = ()):
-        """`present_api` (ADR 0352 H5): extra API names (dotted or bare) added to the profile's
+                 restricted_events: tuple = (), present_api: tuple = (),
+                 capture_walk: bool = False, start_walk: bool = False):
+        """`capture_walk` (ADR 0377): when True and no explicit `addon_path` is given, boot
+        CharacterTracker's toc files THEN CaptureWalk's toc files into the one runtime
+        (`ItemCatalog.lua` skipped in both: `item_catalog=` stands in). `start_walk` (ADR
+        0377): when True, `login()` also calls `start_walk()` right after PLAYER_LOGIN, so a
+        walk spec keeps its login-then-flush shape while the walk is started the way the
+        engine now requires (explicitly). Both default False: every existing caller is
+        unaffected.
+
+        `present_api` (ADR 0352 H5): extra API names (dotted or bare) added to the profile's
         own `api` list, so the existence pass leaves them in place (mirror of `absent_api`;
         e.g. `C_Item.GetItemSpell` on an Era boot to stage both resolver arms). Default nothing.
 
@@ -3602,7 +3700,13 @@ class Addon:
         # it), not on the Forever client (measured absent). Staged BEFORE the addon chunk
         # runs; `set_journalator_loaded()` flips it afterwards for a load-order spec.
         self.set_journalator_loaded(client.startswith("classic_era"))
-        self._addon_path = addon_path if addon_path is not None else _toc_addon_files()
+        self._start_walk_on_login = start_walk
+        if addon_path is not None:
+            self._addon_path = addon_path
+        elif capture_walk:
+            self._addon_path = _toc_addon_files() + capture_walk_files_from_toc()
+        else:
+            self._addon_path = _toc_addon_files()
         self._exec_addon_files()
         self.g = self.lua.globals()
 
@@ -4296,6 +4400,83 @@ class Addon:
         run first under the same event no-op under the harness stubs, so the quest capture at
         the tail executes. Mirrors `logout()` (the teardown anchor)."""
         self.fire("PLAYER_LOGIN")
+        if getattr(self, "_start_walk_on_login", False):
+            self.start_walk()
+
+    # ADR 0377 harness additions: the walk API, the status window and its settings --------
+    def _catalog_version(self) -> str | None:
+        """The running client version string (`GetBuildInfo()`'s first return)."""
+        info = self.g.GetBuildInfo()
+        return info[0] if isinstance(info, tuple) else info
+
+    def catalog_ids(self) -> list[int] | None:
+        """The ids the staged `CharacterTrackerItemCatalog[<running version>]` lists (positive
+        integers, deduplicated, in order), or None when there is no such list."""
+        cat = self.g.CharacterTrackerItemCatalog
+        if cat is None:
+            return None
+        csv = cat[self._catalog_version()]
+        if not isinstance(csv, str):
+            return None
+        out, seen = [], set()
+        for tok in csv.split(","):
+            tok = tok.strip()
+            if tok.isdigit() and int(tok) > 0 and int(tok) not in seen:
+                seen.add(int(tok))
+                out.append(int(tok))
+        return out
+
+    def start_walk(self, ids=None):
+        """`CharacterTrackerWalkAPI.start(ids)` -> `(ok, reason)`. With `ids=None`, the ids of
+        the staged catalog for the running client version (what the CaptureWalk Start button
+        passes); with no such list, `start(nil)`. Never raises on a refusal: the caller reads
+        the tuple."""
+        api = self.g.CharacterTrackerWalkAPI
+        assert api is not None, "CharacterTrackerWalkAPI is missing (ADR 0377 D2)"
+        if ids is None:
+            ids = self.catalog_ids()
+        arg = self.lua.table_from(list(ids)) if ids is not None else None
+        res = api.start(arg)
+        if isinstance(res, tuple):
+            return (res + (None, None))[:2]
+        return res, None
+
+    def walk_api(self, name: str, *args):
+        """Call `CharacterTrackerWalkAPI.<name>(*args)` (dot-call) and return its raw return."""
+        api = self.g.CharacterTrackerWalkAPI
+        assert api is not None, "CharacterTrackerWalkAPI is missing (ADR 0377 D2)"
+        return getattr(api, name)(*args)
+
+    def walk_state(self) -> dict:
+        """`CharacterTrackerWalkAPI.state()` as a Python dict (`skipped` nested)."""
+        return _to_py(self.walk_api("state"))
+
+    def capturewalk_view(self, kind_id: str = "item_tooltips") -> dict:
+        """`CaptureWalk.viewModel(kind_id)` as a Python dict (`skipText` is a 1-keyed dict of
+        `{label, count}` dicts, as every Lua array reads back)."""
+        return _to_py(self.g.CaptureWalk.viewModel(kind_id))
+
+    def capturewalk_db(self):
+        """The `CaptureWalkDB` SavedVariables global as plain Python (None if undefined)."""
+        raw = self.g.CaptureWalkDB
+        return None if raw is None else _to_py(raw)
+
+    def run_script(self, frame, which: str, *args):
+        """Run `frame`'s stored `which` script as the client would, `(frame, *args)`."""
+        return self.g.MOCK_RUN_SCRIPT(frame, which, *args)
+
+    def set_pointer(self, x: float, y: float) -> None:
+        """`GetCursorPosition()` (the mouse pointer) answers `(x, y)` from here on."""
+        self.g.MOCK_SET_CURSOR_POSITION(x, y)
+
+    def set_minimap(self, cx: float, cy: float, width=None, height=None) -> None:
+        """`Minimap:GetCenter()` answers `(cx, cy)`; optionally resize it."""
+        self.g.MOCK_SET_MINIMAP(cx, cy, width, height)
+
+    def tooltip_lines(self) -> list[str]:
+        """The `GameTooltip` lines recorded since its last `SetOwner`, in order."""
+        raw = self.g.GameTooltip._lines
+        return [raw[i] for i in range(1, len(raw) + 1)]
 
     def choose_quest_reward(self, quest_id: int, choice_index: int,
                             item_link: str | None = None) -> None:
@@ -6310,7 +6491,8 @@ def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
                item_catalog: dict[str, "list[int] | str"] | None = None,
                saved_vars: dict | None = None,
                absent_api: tuple = (), absent_events: tuple = (),
-               restricted_events: tuple = (), present_api: tuple = ()) -> Addon:
+               restricted_events: tuple = (), present_api: tuple = (),
+               capture_walk: bool = False, start_walk: bool = False) -> Addon:
     """Boot the addon with a player unit already present (the minimum every capture path
     needs: `entry()` reads realm/name/class to key the SavedVariables row). Pass
     ``client="classic_era_no_timer"`` to model a client build lacking ``C_Timer``
@@ -6325,7 +6507,8 @@ def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
     resolve, independent of whatever this ADR's own facet is doing)."""
     a = Addon(client=client, item_catalog=item_catalog, saved_vars=saved_vars,
               absent_api=absent_api, absent_events=absent_events,
-              restricted_events=restricted_events, present_api=present_api)
+              restricted_events=restricted_events, present_api=present_api,
+              capture_walk=capture_walk, start_walk=start_walk)
     a.g.MOCK_SET_REALM(realm)   # wire the advertised realm kwarg to GetRealmName()
     a.add_unit("player", player_guid, player_name, player_class, player_level, player_race,
                player_surname, sex=player_sex)

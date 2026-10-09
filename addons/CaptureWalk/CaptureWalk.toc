@@ -1,0 +1,9 @@
+## Interface: 11509, 16001
+## Title: CaptureWalk
+## Notes: Starts, pauses and stops the CharacterTracker capture walks from a small status window (/walk) and a minimap button.
+## Version: 1.0.0
+## Dependencies: CharacterTracker
+## SavedVariables: CaptureWalkDB
+
+ItemCatalog.lua
+CaptureWalk.lua
