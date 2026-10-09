@@ -4,10 +4,5 @@
 ## Version: 1.0.0
 ## SavedVariables: MarketScannerDB
 
-# Bindings.xml is deliberately NOT listed here. The client loads that file
-# automatically; listing it makes the client ALSO parse it under the UI XML
-# schema, where <Binding> is not a valid element, producing "Unrecognized XML:
-# Binding" on every login. No installed addon that ships one lists it.
-
 MarketScanner.lua
 Features/AuctionFlipper.lua

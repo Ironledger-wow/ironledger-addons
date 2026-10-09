@@ -29,7 +29,7 @@
 --                   CURRENT browse results, and those are discarded whenever the
 --                   auction house closes -- see ADR 0306's Context.
 --   Execute()    -- the ONLY caller of PlaceAuctionBid, reachable from the button's
---                   OnClick (a real key/mouse press -- PlaceAuctionBid is
+--                   OnClick (a real mouse click -- PlaceAuctionBid is
 --                   hardware-event gated and cannot be called any other way). Fully
 --                   synchronous. With a row selected it buys THAT row or refuses,
 --                   never substituting another (ADR 0306 Ruling 3); with nothing
@@ -376,6 +376,55 @@ local function computeModernStateLine()
     return "Click a row to search the auction house for it."
 end
 
+-- computeModernBuyButton() (ADR 0322 R5) -- the Buy button says what a press will
+-- do, and is enabled exactly when it can. Same priority/branches as
+-- computeModernStateLine() above (the single source of truth for which of these
+-- states the window is in), but answering `enabled, label` for the button rather
+-- than a sentence for the state line -- the two are deliberately NOT derived from
+-- each other, since the state line's quoted-but-unprofitable branch is still one
+-- sentence while the button's own text for that SAME state ("Cancel quote") differs
+-- from its "quoted and profitable" text ("Buy"), a distinction the state line does
+-- not need to make.
+--   disabled "Buy"       -- an empty board, a just-refused click, a quote awaited/
+--                           already confirmed, a search in flight, or nothing armed
+--                           (no kind yet, or an answer that armed nothing)
+--   "Get quote" (enabled) -- a commodity sized to a positive quantity, no quote yet
+--   "Buy" (enabled)       -- a quote that is still profitable, or an armed item
+--   "Cancel quote" (enabled) -- a quote that is no longer profitable
+local function computeModernBuyButton()
+    local rows = AuctionFlipper.candidates or {}
+    if #rows == 0 then return false, "Buy" end
+    if modern.notReady then return false, "Buy" end
+    if modern.quoteState == "quoted" then
+        local vendorPrice = MarketScanner.GetVendorPrice(modern.quoteItemId) or 0
+        local profitable = modern.quoteTotal < vendorPrice * modern.quoteQty
+        if profitable then
+            return true, "Buy"
+        end
+        return true, "Cancel quote"
+    end
+    if modern.quoteState == "awaiting" or modern.quoteState == "confirmed" then
+        return false, "Buy"
+    end
+    if modern.searchInFlight then
+        return false, "Buy"
+    end
+    if modern.kind == "commodity" then
+        local q = computeCommodityPlan(modern.itemId, modern.tiers)
+        if q and q > 0 then
+            return true, "Get quote"
+        end
+        return false, "Buy"
+    end
+    if modern.kind == "item" then
+        if modern.itemArmed then
+            return true, "Buy"
+        end
+        return false, "Buy"
+    end
+    return false, "Buy"
+end
+
 -- FormatScanAge (ADR 0291 D15) -- PURE: reads no globals, touches no frame. Dot-
 -- declared (not colon) so it takes exactly the four listed arguments.
 --
@@ -563,6 +612,23 @@ local function buildWindow()
     buy:SetText("Buy marked listing")
     buy:SetScript("OnClick", function() AuctionFlipper.Execute() end)
     window.buyButton = buy
+
+    -- ADR 0323 R4 -- the modern arm's on-screen Scan button, calling the SAME
+    -- `MarketScanner.RequestScan()` the (now-removed) binding used to reach. Absent
+    -- entirely on Era: that client's own scan is AHDB's, not something this window's
+    -- button can trigger. Anchored BOTTOMRIGHT at the same y as the Buy button (14)
+    -- but well clear of its centered 160px width (which spans x in [100, 260] of this
+    -- 360-wide window) and clear of the state line sitting above both (y 44) -- so
+    -- neither overlaps.
+    if C_AuctionHouse then
+        local scan = CreateFrame("Button", "AuctionFlipperScanButton", window,
+                                 "UIPanelButtonTemplate")
+        scan:SetSize(80, 24)
+        scan:SetPoint("BOTTOMRIGHT", window, "BOTTOMRIGHT", -16, 14)
+        scan:SetText("Scan")
+        scan:SetScript("OnClick", function() MarketScanner.RequestScan() end)
+        window.scanButton = scan
+    end
 
     return window
 end
@@ -753,23 +819,38 @@ local function refreshWindow()
     end
 
     if window.buyButton then
-        -- ADR 0306 D4 -- with a selection, the button is gated on THAT row's live
-        -- index, never on buyableIndex/the walk: a selection pins Execute() to one
-        -- row, so the button must promise exactly what a press will actually do
-        -- (Ruling 3 -- never a substitute row, so never a substitute enable signal
-        -- either). With no selection, 0305 D3's rule stands unchanged: gated on
-        -- buyableIndex, the walk's own best live match.
-        local enabled
-        if selIdx ~= nil then
-            local selected = rows[selIdx]
-            enabled = selected ~= nil and findLiveIndex(selected) ~= nil
+        -- ADR 0322 R5 -- on the modern arm the button's label AND its enable rule
+        -- both come from the modern state machine (computeModernBuyButton() above),
+        -- never from selectedIndex/buyableIndex (the legacy click/walk machinery that
+        -- arm never touches). Era keeps its existing text ("Buy marked listing", set
+        -- once at buildWindow()) and enable rule below, completely unchanged.
+        if C_AuctionHouse then
+            local enabled, label = computeModernBuyButton()
+            window.buyButton:SetText(label)
+            if enabled then
+                window.buyButton:Enable()
+            else
+                window.buyButton:Disable()
+            end
         else
-            enabled = buyableIndex ~= nil
-        end
-        if enabled then
-            window.buyButton:Enable()
-        else
-            window.buyButton:Disable()
+            -- ADR 0306 D4 -- with a selection, the button is gated on THAT row's live
+            -- index, never on buyableIndex/the walk: a selection pins Execute() to one
+            -- row, so the button must promise exactly what a press will actually do
+            -- (Ruling 3 -- never a substitute row, so never a substitute enable signal
+            -- either). With no selection, 0305 D3's rule stands unchanged: gated on
+            -- buyableIndex, the walk's own best live match.
+            local enabled
+            if selIdx ~= nil then
+                local selected = rows[selIdx]
+                enabled = selected ~= nil and findLiveIndex(selected) ~= nil
+            else
+                enabled = buyableIndex ~= nil
+            end
+            if enabled then
+                window.buyButton:Enable()
+            else
+                window.buyButton:Disable()
+            end
         end
     end
 end
@@ -1693,18 +1774,15 @@ end
 -- both clients" -- never a direct reference to AuctionDB/MarketScannerDB.
 MarketScanner.RegisterScanCallback(function() AuctionFlipper.Stage(true) end)
 
--- The event frame doubles as the D4 hardware-event target, so a key bound to
--- AuctionFlipperExecuteButton and a click on the window's Buy button both land on the
--- same OnClick -> Execute path. Either is a real hardware event, which is all
--- PlaceAuctionBid requires.
+-- The event frame doubles as the D4 hardware-event target, so a click on the
+-- window's Buy button (AuctionFlipperExecuteButton on Era, AuctionFlipperBuyButton
+-- on the modern arm) lands on the same OnClick -> Execute path. A real mouse click is
+-- a real hardware event, which is all PlaceAuctionBid requires.
 --
--- This addon NEVER grabs a key for itself. It takes no override binding, so no key
--- changes meaning just because the auction house is open. The action is published in
--- Bindings.xml and the operator binds whatever key they want in the standard Key
--- Bindings panel, or clicks the button. Spending gold should require a key you chose.
--- A PLAIN button, deliberately: PlaceAuctionBid is hardware-event gated but NOT
--- protected, so an ordinary OnClick handler already satisfies the gate, whether the
--- click comes from the mouse or from a key the operator bound to it. A secure
+-- ADR 0323 R4: actions are on-screen buttons; there are no key bindings at all --
+-- this addon never grabs a key for itself, and the on-screen button is the ONLY
+-- press. A PLAIN button, deliberately: PlaceAuctionBid is hardware-event gated but
+-- NOT protected, so an ordinary OnClick handler already satisfies the gate. A secure
 -- template buys nothing here (it routes protected actions through attributes, and
 -- overriding its OnClick is exactly what breaks that) while adding taint surface.
 local button = CreateFrame("Button", "AuctionFlipperExecuteButton", UIParent)

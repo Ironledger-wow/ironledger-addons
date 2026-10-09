@@ -638,11 +638,13 @@ foundationFrame:SetScript("OnEvent", function(self, event, ...)
     end
 end)
 
--- ── the on-request entry points (D1.4): a slash command and a published key
--- binding, both landing on MarketScanner.RequestScan() -- the ONLY way a scan ever
--- happens (R1). The `interval` subcommand is removed outright (R1): an unrecognized
--- subcommand (including the old "interval") falls through to the usage line, which
--- names `scan` only.
+-- ── the on-request entry points (D1.4, amended by ADR 0323 R4): a slash command and
+-- the Vendor Flips window's own on-screen Scan button (`Features/AuctionFlipper.lua`,
+-- modern arm only), both landing on MarketScanner.RequestScan() -- the ONLY way a
+-- scan ever happens (R1). There are no key bindings of any kind (R4): actions are
+-- on-screen buttons. The `interval` subcommand is removed outright (R1): an
+-- unrecognized subcommand (including the old "interval") falls through to the usage
+-- line, which names `scan` only.
 SLASH_MARKETSCANNER1 = "/marketscanner"
 SlashCmdList["MARKETSCANNER"] = function(msg)
     msg = msg or ""
@@ -653,11 +655,3 @@ SlashCmdList["MARKETSCANNER"] = function(msg)
         say("MarketScanner: usage - /marketscanner scan.")
     end
 end
-
--- A plain button, deliberately: this reaches no purchase API at all, but it matches
--- the sibling AuctionFlipperExecuteButton's own reasoning -- a hardware-event target
--- the operator binds a key to, never a secure template with nothing protected to
--- gate.
-local scanButton = CreateFrame("Button", "MarketScannerScanButton", UIParent)
-_G["MarketScannerScanButton"] = scanButton
-scanButton:SetScript("OnClick", function() MarketScanner.RequestScan() end)

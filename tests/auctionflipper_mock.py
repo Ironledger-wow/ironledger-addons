@@ -186,6 +186,40 @@ function MOCK_FLIPPER_STATE_LINE_COLOR()
     return { fs._color[1], fs._color[2], fs._color[3] }
 end
 
+-- ADR 0305 D3 / ADR 0322 R5: read the Buy button's REAL Enable/Disable state (harness
+-- addition: Enable/Disable/IsEnabled on CreateFrame's mock frame, defaulting
+-- `_enabled = true`) rather than any state the addon's Lua table happens to carry --
+-- this is what proves a genuine `:Disable()`/`:Enable()` call reached the button, not
+-- merely that some Lua field computed correctly. `true` when the window/button was
+-- never built yet, matching a real button's default-enabled state. Lives here (the
+-- SHARED `ROW_CLICK_LUA` prelude, embedded under BOTH arms via `_FLIPPER_MOCK_TEMPLATE`'s
+-- `__ROW_CLICK_LUA__` placeholder AND loaded directly for a modern/forever boot) rather
+-- than duplicated per arm: the Buy button is generic (`AuctionFlipperWindow.buyButton`),
+-- not an AHDB-specific shape, so ADR 0322's modern-arm Buy-button specs need the SAME
+-- accessor the legacy-arm specs already had.
+function MOCK_FLIPPER_BUY_BUTTON_ENABLED()
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return true end
+    local btn = w.buyButton
+    if type(btn) ~= "table" or type(btn.IsEnabled) ~= "function" then return true end
+    return btn:IsEnabled() and true or false
+end
+
+-- ADR 0306 D7/Ruling 4 / ADR 0322 R5: read the Buy button's REAL text, mirroring the
+-- `MOCK_FLIPPER_BUY_BUTTON_ENABLED` idiom's discriminator (a real button's `GetText`
+-- must be a genuine function, never the harness's self-returning `_noop` widget
+-- stand-in) -- but defaulting to `nil` (no window, no label) rather than a fallback
+-- string, matching `MOCK_FLIPPER_SCAN_AGE_TEXT`'s "absent means nil" idiom, since a
+-- spec pins the button's text to an EXACT string. Shared with the modern arm for the
+-- same reason as `MOCK_FLIPPER_BUY_BUTTON_ENABLED` above.
+function MOCK_FLIPPER_BUY_BUTTON_TEXT()
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    local btn = w.buyButton
+    if type(btn) ~= "table" or type(btn.GetText) ~= "function" then return nil end
+    return btn:GetText()
+end
+
 """
 
 _FLIPPER_MOCK_TEMPLATE = r"""
@@ -425,20 +459,6 @@ function MOCK_FLIPPER_SCAN_AGE_TEXT()
     return fs:GetText()
 end
 
--- ADR 0305 D3: read the Buy button's REAL Enable/Disable state (harness addition:
--- Enable/Disable/IsEnabled on CreateFrame's mock frame, defaulting `_enabled = true`)
--- rather than any state the addon's Lua table happens to carry -- this is what proves a
--- genuine `:Disable()`/`:Enable()` call reached the button, not merely that
--- `AuctionFlipper.buyableIndex` computed correctly. `true` when the window/button was
--- never built yet, matching a real button's default-enabled state.
-function MOCK_FLIPPER_BUY_BUTTON_ENABLED()
-    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
-    if not w then return true end
-    local btn = w.buyButton
-    if type(btn) ~= "table" or type(btn.IsEnabled) ~= "function" then return true end
-    return btn:IsEnabled() and true or false
-end
-
 -- ADR 0306 D3: stage AHDB's own scan-in-flight flags directly on the shared
 -- `AuctionDB` table -- these are AHDB's own published state, never something this
 -- addon owns or writes, so the setter mutates the SAME global the guard reads.
@@ -476,20 +496,6 @@ function MOCK_FLIPPER_ROW_REGISTERED_FOR_BOTH_BUTTONS(i)
         if v == "RightButtonUp" or v == "RightButtonDown" then right = true end
     end
     return any or (left and right)
-end
-
--- ADR 0306 D7/Ruling 4: read the Buy button's REAL text, mirroring the existing
--- `MOCK_FLIPPER_BUY_BUTTON_ENABLED` idiom's discriminator (a real button's `GetText`
--- must be a genuine function, never the harness's self-returning `_noop` widget
--- stand-in) -- but defaulting to `nil` (no window, no label) rather than a fallback
--- string, matching `MOCK_FLIPPER_SCAN_AGE_TEXT`'s "absent means nil" idiom, since a
--- spec pins the button's text to an EXACT string.
-function MOCK_FLIPPER_BUY_BUTTON_TEXT()
-    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
-    if not w then return nil end
-    local btn = w.buyButton
-    if type(btn) ~= "table" or type(btn.GetText) ~= "function" then return nil end
-    return btn:GetText()
 end
 
 -- ADR 0306 D6: read a row's name FontString TEXT via `row.nameText` -- the new field
