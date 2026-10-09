@@ -154,6 +154,67 @@ local function readBuildPool(config, professionsTreeId)
     return quantity, maxQuantity, spent
 end
 
+-- ADR 0379 D1: `GetBuildInfo()`'s 2nd return (a build-number STRING), the item-tooltip
+-- walk's own idiom -- or nil when the client exposes none / the read raises.
+local function clientBuildNumber()
+    if type(GetBuildInfo) ~= "function" then return nil end
+    local ok, _, buildNumber = pcall(GetBuildInfo)
+    if not ok then return nil end
+    return buildNumber
+end
+
+-- ADR 0379 D1: one taken node's tooltip at `rank`, stored into the ROOT, account-wide
+-- `legacyTraitTooltips[entryId][rank]` ONLY when `ns.buildTooltipLines` (the SAME helper
+-- the item-tooltip walk uses -- never a second copy) returns a non-empty, non-secret
+-- lines array. A nil/raising/malformed/secret/empty answer leaves that (entryId, rank)
+-- without an entry and never blocks the caller; latest-wins on every write.
+local function captureTraitEntryTooltip(entryId, rank, buildNumber)
+    if not (C_TooltipInfo and C_TooltipInfo.GetTraitEntry) then return end
+    local ok, data = pcall(C_TooltipInfo.GetTraitEntry, entryId, rank)
+    if not ok or type(data) ~= "table" then return end
+    local rawLines = data.lines
+    if type(rawLines) ~= "table" then return end
+    local lines, secret = ns.buildTooltipLines(rawLines)
+    if secret or type(lines) ~= "table" or #lines == 0 then return end
+
+    local root = CharacterTrackerDB
+    if type(root) ~= "table" then return end
+    local byEntry = root["legacyTraitTooltips"]
+    if type(byEntry) ~= "table" then
+        byEntry = {}
+        root["legacyTraitTooltips"] = byEntry
+    end
+    local byRank = byEntry[entryId]
+    if type(byRank) ~= "table" then
+        byRank = {}
+        byEntry[entryId] = byRank
+    end
+    byRank[rank] = { ["build"] = buildNumber, ["lines"] = lines }
+end
+
+-- ADR 0379 D1/Q3: for every taken node (rank > 0, the only shape `ns.readTraitNodes`
+-- ever emits) across the build's own trees, read its current-rank tooltip and, when
+-- not maxed, its next rank too -- the two reads are independent, neither skipped when
+-- the other fails. Only ever reached as part of an ACTUAL legacyBuild write: D4's
+-- withhold rule in `captureBuild` runs first, so a withheld build issues zero reads.
+local function captureTraitTooltips(trees)
+    local buildNumber = clientBuildNumber()
+    for _, tree in pairs(trees) do
+        local nodes = tree["nodes"]
+        for i = 1, #nodes do
+            local node = nodes[i]
+            local entryId, rank = node["entryId"], node["rank"]
+            if entryId ~= nil and rank ~= nil then
+                captureTraitEntryTooltip(entryId, rank, buildNumber)
+                local maxRanks = node["maxRanks"]
+                if type(maxRanks) == "number" and rank < maxRanks then
+                    captureTraitEntryTooltip(entryId, rank + 1, buildNumber)
+                end
+            end
+        end
+    end
+end
+
 -- D4: the character's whole build -- one config, one pool, each tree's taken nodes -- written
 -- wholesale, or withheld entirely (prior kept) on any nil/disagreeing config, staged
 -- (uncommitted) changes, a malformed pool, or any tree answering "not ready" (nil nodes).
@@ -187,6 +248,7 @@ local function captureBuild()
         ["pool"] = { ["quantity"] = quantity, ["maxQuantity"] = maxQuantity, ["spent"] = spent },
         ["trees"] = trees,
     }
+    captureTraitTooltips(trees)
 end
 
 -- D5: one challenge row, or nil for an unreadable index (GetAchievementInfo answering nil

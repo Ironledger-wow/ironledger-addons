@@ -79,6 +79,7 @@ local _, ns = ...
 --   ["legacyPoints"]    — ROOT (account-wide), the Legacy System's account points reading (append-only)   (ADR 0375; written by Legacy.lua, Forever only -- D1 arm: Constants.LegacyConsts + C_Traits.GetConfigIDByTreeID both exist; one row whenever the (earned, outOf, cap) triple changes, read at PLAYER_LOGIN, the filtered TRAIT_CONFIG_UPDATED and every settled challenge walk; {ts, earned, outOf, cap, currencyId, factionId, realm, name} -- realm/name is the OBSERVING character; ring capped LEGACY_POINTS_CAP, append-only)
 --   ["legacyBuild"]     — per character, the Legacy System's committed trait-tree spend (latest-wins)      (ADR 0375; written by Legacy.lua; ids read fresh from Constants.LegacyConsts each capture; withheld whole (prior kept) on any missing id, a nil/disagreeing per-tree config, staged (uncommitted) changes, or a tree with no nodes; {ts, ids={professions,adventure,progression,currency,faction}, config, pool={quantity,maxQuantity,spent} (one shared pool, read once), trees={[treeId]={nodes=ns.readTraitNodes(config,treeId)}}} -- a tree's own spend is DERIVED from its nodes' ranks, never stored as a second figure; wholesale overwrite)
 --   ["legacyChallenges"]— ROOT (account-wide), the Legacy Challenges set (latest-wins)                      (ADR 0375; written by Legacy.lua; the generic, un-gated achievement API (GetCategoryList/GetAchievementInfo/GetAchievementCriteriaInfo), read under pcall per call -- an empty/nil category list is "not loaded yet", writes nothing; refreshed on RECEIVED_ACHIEVEMENT_LIST/ACHIEVEMENT_EARNED/CRITERIA_UPDATE through ONE shared debounce (LEGACY_CHALLENGE_DEBOUNCE_SEC), which also re-reads ["legacyPoints"]; {ts, categories=[{id,name,parent}], challenges={[achievementId]={category,index,name,description,icon,points,completed,month?,day?,year?,wasEarnedByMe,criteria=[{text,completed,quantity,required}]}}} -- points come ONLY from C_Traits.GetTraitCurrencyForAchievement, never the reward text; a duplicate achievement id across categories keeps the LATER category's row; wholesale overwrite)
+--   ["legacyTraitTooltips"] — ROOT (account-wide, shared across every character), a taken Legacy node's own tooltip text keyed by entryId/rank (latest-wins per key)   (ADR 0379; written by Legacy.lua as part of an actual captureBuild() write -- a withheld build issues zero reads; for each taken node (rank > 0) reads C_TooltipInfo.GetTraitEntry(entryId, rank), and when rank < maxRanks also (entryId, rank+1), each independently; an answer is passed to the shared ns.buildTooltipLines (the SAME helper the item-tooltip walk uses -- never a second copy) and stored only when it returns a non-empty, non-secret lines array; [entryId][rank] = {build=<GetBuildInfo() 2nd return>, lines=<buildTooltipLines output>}; a nil/raising/malformed/secret/empty answer leaves that (entryId, rank) without an entry and never blocks the build write; never pruned on a later respec)
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
 -- ["spellLearns"], ["xp_gains"], ["deaths"], ["consumables"], ["destroyed"],
@@ -141,7 +142,8 @@ local _, ns = ...
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 78  -- ADR 0336: the ["trainerLedger"] trainer-purchase ledger (TrainerLedger.lua)
+local SCHEMA_VERSION = 79  -- ADR 0379: the ["legacyTraitTooltips"] Legacy-node tooltip-text table (Legacy.lua)
+-- (78) ADR 0336: the ["trainerLedger"] trainer-purchase ledger (TrainerLedger.lua)
 -- (77) ADR 0336: the ["repairLedger"] repair ledger (RepairLedger.lua)
 -- (76) ADR 0336: the ["taxiLedger"] flight ledger (TaxiLedger.lua)
 -- (75) ADR 0375: the Legacy System is captured (points/build/challenges, Legacy.lua)
@@ -4991,6 +4993,10 @@ local handlers = {
         end
         return out, false
     end
+    -- ADR 0379: published on `ns` so Legacy.lua's trait-tooltip capture reuses this SAME
+    -- implementation rather than a second copy -- the one line mapping both the item-tooltip
+    -- walk and the Legacy node tooltip walk go through.
+    ns.buildTooltipLines = buildTooltipLines
 
     -- D7: the distinct product ids a raw line list names, in line order.
     local function collectProducts(rawLines)

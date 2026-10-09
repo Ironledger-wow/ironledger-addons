@@ -1097,6 +1097,29 @@ function MOCK_SET_LINK_TOOLTIP_DATA(key, lines)
 end
 function MOCK_SET_LINK_TOOLTIP_SEQ(key, seq) MOCK.linkTooltipSeq[key] = seq end
 
+-- ── Trait-entry tooltip capture (ADR 0379 harness addition) ──────────────────────
+-- C_TooltipInfo.GetTraitEntry(entryId, rank): the Legacy-tree sibling of GetItemByID,
+-- keyed "entryId:rank". A per-key MODE distinguishes the real answer from the three
+-- defensive cases a spec must model distinctly: unset/nil -> the call answers nil (the
+-- client genuinely has nothing to say); "error" -> the call itself raises (pcall-caught);
+-- "malformed" -> answers a present table with NO `lines` field at all; otherwise (a lines
+-- array) -> wraps as the measured shape { id, type = 1, dataInstanceID, lines = array }.
+MOCK.traitEntryTooltipData = {}    -- "entryId:rank" -> lines array | "error" | "malformed"
+MOCK.traitEntryTooltipCalls = {}   -- ordered spy log of every { entryId =, rank = } call
+C_TooltipInfo.GetTraitEntry = function(entryId, rank)
+    MOCK.traitEntryTooltipCalls[#MOCK.traitEntryTooltipCalls + 1] = { entryId = entryId, rank = rank }
+    local mode = MOCK.traitEntryTooltipData[entryId .. ":" .. rank]
+    if mode == nil then return nil end
+    if mode == "error" then error("GetTraitEntry (mock trait entry error)", 0) end
+    if mode == "malformed" then
+        return { id = entryId, type = 1, dataInstanceID = entryId * 1000 + rank }
+    end
+    return { id = entryId, type = 1, dataInstanceID = entryId * 1000 + rank, lines = mode }
+end
+function MOCK_SET_TRAIT_ENTRY_TOOLTIP(entryId, rank, lines)
+    MOCK.traitEntryTooltipData[entryId .. ":" .. rank] = lines
+end
+
 -- ADR 0374: C_Item meta accessors (name / quality / icon), each nil until staged.
 MOCK.itemMeta = {}                   -- itemID -> { name =, quality =, icon = }
 C_Item.GetItemNameByID = function(id)
@@ -3710,6 +3733,10 @@ local _TOGGLABLE_API = {
     -- Measured present on the Forever beta (forever_beta_1.60.1.70291_legacy.json),
     -- absent from every `classic_era*` profile (Legacy does not exist pre-Cataclysm).
     "Constants.LegacyConsts", "C_Traits", "C_MajorFactions",
+    -- ADR 0379 (Legacy System tooltips): the trait-entry tooltip read, measured present on
+    -- the Forever beta (forever_beta_1.60.1.70291_legacy.json `trait_tooltips`), absent from
+    -- every `classic_era*` profile (Legacy does not exist pre-Cataclysm, same gate as above).
+    "C_TooltipInfo.GetTraitEntry",
     -- ADR 0336 (taxi ledger): the fare accessor, the flight call the ledger post-hooks and the
     -- modern node list, measured PRESENT on the Forever beta (forever_beta_1.60.1.69977_ledger_pass.json
     -- `taxi`), unmeasured on Era (out of scope). TaxiNodeName/TaxiNodeGetType/NumTaxiNodes stay
@@ -6713,6 +6740,23 @@ class Addon:
             return []
         return [rows[k] for k in sorted(rows)]
 
+    def build_tooltip_lines(self, raw_lines: list[dict] | None):
+        """Call the shared ``ns.buildTooltipLines(rawLines)`` helper DIRECTLY (mirrors
+        :meth:`read_trait_nodes`'s direct-``ns``-call idiom) -- proves Legacy.lua's
+        trait-tooltip rows and the item-tooltip walk's rows go through the SAME
+        implementation (ADR 0379 D1: "never a second copy"). Returns the real
+        ``(lines, secret)`` pair, ``lines`` as a Python dict keyed 1, 2, ... (``item_
+        tooltips()``'s own shape) or ``None`` when secret. Raises ``AttributeError`` if
+        ``ns.buildTooltipLines`` is not published yet (the feature-missing red reason)."""
+        fn = self._ns.buildTooltipLines
+        if fn is None:
+            raise AttributeError("ns.buildTooltipLines is not published (ADR 0379 not yet "
+                                  "implemented)")
+        lines, secret = fn(self._py_to_lua(raw_lines if raw_lines is not None else []))
+        if lupa.lua_type(lines) == "table":
+            lines = _to_py(lines)
+        return lines, bool(secret)
+
     def legacy_points(self) -> list[dict]:
         """The ACCOUNT-WIDE, append-only ``CharacterTrackerDB.legacyPoints`` array (ADR
         0375 D3/D8) as a Python list, in append order. ``[]`` if unwritten."""
@@ -6771,6 +6815,37 @@ class Addon:
                     cv["criteria"] = []
                 new_ch[int(k)] = cv
             out["challenges"] = new_ch
+        return out
+
+    # trait-entry tooltip capture (ADR 0379 harness addition) ---------------
+    def set_trait_entry_tooltip(self, entry_id: int, rank: int,
+                                 lines: list[dict] | None | str) -> None:
+        """Stage ``C_TooltipInfo.GetTraitEntry(entry_id, rank)``'s answer -- the Legacy-tree
+        sibling of :meth:`set_tooltip_data`. ``lines=None`` models a nil answer (the client
+        genuinely has nothing to say for this rank); the literal string ``"error"`` makes
+        the call itself raise (pcall-caught); the literal string ``"malformed"`` models a
+        present TooltipData table with NO ``lines`` field at all -- the defensive case
+        ``ns.buildTooltipLines`` must never be handed directly. Otherwise ``lines`` is a
+        list of raw line dicts (``leftText``/``rightText``/``leftColor``/``rightColor``/
+        ``price``, exactly :meth:`set_tooltip_data`'s idiom -- a field may be
+        ``a.g.MOCK.SECRET_VALUE`` to stage the ADR 0332 secret-value hazard), wrapped as the
+        measured shape ``{id=entry_id, type=1, dataInstanceID=<synthetic>, lines=<array>}``."""
+        if lines is None or lines in ("error", "malformed"):
+            value = lines
+        else:
+            value = self._py_to_lua(lines)
+        self.g.MOCK_SET_TRAIT_ENTRY_TOOLTIP(entry_id, rank, value)
+
+    def trait_entry_tooltip_calls(self) -> list[tuple[int, int]]:
+        """Every ``(entryId, rank)`` pair ``C_TooltipInfo.GetTraitEntry`` was called with,
+        in call order, duplicates kept (mirrors :meth:`item_load_requests`)."""
+        raw = self.g.MOCK.traitEntryTooltipCalls
+        if lupa.lua_type(raw) != "table":
+            return []
+        out = []
+        for i in range(1, len(raw) + 1):
+            pair = raw[i]
+            out.append((int(pair["entryId"]), int(pair["rank"])))
         return out
 
     # action bars, resolved UI geometry, Edit Mode metadata (ADR 0260) -----

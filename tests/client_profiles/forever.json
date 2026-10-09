@@ -58,6 +58,7 @@
     "Constants.LegacyConsts",
     "C_Traits",
     "C_MajorFactions",
+    "C_TooltipInfo.GetTraitEntry",
     "TakeTaxiNode",
     "TaxiNodeName",
     "TaxiNodeCost",
