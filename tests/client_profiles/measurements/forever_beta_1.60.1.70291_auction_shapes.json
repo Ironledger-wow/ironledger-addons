@@ -131,5 +131,48 @@
       "results_event_fires_twice": "COMMODITY_SEARCH_RESULTS_UPDATED and ITEM_SEARCH_RESULTS_UPDATED each fired twice per search, once before and once after SYSTEM_READY.",
       "conclusion": "The sort argument is not the cause (the UI's own commodity search sends an empty list). The earlier failures sent without checking the throttle, on an item with zero listings (5465) and a random-suffix item (15486). The rule: send only while IsThrottledMessageSystemReady() is true."
     }
+  },
+  "item_search_result_grouped": {
+    "_how": "2026-10-08, Minor Wizard Oil (20744) row clicked in the Vendor Flips window, then /dump only",
+    "GetNumItemSearchResults_MakeItemKey_20744": 3,
+    "GetItemSearchResultInfo_1": {
+      "itemKey": {
+        "itemLevel": 15,
+        "itemSuffix": 0,
+        "itemID": 20744,
+        "battlePetSpeciesID": 0
+      },
+      "containsOwnerItem": false,
+      "buyoutAmount": 200,
+      "itemLink": "|cnIQ1:|Hitem:20744::::::::11:1482::::::::::|h[Minor Wizard Oil]|h|r",
+      "totalNumberOfOwners": 126,
+      "quantity": 144,
+      "containsSocketedItem": false,
+      "owners": [
+        "Hyrox Jim",
+        "Fragile Nature",
+        "(CJK name)",
+        "Xardas Archanos"
+      ],
+      "containsAccountItem": false,
+      "timeLeft": 1,
+      "auctionID": 48809850
+    },
+    "_note": "An item search result GROUPS identical auctions: 144 one-unit Minor Wizard Oil auctions at 2s from 126 owners are one result with quantity 144, buyoutAmount 200 (one auction's buyout, here the unit price, matching the scan's 2s listings) and one auctionID. The 2026-10-08 wand result (quantity 1) could not show this. PlaceBid(auctionID, buyoutAmount) buys one auction (ledger pass item_buyout).",
+    "bags_at_the_time": {
+      "C_Item.GetItemFamily(20744)": 0,
+      "C_Container.GetContainerNumFreeSlots(0)": [
+        0,
+        0
+      ],
+      "C_Container.GetContainerNumFreeSlots(1)": [
+        1,
+        0
+      ]
+    },
+    "money_and_bit": {
+      "GetMoney": 2706,
+      "bit.band": "function"
+    }
   }
 }
