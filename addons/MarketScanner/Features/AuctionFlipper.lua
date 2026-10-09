@@ -926,6 +926,12 @@ local function retireListing(c)
     consumed[key] = (consumed[key] or 0) + 1
 end
 
+-- Rank of each pinned rejected reason by how close it is to a buy -- higher
+-- ranks a listing CLOSER to qualifying (R5: "unaffordable" over "below margin"
+-- over "no buyout"), so the item's reported reason is its MOST PROMISING
+-- listing's failure, never just the first listing to fail.
+local REASON_RANK = { ["unaffordable"] = 3, ["below margin"] = 2, ["no buyout"] = 1 }
+
 -- Evaluate every listing `MarketScanner.GetListings(itemId)` (D5) answers against the
 -- D6 predicate + D7 affordability, and keep the qualifying listing with the greatest
 -- `listingMargin` (one press buys one listing, so this maximizes gold per press).
@@ -938,7 +944,7 @@ local function evaluateItemListings(itemId, itemLink, vendorPrice, money, budget
     local listings = MarketScanner.GetListings(itemId)
     if type(listings) ~= "table" then return nil, nil end
 
-    local rows, reason = {}, nil
+    local rows, reason, reasonRank = {}, nil, 0
     for _, listing in ipairs(listings) do
         local itemCount = listing.quantity
         local buyoutPrice = listing.buyoutTotal
@@ -950,13 +956,19 @@ local function evaluateItemListings(itemId, itemLink, vendorPrice, money, budget
             budget[key] = budget[key] - 1
         elseif itemCount and itemCount > 0 then
             if not buyoutPrice or buyoutPrice <= 0 then
-                reason = reason or "no buyout"
+                if REASON_RANK["no buyout"] > reasonRank then
+                    reason, reasonRank = "no buyout", REASON_RANK["no buyout"]
+                end
             else
                 local totalMargin = vendorPrice * itemCount - buyoutPrice
                 if totalMargin <= 0 or totalMargin < MIN_UNIT_MARGIN * itemCount then
-                    reason = reason or "below margin"
+                    if REASON_RANK["below margin"] > reasonRank then
+                        reason, reasonRank = "below margin", REASON_RANK["below margin"]
+                    end
                 elseif (money or 0) < buyoutPrice then
-                    reason = reason or "unaffordable"
+                    if REASON_RANK["unaffordable"] > reasonRank then
+                        reason, reasonRank = "unaffordable", REASON_RANK["unaffordable"]
+                    end
                 else
                     local unitMargin = math.floor(totalMargin / itemCount)
                     -- The LISTING's margin is the exact integer, not the
