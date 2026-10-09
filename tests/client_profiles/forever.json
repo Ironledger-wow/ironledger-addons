@@ -91,7 +91,9 @@
     "C_Traits.GetDefinitionInfo",
     "C_Traits.GetGroupDisplayInfoByTreeID",
     "C_Traits.GetGroupCurrencyInfo",
-    "C_Traits.ConfigHasStagedChanges"
+    "C_Traits.ConfigHasStagedChanges",
+    "C_DeathRecap",
+    "C_DeathRecap.GetRecapEvents"
   ],
   "restricted_events": [
     "COMBAT_LOG_EVENT_UNFILTERED"

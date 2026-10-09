@@ -2662,6 +2662,7 @@ end
 -- per-instance.
 _PENDING_TIMERS = {}
 _PENDING_TIMER_DELAYS = {}   -- parallel to _PENDING_TIMERS: the `sec` each After was armed with
+_PENDING_TIMER_DUE = {}      -- ADR 0355 H1, parallel too: GetTime() + sec at arming (the due time)
 -- C_Timer.NewTicker is a REPEATING timer (unlike After's one-shot) -- ADR 0291's D15
 -- ticker lifecycle needs it real, not the pre-0291 discarding stub, so a spec can drive a
 -- repaint and prove a cancel. Mirrors the After/_PENDING_TIMERS/FLUSH_TIMERS idiom: the
@@ -2672,6 +2673,7 @@ C_Timer = {
     After = function(sec, fn)
         _PENDING_TIMERS[#_PENDING_TIMERS + 1] = fn
         _PENDING_TIMER_DELAYS[#_PENDING_TIMERS] = sec   -- ADR 0336: the armed delay, for specs
+        _PENDING_TIMER_DUE[#_PENDING_TIMERS] = GetTime() + (tonumber(sec) or 0)
     end,
     NewTicker = function(sec, fn)
         local entry = { fn = fn, interval = sec, cancelled = false }
@@ -2686,7 +2688,30 @@ function FLUSH_TIMERS()
     local pending = _PENDING_TIMERS
     _PENDING_TIMERS = {}
     _PENDING_TIMER_DELAYS = {}
+    _PENDING_TIMER_DUE = {}
     for i = 1, #pending do pending[i]() end
+end
+-- ADR 0355 H1: move the frame clock by `dt`, then run every queued After whose due time has
+-- been reached, earliest due first (ties by arming order), INCLUDING timers armed by those
+-- callbacks that themselves fall due. Not-yet-due timers stay queued. A 1e-9 tolerance keeps
+-- float sums of exact decimal steps (0.126 + 0.874) from missing their own due time.
+function MOCK_ADVANCE_TIME(dt)
+    MOCK_ADVANCE_FRAME(dt)
+    while true do
+        local now = GetTime() + 1e-9
+        local best
+        for i = 1, #_PENDING_TIMERS do
+            local due = _PENDING_TIMER_DUE[i]
+            if due ~= nil and due <= now and (best == nil or due < _PENDING_TIMER_DUE[best]) then
+                best = i
+            end
+        end
+        if best == nil then return end
+        local fn = table.remove(_PENDING_TIMERS, best)
+        table.remove(_PENDING_TIMER_DELAYS, best)
+        table.remove(_PENDING_TIMER_DUE, best)
+        fn()
+    end
 end
 -- Deliver every non-cancelled ticker's callback ONCE -- the stand-in for the client
 -- firing a repeating tick. Unlike FLUSH_TIMERS this does NOT clear the list: a ticker
@@ -3797,6 +3822,50 @@ C_Spell.GetSpellName = function(spellId)
     return _legacyGetSpellName(spellId)
 end
 
+-- ── ADR 0355 H4: the death recap, and C_Spell.GetSpellName answering from set_spell ──────────
+-- `C_DeathRecap.GetRecapEvents(...)` answers the staged recap, NEWEST FIRST, as a fresh copy per
+-- call: MOCK.recap.mode is "list" (answers MOCK.recap.entries), "nil" (answers nothing) or "error"
+-- (raises). Every call's arguments are recorded. Existence-gated through `_TOGGLABLE_API`, so a
+-- profile without `C_DeathRecap` in its `api` has the namespace nilled (Era), and `present_api`
+-- puts it back.
+MOCK.recap = { mode = "list", entries = {}, calls = {} }
+C_DeathRecap = {
+    GetRecapEvents = function(...)
+        MOCK.recap.calls[#MOCK.recap.calls + 1] = { n = select("#", ...), ... }
+        if MOCK.recap.mode == "error" then error("C_DeathRecap.GetRecapEvents failed") end
+        if MOCK.recap.mode == "nil" then return nil end
+        local out = {}
+        for i, e in ipairs(MOCK.recap.entries) do
+            local c = {}
+            for k, v in pairs(e) do c[k] = v end
+            out[i] = c
+        end
+        return out
+    end,
+    HasRecapEvents = function() return #MOCK.recap.entries > 0 end,
+}
+function MOCK_SET_RECAP(mode, entries)
+    MOCK.recap.mode = mode
+    MOCK.recap.entries = entries or {}
+end
+-- `C_Spell.GetSpellName(id)` also answers from the `set_spell(id, name)` registry (MOCK.spells),
+-- after the trait / Legacy node models above; every call is recorded (the id as passed).
+MOCK.spellNameCalls = {}
+local _traitGetSpellName = C_Spell.GetSpellName
+C_Spell.GetSpellName = function(spellId)
+    MOCK.spellNameCalls[#MOCK.spellNameCalls + 1] = { id = spellId }
+    local name = _traitGetSpellName(spellId)
+    if name ~= nil then return name end
+    local s = MOCK.spells[spellId]
+    return s and s.name or nil
+end
+-- The player's TARGET without bumping the group roster (MOCK_ADD_UNIT counts every non-player
+-- unit as a group member; a target is not one).
+function MOCK_SET_TARGET(guid, name, level)
+    MOCK.units["target"] = { guid = guid, name = name, class = "Beast", level = level }
+end
+function MOCK_CLEAR_TARGET() MOCK.units["target"] = nil end
+
 -- Achievement / Legacy Challenges enumeration -- a generic, un-gated client-wide API,
 -- staged purely from MOCK.legacyCategories / MOCK.legacyChallengesByCategory.
 local function _legacyFindChallenge(id)
@@ -3988,6 +4057,9 @@ local _TOGGLABLE_API = {
     "C_Traits.GetEntryInfo", "C_Traits.GetDefinitionInfo",
     "C_Traits.GetGroupDisplayInfoByTreeID", "C_Traits.GetGroupCurrencyInfo",
     "C_Traits.ConfigHasStagedChanges",
+    -- ADR 0355: the death recap, measured present on the Forever beta (69913 `namespaces`,
+    -- 70291 kill probe `api_existence`), absent from every `classic_era*` profile.
+    "C_DeathRecap", "C_DeathRecap.GetRecapEvents",
 }
 local function _nilTogglableApi(name)
     local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
@@ -4674,6 +4746,94 @@ class Addon:
         guard for the ADR 0119 bug where block 2 was wrongly gated on UNIT_DIED."""
         self.g.MOCK_UNIT_DIED(guid, name)
         self.fire("COMBAT_LOG_EVENT_UNFILTERED")
+
+    # ADR 0355 H1-H4: the native kill/death events, the due-aware clock, the death recap -------
+    @property
+    def SECRET(self):
+        """The secret-value sentinel (`MOCK.SECRET_VALUE`) to pass as any event argument."""
+        return self.g.MOCK.SECRET_VALUE
+
+    def advance(self, dt: float) -> None:
+        """Move the frame clock (`GetTime()`) by `dt`, then run every queued `C_Timer.After`
+        whose due time (`GetTime()` at arming + its delay) has been reached, earliest due first
+        (ties by arming order), including timers armed by those callbacks that fall due.
+        Not-yet-due timers stay queued. Unlike `flush_timers()`, which ignores every delay.
+        `time()` (row timestamps) does not move: use `set_time` for that."""
+        self.g.MOCK_ADVANCE_TIME(dt)
+
+    def party_kill(self, attacker_guid=None, target_guid=None) -> None:
+        """The NATIVE `PARTY_KILL(attackerGUID, targetGUID)` event. `attacker_guid` defaults to
+        the player's own GUID. Either argument may be `self.SECRET`."""
+        if attacker_guid is None:
+            attacker_guid = self.player_guid()
+        self.fire("PARTY_KILL", attacker_guid, target_guid)
+
+    def event_unit_died(self, guid) -> None:
+        """The NATIVE `UNIT_DIED(unitGUID)` event (the combat-log `unit_died()` is a different
+        path: it drives COMBAT_LOG_EVENT_UNFILTERED)."""
+        self.fire("UNIT_DIED", guid)
+
+    def xp_kill_line(self, mob: str, xp: int, rested: int | None = None) -> None:
+        """The kill XP chat line `"<mob> dies, you gain N experience."` (plus the rested suffix
+        when `rested` is given), with the sender-GUID argument nil, as measured."""
+        text = f"{mob} dies, you gain {xp} experience."
+        if rested is not None:
+            text = f"{mob} dies, you gain {xp} experience. (+{rested} exp Rested bonus)"
+        self.fire("CHAT_MSG_COMBAT_XP_GAIN", text)
+
+    def set_target(self, guid, name: str, level: int) -> None:
+        """Set `target` (no group-roster side effect)."""
+        self.g.MOCK_SET_TARGET(guid, name, level)
+
+    def clear_target(self) -> None:
+        self.g.MOCK_CLEAR_TARGET()
+
+    def xp_gains(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's `["xp_gains"]` array as a Python list in key order."""
+        raw = self.char(realm, name).get("xp_gains")
+        if not isinstance(raw, dict):
+            return []
+        return [raw[k] for k in sorted(raw)]
+
+    def set_death_recap(self, entries) -> None:
+        """Stage `C_DeathRecap.GetRecapEvents()`: a newest-first list of dicts (`event`,
+        `sourceGUID`, `sourceName`, `spellId`, `spellName`, `timestamp`, `amount`, `overkill`;
+        a field whose value is the string "secret" is the secret sentinel, None is absent), or
+        `None` (the call answers nil), or `"error"` (the call raises)."""
+        if entries is None:
+            self.g.MOCK_SET_RECAP("nil", None)
+            return
+        if entries == "error":
+            self.g.MOCK_SET_RECAP("error", None)
+            return
+        lua_entries = self.lua.table()
+        for i, e in enumerate(entries, start=1):
+            row = self.lua.table()
+            for k, v in e.items():
+                if v is None:
+                    continue
+                row[k] = self.g.MOCK.SECRET_VALUE if v == "secret" else v
+            lua_entries[i] = row
+        self.g.MOCK_SET_RECAP("list", lua_entries)
+
+    def death_recap_calls(self) -> list[tuple]:
+        """The argument tuple of every `C_DeathRecap.GetRecapEvents` call so far."""
+        calls = self.g.MOCK.recap.calls
+        out = []
+        for i in range(1, len(calls) + 1):
+            c = calls[i]
+            out.append(tuple(c[k] for k in range(1, int(c["n"]) + 1)))
+        return out
+
+    def spell_name_calls(self) -> list:
+        """The id of every `C_Spell.GetSpellName` call so far (the secret sentinel reads back as
+        the string "secret")."""
+        calls = self.g.MOCK.spellNameCalls
+        out = []
+        for i in range(1, len(calls) + 1):
+            v = calls[i]["id"]
+            out.append("secret" if lupa.lua_type(v) == "table" else v)
+        return out
 
     def set_pet(self, guid: str, name: str = "Pet") -> None:
         """Register a player pet so `UnitGUID("pet")` resolves (ADR 0119 pet-kill source
@@ -5876,6 +6036,7 @@ class Addon:
         self._fire_addon_loaded()
         self.g._PENDING_TIMERS = self.lua.table()    # drop pre-reload timer closures
         self.g._PENDING_TIMER_DELAYS = self.lua.table()
+        self.g._PENDING_TIMER_DUE = self.lua.table()
         self.g._PENDING_TICKERS = self.lua.table()   # drop pre-reload ticker entries too
 
     def _py_to_lua(self, obj):

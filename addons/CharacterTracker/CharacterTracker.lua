@@ -45,8 +45,8 @@ local _, ns = ...
 --   ["spellLearns"]— spell/ability learn ledger          (ADR 0113; LEARNED_SPELL_IN_SKILL_LINE; ts/spellId/name/rank/source, append-only)
 --   ["trainerSpend"]— RETIRED, no longer written         (ADR 0158: Journalator's TrainingCosts is the canonical training-spend source. The TRAINER_SHOW/TRAINER_CLOSED bracket survives only to stamp ["spellLearns"] source="trainer"; rows written before 0158 may still sit in older saved files)
 --   ["xp_gains"]  — XP-grant event ledger                (ADR 0117; CHAT_MSG_COMBAT_XP_GAIN; ts/amount/restedBonus/source/mob, append-only; ADR 0281 D1/D2/D3 adds the unnamed party-kill shape, deferred behind a QUEST_TURNED_IN suppression window, source='kill'/mob='')
---   ["deaths"]    — death-event ledger                   (ADR 0114; PLAYER_DEAD open + PLAYER_ALIVE/PLAYER_UNGHOST close + PLAYER_LOGOUT flush; always-on self-damage ring; ts/level/zone/subzone/x/y/mapid/killerGuid/killerName/spellId/spellName/rezTs, append-only)
---   ["world_kills"]— open-world mob-kill census (flat dict keyed by "npcID:zoneID") (ADR 0119; PARTY_KILL outside a dungeon run, player/pet source only; {npc,name,zone,n,firstTs,lastTs}, cap-bounded; uses PARTY_KILL not UNIT_DIED because Era UNIT_DIED carries no source)
+--   ["deaths"]    — death-event ledger                   (ADR 0114; PLAYER_DEAD open + PLAYER_ALIVE/PLAYER_UNGHOST close + PLAYER_LOGOUT flush; always-on self-damage ring, or on a client with no combat log the death recap's first entry by GUID (ADR 0355); ts/level/zone/subzone/x/y/mapid/killerGuid/killerName/spellId/spellName/rezTs, append-only)
+--   ["world_kills"]— open-world mob-kill census (flat dict keyed by "npcID:zoneID") (ADR 0119; PARTY_KILL outside a dungeon run, player/pet source only; {npc,name,zone,n,firstTs,lastTs}, cap-bounded; uses PARTY_KILL not UNIT_DIED because Era UNIT_DIED carries no source; ADR 0355: on a client with no combat log (Forever) a UNIT_DIED victim credited by a player PARTY_KILL or a kill XP line within 1 s)
 --   ["lootCoords"] — loot coordinate-context stream (ADR 0118; CHAT_MSG_LOOT self "loot" lines, open-world only; {ts, x, y, mapid}, coalesced ≤1/sec, append-only)
 --   ["consumables"]— consumable-use ledger                   (ADR 0122, trigger rewritten by ADR 0352; UNIT_SPELLCAST_SUCCEEDED from player, spellId→candidate-list cache-hit, a shared spell resolved by which candidate's bag count fell at the next BAG_UPDATE_DELAYED; {ts, itemId, itemName, spellId}, ring capped CONSUMABLE_BUFFER_CAP, append-only)
 --   ["destroyed"] — item-destroy event ledger                (ADR 0125/0268 D2; stashed on DELETE_ITEM_CONFIRM, committed on the DeleteCursorItem hook; {ts, itemId, name, qty}, ring capped DESTROY_BUFFER_CAP, append-only)
@@ -143,7 +143,9 @@ local _, ns = ...
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 82  -- ADR 0356: talents are read from the trait tree by id (specGroups, fingerprint, ["talentBuilds"])
+local SCHEMA_VERSION = 84  -- ADR 0355: kills and the death killer are read from the client's own kill and death events
+-- (83) ADR 0380 D3: legacyBuild records every node's drawing inputs (states, hideSingleRankNumbers)
+-- (82) ADR 0356: talents are read from the trait tree by id (specGroups, fingerprint, ["talentBuilds"])
 -- (81) ADR 0357: pvpStanding reads the rank-points system on Forever (rankPoints, caps, season)
 -- (80) ADR 0358: spell learns are read from LEARNED_SPELL_IN_SKILL_LINE (the event the client fires)
 -- (79) ADR 0379: the ["legacyTraitTooltips"] Legacy-node tooltip-text table (Legacy.lua)
@@ -179,17 +181,30 @@ end
 -- says are not capturable (capture.report), so a facet cannot be skipped without being
 -- reported. A facet key is the SavedVariables section name, or `section.field` where only
 -- part of a section depends on a missing source. `alts` is an ordered list of alternatives
--- (modern before legacy); each alternative is a list of requirement names: a dotted `_G`
+-- (modern before legacy, except the kill and death facets of ADR 0355 D1, where the combat
+-- log stays first); each alternative is a list of requirement names: a dotted `_G`
 -- path (satisfied when it resolves to a function or table) or `event:NAME` (satisfied when
 -- the static registration at load succeeded). A facet is capturable when at least one
--- alternative is fully satisfied. `feeds` names the shared event whose handler serves the
--- facet: the event registers iff at least one facet it feeds is capturable on its global
--- requirements (this replaces ADR 0331 D4's separate event->accessor list). One local keeps
+-- alternative is fully satisfied. `feeds` is a field of an ALTERNATIVE (ADR 0355 D1) and
+-- names the shared event whose handler serves the facet through that alternative: the event
+-- registers iff some facet's selected alternative (the first satisfied one on its global
+-- requirements) feeds it (this replaces ADR 0331 D4's separate event->accessor list). One local keeps
 -- the main chunk under Lua's 200-local cap (ADR 0331).
 local capture = { events = {} }
 do
     local COMBAT_LOG = "COMBAT_LOG_EVENT_UNFILTERED"
-    local clog = { "CombatLogGetCurrentEventInfo" }
+    local clog = { "CombatLogGetCurrentEventInfo", feeds = COMBAT_LOG }
+    -- ADR 0355 D1: the second alternative of the kill facets, read from the client's own kill
+    -- events (the world census also names the victim, so it needs UnitName; the mob level
+    -- needs UnitLevel).
+    local killEvents = { "event:UNIT_DIED", "event:PARTY_KILL", "event:CHAT_MSG_COMBAT_XP_GAIN",
+                         "GetTime", "UnitGUID" }
+    local function killAlt(extra)
+        local alt = {}
+        for i, name in ipairs(killEvents) do alt[i] = name end
+        alt[#alt + 1] = extra
+        return alt
+    end
     local FACETS = {
         ["questlog"] = { alts = {
             { "C_QuestLog.GetNumQuestLogEntries", "C_QuestLog.GetInfo", "C_QuestLog.IsComplete",
@@ -271,9 +286,12 @@ do
         ["legacy"] = { absentSystemWhenNoneExist = true, alts = {
             { "Constants.LegacyConsts", "C_Traits.GetConfigIDByTreeID" },
         } },
-        ["xp_gains.mobLevel"] = { feeds = COMBAT_LOG, alts = { clog } },
-        ["dungeons.kills"]    = { feeds = COMBAT_LOG, alts = { clog } },
-        ["deaths.killer"]     = { feeds = COMBAT_LOG, alts = { clog } },
+        -- ADR 0355 D1: the combat log first (Option E), the kill and death events second.
+        ["xp_gains.mobLevel"] = { alts = { clog, killAlt("UnitLevel") } },
+        ["world_kills"]       = { alts = { clog, killAlt("UnitName") } },
+        ["dungeons.kills"]    = { alts = { clog } },   -- ADR 0364 owns its second alternative
+        ["deaths.killer"]     = { alts = { clog,
+                                           { "C_DeathRecap.GetRecapEvents", "C_Spell.GetSpellName" } } },
     }
 
     -- Resolve a dotted path through _G one segment at a time; a missing namespace, a missing
@@ -324,15 +342,24 @@ do
         return nil
     end
 
-    -- Should `event` be registered? Only a shared event has a say: it registers iff at least
-    -- one facet it feeds is capturable on its global requirements.
+    -- Should `event` be registered? Only a shared event has a say: it registers iff some
+    -- facet's SELECTED alternative (its first one satisfied on global requirements) feeds it
+    -- (ADR 0355 D1), so an event arm that answers never re-registers the combat log.
     function capture.wants(event)
         local fed = false
         for _, facet in pairs(FACETS) do
-            if facet.feeds == event then
-                fed = true
-                if facetOk(facet, true) then return true end
+            local selected = nil
+            for _, alt in ipairs(facet.alts) do
+                if alt.feeds == event then fed = true end
+                if selected == nil then
+                    local all = true
+                    for _, name in ipairs(alt) do
+                        if not satisfied(name, true) then all = false; break end
+                    end
+                    if all then selected = alt end
+                end
             end
+            if selected ~= nil and selected.feeds == event then return true end
         end
         return not fed
     end
@@ -2311,6 +2338,7 @@ do
         end
         log[#log + 1] = newEntry
         while #log > XP_GAIN_CAP do table.remove(log, 1) end
+        return newEntry
     end
 
     -- ── ADR 0281 D2: unnamed party-kill XP is deferred behind a quest-turn-in suppression
@@ -2406,7 +2434,10 @@ do
             local restedBonus, groupBonus = parseXpBonusSuffix(msg)
             -- Named kills are UNCHANGED (ADR 0281): still synchronous, never suppressed or
             -- deferred — a named kill is never a quest grant.
-            appendXpGain(amount, restedBonus, groupBonus, "kill", killMob, time())
+            local row = appendXpGain(amount, restedBonus, groupBonus, "kill", killMob, time())
+            -- ADR 0355 D2: on a client with no combat log, a named kill line is a credit
+            -- signal for the kill step below (it only confirms credit; the row is its handle).
+            if ns.onNamedKillXp then ns.onNamedKillXp(row) end
             return
         end
 
@@ -3345,6 +3376,28 @@ local function npcIDFromGUID(guid)
     return tonumber(rawID)
 end
 
+-- ADR 0119's open-world kill census bucket, shared by the combat-log arm (PARTY_KILL) and
+-- the event arm (ADR 0355). Counts one kill of `npcID` in `zoneID` at `ts`; a new
+-- (npc,zone) key past WORLD_KILL_CAP is dropped silently, an existing one keeps counting.
+local function recordWorldKill(npcID, name, zoneID, ts)
+    local c = entry()
+    if type(c["world_kills"]) ~= "table" then c["world_kills"] = {} end
+    local wk = c["world_kills"]
+    local key = npcID .. ":" .. zoneID
+    local bucket = wk[key]
+    if bucket then
+        bucket["n"]      = bucket["n"] + 1
+        bucket["lastTs"] = ts
+    else
+        local count = 0
+        for _ in pairs(wk) do count = count + 1 end
+        if count < WORLD_KILL_CAP then
+            wk[key] = { ["npc"] = npcID, ["name"] = name, ["zone"] = zoneID, ["n"] = 1,
+                        ["firstTs"] = ts, ["lastTs"] = ts }
+        end
+    end
+end
+
 -- The set of combat-log subevents that represent incoming damage (used by the self-damage
 -- ring, ADR 0114). The ring ignores all other subevents (kills, heals, buffs, etc.).
 local DEATH_DAMAGE_SUBEVENTS = {
@@ -3506,26 +3559,7 @@ local function onCombatLogEvent()
                 if npcID then
                     local zoneID = (C_Map and C_Map.GetBestMapForUnit and
                                     C_Map.GetBestMapForUnit("player")) or 0
-                    local key = npcID .. ":" .. zoneID
-                    local now = time()
-                    local c = entry()
-                    if type(c["world_kills"]) ~= "table" then c["world_kills"] = {} end
-                    local wk = c["world_kills"]
-                    local bucket = wk[key]
-                    if bucket then
-                        bucket["n"]      = bucket["n"] + 1
-                        bucket["lastTs"] = now
-                    else
-                        -- count distinct keys; only add if under cap
-                        local count = 0
-                        for _ in pairs(wk) do count = count + 1 end
-                        if count < WORLD_KILL_CAP then
-                            wk[key] = { ["npc"] = npcID, ["name"] = destName,
-                                        ["zone"] = zoneID, ["n"] = 1,
-                                        ["firstTs"] = now, ["lastTs"] = now }
-                        end
-                        -- else: new key past cap — dropped silently
-                    end
+                    recordWorldKill(npcID, destName, zoneID, time())
                 end
             end
 
@@ -3706,25 +3740,7 @@ local function closeDeathWith(rezTs)
     while #log > DEATH_BUFFER_CAP do table.remove(log, 1) end
 end
 
--- PLAYER_DEAD: snapshot location, level, and ring-tail killer candidate into openDeath.
--- Does NOT commit to SavedVariables yet — the record is held in memory until closed.
-local function onPlayerDead()
-    local killer = selfDmgRing[selfDmgIdx]   -- most recent self-damage (nil if ring is empty)
-    local zone, subzone, x, y, mapid = currentLocation()
-    openDeath = {
-        ["ts"]         = time(),
-        ["level"]      = UnitLevel("player"),
-        ["zone"]       = zone,
-        ["subzone"]    = subzone,
-        ["x"]          = x,
-        ["y"]          = y,
-        ["mapid"]      = mapid,
-        ["killerGuid"] = killer and killer["srcGUID"],
-        ["killerName"] = killer and killer["srcName"],
-        ["spellId"]    = killer and killer["spellId"],
-        ["spellName"]  = killer and killer["spellName"],
-    }
-end
+-- PLAYER_DEAD (`onPlayerDead`, defined after `isSecretValue` below, ADR 0355 D5).
 
 -- ── zone-visit capture (ADR 0120) ────────────────────────────────────────────
 -- Append-only movement-trail ledger filling the gaps between the coarse session
@@ -4834,6 +4850,273 @@ local function guarded(fn, ...)
     return ok
 end
 
+-- PLAYER_DEAD: snapshot location, level, and the killer into openDeath. Where the combat log
+-- is the selected source the killer is the ring tail (ADR 0114, unchanged); where the death
+-- recap is (ADR 0355 D5) it is the recap's first entry, identified by its GUID only.
+-- Does NOT commit to SavedVariables yet — the record is held in memory until closed.
+-- `lastRecapDeath` (the newest recap entry's timestamp of the last death written, in memory
+-- only) makes a death that fires PLAYER_DEAD twice with one recap a single row (D5).
+local onPlayerDead
+do
+    local lastRecapDeath = nil
+
+    -- A recap field read as a clean value of `kind`, else nil (D6: a secret is stored as nil).
+    local function clean(v, kind)
+        if v == nil or isSecretValue(v) or type(v) ~= kind then return nil end
+        return v
+    end
+
+    -- {killerGuid, killerName, spellId, spellName, identity} from the recap's first entry; every
+    -- field nil for an empty, absent, raising or secret recap (R6).
+    local function readRecap()
+        local ok, events = pcall(C_DeathRecap.GetRecapEvents)
+        if not ok or isSecretValue(events) or type(events) ~= "table" then return {} end
+        local first = events[1]
+        if isSecretValue(first) or type(first) ~= "table" then return {} end
+        local out = { identity = clean(first.timestamp, "number") }
+        local event = clean(first.event, "string")
+        if event == "ENVIRONMENTAL_DAMAGE" then
+            -- no source: the marker the deaths reader classifies, a kind and not a recap name
+            out.killerName = "Environment"
+            return out
+        end
+        out.killerGuid = clean(first.sourceGUID, "string")
+        if event and (event == "RANGE_DAMAGE" or (event:find("^SPELL_") and event:find("DAMAGE"))) then
+            out.spellId = clean(first.spellId, "number")
+            if out.spellId then
+                -- the name is read from the id; the recap's own name field is never used
+                local okName, name = pcall(C_Spell.GetSpellName, out.spellId)
+                if okName then out.spellName = clean(name, "string") end
+            end
+        end
+        return out
+    end
+
+    onPlayerDead = function()
+        local killer = {}
+        if capture.firstAlt("deaths.killer") == 2 then
+            if openDeath then return end   -- 0114: a second PLAYER_DEAD while a death is open
+            killer = readRecap()
+            if killer.identity ~= nil and killer.identity == lastRecapDeath then
+                return   -- the same death fired again (measured: 0.26 s apart)
+            end
+            lastRecapDeath = killer.identity
+        else
+            local ring = selfDmgRing[selfDmgIdx]   -- most recent self-damage (nil if ring is empty)
+            if ring then
+                killer = { killerGuid = ring["srcGUID"], killerName = ring["srcName"],
+                           spellId = ring["spellId"], spellName = ring["spellName"] }
+            end
+        end
+        local zone, subzone, x, y, mapid = currentLocation()
+        openDeath = {
+            ["ts"]         = time(),
+            ["level"]      = UnitLevel("player"),
+            ["zone"]       = zone,
+            ["subzone"]    = subzone,
+            ["x"]          = x,
+            ["y"]          = y,
+            ["mapid"]      = mapid,
+            ["killerGuid"] = killer.killerGuid,
+            ["killerName"] = killer.killerName,
+            ["spellId"]    = killer.spellId,
+            ["spellName"]  = killer.spellName,
+        }
+    end
+end
+
+-- ── the kill step on the event arm (ADR 0355 D2-D6) ─────────────────────────────────────
+-- On a client with no combat log (Forever), the open-world census (0119) and the kill XP mob
+-- level (0143) are read from the client's own events. A `UNIT_DIED` of a creature ANCHORS a
+-- pending victim (its GUID, npcID, frame time, the zone and run state, and, when it is the
+-- target, the name and level read from that unit then). The character's CREDIT comes from a
+-- signal: a `PARTY_KILL` whose attacker is the player's own GUID, or a named kill XP line
+-- with no player `PARTY_KILL` in its frame (R3). A signal pairs with the victims within
+-- WINDOW seconds either side (inclusive, R2) and settles on its own timer WINDOW seconds
+-- after it arrives, when every `UNIT_DIED` that can fall in its window has arrived:
+--   * a player PARTY_KILL pairs with the victim whose GUID is its target;
+--   * a line's candidates are the victims in its window that no player PARTY_KILL names;
+--     exactly one is credited, more than one credits none (never the wrong death);
+--   * a victim is credited at most once, by GUID.
+-- The combat-log arm keeps the sole say where it exists (Option E): both legs are inert
+-- unless the facet's selected alternative is the event arm. Pending state is memory only
+-- (R5): logout settles nothing. Every GUID is secrecy-checked before it is compared or
+-- parsed (D6). A `do...end` block so none of this counts against the main chunk's locals.
+do
+    local WINDOW = 1.0         -- seconds either side of a signal that a UNIT_DIED still pairs
+    local RETAIN = 3.0         -- seconds a settled victim/signal is remembered (GC only)
+    local victims, signals = {}, {}
+    local generation = 0       -- bumped by logout so an in-flight timer settles nothing
+
+    local function usable(v)
+        return type(v) == "string" and not isSecretValue(v)
+    end
+
+    local function prune(now)
+        local keptV, keptS = {}, {}
+        for _, v in ipairs(victims) do
+            if v.t >= now - RETAIN then keptV[#keptV + 1] = v end
+        end
+        for _, s in ipairs(signals) do
+            if not s.done or s.t >= now - RETAIN then keptS[#keptS + 1] = s end
+        end
+        victims, signals = keptV, keptS
+    end
+
+    local function inWindow(v, s)
+        return math.abs(v.t - s.t) <= WINDOW
+    end
+
+    -- Is `v` the target of some player PARTY_KILL that has arrived?
+    local function namedByPartyKill(v)
+        for _, s in ipairs(signals) do
+            if s.kind == "pk" and s.target == v.guid then return true end
+        end
+        return false
+    end
+
+    local function frameHasPartyKill(t)
+        for _, s in ipairs(signals) do
+            if s.kind == "pk" and s.t == t then return true end
+        end
+        return false
+    end
+
+    -- The victims a line could have killed: in its window, named by no player PARTY_KILL.
+    -- nil for a line that shares its frame with a player PARTY_KILL (not a signal, R3).
+    local function lineCandidates(line)
+        if frameHasPartyKill(line.t) then return nil end
+        local out = {}
+        for _, v in ipairs(victims) do
+            if inWindow(v, line) and not namedByPartyKill(v) then out[#out + 1] = v end
+        end
+        return out
+    end
+
+    -- ADR 0119's census bucket, from the victim's own reads at its UNIT_DIED (R4).
+    local function recordCensus(v)
+        recordWorldKill(v.npc, v.name, v.zone, v.ts)
+    end
+
+    -- Credit `v` once. Returns true when this call credited it.
+    local function credit(v)
+        if v.credited then return false end
+        v.credited = true
+        if v.census and not v.inRun then recordCensus(v) end
+        return true
+    end
+
+    local function stampLevel(row, v)
+        if v.level and v.levelArm and type(row) == "table" then row["mobLevel"] = v.level end
+    end
+
+    local function settle(sig, gen)
+        if gen ~= generation or sig.done then return end
+        sig.done = true
+        if sig.kind == "pk" then
+            local victim
+            for _, v in ipairs(victims) do
+                if v.guid == sig.target and inWindow(v, sig) then victim = v; break end
+            end
+            if not victim or not credit(victim) then return end
+            -- the mob level pairs one to one: this frame holds exactly one player PARTY_KILL
+            -- and exactly one kill XP line
+            local pks, lines, theLine = 0, 0, nil
+            for _, s in ipairs(signals) do
+                if s.t == sig.t then
+                    if s.kind == "pk" then pks = pks + 1
+                    elseif s.kind == "line" then lines = lines + 1; theLine = s end
+                end
+            end
+            if pks == 1 and lines == 1 then stampLevel(theLine.row, victim) end
+            return
+        end
+        local cands = lineCandidates(sig)
+        if not cands or #cands ~= 1 then return end
+        local victim = cands[1]
+        if victim.credited then return end
+        -- a victim that is the sole candidate of another line is credited once, with no level
+        local shared = false
+        for _, other in ipairs(signals) do
+            if other.kind == "line" and other ~= sig then
+                local oc = lineCandidates(other)
+                if oc and #oc == 1 and oc[1] == victim then shared = true; break end
+            end
+        end
+        credit(victim)
+        if not shared then stampLevel(sig.row, victim) end
+    end
+
+    local function arm(sig)
+        signals[#signals + 1] = sig
+        local gen = generation
+        local function run() guarded(settle, sig, gen) end
+        if C_Timer and C_Timer.After then
+            C_Timer.After(WINDOW, run)
+        else
+            run()
+        end
+    end
+
+    -- Which legs read the event arm right now? (Each facet's selected alternative.)
+    local function arms()
+        return capture.firstAlt("world_kills") == 2, capture.firstAlt("xp_gains.mobLevel") == 2
+    end
+
+    ns.onUnitDied = function(unitGUID)
+        local census, level = arms()
+        if not (census or level) then return end
+        if not usable(unitGUID) then return end
+        local npc = npcIDFromGUID(unitGUID)
+        if not npc then return end
+        local now = GetTime()
+        prune(now)
+        for _, v in ipairs(victims) do
+            if v.guid == unitGUID then return end   -- a repeated UNIT_DIED is one candidate
+        end
+        local v = {
+            guid = unitGUID, npc = npc, t = now, ts = time(),
+            zone = ns.currentMapId() or 0, inRun = openRun ~= nil,
+            census = census, levelArm = level,
+        }
+        local target = UnitGUID("target")
+        if usable(target) and target == unitGUID then
+            local name = UnitName("target")
+            if type(name) == "string" and not isSecretValue(name) and name ~= "" then
+                v.name = name
+            end
+            local lvl = UnitLevel("target")
+            if type(lvl) == "number" and not isSecretValue(lvl) then v.level = lvl end
+        end
+        victims[#victims + 1] = v
+    end
+
+    ns.onPartyKill = function(attackerGUID, targetGUID)
+        local census, level = arms()
+        if not (census or level) then return end
+        if not (usable(attackerGUID) and usable(targetGUID)) then return end
+        local player = UnitGUID("player")
+        if not usable(player) or attackerGUID ~= player then return end
+        local now = GetTime()
+        prune(now)
+        arm({ kind = "pk", t = now, target = targetGUID })
+    end
+
+    ns.onNamedKillXp = function(row)
+        local census, level = arms()
+        if not (census or level) then return end
+        local now = GetTime()
+        prune(now)
+        arm({ kind = "line", t = now, row = row })
+    end
+
+    -- PLAYER_LOGOUT / reload: pending state is memory only and settles nothing (R5).
+    ns.resetEventKill = function()
+        generation = generation + 1
+        victims, signals = {}, {}
+    end
+end
+
 -- ADR 0347 D2: announce an out-of-date interface at PLAYER_LOGIN. The client answers
 -- GetAddOnInterfaceVersion with the toc entry it matched against its own interface
 -- number, so any answer other than GetBuildInfo's fourth return means no entry matched
@@ -5005,6 +5288,7 @@ local handlers = {
     -- the guard, so one throwing facet doesn't cost the rest of the flush.
     PLAYER_LOGOUT = function()
         consumableUse.pending = {}   -- ADR 0352 D4: a pending use is never written at logout
+        ns.resetEventKill()          -- ADR 0355 R5: a pending kill signal settles nothing
         guarded(closeDeathWith, nil)
         guarded(commitRun)
         guarded(closeGroupSession)
@@ -5134,6 +5418,10 @@ local handlers = {
     -- XP-gain ledger (ADR 0117): each XP grant (kill or exploration) appends to
     -- ["xp_gains"]; PLAYER_XP_UPDATE maintains the in-memory running total only.
     CHAT_MSG_COMBAT_XP_GAIN = captureXpGain,
+    -- ADR 0355 D1/D2: the client's own kill events, registered on every client; each is inert
+    -- unless a facet's selected alternative is the event arm (Option E: the combat log first).
+    PARTY_KILL = ns.onPartyKill,
+    UNIT_DIED  = ns.onUnitDied,
     -- ADR 0117's exploration leg lives on CHAT_MSG_SYSTEM, not on the kill event above.
     CHAT_MSG_SYSTEM = captureExplorationXp,
     PLAYER_XP_UPDATE = onPlayerXpUpdate,
