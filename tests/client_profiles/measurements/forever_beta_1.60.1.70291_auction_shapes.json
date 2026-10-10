@@ -187,5 +187,20 @@
     },
     "chat_run": "The same PlaceBid sent from a chat /run line never buys: once 'Interface action failed' was shown, once nothing at all. PlaceBid and StartCommoditiesPurchase are HasRestrictions = true (AuctionHouseDocumentation.lua:836, :1063).",
     "conclusion": "An item auction is bought only while its item's search results are the current ones, and only from a real click (an addon button counts). A remembered auctionID from an earlier search is silently ignored."
+  },
+  "item_key_info": {
+    "_how": "2026-10-10, /dump C_AuctionHouse.GetItemKeyInfo(C_AuctionHouse.MakeItemKey(id)), auction house open",
+    "2589_linen_cloth": {
+      "itemName": "Linen Cloth",
+      "isCommodity": true,
+      "isEquipment": false,
+      "iconFileID": 132889,
+      "isPet": false,
+      "itemID": 2589,
+      "battlePetSpeciesID": 0,
+      "quality": 1
+    },
+    "4249_dark_leather_belt": "empty result (nil)",
+    "_note": "Documented in AuctionHouseDocumentation.lua:326 (returns ItemKeyInfo, Nilable) with isCommodity at :1644; ITEM_KEY_ITEM_INFO_RECEIVED(itemID) at :1417 fires when a nil answer's item info arrives. The belt's nil is read as that not-yet-loaded case; a repeat read was not taken."
   }
 }
