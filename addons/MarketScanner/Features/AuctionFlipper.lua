@@ -235,6 +235,23 @@ local modern = {
     queuedItemId = nil,
 }
 
+-- ADR 0322 R10 item 4 -- a row's KNOWN kind, keyed by item id: `true` (commodity),
+-- `false` (item), or an absent entry ("not yet loaded", the real
+-- `GetItemKeyInfo`'s own nil case). Resolved for every board row after each restage
+-- (Stage()'s own tail, below) from `C_AuctionHouse.GetItemKeyInfo`, and filled in for
+-- an absent entry when `ITEM_KEY_ITEM_INFO_RECEIVED(itemID)` reports that item's info
+-- has arrived (onItemKeyItemInfoReceived, near the other modern-arm event handlers).
+-- A row whose kind is still unknown at click time takes the item path's first step
+-- (a search), whose own answer names the kind, exactly as R1 already provided.
+local itemKind = {}
+
+-- Forward-declared: onRowClickModern (immediately below, R10) performs a further
+-- click's buy/quote step through this SAME function Execute() calls, rather than a
+-- second copy of its judgment -- but executeModern's own definition sits later in
+-- the file, next to the other action helpers it belongs with. Same reasoning as
+-- findLiveIndex's own forward declaration above.
+local executeModern
+
 local function addMessage(msg)
     local m = AuctionFlipper.messages
     m[#m + 1] = msg
@@ -549,9 +566,15 @@ local WINDOW_ROWS = 14
 -- above them for the new summary line without touching WINDOW_ROWS. ADR 0323 R7
 -- pushes a further 10px (-64 -> -74), the SAME 10px the summary line's own anchor
 -- moves below by (-22 -> -32, see buildWindow() below) -- preserving the exact gap
--- between the two the R6 layout already established.
-local ROW_START_Y = -74
-local window, rowName, rowInfo, rowButton, emptyText = nil, {}, {}, {}, nil
+-- between the two the R6 layout already established. ADR 0323 R12 pushes a further
+-- 20px (-74 -> -94) to make room for the new header row, which takes over the
+-- vacated -74 slot -- see HEADER_Y below.
+local ROW_START_Y = -94
+-- ADR 0323 R12 -- the header row's own anchor: the slot ROW_START_Y just vacated,
+-- leaving a 20px-tall band between it and the new ROW_START_Y for the header's own
+-- text, comfortably inside a single small-face FontString line.
+local HEADER_Y = -74
+local window, rowName, rowInfo, rowCount, rowButton, emptyText = nil, {}, {}, {}, {}, nil
 
 -- ADR 0291 D15 -- the one-second repaint ticker for the scan-age indicator, started
 -- (idempotently) by ShowWindow() and cancelled by HideWindow().
@@ -598,8 +621,11 @@ local function buildWindow()
     -- from BOTTOM) keeps the exact gap it always had. ADR 0323 R7 grows it a further
     -- 10px (444 -> 454), matching the summary line's own 10px move further below the
     -- title bar (-22 -> -32) and ROW_START_Y's matching shift, so the rows keep the
-    -- exact same clearance below the summary line they always had.
-    window:SetSize(360, 454)
+    -- exact same clearance below the summary line they always had. ADR 0323 R12
+    -- grows it a further 20px (454 -> 474), matching ROW_START_Y's own 20px shift
+    -- for the new header row, so the bottom-anchored controls (state line/Buy/Scan)
+    -- keep the exact same clearance below the last row they always had.
+    window:SetSize(360, 474)
     window:SetPoint("CENTER", UIParent, "CENTER", 300, 0)
     window:SetFrameStrata("HIGH")
     window:SetMovable(true)
@@ -678,6 +704,24 @@ local function buildWindow()
         -- what makes a row's rendered text/colour reachable from outside the file.
         row.nameText = name
 
+        -- ADR 0323 R12 -- the row's own Count column, modern arm only (Era keeps
+        -- its existing per-listing board, name suffix and all, untouched). A
+        -- SEPARATE FontString from the name (which on this arm no longer carries
+        -- an " x<count>" suffix) and from `info` below (the price/margin pair
+        -- stays unsplit, per this ADR's own design pin). Sits between the name
+        -- column (0-190) and the price/margin column (which owns the row's right
+        -- edge), right-aligned so its digits line up under the header's own
+        -- "Count" label.
+        if C_AuctionHouse then
+            local count = row:CreateFontString(nil, "ARTWORK",
+                                                 (i == 1) and "GameFontNormal" or "GameFontHighlightSmall")
+            count:SetPoint("TOPLEFT", row, "TOPLEFT", 190, 0)
+            count:SetWidth(40)
+            count:SetJustifyH("RIGHT")
+            rowCount[i] = count
+            row.countText = count
+        end
+
         local info = row:CreateFontString(nil, "ARTWORK",
                                              (i == 1) and "GameFontNormal" or "GameFontHighlightSmall")
         info:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
@@ -744,6 +788,40 @@ local function buildWindow()
         window.scanSummaryText:SetWidth(328)
         window.scanSummaryText:SetJustifyH("LEFT")
         window.scanSummaryText:SetText("")
+
+        -- ADR 0323 R12 -- the labelled header row, modern arm only (Era keeps its
+        -- existing headerless, per-listing board untouched). Sits at HEADER_Y, the
+        -- slot ROW_START_Y just vacated: below the scan summary line (-32) and
+        -- above the first row (ROW_START_Y) -- see the module-level comment on
+        -- HEADER_Y/ROW_START_Y above. Mirrors each row's own column geometry
+        -- (name 0-190 left-aligned; count 190-230 right-aligned; the price/margin
+        -- pair owns the row's right edge, kept as two right-aligned labels here
+        -- even though the row itself renders them as one combined field) so the
+        -- labels sit over the numbers they describe. Small gold label font, the
+        -- window's existing face for a secondary label line.
+        window.headerItem = window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+        window.headerItem:SetPoint("TOPLEFT", window, "TOPLEFT", 16, HEADER_Y)
+        window.headerItem:SetWidth(190)
+        window.headerItem:SetJustifyH("LEFT")
+        window.headerItem:SetText("Item")
+
+        window.headerCount = window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+        window.headerCount:SetPoint("TOPLEFT", window, "TOPLEFT", 16 + 190, HEADER_Y)
+        window.headerCount:SetWidth(40)
+        window.headerCount:SetJustifyH("RIGHT")
+        window.headerCount:SetText("Count")
+
+        window.headerProfit = window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+        window.headerProfit:SetPoint("TOPRIGHT", window, "TOPRIGHT", -16, HEADER_Y)
+        window.headerProfit:SetWidth(80)
+        window.headerProfit:SetJustifyH("RIGHT")
+        window.headerProfit:SetText("Profit each")
+
+        window.headerPrice = window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+        window.headerPrice:SetPoint("TOPRIGHT", window.headerProfit, "TOPLEFT", -8, 0)
+        window.headerPrice:SetWidth(80)
+        window.headerPrice:SetJustifyH("RIGHT")
+        window.headerPrice:SetText("Price each")
     end
 
     return window
@@ -879,8 +957,18 @@ local function refreshWindow()
                 marked = (i == buyableIndex)
             end
 
-            rowName[i]:SetText((marked and "> " or "   ") .. (c.name or "")
-                                .. (c.quantity > 1 and (" x" .. c.quantity) or ""))
+            -- ADR 0323 R12 -- modern arm only: the count no longer lives in the
+            -- name's own text (the old " x<count>" suffix); it moves into its own
+            -- `rowCount[i]` column, right-aligned under the header's "Count"
+            -- label. Era keeps its existing combined "name x<count>" rendering,
+            -- untouched.
+            if C_AuctionHouse then
+                rowName[i]:SetText((marked and "> " or "   ") .. (c.name or ""))
+                if rowCount[i] then rowCount[i]:SetText(tostring(c.quantity or 0)) end
+            else
+                rowName[i]:SetText((marked and "> " or "   ") .. (c.name or "")
+                                    .. (c.quantity > 1 and (" x" .. c.quantity) or ""))
+            end
             rowInfo[i]:SetText(moneyString(c.buyoutTotal) .. "   |cff40ff40+"
                                 .. moneyString(c.listingMargin) .. "|r")
 
@@ -912,6 +1000,7 @@ local function refreshWindow()
             end
         else
             rowName[i]:SetText("")
+            if rowCount[i] then rowCount[i]:SetText("") end
             rowInfo[i]:SetText("")
         end
     end
@@ -1419,6 +1508,35 @@ local function retireModernRow(itemId, unitsBought)
     end
 end
 
+-- ADR 0322 R10 -- a row an earlier click on THIS item already retired (its scan-
+-- staged units exhausted) is put back the instant a FURTHER live search answer for
+-- the SAME still-current item finds another profitable result: "every later click
+-- ... buys the next profitable auction ... the row's count falls" only holds across
+-- repeat clicks if the row survives to be clicked again. A no-op when the row is
+-- already there (onItemSearchResultsUpdated calls this unconditionally whenever it
+-- armed a result) -- retireModernRow above remains the only thing that removes a
+-- row, so this never fights it, only reverses a removal the live auction house has
+-- since proven premature.
+local function ensureModernItemRow(itemId, best)
+    local rows = AuctionFlipper.candidates
+    if type(rows) ~= "table" or not best then return end
+    for idx = 1, #rows do
+        if rows[idx] and rows[idx].itemId == itemId then return end
+    end
+    local itemLink = MarketScanner.GetItemLink(itemId)
+    local vendorPrice = MarketScanner.GetLiveVendorPrice(itemId)
+        or MarketScanner.GetVendorPrice(itemId) or 0
+    rows[#rows + 1] = {
+        itemId = itemId,
+        name = itemNameFromLink(itemLink) or "",
+        link = itemLink,
+        quantity = 1,
+        buyoutTotal = best.buyoutAmount,
+        vendorPrice = vendorPrice,
+        listingMargin = vendorPrice - best.buyoutAmount,
+    }
+end
+
 -- The quote fields' own reset, shared by cancelOutstandingQuote() below (a cancel)
 -- and onCommodityPurchaseSucceeded() further down (a confirmed quote's own happy
 -- path) -- both land on the exact same "nothing is quoted any more" state, so it is
@@ -1461,12 +1579,17 @@ local function startModernSearch(itemId)
     C_AuctionHouse.SendSearchQuery(modern.itemKey, {}, false)
 end
 
--- R1/R4/R8 -- the ONLY place this arm ever selects a row and sends (or queues) a
--- search.
+-- R10 -- "the row is the button: click, buy, click, buy". A row's FIRST click
+-- (or any click while its row is not yet current) takes that row's own first step
+-- (a search, or -- R10 item 4 -- a direct commodity Start for a KNOWN commodity
+-- kind); every FURTHER click on the SAME row, once its results are current, buys
+-- or advances the quote directly through executeModern() -- the SAME judgment
+-- Execute()/the Buy button already perform, never a second copy of it. Clicking a
+-- DIFFERENT row retargets this arm onto it, cancelling a pending quote exactly
+-- once first.
 local function onRowClickModern(i, button)
-    cancelOutstandingQuote()
-
     if button == "RightButton" then
+        cancelOutstandingQuote()
         modern.itemId = nil
         modern.kind = nil
         modern.tiers = nil
@@ -1482,7 +1605,25 @@ local function onRowClickModern(i, button)
     end
 
     local c = AuctionFlipper.candidates and AuctionFlipper.candidates[i]
-    if not c then return end
+    if not c then
+        cancelOutstandingQuote()
+        return
+    end
+
+    -- R10 bullets 1-3: the SAME row, already current (a resolved kind, not
+    -- mid-search, nothing queued) -- a further click buys/advances the quote
+    -- directly, never searching again and never cancelling the very quote this
+    -- click means to advance.
+    if modern.itemId == c.itemId and modern.kind ~= nil
+            and not modern.searchInFlight and modern.queuedItemId == nil then
+        executeModern()
+        return
+    end
+
+    -- Any other click (a different row, or this one still mid-search/queued)
+    -- retargets this arm: a pending quote cancels exactly once (D4b) before the
+    -- row takes its own first step.
+    cancelOutstandingQuote()
 
     -- R4 (unchanged): a search already in flight refuses a further click outright
     -- -- there is no later event to flush a QUEUED click against here, only the
@@ -1493,10 +1634,29 @@ local function onRowClickModern(i, button)
         return
     end
 
-    -- ADR 0322 R8 (amending R4): the throttle not being ready no longer refuses
-    -- the click outright -- it queues this row's search, replacing whatever was
-    -- queued before (only the LATEST click survives the wait), and sends it on the
-    -- next AUCTION_HOUSE_THROTTLED_SYSTEM_READY (onThrottleReady below).
+    -- R10 item 4: a row with a KNOWN commodity kind skips the search entirely and
+    -- starts the purchase straight from the scan's own profitable units (D4a),
+    -- through the SAME commodity-start step executeModern() already performs --
+    -- the single staged listing's own (per-unit price, unit count) stands in for
+    -- the live price tiers a search answer would otherwise carry.
+    if itemKind[c.itemId] == true then
+        modern.notReady = false
+        modern.priceChangedNotice = false
+        modern.queuedItemId = nil
+        modern.itemId = c.itemId
+        modern.kind = "commodity"
+        modern.tiers = { { unitPrice = c.buyoutTotal, quantity = c.quantity } }
+        modern.itemArmed = nil
+        modern.itemReason = nil
+        modern.itemKey = nil
+        modern.searchInFlight = false
+        executeModern()
+        return
+    end
+
+    -- Every other row (a known-false kind, or still unknown) takes the item
+    -- path's first step: search, exactly as R1/R4/R8 already provide. A row whose
+    -- kind is still unknown learns it from this very search's own answer.
     if not C_AuctionHouse.IsThrottledMessageSystemReady() then
         modern.notReady = false
         modern.queuedItemId = c.itemId
@@ -1522,13 +1682,29 @@ local function onThrottleReady()
     refreshWindow()
 end
 
--- R1 -- the shared guard the commodity and item answer handlers below both open
--- with: the FIRST answer matching the in-flight click clears the flag and names
--- which kind landed; a repeat (fires twice, measured) or an answer naming a
--- different item is ignored outright (false -- searchInFlight already false, or
--- the id does not match, either way nothing here changes).
+-- ADR 0322 R10 item 4 -- the item whose `GetItemKeyInfo` answered nil at the last
+-- restage has now loaded; re-read it and fill in `itemKind`. A row still unknown
+-- (the event naming an item this board doesn't hold, or the client's own answer
+-- still nil) is left untouched -- there is nothing further to learn here until the
+-- next restage tries again.
+local function onItemKeyItemInfoReceived(itemID)
+    local info = C_AuctionHouse.GetItemKeyInfo(C_AuctionHouse.MakeItemKey(itemID))
+    if info ~= nil then
+        itemKind[itemID] = info.isCommodity and true or false
+    end
+end
+
+-- R1, extended by R10 -- the shared guard the commodity and item answer handlers
+-- below both open with: an answer matching the CURRENT row's own item id is read
+-- when either this is the first answer to an in-flight search (`searchInFlight`),
+-- or the row has no answer standing at all (`kind == nil`, R10's own post-buy case:
+-- a landed row-click buy resets `kind` to nil while leaving `itemId` armed, so the
+-- client's own follow-up push to that still-open search is read as a fresh live
+-- update rather than a stray duplicate). A repeat of an ALREADY-answered search
+-- (fires twice, measured) or an answer naming a different item is ignored outright.
 local function beginModernAnswer(itemID, kind)
-    if not modern.searchInFlight or itemID ~= modern.itemId then return false end
+    if itemID ~= modern.itemId then return false end
+    if modern.kind ~= nil and not modern.searchInFlight then return false end
     modern.searchInFlight = false
     modern.kind = kind
     return true
@@ -1629,6 +1805,10 @@ local function onItemSearchResultsUpdated(itemKey)
     -- by bag space or gold alone leaves the row in place with its existing reason.
     if not best and reason ~= "bag space" and reason ~= "unaffordable" then
         removeModernRow(itemID)
+    else
+        -- ADR 0322 R10 -- a profitable live result puts the row back if an earlier
+        -- click on this same (still current) item already retired it.
+        ensureModernItemRow(itemID, best)
     end
     refreshWindow()
 end
@@ -1660,7 +1840,7 @@ end
 -- Execute()'s own modern-arm body (ADR 0322 D4/D4a/D4b/D4c/D4d) -- branches on
 -- whatever the LAST answer named (searching still in flight wins over either kind,
 -- since neither can be trusted yet), then on that kind's own two/one-press flow.
-local function executeModern()
+executeModern = function()
     if modern.searchInFlight then
         AuctionFlipper.lastAction = { ok = false, reason = "searching" }
         refreshWindow()
@@ -1713,7 +1893,11 @@ local function executeModern()
         modern.kind = nil
         modern.itemArmed = nil
         modern.itemReason = nil
-        modern.itemKey = nil
+        -- ADR 0322 R10 -- `itemKey`/`itemId` deliberately survive this reset: the
+        -- client's own search for this item is still open, and a further live
+        -- answer for it (no addon-sent SendSearchQuery) must still be readable by
+        -- beginModernAnswer()/onItemSearchResultsUpdated. Cleared only by a click
+        -- on a different row (startModernSearch overwrites it) or a right-click.
         refreshWindow()
         return
     end
@@ -2079,6 +2263,19 @@ function AuctionFlipper.Stage(quiet)
     end)
     AuctionFlipper.candidates = staged
 
+    -- ADR 0322 R10 item 4 -- after each restage, resolve every board row's kind
+    -- (commodity or item) so a click on it can skip the search when the kind is
+    -- already known. A nil answer (item info not loaded yet) is left unresolved
+    -- here and filled in later by ITEM_KEY_ITEM_INFO_RECEIVED.
+    if C_AuctionHouse then
+        for _, c in ipairs(staged) do
+            local info = C_AuctionHouse.GetItemKeyInfo(C_AuctionHouse.MakeItemKey(c.itemId))
+            if info ~= nil then
+                itemKind[c.itemId] = info.isCommodity and true or false
+            end
+        end
+    end
+
     addMessage(string.format(
         "AuctionFlipper: staged %d candidate(s), %d rejected.",
         #staged, #AuctionFlipper.rejected))
@@ -2302,6 +2499,9 @@ else
     button:RegisterEvent("COMMODITY_PURCHASE_SUCCEEDED")
     -- ADR 0322 R8 -- flushes a click queued while the throttle was not ready.
     button:RegisterEvent("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+    -- ADR 0322 R10 item 4 -- fills in a row's kind once its item info, absent at
+    -- the last restage, arrives.
+    button:RegisterEvent("ITEM_KEY_ITEM_INFO_RECEIVED")
 end
 button:SetScript("OnEvent", function(self, event, ...)
     if event == "AUCTION_HOUSE_SHOW" then
@@ -2343,6 +2543,8 @@ button:SetScript("OnEvent", function(self, event, ...)
         onCommodityPurchaseSucceeded()
     elseif event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" then
         onThrottleReady()
+    elseif event == "ITEM_KEY_ITEM_INFO_RECEIVED" then
+        onItemKeyItemInfoReceived(...)
     end
 end)
 button:SetScript("OnClick", function() AuctionFlipper.Execute() end)

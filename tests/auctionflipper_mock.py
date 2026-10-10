@@ -316,6 +316,137 @@ function MOCK_FLIPPER_SCAN_SUMMARY_ANCHOR_Y()
     return p.y
 end
 
+-- ADR 0323 R12 (red-phase, ADR 0139): the Vendor Flips list's new header row -- four
+-- FontStrings the window is expected to expose as window.headerItem/headerCount/
+-- headerPrice/headerProfit. SAME lookup/discriminator idiom as every other window-level
+-- FontString accessor above. `nil` when the window doesn't exist, the field was never
+-- assigned (today, RED -- R12 has not been built yet), or it resolved to the harness's
+-- `_noop` widget stand-in.
+function MOCK_FLIPPER_HEADER_ITEM_TEXT()
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    local fs = w.headerItem
+    if type(fs) ~= "table" then return nil end
+    local mt = getmetatable(fs)
+    if mt and mt.__call then return nil end
+    return fs:GetText()
+end
+
+function MOCK_FLIPPER_HEADER_COUNT_TEXT()
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    local fs = w.headerCount
+    if type(fs) ~= "table" then return nil end
+    local mt = getmetatable(fs)
+    if mt and mt.__call then return nil end
+    return fs:GetText()
+end
+
+function MOCK_FLIPPER_HEADER_PRICE_TEXT()
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    local fs = w.headerPrice
+    if type(fs) ~= "table" then return nil end
+    local mt = getmetatable(fs)
+    if mt and mt.__call then return nil end
+    return fs:GetText()
+end
+
+function MOCK_FLIPPER_HEADER_PROFIT_TEXT()
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    local fs = w.headerProfit
+    if type(fs) ~= "table" then return nil end
+    local mt = getmetatable(fs)
+    if mt and mt.__call then return nil end
+    return fs:GetText()
+end
+
+-- ADR 0323 R12: the header row's own anchor Y -- same `_points`-reading idiom as
+-- `MOCK_FLIPPER_SCAN_SUMMARY_ANCHOR_Y` above, read off `window.headerItem`'s FIRST
+-- recorded `SetPoint` call -- so a spec can prove the header sits BELOW the scan
+-- summary line and ABOVE the first row, without a second Python-side copy of either
+-- offset.
+function MOCK_FLIPPER_HEADER_ANCHOR_Y()
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    local fs = w.headerItem
+    if type(fs) ~= "table" then return nil end
+    local mt = getmetatable(fs)
+    if mt and mt.__call then return nil end
+    local pts = fs._points
+    if type(pts) ~= "table" then return nil end
+    local p = pts[1]
+    if not p then return nil end
+    return p.y
+end
+
+-- ADR 0323 R12: a row's COUNT FontString -- the count moves OUT of `row.nameText`
+-- (which under R12 reads just the item name, no " x<count>" suffix) into its own
+-- `row.countText` field reference. SAME lookup/discriminator idiom as
+-- `MOCK_FLIPPER_ROW_NAME_TEXT`/`MOCK_FLIPPER_ROW_INFO_TEXT` above. `nil` when the
+-- row/field doesn't exist -- today (RED) `row.countText` is never created at all.
+function MOCK_FLIPPER_ROW_COUNT_TEXT(i)
+    local f = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. i)
+    if not f then return nil end
+    local fs = f.countText
+    if type(fs) ~= "table" then return nil end
+    local mt = getmetatable(fs)
+    if mt and mt.__call then return nil end
+    return fs:GetText()
+end
+
+-- ADR 0323 R12: a row's own FRAME anchor Y -- the `AuctionFlipperRow<i>` Button
+-- widget itself (never the FontString nested inside it), so a spec can prove the
+-- header row sits ABOVE the first row's own position, not merely below the scan
+-- summary line. Same `_points`-reading idiom as `MOCK_FLIPPER_SCAN_SUMMARY_ANCHOR_Y`/
+-- `MOCK_FLIPPER_HEADER_ANCHOR_Y` above.
+function MOCK_FLIPPER_ROW_FRAME_ANCHOR_Y(i)
+    local f = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. i)
+    if not f then return nil end
+    local pts = f._points
+    if type(pts) ~= "table" then return nil end
+    local p = pts[1]
+    if not p then return nil end
+    return p.y
+end
+
+-- ADR 0322 R10 item 4 (red-phase, ADR 0139): `C_AuctionHouse.GetItemKeyInfo(itemKey)`
+-- -- a row's kind, staged per item id, `nil` until staged (the real API's own
+-- "item info not loaded yet" case). Deliberately added HERE, in this shared,
+-- additive module, rather than in `tests/wow_addon_harness.py` (another session owns
+-- that file concurrently) -- guarded by `if C_AuctionHouse then ... end` since this
+-- prelude is ALSO embedded for a legacy (Era) boot, where that global does not exist
+-- at all. `MOCK_ITEM_KEY_INFO` is declared with `or {}` so re-executing this prelude
+-- (the modern arm's own boot path) never clobbers an already-staged table.
+MOCK_ITEM_KEY_INFO = MOCK_ITEM_KEY_INFO or {}
+
+if C_AuctionHouse then
+    function C_AuctionHouse.GetItemKeyInfo(itemKey)
+        local id = type(itemKey) == "table" and itemKey.itemID or itemKey
+        return MOCK_ITEM_KEY_INFO[id]
+    end
+end
+
+-- Stage a KNOWN kind for `itemID` -- the measured `ItemKeyInfo` shape's `isCommodity`
+-- field is the only one this addon reads; the rest (`itemName`/`isEquipment`/
+-- `iconFileID`/`isPet`/`battlePetSpeciesID`/`quality`) are included for shape
+-- fidelity but asserted on by no spec.
+function MOCK_SET_ITEM_KEY_INFO(itemID, isCommodity)
+    MOCK_ITEM_KEY_INFO[itemID] = {
+        itemID = itemID, isCommodity = isCommodity and true or false,
+        itemName = "Mock Item", isEquipment = false, iconFileID = 0,
+        isPet = false, battlePetSpeciesID = 0, quality = 1,
+    }
+end
+
+-- Revert `itemID` to the "not yet loaded" nil answer -- models a client cache quirk,
+-- or simply never having staged it at all (the harness default already answers nil
+-- for that case; this is for a test that must UNDO a prior stage mid-run).
+function MOCK_CLEAR_ITEM_KEY_INFO(itemID)
+    MOCK_ITEM_KEY_INFO[itemID] = nil
+end
+
 """
 
 _FLIPPER_MOCK_TEMPLATE = r"""
@@ -1143,6 +1274,60 @@ def scan_summary_anchor_y(a: Addon) -> float | None:
     return float(val) if isinstance(val, (int, float)) else None
 
 
+def header_item_text(a: Addon) -> str | None:
+    """`window.headerItem`'s REAL rendered text (ADR 0323 R12), or `None` when the
+    window isn't built yet, the field was never assigned (today, RED -- R12's header
+    row doesn't exist yet), or it resolved to the harness's `_noop` widget stand-in."""
+    text = a.g.MOCK_FLIPPER_HEADER_ITEM_TEXT()
+    return text if isinstance(text, str) else None
+
+
+def header_count_text(a: Addon) -> str | None:
+    """`window.headerCount`'s REAL rendered text (ADR 0323 R12), same idiom as
+    `header_item_text` above."""
+    text = a.g.MOCK_FLIPPER_HEADER_COUNT_TEXT()
+    return text if isinstance(text, str) else None
+
+
+def header_price_text(a: Addon) -> str | None:
+    """`window.headerPrice`'s REAL rendered text (ADR 0323 R12), same idiom as
+    `header_item_text` above."""
+    text = a.g.MOCK_FLIPPER_HEADER_PRICE_TEXT()
+    return text if isinstance(text, str) else None
+
+
+def header_profit_text(a: Addon) -> str | None:
+    """`window.headerProfit`'s REAL rendered text (ADR 0323 R12), same idiom as
+    `header_item_text` above."""
+    text = a.g.MOCK_FLIPPER_HEADER_PROFIT_TEXT()
+    return text if isinstance(text, str) else None
+
+
+def header_anchor_y(a: Addon) -> float | None:
+    """`window.headerItem`'s first registered `SetPoint` Y offset (ADR 0323 R12's
+    layout ruling: the header sits below the scan summary line and above the first
+    row), or `None` when the window/field doesn't exist or has never been anchored."""
+    val = a.g.MOCK_FLIPPER_HEADER_ANCHOR_Y()
+    return float(val) if isinstance(val, (int, float)) else None
+
+
+def row_count_text(a: Addon, visual_row: int) -> str | None:
+    """Row `visual_row`'s own COUNT FontString via `row.countText` (ADR 0323 R12 --
+    the count moves out of the name text's " x<count>" suffix into its own field), or
+    `None` when the row/field doesn't exist."""
+    text = a.g.MOCK_FLIPPER_ROW_COUNT_TEXT(visual_row)
+    return text if isinstance(text, str) else None
+
+
+def row_frame_anchor_y(a: Addon, visual_row: int) -> float | None:
+    """Row `visual_row`'s own FRAME (the `AuctionFlipperRow<i>` Button widget, never
+    a FontString nested inside it) first registered `SetPoint` Y offset (ADR 0323
+    R12's layout ruling: the header sits above the first row), or `None` when the
+    row/field doesn't exist or has never been anchored."""
+    val = a.g.MOCK_FLIPPER_ROW_FRAME_ANCHOR_Y(visual_row)
+    return float(val) if isinstance(val, (int, float)) else None
+
+
 def last_action(a: Addon):
     """`lastAction` (`{ok, reason, itemId, quantity, totalPrice}`) or None (never set)."""
     state = flipper_state(a)
@@ -1331,6 +1516,27 @@ def fire_commodity_purchase_succeeded(a: Addon) -> None:
     """Deliver COMMODITY_PURCHASE_SUCCEEDED() -- measured to carry no arguments at
     all."""
     a.fire("COMMODITY_PURCHASE_SUCCEEDED")
+
+
+def stage_item_key_info(a: Addon, item_id: int, is_commodity: bool) -> None:
+    """Stage `C_AuctionHouse.GetItemKeyInfo(itemKey)`'s known answer for `item_id`
+    (ADR 0322 R10 item 4, measured shape `item_key_info` in
+    `forever_beta_1.60.1.70291_auction_shapes.json`) -- unstaged (or cleared via
+    `clear_item_key_info`) answers `nil`, the real API's "item info not loaded yet"
+    case."""
+    a.g.MOCK_SET_ITEM_KEY_INFO(item_id, is_commodity)
+
+
+def clear_item_key_info(a: Addon, item_id: int) -> None:
+    """Revert `item_id`'s `GetItemKeyInfo` answer to `nil` (ADR 0322 R10 item 4) --
+    models the item info never having loaded, or a client cache quirk clearing it."""
+    a.g.MOCK_CLEAR_ITEM_KEY_INFO(item_id)
+
+
+def fire_item_key_item_info_received(a: Addon, item_id: int) -> None:
+    """Deliver ITEM_KEY_ITEM_INFO_RECEIVED(itemID) (ADR 0322 R10 item 4) -- fires
+    when a previously-nil `GetItemKeyInfo` answer's item info arrives."""
+    a.fire("ITEM_KEY_ITEM_INFO_RECEIVED", item_id)
 
 
 def search_query_calls(a: Addon) -> list[dict]:
