@@ -3192,6 +3192,52 @@ function UnitPowerMax(unit, powerType)
     return MOCK.stats.manaMax
 end
 
+-- ── Life-state accessors (ADR 0383 R4) ───────────────────────────────────────
+-- `UnitIsDeadOrGhost` / `UnitIsGhost` / `UnitIsDead` / `UnitHealth` are long-standing unit-state
+-- functions, so they are defined on EVERY profile (NOT in _TOGGLABLE_API); `forever.json` lists
+-- the four as measured. Backed by `MOCK.lifeState` ("alive" default | "dead" | "ghost").
+-- Plain booleans, as measured on Forever. `MOCK.lifeApiRaises[name]` makes one raise;
+-- `MOCK.lifeApiSecret[name]` makes it answer MOCK.SECRET_VALUE. `UnitHealth` answers the staged
+-- number, else the secret sentinel when `MOCK.healthDefaultSecret` (Forever: measured secret at
+-- every read), else 0 when dead/ghost and 100 when alive.
+MOCK.lifeState = "alive"
+MOCK.lifeApiRaises = {}
+MOCK.lifeApiSecret = {}
+MOCK.healthOverride = nil
+MOCK.healthDefaultSecret = false
+local function _lifeGate(name)
+    if MOCK.lifeApiRaises[name] then error(name .. " unavailable on this client") end
+    if MOCK.lifeApiSecret[name] then return true end
+    return false
+end
+function UnitIsDeadOrGhost(unit)
+    if _lifeGate("UnitIsDeadOrGhost") then return MOCK.SECRET_VALUE end
+    return unit == "player" and MOCK.lifeState ~= "alive"
+end
+function UnitIsGhost(unit)
+    if _lifeGate("UnitIsGhost") then return MOCK.SECRET_VALUE end
+    return unit == "player" and MOCK.lifeState == "ghost"
+end
+function UnitIsDead(unit)
+    if _lifeGate("UnitIsDead") then return MOCK.SECRET_VALUE end
+    return unit == "player" and MOCK.lifeState == "dead"
+end
+function UnitHealth(unit)
+    if _lifeGate("UnitHealth") then return MOCK.SECRET_VALUE end
+    if unit ~= "player" then return 100 end
+    if MOCK.healthOverride == "secret" then return MOCK.SECRET_VALUE end
+    if MOCK.healthOverride ~= nil then return MOCK.healthOverride end
+    if MOCK.healthDefaultSecret then return MOCK.SECRET_VALUE end
+    if MOCK.lifeState == "alive" then return 100 end
+    return 0
+end
+function MOCK_SET_LIFE_STATE(state) MOCK.lifeState = state end
+function MOCK_SET_UNIT_HEALTH(v) MOCK.healthOverride = v end
+function MOCK_SET_LIFE_API(name, kind, flag)
+    local t = (kind == "raise") and MOCK.lifeApiRaises or MOCK.lifeApiSecret
+    if flag then t[name] = true else t[name] = nil end
+end
+
 -- ── Action bars, resolved UI geometry, Edit Mode metadata (ADR 0260) ─────────
 -- Purely ADDITIVE. Every field defaults to empty/nil so pre-0260 specs (which never touch
 -- action bars) are byte-for-byte unaffected: no action-bar/geometry/editmode event is
@@ -4553,6 +4599,9 @@ class Addon:
                               build.get("date"), build.get("toc"))
         g.MOCK_SET_MAX_LEVEL(profile["max_level"])
         g.MOCK_SET_FACTION(profile["faction"])
+        # ADR 0383 R4: on a client with a secret-value system (Forever) `UnitHealth` answers the
+        # secret sentinel at every read (measured); on Era it answers a number.
+        g.MOCK.healthDefaultSecret = "issecretvalue" in profile["api"]
         # WOW_PROJECT_ID is a bare global (not behind a MOCK_* setter — mirrors how the
         # real client publishes it), set BEFORE the api-existence pass below so a profile
         # that omits "WOW_PROJECT_ID" from `api` correctly nils it right back out.
@@ -7117,6 +7166,42 @@ class Addon:
             self.g.MOCK_CLEAR_STAT_API_ABSENT(name)
 
     # secret-value staging (ADR 0332 D4, harness addition 3) --------------------
+    # life state (ADR 0383) --------------------------------------------------
+    _LIFE_STATES = ("alive", "dead", "ghost")
+
+    def set_life_state(self, state: str) -> None:
+        """Stage the player's life state for `UnitIsDeadOrGhost` / `UnitIsGhost` / `UnitIsDead` /
+        `UnitHealth`: "alive" (the default on every boot), "dead" (corpse) or "ghost"
+        (released). Plain booleans, as measured on Forever. Raises on an unknown state."""
+        if state not in self._LIFE_STATES:
+            raise ValueError(f"unknown life state {state!r}; expected one of {self._LIFE_STATES}")
+        self.g.MOCK_SET_LIFE_STATE(state)
+
+    def set_unit_health(self, value) -> None:
+        """Stage `UnitHealth("player")`: an int, `"secret"` (the sentinel), or `None` to restore
+        the default. The default is the secret sentinel on a profile that lists `issecretvalue`
+        (Forever: measured secret at every read), a number on Era (0 dead/ghost, 100 alive)."""
+        self.g.MOCK_SET_UNIT_HEALTH(value)
+
+    def set_life_api_error(self, *names: str, flag: bool = True) -> None:
+        """Make the named life accessors RAISE (flag False restores). Mirrors
+        `set_stat_api_absent`."""
+        for n in names:
+            self.g.MOCK_SET_LIFE_API(n, "raise", flag)
+
+    def set_life_api_secret(self, *names: str, flag: bool = True) -> None:
+        """Make the named life accessors answer the secret sentinel (flag False restores).
+        Mirrors `set_stat_secret`."""
+        for n in names:
+            self.g.MOCK_SET_LIFE_API(n, "secret", flag)
+
+    def event_at(self, t: int, event: str, state: str | None = None, *args) -> None:
+        """`set_time(t)`, then `set_life_state(state)` when given, then `fire(event, *args)`."""
+        self.set_time(t)
+        if state is not None:
+            self.set_life_state(state)
+        self.fire(event, *args)
+
     def set_stat_secret(self, *names: str) -> None:
         """Make one or more Era stat accessors answer ``MOCK.SECRET_VALUE`` in place of
         EVERY numeric value they normally return, on every call (ADR 0332 D1/D4) — the

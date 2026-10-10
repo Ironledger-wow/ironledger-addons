@@ -45,7 +45,7 @@ local _, ns = ...
 --   ["spellLearns"]— spell/ability learn ledger          (ADR 0113; LEARNED_SPELL_IN_SKILL_LINE; ts/spellId/name/rank/source, append-only)
 --   ["trainerSpend"]— RETIRED, no longer written         (ADR 0158: Journalator's TrainingCosts is the canonical training-spend source. The TRAINER_SHOW/TRAINER_CLOSED bracket survives only to stamp ["spellLearns"] source="trainer"; rows written before 0158 may still sit in older saved files)
 --   ["xp_gains"]  — XP-grant event ledger                (ADR 0117; CHAT_MSG_COMBAT_XP_GAIN; ts/amount/restedBonus/source/mob, append-only; ADR 0281 D1/D2/D3 adds the unnamed party-kill shape, deferred behind a QUEST_TURNED_IN suppression window, source='kill'/mob='')
---   ["deaths"]    — death-event ledger                   (ADR 0114; PLAYER_DEAD open + PLAYER_ALIVE/PLAYER_UNGHOST close + PLAYER_LOGOUT flush; always-on self-damage ring, or on a client with no combat log the death recap's first entry by GUID (ADR 0355); ts/level/zone/subzone/x/y/mapid/killerGuid/killerName/spellId/spellName/rezTs, append-only)
+--   ["deaths"]    — death-event ledger                   (ADR 0114; PLAYER_DEAD open + PLAYER_ALIVE/PLAYER_UNGHOST close at the first event with the character alive again (ADR 0383: rezTs, plus releaseTs when released, rezRule = 1) + PLAYER_LOGOUT flush; always-on self-damage ring, or on a client with no combat log the death recap's first entry by GUID (ADR 0355); ts/level/zone/subzone/x/y/mapid/killerGuid/killerName/spellId/spellName/releaseTs/rezTs/rezRule, append-only)
 --   ["equipmentSets"]  — saved equipment sets (latest-wins)      (ADR 0359; C_EquipmentSet read 6 s after the session's first PLAYER_ENTERING_WORLD, then EQUIPMENT_SETS_CHANGED + EQUIPMENT_SWAP_FINISHED + PLAYER_EQUIPMENT_CHANGED; {ts, canUse, equipped={set, since}, lastSwap={set, since}, sets={{set, since, name, icon, assignedSpec, numLost, present, equipped, items, ignored}}}, every generation kept, a set is identified by its id plus `since`)
 --   ["equipmentSwaps"] — equipment-set swap ledger               (ADR 0359; EQUIPMENT_SWAP_FINISHED; ts/set/since/ok/build, append-only, uncapped)
 --   a nested ["loadout"] stamp {build, set, setSince} rides each ["deaths"] entry (PLAYER_DEAD) and each kill ["xp_gains"] entry (ADR 0359 D5)
@@ -148,7 +148,8 @@ local _, ns = ...
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 85  -- ADR 0359: the equipment sets, the swap ledger and the loadout stamp on deaths and kill XP
+local SCHEMA_VERSION = 86  -- ADR 0383: a death ends when the character is alive again; deaths carry releaseTs and rezRule
+-- (85) ADR 0359: the equipment sets, the swap ledger and the loadout stamp on deaths and kill XP
 -- (84) ADR 0355: kills and the death killer are read from the client's own kill and death events
 -- (83) ADR 0380 D3: legacyBuild records every node's drawing inputs (states, hideSingleRankNumbers)
 -- (82) ADR 0356: talents are read from the trait tree by id (specGroups, fingerprint, ["talentBuilds"])
@@ -3745,9 +3746,11 @@ end
 -- State machine:
 --   openDeath  — holds the open death record between PLAYER_DEAD and its close; nil otherwise.
 --   PLAYER_DEAD → snapshot location/level/killer into openDeath (held in memory, not yet committed).
---   PLAYER_ALIVE / PLAYER_UNGHOST → whichever fires first closes the record (stamps rezTs,
---     appends to ["deaths"]); the second is a no-op (openDeath already nil — gotcha 2).
+--   PLAYER_ALIVE / PLAYER_UNGHOST → (ADR 0383) each reads whether the character is dead or a
+--     ghost: still a ghost stamps releaseTs once, alive again stamps rezTs and appends to
+--     ["deaths"]; with no open death both are no-ops (login and /reload fire PLAYER_ALIVE).
 --   PLAYER_LOGOUT → flushes any open death with rezTs=nil (died then logged out before rezzing).
+--   Every row the closer writes carries rezRule = 1; a row without it predates ADR 0383.
 -- The ring is in-memory ONLY — nothing in this section writes the ring to SavedVariables.
 -- ATTRIBUTION / DISPLAY only — NEVER an engine input (ADRs 0026/0034).
 local openDeath = nil    -- the open death record, or nil
@@ -3758,7 +3761,8 @@ local function closeDeathWith(rezTs)
     if not openDeath then return end
     local d = openDeath
     openDeath = nil
-    d["rezTs"] = rezTs          -- nil means logged out before rezzing; otherwise close time
+    d["rezTs"] = rezTs          -- nil means logged out before rezzing; otherwise alive-again time
+    d["rezRule"] = 1            -- ADR 0383 R1: this row's rezTs follows the alive-again rule
     local c = entry()
     local log = c["deaths"]
     if type(log) ~= "table" then log = {}; c["deaths"] = log end
@@ -4876,6 +4880,29 @@ local function guarded(fn, ...)
     return ok
 end
 
+-- PLAYER_ALIVE / PLAYER_UNGHOST (ADR 0383 D1/D2/R3): with a death open, read whether the player
+-- is dead or a ghost (a plain boolean on Forever; never UnitHealth, which is secret). Not dead
+-- or ghost closes the death; a ghost stamps releaseTs once; an unreadable answer does nothing.
+local onLifeEvent
+do
+    local function readBool(fn)
+        if type(fn) ~= "function" then return nil end
+        local ok, v = pcall(fn, "player")
+        if not ok or isSecretValue(v) or type(v) ~= "boolean" then return nil end
+        return v
+    end
+    onLifeEvent = function()
+        if not openDeath then return end
+        local deadOrGhost = readBool(UnitIsDeadOrGhost)
+        if deadOrGhost == nil then return end
+        if deadOrGhost == false then
+            closeDeathWith(time())
+        elseif openDeath["releaseTs"] == nil and readBool(UnitIsGhost) == true then
+            openDeath["releaseTs"] = time()
+        end
+    end
+end
+
 -- PLAYER_DEAD: snapshot location, level, and the killer into openDeath. Where the combat log
 -- is the selected source the killer is the ring tail (ADR 0114, unchanged); where the death
 -- recap is (ADR 0355 D5) it is the recap's first entry, identified by its GUID only.
@@ -4920,8 +4947,8 @@ do
 
     onPlayerDead = function()
         local killer = {}
+        if openDeath then return end   -- 0114: a second PLAYER_DEAD while a death is open
         if capture.firstAlt("deaths.killer") == 2 then
-            if openDeath then return end   -- 0114: a second PLAYER_DEAD while a death is open
             killer = readRecap()
             if killer.identity ~= nil and killer.identity == lastRecapDeath then
                 return   -- the same death fired again (measured: 0.26 s apart)
@@ -5500,11 +5527,11 @@ local handlers = {
     TRAINER_SHOW = onTrainerShow,
     TRAINER_CLOSED = onTrainerClosed,
     -- Death-event capture (ADR 0114): PLAYER_DEAD opens; PLAYER_ALIVE / PLAYER_UNGHOST close
-    -- (whichever fires first — gotcha 2); PLAYER_LOGOUT flushes via closeDeathWith(nil) above.
+    -- at the first one with the character alive again (ADR 0383); PLAYER_LOGOUT flushes via closeDeathWith(nil) above.
     -- The always-on COMBAT_LOG_EVENT_UNFILTERED maintains the self-damage ring (see below).
     PLAYER_DEAD    = onPlayerDead,
-    PLAYER_ALIVE   = function() closeDeathWith(time()) end,
-    PLAYER_UNGHOST = function() closeDeathWith(time()) end,
+    PLAYER_ALIVE   = onLifeEvent,
+    PLAYER_UNGHOST = onLifeEvent,
     -- Dungeon runs (ADR 0108): the entering-world edge opens/closes runs; while a run is open
     -- GROUP_ROSTER_UPDATE refreshes the member set. Talents (login seed above) also refresh
     -- on each point spent / talent update.
