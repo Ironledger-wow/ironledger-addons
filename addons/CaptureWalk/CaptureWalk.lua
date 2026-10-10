@@ -134,6 +134,14 @@ CaptureWalk.FRESH_TEXT = {
     unavailable = "",
 }
 
+-- The same two colours the Run in terminal section uses: green when current, orange when
+-- something needs running.
+local COLOUR_CURRENT, COLOUR_STALE = "|cff33ff33", "|cffff8800"
+CaptureWalk.FRESH_COLOUR = {
+    current = COLOUR_CURRENT, out_of_date = COLOUR_STALE, incomplete = COLOUR_STALE,
+    never = COLOUR_STALE, unavailable = "",
+}
+
 local function currentBuild()
     local version, build = GetBuildInfo()
     return tostring(version) .. "." .. tostring(build)
@@ -184,7 +192,10 @@ function CaptureWalk.Refresh()
             vm.fresh = CaptureWalk.freshness(kind, vm.available)
             vm.freshText = CaptureWalk.FRESH_TEXT[vm.fresh] or ""
             local stateLine = vm.stateText
-            if vm.freshText ~= "" then stateLine = stateLine .. "  |  " .. vm.freshText end
+            if vm.freshText ~= "" then
+                stateLine = stateLine .. "  |  " .. CaptureWalk.FRESH_COLOUR[vm.fresh]
+                    .. vm.freshText .. "|r"
+            end
             ui.stateText:SetText(stateLine)
             if vm.native then
                 if isActive(vm.state) then
@@ -339,8 +350,8 @@ function CaptureWalk.buildHostSteps()
     end
     for _, step in ipairs(entry.steps) do
         local current = step.build == build
-        local status = current and "|cff33ff33Current|r"
-            or (step.build and "|cffff8800Out of date|r" or "|cffff8800Never run|r")
+        local status = current and (COLOUR_CURRENT .. "Current|r")
+            or (COLOUR_STALE .. (step.build and "Out of date" or "Never run") .. "|r")
         local line = newText(window, 16, y, 300)
         line:SetText(step.title .. ": " .. status)
         y = y - 14
