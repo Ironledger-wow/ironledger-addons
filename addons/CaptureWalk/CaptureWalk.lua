@@ -332,6 +332,11 @@ function CaptureWalk.buildHostSteps()
     heading:SetPoint("TOPLEFT", window, "TOPLEFT", 16, y0)
     heading:SetText("Run in terminal")
     local y = y0 - 18
+    if type(entry.all) == "string" then
+        local all = newText(window, 16, y, 300)
+        all:SetText("All that are not current: |cffaaaaaa" .. entry.all .. "|r")
+        y = y - 30
+    end
     for _, step in ipairs(entry.steps) do
         local current = step.build == build
         local status = current and "|cff33ff33Current|r"
