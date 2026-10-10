@@ -216,7 +216,12 @@
       ],
       "result": "The next rank of a partly bought node answers with its own description (the value at that rank), so the game's 'Next rank' line can be reproduced. Only a node with no rank bought answered without a description."
     },
-    "secrecy": "No line was secret."
+    "secrecy": "No line was secret.",
+    "untaken_at_rank_zero_and_one": {
+      "_about": "Measured 2026-10-10 14:29 by LegacyProbe /lgp (manual read, Legacy window closed) on a Forever character with untaken nodes, build 1.60.1.70291. The game's own button asks for activeEntry.rank, which is 0 on every untaken node (TalentDisplayMixin:AddTooltipDescription); the probe read both rank 0 and rank 1.",
+      "result": "All 24 untaken nodes answered C_TooltipInfo.GetTraitEntry(entryID, 0) and (entryID, 1) with the full description, the two identical: e.g. Bountiful Harvest 'You discover 20% more Scarce materials from Mining, Herbalism, and Skinning.', 110286 'Reduces the gold price of items from all vendors by 5%.'.",
+      "supersedes_note": "untaken_rank_one above (no description) was read at login+5s; with the client's data loaded, rank 1 of an untaken node does carry its description. The earlier empty answer was a read made too early, not a property of the rank."
+    }
   },
   "visual_states": {
     "_about": "ADR 0380 Q1. Each Legacy talent button's own state, number, number colour and frame, read off the OPEN Legacy window by LegacyProbe /lgp ui (2026-10-09 13:29-13:30) on a character with 0 of 16 points left (3 Professions, 10 Adventure, 3 Progression), with the same login's GetNodeInfo read (window closed) as inputs. State names are TalentButtonUtil.BaseVisualState (1 normal, 2 gated, 3 disabled, 4 locked, 5 selectable, 6 maxed).",
