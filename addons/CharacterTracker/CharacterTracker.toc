@@ -10,4 +10,5 @@ LootLedger.lua
 TaxiLedger.lua
 RepairLedger.lua
 TrainerLedger.lua
+TradeLedger.lua
 Legacy.lua

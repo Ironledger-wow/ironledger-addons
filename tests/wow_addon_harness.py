@@ -405,6 +405,50 @@ end
 function MOCK_SET_NPC_GUID(guid)
     if guid == nil then MOCK.units["npc"] = nil else MOCK.units["npc"] = { guid = guid } end
 end
+-- ADR 0366 (trades ledger): the trade window. The partner is the "NPC" unit (UPPERCASE key, as
+-- measured: UnitGUID("NPC") is a Player- GUID from TRADE_SHOW to the last open row, nil before and
+-- after); each side is {items = {slot -> {id, qty}}, copper = n, err = bool}. Our accessor answers
+-- 8 returns (itemID the 8th), the partner's 7 (itemID the 7th). Slots 1-7 (7 = "will not be
+-- traded"). The four accessors count their reads in MOCK.tradeReads.
+MOCK.tradeSide = { player = { items = {}, copper = 0, err = false },
+                   target = { items = {}, copper = 0, err = false } }
+MOCK.tradeReads = 0
+function MOCK_SET_TRADE_PARTNER(guid, name, surname, nameSecret)
+    if guid == nil and name == nil and not nameSecret then MOCK.units["NPC"] = nil
+    else MOCK.units["NPC"] = { guid = guid, name = name, surname = surname,
+                               nameSecret = nameSecret and true or nil } end
+end
+function MOCK_SET_TRADE_SIDE(side, items, copper, err)
+    MOCK.tradeSide[side] = { items = items or {}, copper = copper, err = err and true or false }
+end
+function GetTradePlayerItemInfo(i)
+    MOCK.tradeReads = MOCK.tradeReads + 1
+    local s = MOCK.tradeSide.player
+    if s.err then error("GetTradePlayerItemInfo (mock trade error)", 0) end
+    local it = s.items[i]
+    if not it then return nil, nil, 0, 0, nil, false, false, nil end
+    return "Item " .. tostring(it[1]), 134843, it[2], 1, nil, false, false, it[1]
+end
+function GetTradeTargetItemInfo(i)
+    MOCK.tradeReads = MOCK.tradeReads + 1
+    local s = MOCK.tradeSide.target
+    if s.err then error("GetTradeTargetItemInfo (mock trade error)", 0) end
+    local it = s.items[i]
+    if not it then return nil, nil, 0, 0, nil, nil, nil end
+    return "Item " .. tostring(it[1]), 133727, it[2], 0, true, nil, it[1]
+end
+function GetPlayerTradeMoney()
+    MOCK.tradeReads = MOCK.tradeReads + 1
+    local s = MOCK.tradeSide.player
+    if s.err then error("GetPlayerTradeMoney (mock trade error)", 0) end
+    return s.copper
+end
+function GetTargetTradeMoney()
+    MOCK.tradeReads = MOCK.tradeReads + 1
+    local s = MOCK.tradeSide.target
+    if s.err then error("GetTargetTradeMoney (mock trade error)", 0) end
+    return s.copper
+end
 -- Register a spell so legacy GetSpellInfo(id) resolves it (name, rank). C_Spell is left
 -- undefined for spells so the addon's resolver falls through to the legacy multi-return.
 function MOCK_SET_SPELL(id, name, rank)
@@ -636,6 +680,7 @@ function UnitGUID(u) local x = MOCK.units[u]; return x and x.guid or nil end
 function UnitName(u)
     local x = MOCK.units[u]
     if not x then return nil end
+    if x.nameSecret then return MOCK.SECRET_VALUE end
     return x.name, (x.surname or x.realm)
 end
 MOCK.getUnitNameCalls = {}
@@ -643,6 +688,8 @@ function GetUnitName(u, showRealm)
     MOCK.getUnitNameCalls[#MOCK.getUnitNameCalls + 1] = { unit = u, showRealm = showRealm }
     local x = MOCK.units[u]
     if not x then return nil end
+    if x.nameSecret then return MOCK.SECRET_VALUE end   -- ADR 0366: a secret name
+    if x.name == nil then return nil end
     local full = x.name .. (x.surname and (" " .. x.surname) or "")
     if showRealm and x.realm then full = full .. "-" .. x.realm end
     return full
@@ -4358,6 +4405,9 @@ local _TOGGLABLE_API = {
     -- measured PRESENT on the Forever beta (forever_beta_1.60.1.69913_ledger_pass.json `repair`),
     -- unmeasured on Era (out of scope).
     "RepairAllItems", "GetRepairAllCost",
+    -- ADR 0366 (trades ledger): the four trade-window accessors, measured PRESENT on the Forever
+    -- beta (forever_beta_1.60.1.70338_trade_partner_side.json), unmeasured on Era (out of scope).
+    "GetTradePlayerItemInfo", "GetTradeTargetItemInfo", "GetPlayerTradeMoney", "GetTargetTradeMoney",
     -- ADR 0336 (trainer ledger): the per-service cost and skill-line accessors, measured PRESENT on
     -- the Forever beta (forever_beta_1.60.1.69913_ledger_pass.json `trainer_spend`), unmeasured on Era.
     "GetTrainerServiceCost", "GetTrainerServiceSkillLine",
@@ -6297,6 +6347,66 @@ class Addon:
         if not isinstance(raw, dict):
             return []
         return [dict(raw[k]) for k in sorted(raw)]
+
+    # trades ledger (ADR 0366) -------------------------------------------------
+    def set_trade_partner(self, guid, name=None, surname=None, name_secret: bool = False) -> None:
+        """Stage the ``"NPC"`` unit (UPPERCASE; the existing ``set_npc_guid`` writes lowercase
+        ``"npc"``): ``UnitGUID("NPC")`` -> ``guid`` (``None`` -> nil, ``"secret"`` -> the secret
+        sentinel, a number/"" verbatim), ``UnitName("NPC")`` -> ``name, surname`` and
+        ``GetUnitName("NPC", false)`` -> ``"name surname"``. ``name_secret=True`` makes both name
+        accessors answer the secret sentinel. ``set_trade_partner(None)`` clears the unit (nil, as
+        at TRADE_CLOSED)."""
+        self.g.MOCK_SET_TRADE_PARTNER(self._taxi_val(guid), name, surname, name_secret)
+
+    def set_trade_side(self, side: str, items=None, copper=0, raises: bool = False) -> None:
+        """Stage one side of the trade window. ``side`` is ``"player"`` or ``"target"``;
+        ``items`` is ``{slot: (item_id, qty)}`` for slots 1..7 (``None``/``{}`` = empty side;
+        ``item_id``/``qty`` may be ``"secret"`` or any value verbatim); ``copper`` backs
+        ``GetPlayerTradeMoney``/``GetTargetTradeMoney`` (``"secret"`` allowed). ``raises=True``
+        makes that side's two accessors raise. Our item id is the 8th return of
+        ``GetTradePlayerItemInfo``, the partner's the 7th of ``GetTradeTargetItemInfo``."""
+        tbl = self.lua.table()
+        for slot, (item_id, qty) in (items or {}).items():
+            tbl[slot] = self.lua.table_from({1: self._taxi_val(item_id), 2: self._taxi_val(qty)})
+        self.g.MOCK_SET_TRADE_SIDE(side, tbl, self._taxi_val(copper), raises)
+
+    def trade_event(self, name: str, *args) -> None:
+        """Fire one trade event (a thin ``fire``)."""
+        self.fire(name, *args)
+
+    def trade_show(self) -> None:
+        self.fire("TRADE_SHOW")
+
+    def trade_closed(self, times: int = 2) -> None:
+        """Fire TRADE_CLOSED ``times`` times (measured: twice). Does NOT clear the staged sides."""
+        for _ in range(times):
+            self.fire("TRADE_CLOSED")
+
+    def ui_info_message(self, code, text: str = "Trade complete.") -> None:
+        self.fire("UI_INFO_MESSAGE", self._taxi_val(code), text)
+
+    def ui_error_message(self, code, text: str = "Gold may only be offered by one trader.") -> None:
+        self.fire("UI_ERROR_MESSAGE", self._taxi_val(code), text)
+
+    def trade_api_reads(self) -> int:
+        """How many calls the four trade accessors saw so far, plus every
+        ``GetUnitName("NPC", ...)`` call (the "inert means no reads" spec)."""
+        npc = sum(1 for unit, _ in self.get_unit_name_calls() if unit == "NPC")
+        return int(self.g.MOCK.tradeReads) + npc
+
+    def trade_ledger(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's ``["tradeLedger"]`` ring (ADR 0366) as a Python list in key order, each
+        entry's ``items`` flattened to a list of dicts in key order; empty when unwritten."""
+        raw = self.char(realm, name).get("tradeLedger")
+        if not isinstance(raw, dict):
+            return []
+        out = []
+        for k in sorted(raw):
+            entry = dict(raw[k])
+            if isinstance(entry.get("items"), dict):
+                entry["items"] = [dict(entry["items"][i]) for i in sorted(entry["items"])]
+            out.append(entry)
+        return out
 
     def taxi_ledger(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
         """The character's ``["taxiLedger"]`` ring (ADR 0336) as a Python list in key order;

@@ -83,7 +83,11 @@
     "C_EquipmentSet.SaveEquipmentSet",
     "C_EquipmentSet.UnassignEquipmentSetSpec",
     "C_EquipmentSet.UnignoreSlotForSave",
-    "C_EquipmentSet.UseEquipmentSet"
+    "C_EquipmentSet.UseEquipmentSet",
+    "GetTradePlayerItemInfo",
+    "GetTradeTargetItemInfo",
+    "GetPlayerTradeMoney",
+    "GetTargetTradeMoney"
   ],
   "unknown_events": [
     "BANK_TABS_CHANGED",
