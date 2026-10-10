@@ -1,0 +1,108 @@
+{
+  "_about": "In-game measurement of a trade's partner side on the Forever beta client (1.60.1.70338, interface 16001, client date Oct 9 2026), 2026-10-10: one completed trade in which the partner put in an item and copper, plus six earlier trades on 1.60.1.70291 (2026-10-08/09) that closed without completing. Taken for ADR 0366 D3 (owed item trade_partner_side in forever_beta_1.60.1.69977_ledger_pass.json) by TradeProbe, a throwaway read-only addon: on every trade event, on hooksecurefunc post-hooks of InitiateTrade/AcceptTrade/CancelTrade/CancelTradeAccept, and once on the frame after TRADE_CLOSED it read both sides of the trade (GetTradePlayerItemInfo/Link and GetTradeTargetItemInfo/Link for slots 1-7, GetPlayerTradeMoney, GetTargetTradeMoney) and the partner unit, every read a pure getter under pcall, a secret value recorded as '<secret>'. Player names are never stored (only whether one was readable, and its length); a player GUID keeps only its type and realm id. Money is in copper. Times are seconds after the InitiateTrade call, from GetTime().",
+  "product": "wow_classic_beta",
+  "probe": {
+    "build": ["1.60.1", "70338", "Oct  9 2026", 16001],
+    "hooks_and_events": "TRADE_SHOW, TRADE_REQUEST, TRADE_REQUEST_CANCEL, TRADE_CLOSED, TRADE_ACCEPT_UPDATE, TRADE_MONEY_CHANGED, TRADE_PLAYER_ITEM_CHANGED, TRADE_TARGET_ITEM_CHANGED, TRADE_UPDATE, TRADE_POTENTIAL_BIND_ENCHANT, TRADE_POTENTIAL_REMOVE_TRANSMOG registered; PLAYER_MONEY, UI_INFO_MESSAGE, UI_ERROR_MESSAGE, CHAT_MSG_LOOT, CHAT_MSG_SYSTEM, CHAT_MSG_MONEY kept while the trade was open and for 5 seconds after TRADE_CLOSED; InitiateTrade, AcceptTrade, CancelTrade, CancelTradeAccept post-hooked.",
+    "partner_unit": "NPC"
+  },
+  "trade": {
+    "completed": {
+      "contents": {
+        "player": {"slot": 1, "itemID": 5997, "quantity": 8, "copper": 0},
+        "partner": {"slot": 1, "itemID": 5115, "quantity": 1, "copper": 1}
+      },
+      "sequence": [
+        "0.000 call InitiateTrade('target')",
+        "0.311 TRADE_SHOW",
+        "0.413 TRADE_TARGET_ITEM_CHANGED(1..7) x4 (28 events, every slot reads empty)",
+        "4.200 TRADE_PLAYER_ITEM_CHANGED(1)",
+        "7.235 TRADE_TARGET_ITEM_CHANGED(1..7) (partner slot 1 still reads empty)",
+        "7.263 TRADE_UPDATE x7 (partner slot 1 first reads the item)",
+        "11.273 TRADE_MONEY_CHANGED (GetTargetTradeMoney first reads 1)",
+        "11.273 TRADE_TARGET_ITEM_CHANGED(2..7)",
+        "17.075 TRADE_ACCEPT_UPDATE(1, 0)",
+        "18.636 TRADE_PLAYER_ITEM_CHANGED(1)",
+        "18.636 TRADE_CLOSED x2",
+        "18.636 UI_INFO_MESSAGE(251, 'Trade complete.')",
+        "18.636 next frame after TRADE_CLOSED",
+        "18.667 PLAYER_MONEY"
+      ],
+      "read_points": {
+        "GetTradeTargetItemInfo(1)": {
+          "first_answered": "TRADE_UPDATE at 7.263, not the TRADE_TARGET_ITEM_CHANGED(1) 0.028 s before it",
+          "last_answered": "TRADE_PLAYER_ITEM_CHANGED(1) at 18.636, the row immediately before the first TRADE_CLOSED",
+          "empty_from": "TRADE_CLOSED",
+          "returns": ["Broken Wishbone", 133727, 1, 0, true, null, 5115],
+          "_returns": ["name", "texture", "quantity", "quality", "isUsable", "enchant", "itemID"],
+          "_note": "seven returns, itemID at position 7; the player side has eight and itemID at position 8"
+        },
+        "GetTradeTargetItemLink(1)": {
+          "answered_with": "GetTradeTargetItemInfo(1), the same rows",
+          "returns": "|cnIQ0:|Hitem:5115::::::::17:1490:::::::::|h[Broken Wishbone]|h|r",
+          "empty_from": "TRADE_CLOSED"
+        },
+        "GetTargetTradeMoney": {
+          "first_answered": "TRADE_MONEY_CHANGED at 11.273, value 1",
+          "last_answered": "TRADE_PLAYER_ITEM_CHANGED(1) at 18.636",
+          "empty_from": "TRADE_CLOSED (reads 0)"
+        },
+        "GetTradePlayerItemInfo(1)": {
+          "first_answered": "TRADE_PLAYER_ITEM_CHANGED(1) at 4.200",
+          "last_answered": "TRADE_ACCEPT_UPDATE(1, 0) at 17.075",
+          "empty_from": "TRADE_PLAYER_ITEM_CHANGED(1) at 18.636, before TRADE_CLOSED, while the partner side still answered",
+          "returns": ["Elixir of Minor Defense", 134843, 8, 1, null, false, false, 5997],
+          "_returns": ["name", "texture", "quantity", "quality", "enchant", "canLoseTransmog", "isBound", "itemID"]
+        },
+        "GetTradePlayerItemLink(1)": {
+          "answered_with": "GetTradePlayerItemInfo(1), the same rows",
+          "returns": "|cnIQ1:|Hitem:5997::::::::17:1490:::::::::|h[Elixir of Minor Defense]|h|r"
+        },
+        "GetPlayerTradeMoney": "0 at every read (nothing offered)",
+        "UnitGUID('NPC')": {
+          "at_InitiateTrade_call": null,
+          "TRADE_SHOW_through_last_open_row": "Player-4619-<dropped>",
+          "at_TRADE_CLOSED_and_after": null
+        },
+        "UnitIsPlayer('NPC')": "true from TRADE_SHOW to the last open row, false at the call and from TRADE_CLOSED",
+        "UnitName('NPC')": "readable from TRADE_SHOW to the last open row, absent at the call and from TRADE_CLOSED"
+      },
+      "money": {
+        "before": 7603,
+        "after": 7604,
+        "delta": 1,
+        "expected": "partner copper 1 minus our copper 0",
+        "PLAYER_MONEY_after_TRADE_CLOSED_s": 0.031,
+        "_note": "GetMoney() still read 7603 on the TRADE_CLOSED, UI_INFO_MESSAGE and next-frame rows; it moved only at PLAYER_MONEY"
+      },
+      "AcceptTrade_hook_fired": false,
+      "second_TRADE_ACCEPT_UPDATE_seen": false,
+      "item_receipt_event_seen": false
+    },
+    "both_sides_copper_refused": {
+      "build": "1.60.1.70291",
+      "sequence": [
+        "TRADE_SHOW",
+        "TRADE_TARGET_ITEM_CHANGED(1..7) x3, partner slot 1 reading Wool Bandage x7 (itemID 3530)",
+        "TRADE_MONEY_CHANGED (GetPlayerTradeMoney 500, GetTargetTradeMoney 1)",
+        "TRADE_ACCEPT_UPDATE(1, 0)",
+        "TRADE_CLOSED x2",
+        "UI_ERROR_MESSAGE(276, 'Gold may only be offered by one trader.')"
+      ],
+      "_note": "no UI_INFO_MESSAGE 251, no PLAYER_MONEY, no money change: a completed trade carries copper on at most one side"
+    },
+    "cancelled": {
+      "build": "1.60.1.70291",
+      "count": 5,
+      "_note": "each ended TRADE_REQUEST_CANCEL, TRADE_CLOSED x2, UI_INFO_MESSAGE(250, 'Trade canceled.'); a PLAYER_MONEY row inside an open trade (seen in four of them) did not change GetMoney()"
+    },
+    "secrecy": "no trade accessor, unit read or event payload returned a secret value"
+  },
+  "notes": [
+    "The partner side is readable for the whole open window and through the last trade event before TRADE_CLOSED (a TRADE_PLAYER_ITEM_CHANGED on the same frame), and empty from the first TRADE_CLOSED, which is the same timing the player side showed on 69913. A capture has to snapshot both sides on the trade events and commit the last snapshot when UI_INFO_MESSAGE 251 arrives.",
+    "The player side emptied one event before the partner side: at the closing TRADE_PLAYER_ITEM_CHANGED(1) our slot read empty while the partner's slot and copper still answered. A capture that snapshots only at that last event loses our side; the last snapshot with our side is TRADE_ACCEPT_UPDATE.",
+    "TRADE_TARGET_ITEM_CHANGED can fire before the partner's item is readable; the item first answered on the TRADE_UPDATE that followed.",
+    "GetTradeTargetItemInfo's itemID is the 7th return and GetTradePlayerItemInfo's is the 8th: the target accessor has isUsable at 5 and no canLoseTransmog/isBound.",
+    "Only one TRADE_ACCEPT_UPDATE, (1, 0), arrived; the partner's acceptance raised none, and the AcceptTrade hook did not fire, as on 69913."
+  ]
+}
