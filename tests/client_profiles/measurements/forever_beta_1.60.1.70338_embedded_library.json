@@ -1,0 +1,11 @@
+{
+  "_about": "In-game measurement for ADR 0381 D8 on the Forever beta client, build 1.60.1.70338 (interface 16001), 2026-10-10 14:27 local. Taken by CaptureProbe, a throwaway read-only addon pair outside the repo: two addons, CaptureProbe and CaptureProbe2, each installed as a symlinked folder in the client's AddOns, each holding a relative symlink Libs -> ../ProbeLib, and each toc listing Libs\\LibStub.lua then Libs\\LibProbe-1.0.lua. LibStub is a copy of the public-domain registry; LibProbe-1.0 records every embedded copy that runs. Read from CaptureProbeDB.result at PLAYER_LOGIN after a /reload.",
+  "build": "70338",
+  "libStubLoaded": true,
+  "libraryLoaded": true,
+  "minor": 1,
+  "registeredBy": "CaptureProbe",
+  "loads": ["CaptureProbe registered", "CaptureProbe2 returned early"],
+  "sameInstance": true,
+  "_conclusion": "The client follows a symlink inside a symlinked addon folder under Wine, loads an embedded LibStub library through it, and two embedding addons get one runtime instance: the second copy at the same minor returns early (ADR 0381 D8.1 and D8.2)."
+}
