@@ -174,5 +174,18 @@
       "GetMoney": 2706,
       "bit.band": "function"
     }
+  },
+  "place_bid_needs_current_results": {
+    "_how": "2026-10-10, BuyProbe (a throwaway addon, outside the repo): a 'Remember' button read result 1 of the open item buy frame (AuctionHouseFrame.ItemBuyFrame.itemKey, Blizzard_AuctionHouseItemBuyFrame.lua:84); a 'Buy remembered' button called C_AuctionHouse.PlaceBid(auctionID, buyoutAmount) from its own OnClick.",
+    "stale_results": {
+      "steps": "remember War Torn Shield (15486) auction 52723431 at 500, search 'linen' in the UI, click Buy remembered",
+      "result": "PlaceBid returned true with no error, no ADDON_ACTION_BLOCKED, no AUCTION_HOUSE_SHOW_ERROR; nothing bought, no money change, no mail."
+    },
+    "current_results": {
+      "steps": "remember auction 52731019 at 500 with the shield's listings still open, click Buy remembered",
+      "result": "PlaceBid returned true; AUCTION_HOUSE_PURCHASE_COMPLETED(52731019); 'You won an auction for War Torn Shield of Spirit'; PLAYER_MONEY; the item arrived by mail."
+    },
+    "chat_run": "The same PlaceBid sent from a chat /run line never buys: once 'Interface action failed' was shown, once nothing at all. PlaceBid and StartCommoditiesPurchase are HasRestrictions = true (AuctionHouseDocumentation.lua:836, :1063).",
+    "conclusion": "An item auction is bought only while its item's search results are the current ones, and only from a real click (an addon button counts). A remembered auctionID from an earlier search is silently ignored."
   }
 }
