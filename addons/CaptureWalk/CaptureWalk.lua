@@ -315,6 +315,42 @@ function CaptureWalk.register(kind)
     return true
 end
 
+-- ── Terminal steps (ADR 0382) ─────────────────────────────────────────────────
+-- Per-build work that cannot run in game. The generated HostSteps.lua (app.host_steps)
+-- names each step, its command and the build it last ran at, keyed by client version; the
+-- window lists them under the walks and says which to run. The file is read when the addon
+-- loads, so a step run in the terminal reads as current after a /reload.
+CaptureWalk.hostSteps = {}
+
+function CaptureWalk.buildHostSteps()
+    local catalog = CaptureWalkHostSteps
+    local entry = type(catalog) == "table" and catalog[(GetBuildInfo())] or nil
+    if type(entry) ~= "table" or type(entry.steps) ~= "table" then return end
+    local build = currentBuild()
+    local y0 = nextRowY
+    local heading = window:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    heading:SetPoint("TOPLEFT", window, "TOPLEFT", 16, y0)
+    heading:SetText("Run in terminal")
+    local y = y0 - 18
+    for _, step in ipairs(entry.steps) do
+        local current = step.build == build
+        local status = current and "|cff33ff33Current|r"
+            or (step.build and "|cffff8800Out of date|r" or "|cffff8800Never run|r")
+        local line = newText(window, 16, y, 300)
+        line:SetText(step.title .. ": " .. status)
+        y = y - 14
+        if not current then
+            -- A command wraps to at most two lines at this width; room for two is kept.
+            local cmd = newText(window, 24, y, 292)
+            cmd:SetText("|cffaaaaaa" .. step.command .. "|r")
+            y = y - 26
+        end
+        CaptureWalk.hostSteps[#CaptureWalk.hostSteps + 1] = { title = step.title, current = current }
+    end
+    nextRowY = y - 8
+    window:SetHeight(-nextRowY + 16)
+end
+
 local function stopRefreshTicker()
     if refreshTicker then refreshTicker:Cancel(); refreshTicker = nil end
 end
@@ -475,6 +511,9 @@ loginFrame:SetScript("OnEvent", function(self, _, isInitialLogin, isReloadingUi)
             if vm and vm.available and vm.fresh ~= "current" then
                 stale[#stale + 1] = kind.title
             end
+        end
+        for _, step in ipairs(CaptureWalk.hostSteps) do
+            if not step.current then stale[#stale + 1] = step.title .. " (terminal)" end
         end
         if #stale > 0 then
             window:Show()

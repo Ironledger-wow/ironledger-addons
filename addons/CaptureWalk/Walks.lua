@@ -389,3 +389,5 @@ do
         end,
     })
 end
+
+CaptureWalk.buildHostSteps()

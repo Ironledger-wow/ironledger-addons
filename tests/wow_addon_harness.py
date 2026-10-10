@@ -64,7 +64,8 @@ def capture_walk_files_from_toc() -> list[Path]:
     """The CaptureWalk `.lua` files its toc lists, in toc order (ADR 0377), as paths.
     `ItemCatalog.lua` is skipped for the same reason `addon_files_from_toc` skips it: the
     harness stages `CharacterTrackerItemCatalog` itself (`item_catalog=`), and the real file is
-    generated and gitignored (absent on a fresh clone). A missing toc is NOT papered over:
+    generated and gitignored (absent on a fresh clone). `HostSteps.lua` (ADR 0382) is skipped
+    for the same reason: it is generated from the operator's database. A missing toc is NOT papered over:
     reading it raises, so a spec booting `capture_walk=True` before the addon exists reds
     on the missing file."""
     out = []
@@ -72,7 +73,7 @@ def capture_walk_files_from_toc() -> list[Path]:
         line = line.strip()
         if not line or line.startswith("#") or not line.endswith(".lua"):
             continue
-        if line == "ItemCatalog.lua":
+        if line in ("ItemCatalog.lua", "HostSteps.lua"):
             continue
         out.append(_CAPTUREWALK_DIR / line)
     return out

@@ -6,5 +6,6 @@
 ## SavedVariables: CaptureWalkDB
 
 ItemCatalog.lua
+HostSteps.lua
 CaptureWalk.lua
 Walks.lua
