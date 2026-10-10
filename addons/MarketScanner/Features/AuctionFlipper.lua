@@ -105,6 +105,21 @@ local SCAN_AGE_COLOR_AGING = "|cffffd100"
 local SCAN_AGE_COLOR_STALE = "|cffff2020"
 local SCAN_AGE_COLOR_GREY = "|cff9d9d9d"
 
+-- ADR 0323 R13 -- the selected row's translucent background tint, modern arm only.
+-- Reuses this file's OWN existing colour vocabulary wherever one already exists,
+-- rather than inventing a fresh one next to it: gold/red are byte-identical to
+-- STATE_LINE_COLOR_GOLD/STATE_LINE_COLOR_RED above. Green is the plain-fraction
+-- equivalent of SCAN_AGE_COLOR_FRESH's hex (0x40/255 ~= 0.251); blue has no
+-- existing constant to reuse (every one of this file's own colours is gold/grey/
+-- red/green), so it is a plain, legible sky blue distinct from all three. One
+-- alpha for every state, comfortably under "low enough that the text stays
+-- readable".
+local TINT_COLOR_BLUE = { 0.2, 0.6, 1.0 }
+local TINT_COLOR_GOLD = STATE_LINE_COLOR_GOLD
+local TINT_COLOR_GREEN = { 0.25, 1.0, 0.25 }
+local TINT_COLOR_RED = STATE_LINE_COLOR_RED
+local TINT_ALPHA = 0.3
+
 -- Identity is always the item id parsed from a hyperlink -- never the display name,
 -- which collides ("Trickster's Leggings of the Owl" vs "... of the Bear").
 local function itemIdFromLink(link)
@@ -495,6 +510,57 @@ local function computeModernBuyButton()
     return false, "Buy"
 end
 
+-- computeRowTintColor() (ADR 0323 R13) -- the ONE function the selected row's tint
+-- colour is derived from, modern arm only. Named by `itemId` (never a board index,
+-- which a restage/retirement can shift) so refreshWindow() below can ask "what
+-- colour, if any, does THIS row's item currently carry" for every row in one pass
+-- without a second copy of this judgment anywhere else. Priority mirrors
+-- computeModernStateLine()/computeModernBuyButton() above (the same state
+-- machine, read for a colour rather than a sentence/button): a queued click
+-- (still waiting on the throttle) is blue even before `modern.itemId` itself
+-- moves onto it; every other branch is read off `modern.itemId == itemId`, so a
+-- row that is not the one this arm is currently tracking is never tinted at all --
+-- "no other row is tinted" falls out of that equality check, not a second guard.
+-- Returns `nil` for "no tint" (nothing tracked yet, a restage that cleared the
+-- pending kind, or a resolved-but-removed state no row survives to show).
+local function computeRowTintColor(itemId)
+    if itemId == nil then return nil end
+    -- ADR 0322 R8 -- a click queued behind the throttle is blue ("loads") even
+    -- though `modern.itemId` itself has not moved onto it yet.
+    if modern.queuedItemId == itemId then return TINT_COLOR_BLUE end
+    if modern.itemId ~= itemId then return nil end
+
+    if modern.quoteState == "quoted" then
+        local vendorPrice = MarketScanner.GetVendorPrice(modern.quoteItemId) or 0
+        local profitable = modern.quoteTotal < vendorPrice * modern.quoteQty
+        return profitable and TINT_COLOR_GREEN or TINT_COLOR_RED
+    end
+    if modern.quoteState == "awaiting" or modern.quoteState == "confirmed" then
+        return TINT_COLOR_GOLD
+    end
+    if modern.searchInFlight then
+        return TINT_COLOR_BLUE
+    end
+    if modern.kind == "item" then
+        if modern.itemArmed then return TINT_COLOR_GREEN end
+        -- ADR 0322 R6/R5 -- the only item-branch reasons that leave a row ON THE
+        -- BOARD at all (every other reason retires it outright, ADR 0323 R8's
+        -- removeModernRow -- a retired row is never rendered, so it needs no
+        -- colour here): bag space/unaffordable from a live search answer, or a
+        -- vendor-price-changed refusal from the press itself.
+        if modern.itemReason == "bag space" or modern.itemReason == "unaffordable"
+                or modern.itemReason == "vendor price changed" then
+            return TINT_COLOR_RED
+        end
+        return nil
+    end
+    -- `kind == "commodity"` with no quote yet is unreachable here in practice (a
+    -- known commodity's first click goes straight to `executeModern()`, landing
+    -- on `quoteState`), and `kind == nil` (a restage, or nothing ever clicked) has
+    -- nothing to show.
+    return nil
+end
+
 -- FormatScanAge (ADR 0291 D15) -- PURE: reads no globals, touches no frame. Dot-
 -- declared (not colon) so it takes exactly the four listed arguments.
 --
@@ -574,7 +640,24 @@ local ROW_START_Y = -94
 -- leaving a 20px-tall band between it and the new ROW_START_Y for the header's own
 -- text, comfortably inside a single small-face FontString line.
 local HEADER_Y = -74
-local window, rowName, rowInfo, rowCount, rowButton, emptyText = nil, {}, {}, {}, {}, nil
+
+-- ADR 0323 R13 -- the fixed column grid, modern arm only: ONE right edge per
+-- column, shared by its header and every row, rather than each row/header anchor
+-- computing its own offset by hand (which is exactly how the first header row
+-- overlapped "Count" and "Price each" -- the incident that forced this ADR).
+-- Window width grows from 360 to 400; the left margin (16) stays even with a
+-- matching 16px right margin, so the row frame itself grows to 368
+-- (400 - 16 - 16) and lands its own right edge exactly on PROFIT_EDGE below.
+local WINDOW_WIDTH_MODERN = 400
+local WINDOW_WIDTH_ERA = 360
+local GRID_LEFT_MARGIN = 16
+local ITEM_COLUMN_WIDTH = 190
+local COUNT_EDGE = 250
+local PRICE_EDGE = 320
+local PROFIT_EDGE = 384
+
+local window, rowName, rowInfo, rowCount, rowPrice, rowProfit, rowTint, rowButton, emptyText =
+    nil, {}, {}, {}, {}, {}, {}, {}, nil
 
 -- ADR 0291 D15 -- the one-second repaint ticker for the scan-age indicator, started
 -- (idempotently) by ShowWindow() and cancelled by HideWindow().
@@ -624,8 +707,11 @@ local function buildWindow()
     -- exact same clearance below the summary line they always had. ADR 0323 R12
     -- grows it a further 20px (454 -> 474), matching ROW_START_Y's own 20px shift
     -- for the new header row, so the bottom-anchored controls (state line/Buy/Scan)
-    -- keep the exact same clearance below the last row they always had.
-    window:SetSize(360, 474)
+    -- keep the exact same clearance below the last row they always had. ADR 0323
+    -- R13 widens it a further 40px (360 -> 400) on the modern arm ONLY, for the
+    -- fixed column grid below; Era stays 360, untouched.
+    local windowWidth = C_AuctionHouse and WINDOW_WIDTH_MODERN or WINDOW_WIDTH_ERA
+    window:SetSize(windowWidth, 474)
     window:SetPoint("CENTER", UIParent, "CENTER", 300, 0)
     window:SetFrameStrata("HIGH")
     window:SetMovable(true)
@@ -677,8 +763,14 @@ local function buildWindow()
         -- OnClick already satisfies PlaceAuctionBid's hardware-event gate two beats
         -- later in Execute().
         local row = CreateFrame("Button", "AuctionFlipperRow" .. i, window)
-        row:SetPoint("TOPLEFT", window, "TOPLEFT", 16, ROW_START_Y - (i - 1) * 22)
-        row:SetSize(328, 20)
+        row:SetPoint("TOPLEFT", window, "TOPLEFT", GRID_LEFT_MARGIN, ROW_START_Y - (i - 1) * 22)
+        -- ADR 0323 R13 -- grown from 328 to 368 on the modern arm (400 - 16 - 16),
+        -- so the row frame's own right edge lands exactly on PROFIT_EDGE below and
+        -- the margins either side of the whole grid stay even. Era's 328 (360 - 32)
+        -- is unchanged.
+        local rowWidth = C_AuctionHouse and (WINDOW_WIDTH_MODERN - 2 * GRID_LEFT_MARGIN)
+            or (WINDOW_WIDTH_ERA - 2 * GRID_LEFT_MARGIN)
+        row:SetSize(rowWidth, 20)
         -- "AnyUp" already covers BOTH mouse buttons (ADR 0318 D2 -- right-click
         -- clears a selection, so every row must hear it too, not just the left
         -- click 0306 registered for).
@@ -688,15 +780,37 @@ local function buildWindow()
         row:SetScript("OnClick", function(self, button) AuctionFlipper.OnRowClick(self.boardIndex, button) end)
         rowButton[i] = row
 
+        -- ADR 0323 R13 -- the selection tint, modern arm only: one solid-colour
+        -- BACKGROUND-layer texture per row, sized to the row itself (so its text
+        -- stays readable on top), hidden until refreshWindow() below finds a
+        -- colour for it via computeRowTintColor(). Created before the row's text
+        -- (also ARTWORK-layer) so it never draws over it.
+        if C_AuctionHouse then
+            local tint = row:CreateTexture(nil, "BACKGROUND")
+            tint:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
+            tint:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 0)
+            tint:Hide()
+            rowTint[i] = tint
+            row.tintTexture = tint
+        end
+
         -- The row's own text is parented to the CLICKABLE frame now (rather than the
         -- window directly), so the click region and the text it labels are literally
         -- the same object -- the text still renders in the exact same place, since the
         -- row itself sits at the position the text used to be anchored to directly.
-        local face = (i == 1) and "GameFontNormal" or "GameFontHighlightSmall"
-        local name = row:CreateFontString(nil, "ARTWORK", face)
+        -- ADR 0323 R13 -- "every row uses one font, the small row font" on the
+        -- modern arm, dropping R12's larger first-row emphasis there; Era keeps
+        -- its existing row-1-is-bigger face, untouched.
+        local nameFace
+        if C_AuctionHouse then
+            nameFace = "GameFontHighlightSmall"
+        else
+            nameFace = (i == 1) and "GameFontNormal" or "GameFontHighlightSmall"
+        end
+        local name = row:CreateFontString(nil, "ARTWORK", nameFace)
         name:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
         name:SetJustifyH("LEFT")
-        name:SetWidth(190)
+        name:SetWidth(ITEM_COLUMN_WIDTH)
         rowName[i] = name
         -- ADR 0306 D6 -- an ADDITIONAL field reference onto this SAME FontString, same
         -- pattern as window.emptyText/window.stateText above: the private `rowName[i]`
@@ -704,33 +818,49 @@ local function buildWindow()
         -- what makes a row's rendered text/colour reachable from outside the file.
         row.nameText = name
 
-        -- ADR 0323 R12 -- the row's own Count column, modern arm only (Era keeps
-        -- its existing per-listing board, name suffix and all, untouched). A
-        -- SEPARATE FontString from the name (which on this arm no longer carries
-        -- an " x<count>" suffix) and from `info` below (the price/margin pair
-        -- stays unsplit, per this ADR's own design pin). Sits between the name
-        -- column (0-190) and the price/margin column (which owns the row's right
-        -- edge), right-aligned so its digits line up under the header's own
-        -- "Count" label.
         if C_AuctionHouse then
-            local count = row:CreateFontString(nil, "ARTWORK",
-                                                 (i == 1) and "GameFontNormal" or "GameFontHighlightSmall")
-            count:SetPoint("TOPLEFT", row, "TOPLEFT", 190, 0)
+            -- ADR 0323 R12/R13 -- the row's own Count/Price each/Profit each
+            -- columns, modern arm only (Era keeps its existing per-listing board,
+            -- name suffix and combined info field, untouched). Each is anchored
+            -- TOPRIGHT off the ROW ITSELF (never a hand-computed TOPLEFT+width),
+            -- so its absolute right edge always lands on the fixed grid constant
+            -- above regardless of the row's own width: the row's own right edge is
+            -- PROFIT_EDGE by construction (see rowWidth above), so each offset
+            -- below is simply `columnEdge - PROFIT_EDGE`.
+            local count = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+            count:SetPoint("TOPRIGHT", row, "TOPRIGHT", COUNT_EDGE - PROFIT_EDGE, 0)
             count:SetWidth(40)
             count:SetJustifyH("RIGHT")
             rowCount[i] = count
             row.countText = count
-        end
 
-        local info = row:CreateFontString(nil, "ARTWORK",
-                                             (i == 1) and "GameFontNormal" or "GameFontHighlightSmall")
-        info:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
-        info:SetJustifyH("RIGHT")
-        rowInfo[i] = info
-        -- ADR 0323 R7 -- an ADDITIONAL field reference onto this SAME FontString,
-        -- the info-half counterpart to row.nameText above: makes a row's rendered
-        -- price/margin text reachable from outside the file.
-        row.infoText = info
+            -- ADR 0323 R13 -- "Price and profit are separate texts", retiring
+            -- R12's own design pin that kept them combined in `row.infoText`.
+            local price = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+            price:SetPoint("TOPRIGHT", row, "TOPRIGHT", PRICE_EDGE - PROFIT_EDGE, 0)
+            price:SetWidth(56)
+            price:SetJustifyH("RIGHT")
+            rowPrice[i] = price
+            row.priceText = price
+
+            local profit = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+            profit:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
+            profit:SetWidth(56)
+            profit:SetJustifyH("RIGHT")
+            rowProfit[i] = profit
+            row.profitText = profit
+        else
+            -- Era, unchanged: the combined price+margin field.
+            local info = row:CreateFontString(nil, "ARTWORK",
+                                                 (i == 1) and "GameFontNormal" or "GameFontHighlightSmall")
+            info:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
+            info:SetJustifyH("RIGHT")
+            rowInfo[i] = info
+            -- ADR 0323 R7 -- an ADDITIONAL field reference onto this SAME FontString,
+            -- the info-half counterpart to row.nameText above: makes a row's rendered
+            -- price/margin text reachable from outside the file.
+            row.infoText = info
+        end
     end
 
     local buy = CreateFrame("Button", "AuctionFlipperBuyButton", window,
@@ -777,51 +907,53 @@ local function buildWindow()
         -- original -22 landed only 2px past that boundary, too shallow to count as
         -- clear of it. -32 keeps the SAME established 8px of clearance below that
         -- y=-24 boundary this file already reasons from elsewhere. Wide enough to
-        -- wrap within the window (328px, matching a row's own width) rather than
-        -- run under the rows that start at ROW_START_Y below -- the longest message
-        -- this line ever prints (the 30s-timeout sentence) wraps to at most three
-        -- lines at this face/width, comfortably inside the 42px gap between this
-        -- anchor and ROW_START_Y.
+        -- wrap within the window (368px, matching a row's own width, ADR 0323 R13)
+        -- rather than run under the rows that start at ROW_START_Y below -- the
+        -- longest message this line ever prints (the 30s-timeout sentence) wraps
+        -- to at most three lines at this face/width, comfortably inside the 42px
+        -- gap between this anchor and ROW_START_Y.
         window.scanSummaryText =
             window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-        window.scanSummaryText:SetPoint("TOPLEFT", window, "TOPLEFT", 16, -32)
-        window.scanSummaryText:SetWidth(328)
+        window.scanSummaryText:SetPoint("TOPLEFT", window, "TOPLEFT", GRID_LEFT_MARGIN, -32)
+        window.scanSummaryText:SetWidth(WINDOW_WIDTH_MODERN - 2 * GRID_LEFT_MARGIN)
         window.scanSummaryText:SetJustifyH("LEFT")
         window.scanSummaryText:SetText("")
 
-        -- ADR 0323 R12 -- the labelled header row, modern arm only (Era keeps its
-        -- existing headerless, per-listing board untouched). Sits at HEADER_Y, the
-        -- slot ROW_START_Y just vacated: below the scan summary line (-32) and
-        -- above the first row (ROW_START_Y) -- see the module-level comment on
-        -- HEADER_Y/ROW_START_Y above. Mirrors each row's own column geometry
-        -- (name 0-190 left-aligned; count 190-230 right-aligned; the price/margin
-        -- pair owns the row's right edge, kept as two right-aligned labels here
-        -- even though the row itself renders them as one combined field) so the
-        -- labels sit over the numbers they describe. Small gold label font, the
+        -- ADR 0323 R12, re-anchored to R13's own fixed grid -- the labelled header
+        -- row, modern arm only (Era keeps its existing headerless, per-listing
+        -- board untouched). Sits at HEADER_Y, the slot ROW_START_Y just vacated:
+        -- below the scan summary line (-32) and above the first row (ROW_START_Y)
+        -- -- see the module-level comment on HEADER_Y/ROW_START_Y above. Each
+        -- column is anchored TOPRIGHT off the WINDOW ITSELF at `edge - windowWidth`
+        -- (the "TOPRIGHT at the stated x" method), so every header shares the EXACT
+        -- same right edge its own column's rows share (COUNT_EDGE/PRICE_EDGE/
+        -- PROFIT_EDGE), independent of each other -- never one header anchored off
+        -- another's position, which is what let the original header row overlap
+        -- "Count" and "Price each" in the first place. Small gold label font, the
         -- window's existing face for a secondary label line.
         window.headerItem = window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-        window.headerItem:SetPoint("TOPLEFT", window, "TOPLEFT", 16, HEADER_Y)
-        window.headerItem:SetWidth(190)
+        window.headerItem:SetPoint("TOPLEFT", window, "TOPLEFT", GRID_LEFT_MARGIN, HEADER_Y)
+        window.headerItem:SetWidth(ITEM_COLUMN_WIDTH)
         window.headerItem:SetJustifyH("LEFT")
         window.headerItem:SetText("Item")
 
         window.headerCount = window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-        window.headerCount:SetPoint("TOPLEFT", window, "TOPLEFT", 16 + 190, HEADER_Y)
+        window.headerCount:SetPoint("TOPRIGHT", window, "TOPRIGHT", COUNT_EDGE - windowWidth, HEADER_Y)
         window.headerCount:SetWidth(40)
         window.headerCount:SetJustifyH("RIGHT")
         window.headerCount:SetText("Count")
 
-        window.headerProfit = window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-        window.headerProfit:SetPoint("TOPRIGHT", window, "TOPRIGHT", -16, HEADER_Y)
-        window.headerProfit:SetWidth(80)
-        window.headerProfit:SetJustifyH("RIGHT")
-        window.headerProfit:SetText("Profit each")
-
         window.headerPrice = window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-        window.headerPrice:SetPoint("TOPRIGHT", window.headerProfit, "TOPLEFT", -8, 0)
-        window.headerPrice:SetWidth(80)
+        window.headerPrice:SetPoint("TOPRIGHT", window, "TOPRIGHT", PRICE_EDGE - windowWidth, HEADER_Y)
+        window.headerPrice:SetWidth(56)
         window.headerPrice:SetJustifyH("RIGHT")
         window.headerPrice:SetText("Price each")
+
+        window.headerProfit = window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+        window.headerProfit:SetPoint("TOPRIGHT", window, "TOPRIGHT", PROFIT_EDGE - windowWidth, HEADER_Y)
+        window.headerProfit:SetWidth(56)
+        window.headerProfit:SetJustifyH("RIGHT")
+        window.headerProfit:SetText("Profit each")
     end
 
     return window
@@ -965,12 +1097,23 @@ local function refreshWindow()
             if C_AuctionHouse then
                 rowName[i]:SetText((marked and "> " or "   ") .. (c.name or ""))
                 if rowCount[i] then rowCount[i]:SetText(tostring(c.quantity or 0)) end
+                -- ADR 0323 R13 -- "Price and profit are separate texts": the
+                -- combined `row.infoText` rendering below is Era-only now.
+                if rowPrice[i] then rowPrice[i]:SetText(moneyString(c.buyoutTotal)) end
+                if rowProfit[i] then
+                    rowProfit[i]:SetText("+" .. moneyString(c.listingMargin))
+                    -- R12's own "the profit keeps its green '+'", reusing the
+                    -- SAME green the selection tint uses (TINT_COLOR_GREEN), never
+                    -- a second copy of that triple.
+                    rowProfit[i]:SetTextColor(TINT_COLOR_GREEN[1], TINT_COLOR_GREEN[2],
+                                               TINT_COLOR_GREEN[3])
+                end
             else
                 rowName[i]:SetText((marked and "> " or "   ") .. (c.name or "")
                                     .. (c.quantity > 1 and (" x" .. c.quantity) or ""))
+                rowInfo[i]:SetText(moneyString(c.buyoutTotal) .. "   |cff40ff40+"
+                                    .. moneyString(c.listingMargin) .. "|r")
             end
-            rowInfo[i]:SetText(moneyString(c.buyoutTotal) .. "   |cff40ff40+"
-                                .. moneyString(c.listingMargin) .. "|r")
 
             -- MARK_COLOUR -- only consulted when `marked` is true. The walk's own
             -- buyableIndex is gold by definition (findBuyableIndex() only ever
@@ -998,10 +1141,29 @@ local function refreshWindow()
             else
                 rowName[i]:SetTextColor(1, 1, 1)
             end
+
+            -- ADR 0323 R13 -- the selection tint, modern arm only: ONE function
+            -- (computeRowTintColor() above) names the colour, if any, this row's
+            -- own item currently carries; this is the only place that colour is
+            -- ever painted onto the texture. "No other row is tinted" falls
+            -- straight out of computeRowTintColor()'s own `modern.itemId ==
+            -- itemId` check, so no further guard is needed here.
+            if rowTint[i] then
+                local tintColor = computeRowTintColor(c.itemId)
+                if tintColor then
+                    rowTint[i]:SetColorTexture(tintColor[1], tintColor[2], tintColor[3], TINT_ALPHA)
+                    rowTint[i]:Show()
+                else
+                    rowTint[i]:Hide()
+                end
+            end
         else
             rowName[i]:SetText("")
             if rowCount[i] then rowCount[i]:SetText("") end
-            rowInfo[i]:SetText("")
+            if rowPrice[i] then rowPrice[i]:SetText("") end
+            if rowProfit[i] then rowProfit[i]:SetText("") end
+            if rowInfo[i] then rowInfo[i]:SetText("") end
+            if rowTint[i] then rowTint[i]:Hide() end
         end
     end
 

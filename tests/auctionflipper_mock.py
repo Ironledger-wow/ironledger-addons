@@ -447,6 +447,188 @@ function MOCK_CLEAR_ITEM_KEY_INFO(itemID)
     MOCK_ITEM_KEY_INFO[itemID] = nil
 end
 
+-- ADR 0323 R13 (red-phase, ADR 0139): "The columns are a fixed grid, and the
+-- selected row shows its state". Three additive capabilities the generic harness
+-- (`tests/wow_addon_harness.py`, owned by another session concurrently) has no
+-- reader for at all, added here instead: (1) a FontString/Texture's own TEMPLATE
+-- argument (`CreateFontString`/`CreateTexture`'s discarded 3rd arg) -- needed to
+-- prove "every row uses one font object"; (2) a Texture's `SetColorTexture`/
+-- `SetVertexColor` (an unknown texture method resolves through `_frame_mt`'s
+-- `_noop` stand-in today and is silently swallowed -- there is nothing for a
+-- selection-tint spec to read at all without this); (3) a generic anchor-chain
+-- resolver, so a fixed-grid column's ABSOLUTE right edge can be asserted
+-- independently of HOW a green-phase implementation chooses to anchor it (directly
+-- to the window, or chained through its own row/another header) -- pinning the
+-- RENDERED result (what a screenshot would show), never one particular anchor
+-- chain.
+--
+-- All wrapped onto the EXISTING global `CreateFrame` (never replacing any of its
+-- behaviour, only adding to the SAME table it already builds), so every kind
+-- (Frame/Button/FontString) and every pre-existing spec that never reads any of
+-- these three new capabilities is byte-for-byte unaffected.
+
+-- A real FontString/Texture's mock table is only INDEXABLE; the harness's
+-- self-returning `_noop` stand-in (an absent field falling through `_frame_mt`'s
+-- `__index`) is ALSO callable -- same discriminator every other accessor in this
+-- module already uses, factored out once here since the new resolver below needs
+-- it at every step of an anchor chain, not just at the leaf.
+local function _mockIsNoop(t)
+    if type(t) ~= "table" then return true end
+    local mt = getmetatable(t)
+    return mt ~= nil and mt.__call ~= nil
+end
+
+-- Resolve a FontString/frame's own ABSOLUTE left/right X edges (window-local
+-- pixels) by walking its `SetPoint` anchor chain (the harness's own `_points`
+-- recording) all the way back to the window -- the window itself is the
+-- recursion's base case (left edge 0, right edge its own `_width`). Every
+-- `SetPoint` call this addon makes passes an EXPLICIT `relativeTo` (never Lua's
+-- "fall back to the parent" default), so an unresolvable chain here means a
+-- missing/not-yet-built field, never a case this addon exercises -- `nil, nil` in
+-- that case, exactly like every other "field doesn't exist yet" accessor in this
+-- module.
+local function _resolveLeftRight(fs)
+    if _mockIsNoop(fs) then return nil, nil end
+    if fs._name == "AuctionFlipperWindow" then
+        return 0, fs._width
+    end
+    local pts = fs._points
+    if type(pts) ~= "table" then return nil, nil end
+    local p = pts[1]
+    if not p then return nil, nil end
+    if _mockIsNoop(p.relativeTo) then return nil, nil end
+    local relLeft, relRight = _resolveLeftRight(p.relativeTo)
+    if relLeft == nil then return nil, nil end
+    local width = fs._width or 0
+    local baseX
+    if p.relativePoint == "TOPLEFT" then baseX = relLeft
+    elseif p.relativePoint == "TOPRIGHT" then baseX = relRight
+    else return nil, nil end
+    local pointX = baseX + (p.x or 0)
+    if p.point == "TOPLEFT" then
+        return pointX, pointX + width
+    elseif p.point == "TOPRIGHT" then
+        return pointX - width, pointX
+    end
+    return nil, nil
+end
+
+local _origCreateFrame = CreateFrame
+function CreateFrame(kind, name, parent, template)
+    local f = _origCreateFrame(kind, name, parent, template)
+
+    if kind == "Texture" then
+        f.SetColorTexture = function(self, r, g, b, a)
+            self._colorTexture = { r, g, b, a }
+        end
+        f.SetVertexColor = function(self, r, g, b, a)
+            self._vertexColor = { r, g, b, a }
+        end
+    end
+
+    -- `f.CreateFontString`/`f.CreateTexture` are the harness's own generic
+    -- closures (`function(self) return CreateFrame("FontString"/"Texture") end`),
+    -- present on EVERY frame regardless of kind -- wrapped here to capture the
+    -- TEMPLATE argument they otherwise discard, forwarding through to the
+    -- original for the real (now also colour-capable, via the recursive
+    -- `CreateFrame` call above) construction.
+    local _origCFS = f.CreateFontString
+    f.CreateFontString = function(self, fsName, layer, inheritsFrom)
+        local fs = _origCFS(self, fsName, layer, inheritsFrom)
+        fs._fontTemplate = inheritsFrom
+        return fs
+    end
+    local _origCT = f.CreateTexture
+    f.CreateTexture = function(self, texName, layer, inheritsFrom)
+        local tex = _origCT(self, texName, layer, inheritsFrom)
+        tex._fontTemplate = inheritsFrom
+        return tex
+    end
+
+    return f
+end
+
+-- The window's own `_width` (ADR 0323 R13: the modern-arm window widens to
+-- 400px; Era's own stays 360). `nil` when the window doesn't exist yet.
+function MOCK_FLIPPER_WINDOW_WIDTH()
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    return w._width
+end
+
+-- `window.<field>`'s own ABSOLUTE (left, right) X edges, via the resolver above.
+-- `field` names one of `headerItem`/`headerCount`/`headerPrice`/`headerProfit`.
+-- `nil` when the window/field doesn't exist or the chain cannot be resolved.
+function MOCK_FLIPPER_HEADER_EDGES(field)
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    local left, right = _resolveLeftRight(w[field])
+    if left == nil then return nil end
+    return { left = left, right = right }
+end
+
+-- Row `i`'s own `<field>` (or the row's own FRAME, via `field = "frame"`) ABSOLUTE
+-- (left, right) X edges -- same resolver, same `nil`-when-unresolvable idiom.
+function MOCK_FLIPPER_ROW_FIELD_EDGES(i, field)
+    local f = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. i)
+    if not f then return nil end
+    local target = f
+    if field ~= "frame" then target = f[field] end
+    local left, right = _resolveLeftRight(target)
+    if left == nil then return nil end
+    return { left = left, right = right }
+end
+
+-- Row `i`'s own PRICE/PROFIT FontStrings via `row.priceText`/`row.profitText` (ADR
+-- 0323 R13 -- price and profit split off the combined `row.infoText`, amending the
+-- R12 design pin test_auctionflipper_column_headers.py made). Same lookup/
+-- discriminator idiom as `MOCK_FLIPPER_ROW_NAME_TEXT`.
+function MOCK_FLIPPER_ROW_PRICE_TEXT(i)
+    local f = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. i)
+    if not f then return nil end
+    local fs = f.priceText
+    if _mockIsNoop(fs) then return nil end
+    return fs:GetText()
+end
+
+function MOCK_FLIPPER_ROW_PROFIT_TEXT(i)
+    local f = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. i)
+    if not f then return nil end
+    local fs = f.profitText
+    if _mockIsNoop(fs) then return nil end
+    return fs:GetText()
+end
+
+-- The TEMPLATE row `i`'s `<field>` FontString was created with (ADR 0323 R13:
+-- "every row uses one font, the small row font"), via the `_fontTemplate` capture
+-- the `CreateFrame` wrap above attaches. `field` names one of `nameText`/
+-- `countText`/`priceText`/`profitText`.
+function MOCK_FLIPPER_ROW_FONT(i, field)
+    local f = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. i)
+    if not f then return nil end
+    local fs = f[field]
+    if _mockIsNoop(fs) then return nil end
+    return fs._fontTemplate
+end
+
+-- Row `i`'s own selection-tint TEXTURE colour (ADR 0323 R13: "the selected row
+-- carries a translucent background tint ... whose colour names its state"), via
+-- `row.tintTexture` -- this file's own design choice for the field name (R13 names
+-- no field; see the red-phase's own test-file docstring for the pin). `nil` when
+-- the row/texture doesn't exist, is hidden (`IsShown() == false`), or was never
+-- given a colour with an explicit alpha at all (a 3-arg `SetColorTexture`/
+-- `SetVertexColor` call is not a genuine translucent tint).
+function MOCK_FLIPPER_ROW_TINT(i)
+    local f = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. i)
+    if not f then return nil end
+    local tex = f.tintTexture
+    if _mockIsNoop(tex) then return nil end
+    if tex.IsShown and not tex:IsShown() then return nil end
+    local c = tex._colorTexture or tex._vertexColor
+    if type(c) ~= "table" or c[4] == nil then return nil end
+    return { c[1], c[2], c[3], c[4] }
+end
+
 """
 
 _FLIPPER_MOCK_TEMPLATE = r"""
@@ -1580,3 +1762,72 @@ def stage_item_family(a: Addon, item_id: int, family: int) -> None:
     """Stage C_Item.GetItemFamily(item_id) -- an unstaged item answers 0
     (unrestricted family, the harness default)."""
     a.g.MOCK_SET_ITEM_FAMILY(item_id, family)
+
+
+# ── ADR 0323 R13 -- the fixed column grid and the selection tint ─────────────────
+
+def window_width(a: Addon) -> float | None:
+    """`window._width` (ADR 0323 R13: the modern-arm window widens to 400px; Era's
+    own stays 360), or `None` when the window doesn't exist yet."""
+    val = a.g.MOCK_FLIPPER_WINDOW_WIDTH()
+    return float(val) if isinstance(val, (int, float)) else None
+
+
+def header_edges(a: Addon, field: str) -> tuple[float, float] | None:
+    """`window.<field>`'s own ABSOLUTE (left, right) X edges (ADR 0323 R13's fixed
+    column grid), resolved by walking its `SetPoint` anchor chain back to the
+    window -- implementation-agnostic to WHICH frame the chain names along the way.
+    `field` is one of `"headerItem"`/`"headerCount"`/`"headerPrice"`/
+    `"headerProfit"`. `None` when the field doesn't exist or its chain cannot be
+    resolved (today, RED -- none of R13's grid is built yet)."""
+    raw = _to_py(a.g.MOCK_FLIPPER_HEADER_EDGES(field))
+    if not isinstance(raw, dict):
+        return None
+    return (raw["left"], raw["right"])
+
+
+def row_field_edges(a: Addon, visual_row: int, field: str) -> tuple[float, float] | None:
+    """Row `visual_row`'s `<field>` (or the row's own FRAME, via `field="frame"`)
+    ABSOLUTE (left, right) X edges -- same resolver/idiom as `header_edges` above.
+    `field` is one of `"frame"`/`"nameText"`/`"countText"`/`"priceText"`/
+    `"profitText"`."""
+    raw = _to_py(a.g.MOCK_FLIPPER_ROW_FIELD_EDGES(visual_row, field))
+    if not isinstance(raw, dict):
+        return None
+    return (raw["left"], raw["right"])
+
+
+def row_price_text(a: Addon, visual_row: int) -> str | None:
+    """Row `visual_row`'s own PRICE FontString via `row.priceText` (ADR 0323 R13 --
+    price and profit split off the combined `row.infoText`), or `None` when the
+    row/field doesn't exist (today, RED)."""
+    text = a.g.MOCK_FLIPPER_ROW_PRICE_TEXT(visual_row)
+    return text if isinstance(text, str) else None
+
+
+def row_profit_text(a: Addon, visual_row: int) -> str | None:
+    """Row `visual_row`'s own PROFIT FontString via `row.profitText`, same idiom as
+    `row_price_text` above."""
+    text = a.g.MOCK_FLIPPER_ROW_PROFIT_TEXT(visual_row)
+    return text if isinstance(text, str) else None
+
+
+def row_font(a: Addon, visual_row: int, field: str) -> str | None:
+    """The TEMPLATE row `visual_row`'s `<field>` FontString was created with (ADR
+    0323 R13: "every row uses one font, the small row font"), or `None` when the
+    row/field doesn't exist, or the mock's font-template capture never saw a call
+    at all."""
+    text = a.g.MOCK_FLIPPER_ROW_FONT(visual_row, field)
+    return text if isinstance(text, str) else None
+
+
+def row_tint(a: Addon, visual_row: int) -> tuple[float, float, float, float] | None:
+    """Row `visual_row`'s own selection-tint TEXTURE colour (ADR 0323 R13: "the
+    selected row carries a translucent background tint ... whose colour names its
+    state") as `(r, g, b, a)`, or `None` when the row/texture doesn't exist, is
+    hidden, or was never coloured with an explicit alpha at all (today, RED -- no
+    row has a tint texture)."""
+    raw = _to_py(a.g.MOCK_FLIPPER_ROW_TINT(visual_row))
+    if not isinstance(raw, dict):
+        return None
+    return tuple(raw[k] for k in sorted(raw))
