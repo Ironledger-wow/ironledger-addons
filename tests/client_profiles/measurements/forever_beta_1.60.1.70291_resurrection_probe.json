@@ -1,0 +1,186 @@
+{
+ "_about": "In-game measurement of the end of a death on the Forever beta (build 1.60.1.70291, 2026-10-10, Heeling Supreme, level 17 warlock, The Barrens), for ADR 0383. Taken by ForeverProbe (read-only; every read under pcall, a secret value recorded as '<secret>'), which read the player's UnitIsDeadOrGhost / UnitIsGhost / UnitIsDead / UnitHealth and the Resurrection Sickness aura (15007) at every PLAYER_DEAD, PLAYER_ALIVE, PLAYER_UNGHOST and RESURRECT_REQUEST. Distilled from ForeverProbeDB (ForeverProbe.lua). Path labels: the 13:58:55 death is a player's resurrection spell accepted without releasing (RESURRECT_REQUEST from the casting player); the 14:01:56 death is a spirit healer resurrection (operator, and Resurrection Sickness appears only at the unghost); the 14:02:17 death is a corpse run (operator: released, ran back to the corpse, which lay very close to the spirit healer; the Resurrection Sickness read is the one left from the previous death). Times in `t` are epoch seconds (local = UTC-7). An earlier spirit healer death (13:26:02, same build) was measured by events only: PLAYER_DEAD x2, PLAYER_ALIVE at release (+3 s), PLAYER_UNGHOST at resurrection (+15 s).",
+ "client": "wow_classic_beta",
+ "build": "1.60.1.70291",
+ "adr": "0383",
+ "paths": {
+  "player_spell_no_release": {
+   "died": "13:58:55",
+   "resurrected_event": "PLAYER_ALIVE",
+   "resurrected": "13:59:32",
+   "released": null,
+   "unghost_fired": false
+  },
+  "spirit_healer": {
+   "died": "14:01:56",
+   "released_event": "PLAYER_ALIVE",
+   "released": "14:01:57",
+   "resurrected_event": "PLAYER_UNGHOST",
+   "resurrected": "14:02:03"
+  },
+  "corpse_run": {
+   "died": "14:02:17",
+   "released_event": "PLAYER_ALIVE",
+   "released": "14:02:18",
+   "resurrected_event": "PLAYER_UNGHOST",
+   "resurrected": "14:02:47"
+  }
+ },
+ "findings": [
+  "UnitIsDeadOrGhost, UnitIsGhost and UnitIsDead answered a plain boolean at every event, never secret.",
+  "UnitHealth answered a secret value at every event, so a health figure cannot be read on Forever; 'alive' is read as UnitIsDeadOrGhost false.",
+  "PLAYER_DEAD fired twice for each death (0.3 to 0.4 s apart).",
+  "PLAYER_ALIVE fires at release with UnitIsGhost true and UnitIsDead false, and at a resurrection spell accepted before releasing with UnitIsDeadOrGhost false; it also fires at login with no death open.",
+  "PLAYER_UNGHOST fires when a ghost is resurrected (spirit healer or corpse run), with UnitIsDeadOrGhost false.",
+  "A resurrection spell accepted without releasing fires RESURRECT_REQUEST (arg 1 the caster's name) and no PLAYER_UNGHOST.",
+  "Not measured: a resurrection spell accepted as a ghost (optional checklist item)."
+ ],
+ "rows": [
+  {
+   "session": 6,
+   "t": 1791665581,
+   "gt": 1467621.605,
+   "event": "PLAYER_ALIVE",
+   "args": {},
+   "UnitIsDeadOrGhost": false,
+   "UnitIsGhost": false,
+   "UnitIsDead": false,
+   "UnitHealth": "<secret>",
+   "resurrectionSickness": false
+  },
+  {
+   "session": 6,
+   "t": 1791665935,
+   "gt": 1467976.66,
+   "event": "PLAYER_DEAD",
+   "args": {},
+   "UnitIsDeadOrGhost": true,
+   "UnitIsGhost": false,
+   "UnitIsDead": true,
+   "UnitHealth": "<secret>",
+   "resurrectionSickness": false
+  },
+  {
+   "session": 6,
+   "t": 1791665935,
+   "gt": 1467977.077,
+   "event": "PLAYER_DEAD",
+   "args": {},
+   "UnitIsDeadOrGhost": true,
+   "UnitIsGhost": false,
+   "UnitIsDead": true,
+   "UnitHealth": "<secret>",
+   "resurrectionSickness": false
+  },
+  {
+   "session": 6,
+   "t": 1791665968,
+   "gt": 1468010.046,
+   "event": "RESURRECT_REQUEST",
+   "args": {
+    "1": "Bustin Myface"
+   },
+   "UnitIsDeadOrGhost": true,
+   "UnitIsGhost": false,
+   "UnitIsDead": true,
+   "UnitHealth": "<secret>",
+   "resurrectionSickness": false
+  },
+  {
+   "session": 6,
+   "t": 1791665972,
+   "gt": 1468013.791,
+   "event": "PLAYER_ALIVE",
+   "args": {},
+   "UnitIsDeadOrGhost": false,
+   "UnitIsGhost": false,
+   "UnitIsDead": false,
+   "UnitHealth": "<secret>",
+   "resurrectionSickness": false
+  },
+  {
+   "session": 7,
+   "t": 1791666116,
+   "gt": 1468157.608,
+   "event": "PLAYER_DEAD",
+   "args": {},
+   "UnitIsDeadOrGhost": true,
+   "UnitIsGhost": false,
+   "UnitIsDead": true,
+   "UnitHealth": "<secret>",
+   "resurrectionSickness": false
+  },
+  {
+   "session": 7,
+   "t": 1791666116,
+   "gt": 1468157.91,
+   "event": "PLAYER_DEAD",
+   "args": {},
+   "UnitIsDeadOrGhost": true,
+   "UnitIsGhost": false,
+   "UnitIsDead": true,
+   "UnitHealth": "<secret>",
+   "resurrectionSickness": false
+  },
+  {
+   "session": 7,
+   "t": 1791666117,
+   "gt": 1468158.979,
+   "event": "PLAYER_ALIVE",
+   "args": {},
+   "UnitIsDeadOrGhost": true,
+   "UnitIsGhost": true,
+   "UnitIsDead": false,
+   "UnitHealth": "<secret>",
+   "resurrectionSickness": false
+  },
+  {
+   "session": 7,
+   "t": 1791666123,
+   "gt": 1468165.238,
+   "event": "PLAYER_UNGHOST",
+   "args": {},
+   "UnitIsDeadOrGhost": false,
+   "UnitIsGhost": false,
+   "UnitIsDead": false,
+   "UnitHealth": "<secret>",
+   "resurrectionSickness": true
+  },
+  {
+   "session": 7,
+   "t": 1791666137,
+   "gt": 1468178.612,
+   "event": "PLAYER_DEAD",
+   "args": {},
+   "UnitIsDeadOrGhost": true,
+   "UnitIsGhost": false,
+   "UnitIsDead": true,
+   "UnitHealth": "<secret>",
+   "resurrectionSickness": false
+  },
+  {
+   "session": 7,
+   "t": 1791666138,
+   "gt": 1468180.131,
+   "event": "PLAYER_ALIVE",
+   "args": {},
+   "UnitIsDeadOrGhost": true,
+   "UnitIsGhost": true,
+   "UnitIsDead": false,
+   "UnitHealth": "<secret>",
+   "resurrectionSickness": true
+  },
+  {
+   "session": 7,
+   "t": 1791666167,
+   "gt": 1468209.191,
+   "event": "PLAYER_UNGHOST",
+   "args": {},
+   "UnitIsDeadOrGhost": false,
+   "UnitIsGhost": false,
+   "UnitIsDead": false,
+   "UnitHealth": "<secret>",
+   "resurrectionSickness": true
+  }
+ ]
+}
