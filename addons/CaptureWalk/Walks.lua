@@ -107,6 +107,8 @@ local function finish(state)
         db.receipts[run.kind.id] = {
             build = buildKey(), shape = run.kind.shape, total = run.total,
             stored = run.captured, finishedAt = time(), seconds = run.banked,
+            maxId = run.idRange and run.lastHit or nil,
+            maxGap = run.idRange and run.maxGap or nil,
         }
     end
     runner:Hide()
@@ -130,6 +132,32 @@ runner:SetScript("OnUpdate", function()
             walk.data[key] = record
             run.captured = run.captured + 1
         end
+    end
+    if run.idRange then
+        -- ADR 0382 D17: an id is a hit when its read stored something. The walk never stops
+        -- before the previous walk's highest id; past it, it stops once the run of misses
+        -- exceeds the largest gap between hits (the previous walk's, or this walk's own).
+        for i = run.i, run.i + batch - 1 do
+            local before = run.captured
+            local ok = pcall(kind.read, i, store)
+            if not ok then run.errors = run.errors + 1 end
+            if run.captured > before then
+                if run.lastHit > 0 and i - run.lastHit > run.maxGap then
+                    run.maxGap = i - run.lastHit
+                end
+                run.lastHit = i
+            end
+            run.i = i + 1
+            local limit = math.max(run.gapLimit, run.maxGap)
+            if run.gapLimit == 0 then limit = math.max(limit, run.lastHit) end
+            if i > run.floor and run.lastHit > 0 and i - run.lastHit > limit then
+                run.total = i
+                finish("done")
+                return
+            end
+        end
+        run.total = math.max(run.floor, run.lastHit) + math.max(run.gapLimit, run.maxGap)
+        return
     end
     local last = math.min(run.i + batch - 1, run.total)
     for i = run.i, last do
@@ -156,6 +184,30 @@ function W.register(kind)
     })
 end
 
+-- ADR 0382 D17: (highest id, largest gap) of the previous walk of an id-range kind, from its
+-- receipt, else from the walked data still held. With no history at all the gap allowed is
+-- the highest id found so far, so a first walk on a fresh account cannot stop inside a real
+-- gap: it waits out as many misses as the id space it has already seen.
+function W.history(kind, prior)
+    local receipt = root().receipts[kind.id]
+    if type(receipt) == "table" and tonumber(receipt.maxId) and tonumber(receipt.maxGap) then
+        return tonumber(receipt.maxId), tonumber(receipt.maxGap)
+    end
+    local ids = {}
+    if type(prior) == "table" and type(prior.data) == "table" then
+        for key in pairs(prior.data) do
+            local n = tonumber(key)
+            if n then ids[#ids + 1] = n end
+        end
+    end
+    table.sort(ids)
+    local maxGap = 0
+    for i = 2, #ids do
+        if ids[i] - ids[i - 1] > maxGap then maxGap = ids[i] - ids[i - 1] end
+    end
+    return ids[#ids] or 0, maxGap
+end
+
 function W.busy()
     return run ~= nil and (run.state == "running" or run.state == "paused")
 end
@@ -173,6 +225,14 @@ function W.start(kind)
     end
     run = { kind = kind, i = 1, total = total, state = "running", banked = 0,
             captured = 0, errors = 0 }
+    if kind.idRange then
+        local floor, gap = W.history(kind, prior)
+        run.idRange, run.floor, run.gapLimit = true, floor, gap
+        run.lastHit, run.maxGap = 0, 0
+        run.total = floor + gap
+        runner:Show()
+        return
+    end
     if total == 0 then finish("done") return end
     runner:Show()
 end
@@ -332,59 +392,21 @@ end
 -- Every item id the client knows locally (GetItemInfoInstant, no server round trip): the
 -- in-game counterpart of the item catalog extract and the tooltip walk's list.
 do
-    local MAX_ITEM_ID = 300000
     local fn
     W.register({
-        id = "item_list", title = "Item list", shape = 1, batch = 3000,
+        id = "item_list", title = "Item list", shape = 1, batch = 3000, idRange = true,
         available = function()
             return has("C_Item.GetItemInfoInstant") or has("GetItemInfoInstant")
         end,
         prepare = function()
             fn = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
-            return MAX_ITEM_ID
+            return 0
         end,
         read = function(i, store)
             local ok, itemId, _, _, equipLoc, icon, classId, subClassId = pcall(fn, i)
             if ok and itemId then
                 store(itemId, { classId = copy(classId), subClassId = copy(subClassId),
                     equipLoc = copy(equipLoc), icon = copy(icon) })
-            end
-        end,
-    })
-end
-
--- ── kind: maps and areas ──────────────────────────────────────────────────────
--- Map hierarchy, each map's world bounds, art layer textures (file ids) and explored
--- overlays, and area names: the in-game counterpart of --maps; --map-art's pixels have no
--- addon API, only their file ids.
-do
-    local MAX_MAP_ID, MAX_AREA_ID = 5000, 20000
-    W.register({
-        id = "maps", title = "Maps and areas", shape = 1, batch = 200,
-        available = function() return has("C_Map.GetMapInfo") end,
-        prepare = function() return MAX_MAP_ID + MAX_AREA_ID end,
-        read = function(i, store)
-            if i <= MAX_MAP_ID then
-                local info = first("C_Map.GetMapInfo", i)
-                if type(info) ~= "table" then return end
-                local rec = { name = info.name, mapType = info.mapType,
-                    parentMapID = info.parentMapID }
-                if CreateVector2D and has("C_Map.GetWorldPosFromMapPos") then
-                    local okA, contA, tl = pcall(C_Map.GetWorldPosFromMapPos, i, CreateVector2D(0, 0))
-                    local okB, contB, br = pcall(C_Map.GetWorldPosFromMapPos, i, CreateVector2D(1, 1))
-                    if okA and okB and tl and br then
-                        rec.continent = copy(contA)
-                        rec.bounds = { copy(tl.x), copy(tl.y), copy(br.x), copy(br.y) }
-                    end
-                end
-                rec.artLayers = first("C_Map.GetMapArtLayers", i)
-                rec.artTextures = first("C_Map.GetMapArtLayerTextures", i, 1)
-                rec.explored = first("C_MapExplorationInfo.GetExploredMapTextures", i)
-                store("map:" .. i, rec)
-            else
-                local areaId = i - MAX_MAP_ID
-                local name = first("C_Map.GetAreaInfo", areaId)
-                if type(name) == "string" and name ~= "" then store("area:" .. areaId, name) end
             end
         end,
     })
