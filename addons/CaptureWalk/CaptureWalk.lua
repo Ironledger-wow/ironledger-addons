@@ -89,6 +89,14 @@ function CaptureWalk.viewModel(id)
         skipText[#skipText + 1] = { label = pair[2], count = n }
     end
     local active = isActive(state)
+    local otherActive = false
+    for _, other in ipairs(CaptureWalk.kinds) do
+        if other ~= kind then
+            local ok, os = pcall(other.api.state)
+            if ok and type(os) == "table" and isActive(os.state) then otherActive = true end
+        end
+    end
+    local fresh = CaptureWalk.freshness(kind, available)
     local remaining, finished = s.remaining or 0, s.finished or 0
     local elapsed = s.activeSeconds or 0
     local eta = nil
@@ -103,14 +111,59 @@ function CaptureWalk.viewModel(id)
     end
     return {
         title = kind.title, available = available, state = state,
-        stateText = STATE_TEXT[state] or "", alreadyStored = s.alreadyStored or 0,
+        stateText = (state == "unavailable" and kind.unavailableText) or STATE_TEXT[state] or "",
+        alreadyStored = s.alreadyStored or 0,
         skipped = skipped, skipText = skipText, elapsed = elapsed, eta = eta,
         total = s.total or 0, captured = s.captured or 0, finished = finished,
         remaining = remaining,
-        canStart = available and (state == "idle" or state == "stopped" or state == "done"),
+        fresh = fresh, freshText = CaptureWalk.FRESH_TEXT[fresh] or "", native = kind.native,
+        canStart = available and not otherActive
+            and (state == "idle" or state == "stopped" or state == "done"),
         canPause = active, canStop = active,
         pauseLabel = state == "paused" and "Resume" or "Pause",
     }
+end
+
+-- ── Freshness (ADR 0382 D5/D6) ────────────────────────────────────────────────
+-- current: a finished walk on this build at this shape; out_of_date: a finished walk on
+-- another build or shape; incomplete: started on this build, not finished; never: no
+-- finished walk at all. Only a finished walk counts as current.
+CaptureWalk.FRESH_TEXT = {
+    current = "Current for this build", out_of_date = "Out of date: new build",
+    incomplete = "Not finished on this build", never = "Never walked",
+    unavailable = "",
+}
+
+local function currentBuild()
+    local version, build = GetBuildInfo()
+    return tostring(version) .. "." .. tostring(build)
+end
+
+function CaptureWalk.freshness(kind, available)
+    if not available then return "unavailable" end
+    local receipts = type(CaptureWalkDB.receipts) == "table" and CaptureWalkDB.receipts or {}
+    local r = receipts[kind.id]
+    local build = currentBuild()
+    if type(r) == "table" and r.build == build and r.shape == kind.shape then
+        return "current"
+    end
+    local walks = type(CaptureWalkDB.walks) == "table" and CaptureWalkDB.walks or {}
+    local w = walks[kind.id]
+    if type(w) == "table" and w.build == build then return "incomplete" end
+    if type(r) == "table" then return "out_of_date" end
+    return "never"
+end
+
+-- The item tooltip walk runs on CharacterTracker's engine, which keeps no receipt: record
+-- one the first time it is seen finished on this build.
+local function recordForeignReceipt(kind, state, total)
+    if kind.native or state ~= "done" then return end
+    CaptureWalkDB.receipts = type(CaptureWalkDB.receipts) == "table" and CaptureWalkDB.receipts or {}
+    local r = CaptureWalkDB.receipts[kind.id]
+    local build = currentBuild()
+    if type(r) == "table" and r.build == build and r.shape == kind.shape then return end
+    CaptureWalkDB.receipts[kind.id] = { build = build, shape = kind.shape, total = total,
+        finishedAt = time() }
 end
 
 -- ── Window ────────────────────────────────────────────────────────────────────
@@ -127,13 +180,27 @@ function CaptureWalk.Refresh()
         local ui = CaptureWalk.ui[kind.id]
         local vm = CaptureWalk.viewModel(kind.id)
         if ui and vm then
-            ui.stateText:SetText(vm.stateText)
-            ui.alreadyText:SetText("Already stored: " .. vm.alreadyStored)
-            local lines = {}
-            for _, row in ipairs(vm.skipText) do
-                lines[#lines + 1] = row.label .. ": " .. row.count
+            recordForeignReceipt(kind, vm.state, vm.total)
+            vm.fresh = CaptureWalk.freshness(kind, vm.available)
+            vm.freshText = CaptureWalk.FRESH_TEXT[vm.fresh] or ""
+            local stateLine = vm.stateText
+            if vm.freshText ~= "" then stateLine = stateLine .. "  |  " .. vm.freshText end
+            ui.stateText:SetText(stateLine)
+            if vm.native then
+                if isActive(vm.state) then
+                    ui.alreadyText:SetText(string.format("Read %d of %d, stored %d",
+                        vm.finished, vm.total, vm.captured))
+                else
+                    ui.alreadyText:SetText("Stored on this build: " .. vm.alreadyStored)
+                end
+            else
+                ui.alreadyText:SetText("Already stored: " .. vm.alreadyStored)
+                local lines = {}
+                for _, row in ipairs(vm.skipText) do
+                    lines[#lines + 1] = row.label .. ": " .. row.count
+                end
+                ui.skipsText:SetText(table.concat(lines, "\n"))
             end
-            ui.skipsText:SetText(table.concat(lines, "\n"))
             ui.elapsedText:SetText("Elapsed: " .. CaptureWalk.formatDuration(vm.elapsed))
             ui.etaText:SetText("Time left: " .. CaptureWalk.formatDuration(vm.eta))
             setEnabled(ui.start, vm.canStart)
@@ -192,12 +259,32 @@ local function newButton(parent, name, label, x, y, onClick)
 end
 
 -- One status row in the window for a registered kind.
+local NATIVE_ROW_HEIGHT = 96
+local nextRowY = -34
 local function buildRow(kind, index)
-    local y0 = -34 - (index - 1) * ROW_HEIGHT
+    local y0 = nextRowY
     local title = window:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     title:SetPoint("TOPLEFT", window, "TOPLEFT", 16, y0)
     title:SetText(kind.title)
     local id = kind.id
+    if kind.native then
+        CaptureWalk.ui[id] = {
+            title = title,
+            stateText = newText(window, 16, y0 - 18, 300),
+            alreadyText = newText(window, 16, y0 - 34, 300),
+            elapsedText = newText(window, 16, y0 - 50, 140),
+            etaText = newText(window, 160, y0 - 50, 140),
+            start = newButton(window, "CaptureWalkStart_" .. id, "Start", 16, y0 - 68,
+                function() CaptureWalk.startKind(id) end),
+            pause = newButton(window, "CaptureWalkPause_" .. id, "Pause", 100, y0 - 68,
+                function() CaptureWalk.pauseKind(id) end),
+            stop = newButton(window, "CaptureWalkStop_" .. id, "Stop", 184, y0 - 68,
+                function() CaptureWalk.stopKind(id) end),
+        }
+        nextRowY = y0 - NATIVE_ROW_HEIGHT
+        window:SetHeight(-nextRowY + 16)
+        return
+    end
     CaptureWalk.ui[id] = {
         title = title,
         stateText = newText(window, 16, y0 - 18, 260),
@@ -212,7 +299,8 @@ local function buildRow(kind, index)
         stop = newButton(window, "CaptureWalkStop_" .. id, "Stop", 184, y0 - 168,
             function() CaptureWalk.stopKind(id) end),
     }
-    window:SetHeight(50 + index * ROW_HEIGHT)
+    nextRowY = y0 - ROW_HEIGHT
+    window:SetHeight(-nextRowY + 16)
 end
 
 function CaptureWalk.register(kind)
@@ -235,7 +323,7 @@ local function createWindow()
     local ok, frame = pcall(CreateFrame, "Frame", "CaptureWalkFrame", UIParent,
         "BasicFrameTemplateWithInset")
     if not ok then frame = CreateFrame("Frame", "CaptureWalkFrame", UIParent) end
-    frame:SetSize(300, 250)
+    frame:SetSize(330, 250)
     local saved = CaptureWalkDB.window
     if type(saved) == "table" and saved.point then
         frame:SetPoint(saved.point, UIParent, saved.relativePoint or saved.point,
@@ -346,6 +434,15 @@ capturewalkLoadFrame:RegisterEvent("ADDON_LOADED")
 capturewalkLoadFrame:SetScript("OnEvent", function(self)
     CaptureWalkDB = type(CaptureWalkDB) == "table" and CaptureWalkDB or {}
     if type(CaptureWalkDB.minimapAngle) ~= "number" then CaptureWalkDB.minimapAngle = 225 end
+    -- A walk kind that no longer exists (the retired Recipes walk) leaves no data behind.
+    for _, section in ipairs({ "walks", "receipts" }) do
+        local t = CaptureWalkDB[section]
+        if type(t) == "table" then
+            for id in pairs(t) do
+                if not findKind(id) then t[id] = nil end
+            end
+        end
+    end
     placeMapButton(CaptureWalkDB.minimapAngle)
     self:UnregisterEvent("ADDON_LOADED")
 end)
@@ -354,6 +451,7 @@ end)
 CaptureWalk.register({
     id = "item_tooltips",
     title = "Item tooltips",
+    shape = 1,
     list = function(version)
         local catalog = CharacterTrackerItemCatalog
         if type(catalog) ~= "table" then return nil end
@@ -363,3 +461,24 @@ CaptureWalk.register({
     end,
     api = CharacterTrackerWalkAPI,
 })
+
+-- ── Open at login when a walk is not current (ADR 0382 D7) ───────────────────
+-- Runs once, after the login UI settles. Never starts a walk.
+local loginFrame = CreateFrame("Frame")
+loginFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+loginFrame:SetScript("OnEvent", function(self, _, isInitialLogin, isReloadingUi)
+    self:UnregisterEvent("PLAYER_ENTERING_WORLD")
+    C_Timer.After(3, function()
+        local stale = {}
+        for _, kind in ipairs(CaptureWalk.kinds) do
+            local vm = CaptureWalk.viewModel(kind.id)
+            if vm and vm.available and vm.fresh ~= "current" then
+                stale[#stale + 1] = kind.title
+            end
+        end
+        if #stale > 0 then
+            window:Show()
+            print("|cff33ff99Capture Walk:|r not current for this build: " .. table.concat(stale, ", "))
+        end
+    end)
+end)
