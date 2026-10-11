@@ -79,6 +79,7 @@ local _, ns = ...
 --   ["repairLedger"] — repair ledger (append-only)                      (ADR 0336; written by RepairLedger.lua, ONLY while the global `Journalator` is nil; a RepairAllItems post-hook reads the cost and balance and a PLAYER_MONEY fall within REPAIR_COMMIT_WINDOW_SEC commits it: {ts, copper, npcId?}, copper is the hook cost never the money delta, npcId from the Creature GUID seen at MERCHANT_SHOW, ring capped REPAIR_LEDGER_CAP)
 --   ["trainerLedger"] — trainer ledger (append-only)                    (ADR 0336; written by TrainerLedger.lua, ONLY while the global `Journalator` is nil; a BuyTrainerService post-hook reads the service, cost, skill line, trainer GUID and balance; a free service commits at once, a paid one is queued and committed by a PLAYER_MONEY fall within TRAINER_WINDOW_SEC: {ts, service, profession?, copper, npcId?}, copper is the hook cost never the money delta, ring capped TRAINER_LEDGER_CAP)
 --   ["tradeLedger"]  — trades ledger (append-only)                      (ADR 0366; written by TradeLedger.lua, ONLY while the global `Journalator` is nil; TRADE_SHOW starts a snapshot of the partner (Player- GUID, full name) and both sides, and UI_INFO_MESSAGE 251 commits the reading taken at the last TRADE_ACCEPT_UPDATE (else the latest non-empty readings): {ts, partner?, partnerGuid?, moneyOut?, moneyIn?, items?={{side, itemId, qty}}}, ring capped TRADE_LEDGER_CAP)
+--   ["vendorLedger"] — vendor ledger (append-only)                      (ADR 0337; written by VendorLedger.lua, ONLY while the global `Journalator` is nil; BuyMerchantItem / BuybackItem / C_Container.UseContainerItem (merchant open) / C_MerchantFrame.SellAllJunkItems post-hooks queue a pending element and a PLAYER_MONEY change whose signed amount equals it (within VENDOR_COMMIT_WINDOW_SEC) books it: {ts, kind = "sale"|"buy", itemId, name?, count, copper}, copper is the hook's amount never the money delta, ring capped VENDOR_LEDGER_CAP)
 --   ["lootLedger"]   — loot ledger (append-only)                         (ADR 0336; written by LootLedger.lua, ONLY while the global `Journalator` is nil; a window runs LOOT_OPENED..first LOOT_CLOSED, slots snapshotted at open and marked taken by LOOT_SLOT_CLEARED; one row per source GUID with a taken item or coin: {ts, sourceType = "npc"|"world"|"item" | ABSENT, npcId?, objectId?, mapId?, money?, items={{itemId?, qty}}}, ring capped LOOT_LEDGER_CAP, never a sourceName)
 --
 --   ["legacyPoints"]    — ROOT (account-wide), the Legacy System's account points reading (append-only)   (ADR 0375; written by Legacy.lua, Forever only -- D1 arm: Constants.LegacyConsts + C_Traits.GetConfigIDByTreeID both exist; one row whenever the (earned, outOf, cap) triple changes, read at PLAYER_LOGIN, the filtered TRAIT_CONFIG_UPDATED and every settled challenge walk; {ts, earned, outOf, cap, currencyId, factionId, realm, name} -- realm/name is the OBSERVING character; ring capped LEGACY_POINTS_CAP, append-only)
@@ -149,7 +150,8 @@ local _, ns = ...
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 87  -- ADR 0366: the ["tradeLedger"] trades ledger (TradeLedger.lua)
+local SCHEMA_VERSION = 88  -- ADR 0337: the ["vendorLedger"] vendor ledger (VendorLedger.lua)
+-- (87) ADR 0366: the ["tradeLedger"] trades ledger (TradeLedger.lua)
 -- (86) ADR 0383: a death ends when the character is alive again; deaths carry releaseTs and rezRule
 -- (85) ADR 0359: the equipment sets, the swap ledger and the loadout stamp on deaths and kill XP
 -- (84) ADR 0355: kills and the death killer are read from the client's own kill and death events
@@ -290,6 +292,17 @@ do
         ["tradeLedger"] = { alts = {
             { "event:TRADE_SHOW", "event:UI_INFO_MESSAGE", "GetTradePlayerItemInfo",
               "GetTradeTargetItemInfo", "GetPlayerTradeMoney", "GetTargetTradeMoney" },
+        } },
+        -- ADR 0337 (vendor): the charge and merchant events, the five hooked calls and the
+        -- accessors each reads are required; the sell price rides the item-info arms, which
+        -- every client has.
+        ["vendorLedger"] = { alts = {
+            { "event:PLAYER_MONEY", "event:MERCHANT_SHOW", "GetMoney", "BuyMerchantItem",
+              "GetMerchantItemID", "C_MerchantFrame", "C_MerchantFrame.GetItemInfo",
+              "C_MerchantFrame.SellAllJunkItems", "C_MerchantFrame.GetNumJunkItems",
+              "BuybackItem", "GetBuybackItemInfo", "GetBuybackItemLink",
+              "C_Container.UseContainerItem", "C_Container.GetContainerNumSlots",
+              "C_Container.GetContainerItemInfo" },
         } },
         -- ADR 0375 D1: the Legacy System (account points, per-character build and the
         -- Legacy Challenges walk, all gated together by Legacy.lua's own `legacyArmed()`),
@@ -2212,20 +2225,22 @@ do
         return nil, nil, nil
     end
 
-    -- name, link — modern: C_Item.GetItemInfo(id) (the same positional shape as the
-    -- legacy global, from a namespace); else legacy GetItemInfo(id).
+    -- name, link, sellPrice — modern: C_Item.GetItemInfo(id) (the same positional shape as the
+    -- legacy global, from a namespace); else legacy GetItemInfo(id). sellPrice is the 11th
+    -- return (ADR 0337: the vendor ledger's per-unit sale value), nil while uncached.
     itemInfoByID = function(id)
-        if not id then return nil, nil end
+        if not id then return nil, nil, nil end
         if C_Item and C_Item.GetItemInfo then
-            local ok, name, link = pcall(C_Item.GetItemInfo, id)
-            if ok and name ~= nil then return name, link end
+            local ok, name, link, _, _, _, _, _, _, _, _, sell = pcall(C_Item.GetItemInfo, id)
+            if ok and (name ~= nil or sell ~= nil) then return name, link, sell end
         end
         if GetItemInfo then
-            local ok, name, link = pcall(GetItemInfo, id)
-            if ok then return name, link end
+            local ok, name, link, _, _, _, _, _, _, _, _, sell = pcall(GetItemInfo, id)
+            if ok then return name, link, sell end
         end
-        return nil, nil
+        return nil, nil, nil
     end
+    ns.itemInfoByID = itemInfoByID
 end
 
 -- ── spell-learn ledger (ADR 0113; its trainer-spend half retired by ADR 0158) ─
@@ -6178,10 +6193,21 @@ do
     -- (which still runs first), behind the same gate, contained by `guarded` so a fault in the
     -- ledger never reaches the caller of the hooked function. Installed only when both the
     -- global and hooksecurefunc exist.
+    -- ADR 0337 V6: a dotted name ("C_Container.UseContainerItem") hooks the namespace's field
+    -- through the table form of hooksecurefunc; a global name behaves exactly as before.
     ns.onLedgerHook = function(globalName, fn)
-        if type(hooksecurefunc) ~= "function" or type(_G[globalName]) ~= "function" then return end
+        if type(hooksecurefunc) ~= "function" then return end
+        local tbl, field = nil, globalName
+        local nsName, fieldName = globalName:match("^([%w_]+)%.([%w_]+)$")
+        if nsName then
+            tbl, field = _G[nsName], fieldName
+            if type(tbl) ~= "table" or type(tbl[field]) ~= "function" then return end
+        elseif type(_G[globalName]) ~= "function" then
+            return
+        end
         local gated = ledgerGated(fn)
-        hooksecurefunc(globalName, function(...) guarded(gated, ...) end)
+        local post = function(...) guarded(gated, ...) end
+        if tbl then hooksecurefunc(tbl, field, post) else hooksecurefunc(globalName, post) end
     end
     frame:SetScript("OnEvent", function(_, event, ...)
         local h = handlers[event]

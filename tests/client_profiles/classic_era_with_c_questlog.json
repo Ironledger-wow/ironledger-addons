@@ -87,7 +87,17 @@
     "GetTradePlayerItemInfo",
     "GetTradeTargetItemInfo",
     "GetPlayerTradeMoney",
-    "GetTargetTradeMoney"
+    "GetTargetTradeMoney",
+    "BuyMerchantItem",
+    "GetMerchantItemID",
+    "BuybackItem",
+    "GetBuybackItemInfo",
+    "GetBuybackItemLink",
+    "C_MerchantFrame",
+    "C_MerchantFrame.GetItemInfo",
+    "C_MerchantFrame.SellAllJunkItems",
+    "C_MerchantFrame.GetNumJunkItems",
+    "C_Container.UseContainerItem"
   ],
   "unknown_events": [
     "BANK_TABS_CHANGED",

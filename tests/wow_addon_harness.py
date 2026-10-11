@@ -492,11 +492,18 @@ end
 -- Consumable-use setters (ADR 0122). ------------------------------------------
 -- Stock one bag slot with an item; the spellId→itemId cache is built by scanning bags via
 -- C_Container.GetContainerNumSlots + GetContainerItemInfo (the SAME seam captureBags uses).
-function MOCK_SET_BAG_ITEM(bag, slot, itemID, stackCount, hyperlink)
+function MOCK_SET_BAG_ITEM(bag, slot, itemID, stackCount, hyperlink, quality, noValue)
     if not MOCK.bags[bag] then MOCK.bags[bag] = { size = 0, slots = {} } end
     local b = MOCK.bags[bag]
     if slot > b.size then b.size = slot end
-    b.slots[slot] = { itemID = itemID, stackCount = stackCount or 1, hyperlink = hyperlink }
+    -- ADR 0337 harness addition: `quality` / `hasNoValue` are the vendor ledger's junk inputs;
+    -- both stay absent (nil) unless a spec passes them, so every existing bag spec is unchanged.
+    b.slots[slot] = { itemID = itemID, stackCount = stackCount or 1, hyperlink = hyperlink,
+                      quality = quality, hasNoValue = noValue }
+end
+function MOCK_CLEAR_BAG_ITEM(bag, slot)
+    local b = MOCK.bags[bag]
+    if b then b.slots[slot] = nil end
 end
 -- Register an item's use-spell so GetItemSpell(itemID) -> (spellName, spellID) — the
 -- reverse lookup that distinguishes an item-use cast from a regular spell cast (a cache
@@ -1900,6 +1907,129 @@ end
 -- ADR 0260: 2nd return is the item's full link (nil while uncached — R7 no-fabrication).
 function GetItemInfo(itemID) return MOCK.itemNames[itemID], MOCK.itemLinks[itemID] end
 function MOCK_SET_ITEM_LINK(itemID, link) MOCK.itemLinks[itemID] = link end
+
+-- ── vendor ledger surface (ADR 0337 harness additions) ───────────────────────────────────
+-- Measured on the Forever beta (forever_beta_1.60.1.69913_ledger_pass.json `vendor`):
+-- BuyMerchantItem(index, qty), GetMerchantItemID(index), C_MerchantFrame.GetItemInfo(index) ->
+-- a TABLE {price, stackCount, hasExtendedCost, ...}, BuybackItem(index), GetBuybackItemInfo(index)
+-- -> name, texture, price, quantity, ..., GetBuybackItemLink(index), C_Container.UseContainerItem
+-- (does NOT remove the item), C_MerchantFrame.SellAllJunkItems()/GetNumJunkItems().
+-- `GetMerchantItemInfo` is deliberately NOT defined (absent on Forever). NONE of these moves
+-- money: a spec drives set_money + player_money itself. Every accessor read is counted.
+MOCK.merchant = {}
+MOCK.buyback = {}
+MOCK.sellPrice = {}        -- itemID -> the 11th GetItemInfo return (nil = uncached)
+MOCK.numJunk = 0
+MOCK.vendorReads = 0
+MOCK.vendorErr = false
+MOCK.buyCalls = 0
+MOCK.useCalls = 0
+MOCK.buybackCalls = 0
+MOCK.junkCalls = 0
+local function _vendorRead(what)
+    MOCK.vendorReads = MOCK.vendorReads + 1
+    if MOCK.vendorErr then error(what .. " (mock vendor error)", 0) end
+end
+function MOCK_SET_MERCHANT_ITEM(index, itemId, price, stackCount, name, ext)
+    MOCK.merchant[index] = { itemId = itemId, price = price, stackCount = stackCount,
+                             name = name, ext = ext and true or false }
+end
+function MOCK_SET_BUYBACK_ITEM(index, name, price, quantity, link)
+    MOCK.buyback[index] = { name = name, price = price, quantity = quantity, link = link }
+end
+function MOCK_SET_SELL_PRICE(itemID, v) MOCK.sellPrice[itemID] = v end
+function MOCK_SET_NUM_JUNK(n) MOCK.numJunk = n end
+function MOCK_SET_VENDOR_ERR(f) MOCK.vendorErr = f and true or false end
+function BuyMerchantItem(index, quantity) MOCK.buyCalls = MOCK.buyCalls + 1 end
+function GetMerchantItemID(index)
+    _vendorRead("GetMerchantItemID")
+    local m = MOCK.merchant[index]; return m and m.itemId
+end
+function BuybackItem(index) MOCK.buybackCalls = MOCK.buybackCalls + 1 end
+function GetBuybackItemInfo(index)
+    _vendorRead("GetBuybackItemInfo")
+    local b = MOCK.buyback[index]; if not b then return nil end
+    return b.name, "icon", b.price, b.quantity, -1, true
+end
+function GetBuybackItemLink(index)
+    _vendorRead("GetBuybackItemLink")
+    local b = MOCK.buyback[index]; return b and b.link
+end
+C_MerchantFrame = {
+    GetItemInfo = function(index)
+        _vendorRead("C_MerchantFrame.GetItemInfo")
+        local m = MOCK.merchant[index]; if not m then return nil end
+        return { name = m.name, price = m.price, stackCount = m.stackCount,
+                 hasExtendedCost = m.ext, numAvailable = -1, isUsable = true }
+    end,
+    SellAllJunkItems = function() MOCK.junkCalls = MOCK.junkCalls + 1 end,
+    GetNumJunkItems = function() _vendorRead("C_MerchantFrame.GetNumJunkItems"); return MOCK.numJunk end,
+}
+C_Container.UseContainerItem = function(bag, slot, ...) MOCK.useCalls = MOCK.useCalls + 1 end
+-- The sell price rides the 11th return of BOTH item-info arms; the first two returns stay
+-- whatever the arm already answered. Reads are counted (a vendor-ledger spec diffs the counter).
+local _baseGetItemInfo = GetItemInfo
+function GetItemInfo(itemID)
+    MOCK.vendorReads = MOCK.vendorReads + 1
+    local sp = MOCK.sellPrice[itemID]
+    if sp == nil then return _baseGetItemInfo(itemID) end
+    local name, link = _baseGetItemInfo(itemID)
+    return name, link, nil, nil, nil, nil, nil, nil, nil, nil, sp
+end
+local _baseCItemGetItemInfo = C_Item.GetItemInfo
+C_Item.GetItemInfo = function(id)
+    MOCK.vendorReads = MOCK.vendorReads + 1
+    local sp = MOCK.sellPrice[id]
+    if sp == nil then return _baseCItemGetItemInfo(id) end
+    local name, link = _baseCItemGetItemInfo(id)
+    return name, link, nil, nil, nil, nil, nil, nil, nil, nil, sp
+end
+
+-- ── sent-mail ledger surface (ADR 0337 harness additions) ────────────────────────────────
+-- Measured on the Forever beta (forever_beta_1.60.1.69913_ledger_pass.json `mail_sent`):
+-- SendMail(recipient, subject, body[, replyID]) is a post-hooked global; GetSendMailMoney(),
+-- GetSendMailCOD(), GetSendMailPrice() and GetSendMailItem(i) -> name, itemID, texture, count,
+-- quality still answer inside the post-hook. The send frame is cleared by the client when the
+-- mail is confirmed (MAIL_SEND_SUCCESS) or fails (MAIL_FAILED), which the mock models in
+-- MOCK_MAIL_CLEAR_FRAME (called by the python success / failed helpers before the event fires),
+-- so a read AFTER the confirm sees an emptied frame. `ATTACHMENTS_MAX_SEND` is the client's
+-- constant (12, MailFrame.lua:4). Every accessor read is counted. Staged values may be the
+-- secret sentinel, nil (the "__mock_nil__" marker) or raise (`raises` is a set of "all",
+-- "money", "cod", "price", "item" or "item:<slot>").
+ATTACHMENTS_MAX_SEND = 12
+MOCK.mailNil = "__mock_nil__"
+MOCK.mailFrame = { money = 0, cod = 0, price = 30, items = {}, raises = {} }
+MOCK.mailSendCalls = {}
+MOCK.mailSentReads = 0
+local function _mailRead(what, key)
+    MOCK.mailSentReads = MOCK.mailSentReads + 1
+    local r = MOCK.mailFrame.raises
+    if r.all or r[what] or (key ~= nil and r[what .. ":" .. key]) then
+        error(what .. " (mock send-mail error)", 0)
+    end
+end
+local function _mailVal(v)
+    if v == MOCK.mailNil then return nil end
+    return v
+end
+function MOCK_SET_SEND_MAIL(money, cod, price, items, raises)
+    MOCK.mailFrame = { money = money, cod = cod, price = price, items = items, raises = raises }
+end
+function MOCK_MAIL_CLEAR_FRAME()
+    MOCK.mailFrame = { money = 0, cod = 0, price = 30, items = {}, raises = MOCK.mailFrame.raises }
+end
+function SendMail(recipient, subject, body, replyID)
+    MOCK.mailSendCalls[#MOCK.mailSendCalls + 1] = { r = recipient, s = subject, b = body }
+end
+function GetSendMailMoney() _mailRead("money"); return _mailVal(MOCK.mailFrame.money) end
+function GetSendMailCOD() _mailRead("cod"); return _mailVal(MOCK.mailFrame.cod) end
+function GetSendMailPrice() _mailRead("price"); return _mailVal(MOCK.mailFrame.price) end
+function GetSendMailItem(i)
+    _mailRead("item", i)
+    local slot = MOCK.mailFrame.items[i]
+    if not slot then return nil end
+    return "Item", _mailVal(slot[1]), "icon", _mailVal(slot[2]), 1
+end
 
 -- Location API the addon's currentLocation() reads (ADR 0097 / 0112). All return the MOCK
 -- fields, which default to nil — so currentLocation() yields all-nil with no location set,
@@ -4413,6 +4543,18 @@ local _TOGGLABLE_API = {
     -- measured PRESENT on the Forever beta (forever_beta_1.60.1.69913_ledger_pass.json `repair`),
     -- unmeasured on Era (out of scope).
     "RepairAllItems", "GetRepairAllCost",
+    -- ADR 0337 (vendor ledger): the buy / sell / buyback / sell-junk calls the ledger post-hooks
+    -- and their accessors, measured PRESENT on the Forever beta (forever_beta_1.60.1.69913_
+    -- ledger_pass.json `vendor`), unmeasured on Era (out of scope). `GetMerchantItemInfo` is
+    -- measured ABSENT and is never defined by the harness.
+    "BuyMerchantItem", "GetMerchantItemID", "BuybackItem", "GetBuybackItemInfo",
+    "GetBuybackItemLink", "C_MerchantFrame", "C_MerchantFrame.GetItemInfo",
+    "C_MerchantFrame.SellAllJunkItems", "C_MerchantFrame.GetNumJunkItems",
+    "C_Container.UseContainerItem",
+    -- ADR 0337 (sent-mail ledger): the send call the ledger post-hooks and its four frame
+    -- accessors, measured PRESENT on the Forever beta (69913 ledger_pass `mail_sent`),
+    -- unmeasured on Era (out of scope).
+    "SendMail", "GetSendMailMoney", "GetSendMailCOD", "GetSendMailPrice", "GetSendMailItem",
     -- ADR 0366 (trades ledger): the four trade-window accessors, measured PRESENT on the Forever
     -- beta (forever_beta_1.60.1.70338_trade_partner_side.json), unmeasured on Era (out of scope).
     "GetTradePlayerItemInfo", "GetTradeTargetItemInfo", "GetPlayerTradeMoney", "GetTargetTradeMoney",
@@ -4561,8 +4703,17 @@ class Addon:
                  absent_api: tuple = (), absent_events: tuple = (),
                  restricted_events: tuple = (), present_api: tuple = (),
                  capture_walk: bool = False, start_walk: bool = False,
-                 known_events: tuple = ()):
-        """`known_events` (ADR 0358 harness addition): event names REMOVED from the profile's
+                 known_events: tuple = (), capture_walk_only: bool = False,
+                 defer_addon_loaded: bool = False):
+        """`capture_walk_only` (ADR 0382 D2): boot ONLY CaptureWalk's toc files, with no
+        CharacterTracker at all (CaptureWalk no longer depends on it). `defer_addon_loaded`
+        (ADR 0382): skip the automatic ADDON_LOADED(s) after the files run and `saved_vars`
+        staging; the spec delivers them itself with :meth:`fire_addon_loaded`, so a foreign
+        addon's ADDON_LOADED can arrive first (issue #72). `start_walk=True` (ADR 0382 D2)
+        implies the CharacterTracker + CaptureWalk pair when no other boot is named: the item
+        walk belongs to CaptureWalk now.
+
+        `known_events` (ADR 0358 harness addition): event names REMOVED from the profile's
         own `unknown_events` for this boot, so a test can model a hypothetical client that
         knows an event the profile measures unknown (e.g. one that knows BOTH spell-learn
         events). Mirror of `absent_events`; default nothing.
@@ -4720,7 +4871,9 @@ class Addon:
         self._start_walk_on_login = start_walk
         if addon_path is not None:
             self._addon_path = addon_path
-        elif capture_walk:
+        elif capture_walk_only:
+            self._addon_path = capture_walk_files_from_toc()
+        elif capture_walk or start_walk:
             self._addon_path = _toc_addon_files() + capture_walk_files_from_toc()
         else:
             self._addon_path = _toc_addon_files()
@@ -4734,7 +4887,8 @@ class Addon:
         if saved_vars:
             for name, value in saved_vars.items():
                 self.lua.globals()[name] = self._py_to_lua(value)
-        self._fire_addon_loaded()
+        if not defer_addon_loaded:
+            self._fire_addon_loaded()
 
     def _addon_files(self) -> list[Path]:
         """`self._addon_path` normalized to a list (ADR 0323 harness addition 1): a bare
@@ -4807,28 +4961,54 @@ class Addon:
                 return anc
         return first.parent
 
+    def _addon_dirs(self) -> list[Path]:
+        """Every addon directory this boot's files belong to, in first-appearance order (ADR
+        0382: a combined CharacterTracker + CaptureWalk boot owns two tocs). A file's owner is
+        its nearest ancestor holding `<name>/<name>.toc` (the unresolved path, so an embedded
+        `Libs` symlink belongs to the addon that lists it)."""
+        out: list[Path] = []
+        for i, f in enumerate(self._addon_files()):
+            owner = None
+            for anc in f.parents:
+                if (anc / f"{anc.name}.toc").is_file():
+                    owner = anc
+                    break
+            if owner is None and i == 0:
+                owner = f.parent   # a lone file with no toc keeps its own folder's identity
+            if owner is not None and owner not in out:
+                out.append(owner)
+        return out
+
     def _toc_saved_variable_names(self) -> list[str]:
-        """The SavedVariables global names THIS boot's own `.toc` declares (`##
+        """The SavedVariables global names the `.toc` of EVERY addon in this boot declares (`##
         SavedVariables:` and `## SavedVariablesPerCharacter:`, comma-separated per the toc
         format) -- used by `reload()` (fix for issue #72) to nil them out while the addon's
         files re-execute, then restore them just before `ADDON_LOADED`, the same order
-        `__init__` now models on first boot."""
-        toc = self._addon_dir() / f"{self._addon_folder_name()}.toc"
+        `__init__` models on first boot. A combined boot preserves both `CharacterTrackerDB`
+        and `CaptureWalkDB` (ADR 0382)."""
         names: list[str] = []
-        for line in toc.read_text().splitlines():
-            line = line.strip()
-            for prefix in ("## SavedVariables:", "## SavedVariablesPerCharacter:"):
-                if line.startswith(prefix):
-                    names.extend(n.strip() for n in line[len(prefix):].split(",") if n.strip())
+        for d in self._addon_dirs():
+            toc = d / f"{d.name}.toc"
+            for line in (toc.read_text().splitlines() if toc.is_file() else []):
+                line = line.strip()
+                for prefix in ("## SavedVariables:", "## SavedVariablesPerCharacter:"):
+                    if line.startswith(prefix):
+                        names.extend(n.strip() for n in line[len(prefix):].split(",")
+                                     if n.strip() and n.strip() not in names)
         return names
 
     def _fire_addon_loaded(self) -> None:
-        """Fire `ADDON_LOADED` with this boot's own addon folder name -- the real client's
-        signal (fix for issue #72) that this addon's SavedVariables now hold their final,
-        file-backed value. Dispatched through `FIRE`, so only a frame that actually
-        registered for the event reacts, exactly like every other event this harness
-        fires -- no shipped addon registers `ADDON_LOADED` yet."""
-        self.g.FIRE("ADDON_LOADED", self._addon_folder_name())
+        """Fire `ADDON_LOADED` with each of this boot's own addon folder names, in load order
+        -- the real client's signal (fix for issue #72) that the addon's SavedVariables now
+        hold their final, file-backed value. Dispatched through `FIRE`, so only a frame that
+        actually registered for the event reacts. A combined boot fires one per addon (ADR
+        0382 D2: CaptureWalk no longer rides on CharacterTracker's event)."""
+        for d in self._addon_dirs():
+            self.g.FIRE("ADDON_LOADED", d.name)
+
+    def fire_addon_loaded(self, name: str) -> None:
+        """Deliver `ADDON_LOADED(name)` by hand (pair with `defer_addon_loaded=True`)."""
+        self.g.FIRE("ADDON_LOADED", name)
 
     # ADR 0353 harness additions ---------------------------------------------
     @staticmethod
@@ -4871,10 +5051,11 @@ class Addon:
         return {k: ([v[i] for i in sorted(v)] if isinstance(v, dict) else v)
                 for k, v in raw.items()}
 
-    def saved_variables_text(self) -> str:
-        """The booted `CharacterTrackerDB` serialized the way the client writes
-        SavedVariables (one entry per line, an empty table as `{` / `}`), so the REAL addon
-        output can be written to a file and fed to `parse_file` / `ingest_skills.main`."""
+    @staticmethod
+    def _serialize_saved_variable(global_name: str, table: dict) -> str:
+        """`table` serialized the way the client writes one SavedVariables global (one entry
+        per line, an empty table as `{` / `}`), so REAL addon output can be written to a file
+        and fed to `parse_file` / `parse_root` / the ingest modules."""
         def esc(v: str) -> str:
             return v.replace("\\", "\\\\").replace('"', '\\"')
 
@@ -4898,10 +5079,31 @@ class Addon:
                 else:
                     out.append(f"{pad}{key} = {scalar(v)},")
 
-        out = ["CharacterTrackerDB = {"]
-        emit(self.db(), 1, out)
+        out = [f"{global_name} = {{"]
+        emit(table, 1, out)
         out.append("}")
         return "\n".join(out) + "\n"
+
+    def saved_variables_text(self) -> str:
+        """The booted `CharacterTrackerDB` serialized the way the client writes SavedVariables."""
+        return self._serialize_saved_variable("CharacterTrackerDB", self.db())
+
+    def capturewalk_saved_variables_text(self) -> str:
+        """The booted `CaptureWalkDB` serialized the same way (ADR 0382: ingest reads
+        `CaptureWalk.lua`)."""
+        return self._serialize_saved_variable("CaptureWalkDB", self.capturewalk_db() or {})
+
+    def saved_vars(self) -> dict:
+        """Every SavedVariables global this boot holds, as a `saved_vars=` dict for the NEXT
+        boot (a new session on the same account): `CharacterTrackerDB` and/or `CaptureWalkDB`,
+        whichever exist."""
+        out = {}
+        if lupa.lua_type(self.g.CharacterTrackerDB) == "table":
+            out["CharacterTrackerDB"] = self.db()
+        cw = self.capturewalk_db()
+        if cw is not None:
+            out["CaptureWalkDB"] = cw
+        return out
 
     # state setters ---------------------------------------------------------
     def set_time(self, t: int) -> None:
@@ -5631,7 +5833,7 @@ class Addon:
         info = self.g.GetBuildInfo()
         return info[0] if isinstance(info, tuple) else info
 
-    def catalog_ids(self) -> list[int] | None:
+    def _catalog_ids(self) -> list[int] | None:
         """The ids the staged `CharacterTrackerItemCatalog[<running version>]` lists (positive
         integers, deduplicated, in order), or None when there is no such list."""
         cat = self.g.CharacterTrackerItemCatalog
@@ -5649,39 +5851,92 @@ class Addon:
         return out
 
     def start_walk(self, ids=None):
-        """`CharacterTrackerWalkAPI.start(ids)` -> `(ok, reason)`. With `ids=None`, the ids of
-        the staged catalog for the running client version (what the CaptureWalk Start button
-        passes); with no such list, `start(nil)`. Never raises on a refusal: the caller reads
-        the tuple."""
-        api = self.g.CharacterTrackerWalkAPI
-        assert api is not None, "CharacterTrackerWalkAPI is missing (ADR 0377 D2)"
-        if ids is None:
-            ids = self.catalog_ids()
-        arg = self.lua.table_from(list(ids)) if ids is not None else None
-        res = api.start(arg)
-        if isinstance(res, tuple):
-            return (res + (None, None))[:2]
-        return res, None
+        """Start the item tooltip walk the way CaptureWalk's Start button does (ADR 0382 D2: the
+        walk is CaptureWalk's own; `CharacterTrackerWalkAPI` no longer exists). With `ids`, the
+        staged catalog entry for the running client version is first REPLACED by those ids
+        (comma-joined verbatim, so a junk token reaches the list parser); with `ids=None` the
+        staged catalog is walked as it stands. Returns nothing: the caller reads
+        `walk_state()` / `capturewalk_view()`."""
+        cw = self.g.CaptureWalk
+        assert cw is not None, "CaptureWalk is not booted (use capture_walk=True)"
+        if ids is not None:
+            csv = ",".join(str(i) for i in ids)
+            self.lua.execute(
+                "CharacterTrackerItemCatalog = CharacterTrackerItemCatalog or {}\n"
+                "CharacterTrackerItemCatalog[(GetBuildInfo())] = %r" % csv)
+        cw.startKind("item_tooltips")
 
-    def walk_api(self, name: str, *args):
-        """Call `CharacterTrackerWalkAPI.<name>(*args)` (dot-call) and return its raw return."""
-        api = self.g.CharacterTrackerWalkAPI
-        assert api is not None, "CharacterTrackerWalkAPI is missing (ADR 0377 D2)"
-        return getattr(api, name)(*args)
+    def pause_walk(self) -> None:
+        """The Pause button's action on the item walk (`CaptureWalk.pauseKind`): pauses a
+        running or combat-paused walk, resumes a paused one."""
+        self.g.CaptureWalk.pauseKind("item_tooltips")
 
-    def walk_state(self) -> dict:
-        """`CharacterTrackerWalkAPI.state()` as a Python dict (`skipped` nested)."""
-        return _to_py(self.walk_api("state"))
+    def stop_walk(self) -> None:
+        """The Stop button's action on the item walk (`CaptureWalk.stopKind`)."""
+        self.g.CaptureWalk.stopKind("item_tooltips")
+
+    def catalog_ids(self) -> list[int] | None:
+        """(ADR 0382 kept) The ids the staged catalog lists for the running version."""
+        return self._catalog_ids()
+
+    def walk_state(self, kind_id: str = "item_tooltips") -> dict:
+        """`CaptureWalk.viewModel(kind_id)` as a Python dict: the engine counts (`state`,
+        `total`, `alreadyStored`, `captured`, `finished`, `remaining`, `elapsed`, `skipped`)
+        plus the view's own fields."""
+        return self.capturewalk_view(kind_id)
 
     def capturewalk_view(self, kind_id: str = "item_tooltips") -> dict:
         """`CaptureWalk.viewModel(kind_id)` as a Python dict (`skipText` is a 1-keyed dict of
         `{label, count}` dicts, as every Lua array reads back)."""
-        return _to_py(self.g.CaptureWalk.viewModel(kind_id))
+        view = _to_py(self.g.CaptureWalk.viewModel(kind_id))
+        assert view is not None, "CaptureWalk has no %r kind" % kind_id
+        return view
 
     def capturewalk_db(self):
         """The `CaptureWalkDB` SavedVariables global as plain Python (None if undefined)."""
         raw = self.g.CaptureWalkDB
         return None if raw is None else _to_py(raw)
+
+    def capturewalk_walk(self, kind_id: str = "item_tooltips"):
+        """`CaptureWalkDB.walks[kind_id]` as plain Python, or None when absent."""
+        db = self.capturewalk_db()
+        walks = db.get("walks") if isinstance(db, dict) else None
+        rec = walks.get(kind_id) if isinstance(walks, dict) else None
+        return rec if isinstance(rec, dict) else None
+
+    def capturewalk_receipt(self, kind_id: str = "item_tooltips"):
+        """`CaptureWalkDB.receipts[kind_id]` as plain Python, or None when absent."""
+        db = self.capturewalk_db()
+        rec = db.get("receipts") if isinstance(db, dict) else None
+        rec = rec.get(kind_id) if isinstance(rec, dict) else None
+        return rec if isinstance(rec, dict) else None
+
+    def capturewalk_tick(self, n: int = 1, dt: float | None = None) -> None:
+        """Deliver `n` engine steps to whatever drives CaptureWalk's walks: its runner frame's
+        `OnUpdate` (the native kinds) AND every repeating ticker (the item walk's 0.2 s
+        ticker), once each per step, so a spec does not depend on which one a kind rides."""
+        self.lua.execute("""
+            function CW_RUNNER_TICK(dt)
+                local runner
+                for i = 1, #_MOCK_FRAMES do
+                    local f = _MOCK_FRAMES[i]
+                    if f._kind == "Frame" and f._scripts and f._scripts.OnUpdate then runner = f end
+                end
+                if dt then MOCK_ADVANCE_FRAME(dt) end
+                if runner then runner._scripts.OnUpdate(runner) end
+            end""")
+        for _ in range(n):
+            self.g.CW_RUNNER_TICK(dt)
+            self.flush_tickers()
+
+    def capturewalk_drain(self, kind_id: str = "item_tooltips", limit: int = 200) -> None:
+        """Step the walk until its state is `done` or `stopped` (`capturewalk_tick` per step);
+        AssertionError past `limit` steps."""
+        for _ in range(limit):
+            if self.capturewalk_view(kind_id)["state"] in ("done", "stopped"):
+                return
+            self.capturewalk_tick()
+        raise AssertionError("walk %s did not finish: %r" % (kind_id, self.capturewalk_view(kind_id)))
 
     def run_script(self, frame, which: str, *args):
         """Run `frame`'s stored `which` script as the client would, `(frame, *args)`."""
@@ -6397,6 +6652,165 @@ class Addon:
         if not isinstance(raw, dict):
             return []
         return [dict(raw[k]) for k in sorted(raw)]
+
+    # vendor ledger (ADR 0337) -------------------------------------------------
+    def set_merchant_item(self, index: int, item_id, price, stack_count=1, name: str = "Item",
+                          extended_cost: bool = False) -> None:
+        """Stage merchant row `index`: ``GetMerchantItemID(index)`` -> `item_id` and
+        ``C_MerchantFrame.GetItemInfo(index)`` -> a table with `price` (copper per STACK),
+        `stackCount` and `hasExtendedCost`. Any of `item_id` / `price` / `stack_count` may be
+        ``None`` (nil) to model an unreadable row. Moves no money."""
+        self.g.MOCK_SET_MERCHANT_ITEM(index, item_id, price, stack_count, name, extended_cost)
+
+    def buy_merchant_item(self, index: int, quantity=1) -> None:
+        """Call the global ``BuyMerchantItem(index, quantity)`` directly (the post-hook fires;
+        no money moves, no event)."""
+        self.g.BuyMerchantItem(index, quantity)
+
+    def set_bag_item(self, bag: int, slot: int, item_id: int, count: int = 1, quality=1,
+                     no_value: bool = False, link: str | None = None) -> None:
+        """Stock one bag slot as ``C_Container.GetContainerItemInfo`` answers it: `itemID`,
+        `stackCount`, `quality` and `hasNoValue` (quality 0 = poor/junk). No event."""
+        link = link or "|Hitem:%d:0|h[Item %d]|h" % (item_id, item_id)
+        self.g.MOCK_SET_BAG_ITEM(bag, slot, item_id, count, link, quality, no_value or None)
+
+    def clear_bag_item(self, bag: int, slot: int) -> None:
+        """Empty one bag slot (``GetContainerItemInfo`` -> nil)."""
+        self.g.MOCK_CLEAR_BAG_ITEM(bag, slot)
+
+    def set_item_sell_price(self, item_id: int, copper) -> None:
+        """The 11th return of ``C_Item.GetItemInfo`` AND ``GetItemInfo`` for `item_id` (the first
+        two returns are unchanged). ``None`` -> uncached (nil), ``"secret"`` -> the secret
+        sentinel, any other value verbatim."""
+        self.g.MOCK_SET_SELL_PRICE(item_id, self._taxi_val(copper))
+
+    def use_container_item(self, bag: int, slot: int) -> None:
+        """Call ``C_Container.UseContainerItem(bag, slot)`` directly. As measured it does NOT
+        remove the item from the bag and moves no money."""
+        self.g.C_Container.UseContainerItem(bag, slot)
+
+    def set_buyback_item(self, index: int, item_id, name: str, price, quantity,
+                         link: str | None = None) -> None:
+        """Stage buyback row `index`: ``GetBuybackItemInfo`` -> name, icon, `price`, `quantity`
+        and ``GetBuybackItemLink`` -> `link` (default a real-shaped link built from `item_id`;
+        pass ``link="garbage"`` for an unparseable one, `item_id=None` for a nil link)."""
+        if link is None and item_id is not None:
+            link = "|cff1eff00|Hitem:%d::::::::60:::::::|h[%s]|h|r" % (item_id, name)
+        self.g.MOCK_SET_BUYBACK_ITEM(index, name, price, quantity, link)
+
+    def buyback_item(self, index: int) -> None:
+        """Call the global ``BuybackItem(index)`` directly (post-hook fires; no money moves)."""
+        self.g.BuybackItem(index)
+
+    def set_num_junk(self, n: int) -> None:
+        """What ``C_MerchantFrame.GetNumJunkItems()`` answers."""
+        self.g.MOCK_SET_NUM_JUNK(n)
+
+    def sell_all_junk(self) -> None:
+        """Call ``C_MerchantFrame.SellAllJunkItems()`` directly. Does not empty the bags."""
+        self.g.C_MerchantFrame.SellAllJunkItems()
+
+    def set_vendor_api_error(self, flag: bool = True) -> None:
+        """Make every merchant / buyback / junk-count accessor RAISE (``False`` restores)."""
+        self.g.MOCK_SET_VENDOR_ERR(flag)
+
+    def vendor_api_reads(self) -> int:
+        """Reads of the vendor accessors so far: GetMerchantItemID, C_MerchantFrame.GetItemInfo,
+        GetBuybackItemInfo/Link, GetNumJunkItems and BOTH GetItemInfo arms. Diff it around the
+        action under test (the item-info arms are also read by unrelated captures)."""
+        return int(self.g.MOCK.vendorReads)
+
+    def vendor_base_calls(self) -> dict:
+        """How many times each BASE call ran (proves the ledger hooks are post-hooks)."""
+        m = self.g.MOCK
+        return {"buy": int(m.buyCalls), "use": int(m.useCalls),
+                "buyback": int(m.buybackCalls), "junk": int(m.junkCalls)}
+
+    def vendor_ledger(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's ``["vendorLedger"]`` ring (ADR 0337) as a Python list in key order;
+        empty when the section is unwritten."""
+        raw = self.char(realm, name).get("vendorLedger")
+        if not isinstance(raw, dict):
+            return []
+        return [dict(raw[k]) for k in sorted(raw)]
+
+    # sent-mail ledger (ADR 0337) ----------------------------------------------
+    def _mail_val(self, v):
+        """A staged send-frame value: ``None`` -> the nil marker, ``"secret"`` -> the secret
+        sentinel, anything else verbatim."""
+        if v is None:
+            return self.g.MOCK.mailNil
+        return self._taxi_val(v)
+
+    def stage_send_mail(self, money=0, cod=0, price=None, items=None, raises=False) -> None:
+        """Stage the send frame the way ``GetSendMailMoney`` / ``GetSendMailCOD`` /
+        ``GetSendMailPrice`` / ``GetSendMailItem(i)`` answer it. ``items`` is ``{slot:
+        (item_id, count)}`` (an unlisted slot answers all nil); ``money`` / ``cod`` / ``price`` /
+        an item id / a count may be ``None`` (nil) or ``"secret"``. ``price`` defaults to
+        ``money + 30 * len(items)`` (a numeric ``money`` only). ``raises``: ``True`` makes every
+        accessor raise; an iterable of names among ``"money"``, ``"cod"``, ``"price"``,
+        ``"item"`` (every slot) and ``"item:<slot>"`` makes just those raise. The mock ``SendMail``
+        does not clear the frame (the client does that at the confirm: see ``mail_send_success``)."""
+        items = dict(items or {})
+        if price is None:
+            price = (money if isinstance(money, int) else 0) + 30 * len(items)
+        slots = self.lua.table()
+        for slot, (item_id, count) in items.items():
+            slots[slot] = self.lua.table_from({1: self._mail_val(item_id), 2: self._mail_val(count)})
+        names = ["all"] if raises is True else list(raises or ())
+        self.g.MOCK_SET_SEND_MAIL(self._mail_val(money), self._mail_val(cod), self._mail_val(price),
+                                  slots, self.lua.table_from({n: True for n in names}))
+
+    def send_mail(self, recipient="Alice", subject="", body="") -> None:
+        """Call the global ``SendMail(recipient, subject, body)`` directly (the post-hook fires;
+        no event). ``recipient`` / ``subject`` may be ``None`` (nil) or ``"secret"``."""
+        self.g.SendMail(self._taxi_val(recipient), self._taxi_val(subject), body)
+
+    def send_mail_calls(self) -> list:
+        """The ``(recipient, subject, body)`` of every call the BASE ``SendMail`` saw (proves the
+        ledger hook is a post-hook)."""
+        t = self.g.MOCK.mailSendCalls
+        return [(t[i]["r"], t[i]["s"], t[i]["b"]) for i in sorted(t.keys())]
+
+    def mail_sent_api_reads(self) -> int:
+        """How many send-frame accessor calls were made so far (GetSendMailMoney, GetSendMailCOD,
+        GetSendMailPrice, GetSendMailItem): the "inert means no reads" spec diffs it."""
+        return int(self.g.MOCK.mailSentReads)
+
+    def mail_send_success(self, full: bool = False) -> None:
+        """The client confirms the send: it clears the send frame, then ``MAIL_SEND_SUCCESS``
+        fires. ``full=True`` also fires the measured companions ``MAIL_SUCCESS``,
+        ``PLAYER_MONEY`` and ``UI_INFO_MESSAGE`` 472 (the money change arrives AFTER the
+        confirm)."""
+        self.g.MOCK_MAIL_CLEAR_FRAME()
+        self.fire("MAIL_SEND_SUCCESS")
+        if full:
+            self.fire("MAIL_SUCCESS")
+            self.fire("PLAYER_MONEY")
+            self.fire("UI_INFO_MESSAGE", 472, "Mail sent.")
+
+    def mail_failed(self) -> None:
+        """The client reports the send failed: it clears the send frame, then ``MAIL_FAILED``."""
+        self.g.MOCK_MAIL_CLEAR_FRAME()
+        self.fire("MAIL_FAILED")
+
+    def remove_attachments_max_send(self) -> None:
+        """Nil the client constant ``ATTACHMENTS_MAX_SEND`` (a client that does not define it)."""
+        self.g.ATTACHMENTS_MAX_SEND = None
+
+    def mail_sent_ledger(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's ``["mailSentLedger"]`` ring (ADR 0337) as a Python list in key order,
+        each entry's ``items`` flattened to a list of dicts in key order; empty when unwritten."""
+        raw = self.char(realm, name).get("mailSentLedger")
+        if not isinstance(raw, dict):
+            return []
+        out = []
+        for k in sorted(raw):
+            entry = dict(raw[k])
+            if isinstance(entry.get("items"), dict):
+                entry["items"] = [dict(entry["items"][i]) for i in sorted(entry["items"])]
+            out.append(entry)
+        return out
 
     # trades ledger (ADR 0366) -------------------------------------------------
     def set_trade_partner(self, guid, name=None, surname=None, name_secret: bool = False) -> None:
@@ -8423,35 +8837,49 @@ class Addon:
             return None
         return raw if build is None else raw.get(build)
 
+    # ADR 0382 D3/D8: the item walk's data, skips and client strings live in CaptureWalk's
+    # walk record. `build` is the bare build number ("69913"); the record is keyed by the full
+    # "<version>.<build>", so these accessors answer only when the held walk is on that build.
+    def _item_walk_part(self, part: str, build: str | None):
+        w = self.capturewalk_walk("item_tooltips")
+        if not isinstance(w, dict):
+            return None
+        if build is not None and not str(w.get("build", "")).endswith("." + str(build)):
+            return None
+        raw = w.get(part)
+        return raw if isinstance(raw, dict) and raw else None
+
     def item_tooltip_skipped(self, build: str | None = None):
-        """``CharacterTrackerDB.itemTooltipSkipped`` (or one build's sub-dict), ``None`` if absent."""
-        return self._top_section("itemTooltipSkipped", build)
+        """The item walk's skipped table `{id: reason}` (ADR 0382 D8), `None` if empty or
+        absent, or if the held walk is on another build."""
+        return self._item_walk_part("skipped", build)
 
     def link_tooltips(self, build: str | None = None):
         """``CharacterTrackerDB.linkTooltips`` (or one build's sub-dict), ``None`` if absent."""
         return self._top_section("linkTooltips", build)
 
     def item_tooltip_strings(self, build: str | None = None):
-        """``CharacterTrackerDB.itemTooltipStrings`` (or one build's record). In a build's
-        record ``missing`` is normalised to a Python list (an empty Lua table -> ``[]``)."""
-        rec = self._top_section("itemTooltipStrings", build)
-        if build is not None and isinstance(rec, dict):
-            miss = rec.get("missing")
-            if isinstance(miss, dict):
-                rec = dict(rec, missing=[miss[k] for k in sorted(miss)])
+        """The item walk's client-strings record `{values, missing}` (ADR 0382 D8); `missing`
+        is normalised to a Python list (an empty Lua table -> ``[]``). `None` if the walk or
+        record is absent or on another build."""
+        w = self.capturewalk_walk("item_tooltips")
+        if not isinstance(w, dict):
+            return None
+        if build is not None and not str(w.get("build", "")).endswith("." + str(build)):
+            return None
+        rec = w.get("strings")
+        if not isinstance(rec, dict):
+            return None
+        miss = rec.get("missing")
+        if isinstance(miss, dict):
+            rec = dict(rec, missing=[miss[k] for k in sorted(miss)])
         return rec
 
     def item_tooltips(self, build: str | None = None):
-        """``CharacterTrackerDB.itemTooltips`` as a Python dict (or ``None`` if the
-        addon has never created the key — no walk has captured anything yet). Pass
-        ``build`` to read just that build's sub-dict (``None`` if that build has no
-        entry either)."""
-        raw = self.db().get("itemTooltips")
-        if not isinstance(raw, dict):
-            return None
-        if build is None:
-            return raw
-        return raw.get(build)
+        """The item walk's stored tooltips `{id: {lines, name, quality, icon}}` (ADR 0382 D3:
+        ``CaptureWalkDB.walks.item_tooltips.data``), `None` when nothing is stored or the held
+        walk is on another build (pass `build` as the bare build number)."""
+        return self._item_walk_part("data", build)
 
     def set_edit_mode_layouts(self, active_layout: int | None,
                               layouts: list[dict]) -> None:
@@ -8628,7 +9056,9 @@ def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
                restricted_events: tuple = (), present_api: tuple = (),
                capture_walk: bool = False, start_walk: bool = False,
                known_events: tuple = (),
-               addon_path: "list[Path] | None" = None) -> Addon:
+               addon_path: "list[Path] | None" = None,
+               capture_walk_only: bool = False,
+               defer_addon_loaded: bool = False) -> Addon:
     """Boot the addon with a player unit already present (the minimum every capture path
     needs: `entry()` reads realm/name/class to key the SavedVariables row). Pass
     ``client="classic_era_no_timer"`` to model a client build lacking ``C_Timer``
@@ -8645,7 +9075,8 @@ def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
               absent_api=absent_api, absent_events=absent_events,
               restricted_events=restricted_events, present_api=present_api,
               capture_walk=capture_walk, start_walk=start_walk,
-              known_events=known_events, addon_path=addon_path)
+              known_events=known_events, addon_path=addon_path,
+              capture_walk_only=capture_walk_only, defer_addon_loaded=defer_addon_loaded)
     a.g.MOCK_SET_REALM(realm)   # wire the advertised realm kwarg to GetRealmName()
     a.add_unit("player", player_guid, player_name, player_class, player_level, player_race,
                player_surname, sex=player_sex)

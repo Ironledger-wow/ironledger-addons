@@ -13,4 +13,5 @@ TaxiLedger.lua
 RepairLedger.lua
 TrainerLedger.lua
 TradeLedger.lua
+VendorLedger.lua
 Legacy.lua
