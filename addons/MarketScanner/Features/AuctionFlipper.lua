@@ -674,6 +674,13 @@ local scanAgeTicker = nil
 -- re-derived from the age alone, since nothing else distinguishes "never asked" from
 -- "asked and refused".
 local pendingScanStartedAt, scanRequestTimedOut = nil, false
+-- ADR 0388 D4: whether the request this file is waiting on was the schedule's own
+-- (read off GetRequestState().automatic while it is outstanding). An abandoned
+-- AUTOMATIC attempt is never a "No answer": that red state is for a press.
+local pendingScanAutomatic = false
+-- ADR 0388 R5: the summary's counts text (set when a scan lands), kept apart from the
+-- rendered line so the per-second repaint never destroys it.
+local scanSummaryBase = ""
 
 -- Forward-declared: RepaintScanAge (immediately below) needs setScanSummaryText to
 -- write the "No answer" summary wording, but setScanSummaryText's own definition
@@ -681,6 +688,35 @@ local pendingScanStartedAt, scanRequestTimedOut = nil, false
 -- (formatThousands/pluralize/formatScanSummary) -- same reasoning as findLiveIndex's
 -- own forward declaration below.
 local setScanSummaryText
+
+-- ADR 0388 R5: "Next scan in 4m 12s." At or under 60 seconds seconds only, above that
+-- minutes and seconds, seconds always shown.
+local function formatNextScanSentence(remaining)
+    if remaining < 0 then remaining = 0 end
+    if remaining <= 60 then
+        return "Next scan in " .. remaining .. "s."
+    end
+    return "Next scan in " .. math.floor(remaining / 60) .. "m " .. (remaining % 60) .. "s."
+end
+
+-- ADR 0388 R5: draws the summary line: the pressed refusal wording exactly as pinned
+-- (no countdown) while that state shows; otherwise the base counts text plus, when the
+-- auction house is open and nothing is outstanding and a next attempt is due, the
+-- countdown sentence.
+local function renderScanSummary()
+    if not window or not window.scanSummaryText then return end
+    if scanRequestTimedOut then
+        window.scanSummaryText:SetText(NO_ANSWER_SUMMARY)
+        return
+    end
+    local text = scanSummaryBase
+    local sched = MarketScanner.GetScheduleState and MarketScanner.GetScheduleState()
+    if sched and sched.open and not sched.outstanding and sched.nextDue ~= nil then
+        local sentence = formatNextScanSentence(sched.nextDue - GetServerTime())
+        text = (text ~= "") and (text .. " " .. sentence) or sentence
+    end
+    window.scanSummaryText:SetText(text)
+end
 
 -- Forward-declared: refreshWindow() (immediately below) needs findLiveIndex() to
 -- gate the Buy button on a SELECTED row's live state (ADR 0306 D4), but
@@ -1264,11 +1300,13 @@ function AuctionFlipper.RepaintScanAge()
 
     if reqState.outstanding then
         pendingScanStartedAt = reqState.startedAt
+        pendingScanAutomatic = reqState.automatic == true
         local elapsed = pendingScanStartedAt and (now - pendingScanStartedAt) or 0
         if elapsed < 0 then elapsed = 0 end
         setScanButtonState(true)
         window.scanAgeText:SetText(
             SCAN_AGE_COLOR_AGING .. "Scanning, " .. elapsed .. "s|r")
+        renderScanSummary()
         return
     end
 
@@ -1282,14 +1320,15 @@ function AuctionFlipper.RepaintScanAge()
         local landed = scanState.state == "ok" and scanState.ts
             and scanState.ts >= pendingScanStartedAt
         pendingScanStartedAt = nil
-        scanRequestTimedOut = not landed
+        scanRequestTimedOut = not landed and not pendingScanAutomatic
+        pendingScanAutomatic = false
     end
 
     setScanButtonState(false)
 
     if scanRequestTimedOut then
         window.scanAgeText:SetText(SCAN_AGE_COLOR_STALE .. "No answer|r")
-        setScanSummaryText(NO_ANSWER_SUMMARY)
+        renderScanSummary()
         return
     end
 
@@ -1297,6 +1336,7 @@ function AuctionFlipper.RepaintScanAge()
     local text, color = AuctionFlipper.FormatScanAge(
         AuctionFlipper.stagedScanState, AuctionFlipper.stagedScanTs, now, tickerInterval)
     window.scanAgeText:SetText(color .. text .. "|r")
+    renderScanSummary()
 end
 
 function AuctionFlipper.ShowWindow()
@@ -2279,8 +2319,8 @@ end
 -- never builds `window.scanSummaryText`, D1's own guard at buildWindow()). A no-op
 -- everywhere else, same idiom as RepaintScanAge's own window/FontString guard.
 setScanSummaryText = function(text)
-    if not window or not window.scanSummaryText then return end
-    window.scanSummaryText:SetText(text)
+    scanSummaryBase = text
+    renderScanSummary()
 end
 
 -- Stage() -- pure over the foundation's in-memory scan (D5), issues NO query (D3).
@@ -2691,8 +2731,11 @@ button:SetScript("OnEvent", function(self, event, ...)
         -- answer is gone.
         if pendingScanStartedAt ~= nil then
             pendingScanStartedAt = nil
+            pendingScanAutomatic = false
             AuctionFlipper.RepaintScanAge()
         end
+        -- ADR 0388 R5: closed, the summary is the base text only (no countdown).
+        renderScanSummary()
     elseif event == "AUCTION_ITEM_LIST_UPDATE" then
         onAuctionItemListUpdate()
     elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" then

@@ -65,6 +65,21 @@ local readState = nil             -- modern arm only (ADR 0323 R10/R11): the act
 -- answer" and abandoning the request, so a later answer is never recorded (R2).
 local REQUEST_TIMEOUT_SECONDS = 30
 
+-- ADR 0388 D2 (measured 2026-10-11): the server accepts one ReplicateItems call per
+-- 900 seconds. The operator stood at the auction house pressing Scan about once a
+-- minute after a scan landed at 04:22:26; every press was refused until the one at
+-- 04:37:28, 902 seconds later, which landed. Auctionator assumes 15 minutes as well.
+local SCAN_INTERVAL_SECONDS = 900
+-- ADR 0388 D2: an attempt abandoned unanswered is retried this long after the
+-- abandonment (its deadline), never earlier than the interval from a fresh anchor (R1).
+local RETRY_AFTER_ABANDON_SECONDS = 60
+
+local requestAutomatic = false    -- modern arm only (ADR 0388): the outstanding request
+                                   -- was sent by the schedule, not by a press.
+local retryAt = nil               -- modern arm only (ADR 0388 R1): the abandonment time
+                                   -- of the last unanswered attempt + the retry delay.
+local scheduleTicker = nil        -- modern arm only: the one 1s ticker, open to close.
+
 -- ADR 0323 R10 (operator ruling, 2026-10-09): a requested scan's answer is read this
 -- many rows per frame, each next batch scheduled on a LATER frame (C_Timer.After),
 -- never the whole ~90,000-row snapshot in one pass -- what "script ran too long"
@@ -431,14 +446,13 @@ local function requestReplicateScan()
     end
 end
 
--- ADR 0323 R1: the `interval` setting (and its ticker) is removed entirely -- a scan
--- happens only on request, never on a timer. `GetIntervalSeconds` keeps its name (D5's
--- surface) but on the modern arm there is simply no cadence left to age against, so it
--- answers nil; on Era it still passes AHDB's own `AuctionDB.tickerInterval` through
+-- ADR 0323 R1 removed the `interval` setting; ADR 0388 D2 gives the modern arm its
+-- cadence back as the server's own limit, SCAN_INTERVAL_SECONDS, which the age label
+-- colours against. On Era it still passes AHDB's own `AuctionDB.tickerInterval` through
 -- unchanged (preserving 0291 D15's age colouring exactly).
 function MarketScanner.GetIntervalSeconds()
     if isModern then
-        return nil
+        return SCAN_INTERVAL_SECONDS
     end
     local t = AuctionDB and AuctionDB.tickerInterval
     if type(t) == "number" then return t end
@@ -471,11 +485,24 @@ local function formatAgeSeconds(age)
     return math.floor(age / 86400) .. "d"
 end
 
--- ADR 0323 R3: a request announces its start in chat, naming the scan and the
--- existing last-answer age (D1.4's wording); R2: this is also the ONLY place that
--- sets `requestOutstanding`, so `handleReplicateUpdate` below can tell its own
--- request's answer apart from one nobody here asked for. R6: also stamps
+-- ADR 0388: the one request path. Both a press (RequestScan) and the schedule land
+-- here; returns true only when ReplicateItems was actually called. ADR 0323 R2: this
+-- is the ONLY place that sets `requestOutstanding`, so `handleReplicateUpdate` can tell
+-- its own request's answer apart from one nobody here asked for; R6: it also stamps
 -- `requestStartedAt`, the clock `GetRequestState()` below counts up against.
+local function sendRequest(automatic)
+    if not ahOpen then return false end
+    if requestOutstanding then return false end
+    requestReplicateScan()
+    requestOutstanding = true
+    requestAutomatic = automatic
+    retryAt = nil
+    requestStartedAt = GetServerTime and GetServerTime() or nil
+    return true
+end
+
+-- ADR 0323 R3: a request announces its start in chat, naming the scan and the
+-- existing last-answer age (D1.4's wording).
 function MarketScanner.RequestScan()
     if not isModern then
         say("MarketScanner: this client scans through AHDB. Open the auction house "
@@ -486,15 +513,11 @@ function MarketScanner.RequestScan()
         say("MarketScanner: open the auction house to request a scan.")
         return
     end
-    -- ADR 0323 R10: a request made while the last one is still outstanding --
-    -- waiting on its first answer, or already mid-batch reading it -- is refused
-    -- exactly like an already-in-flight request: no further ReplicateItems() call.
-    if requestOutstanding then
+    -- ADR 0323 R10 / ADR 0388 R2: a request made while the last one is still
+    -- outstanding (automatic or pressed) is a no-op.
+    if not sendRequest(false) then
         return
     end
-    requestReplicateScan()
-    requestOutstanding = true
-    requestStartedAt = GetServerTime and GetServerTime() or nil
     local state = MarketScanner.GetScanState()
     if state.state == "ok" and state.ts then
         local now = GetServerTime and GetServerTime() or state.ts
@@ -514,8 +537,11 @@ local function abandonTimedOutRequest()
     if requestOutstanding and requestStartedAt then
         local now = GetServerTime and GetServerTime() or requestStartedAt
         if now - requestStartedAt >= REQUEST_TIMEOUT_SECONDS then
+            -- ADR 0388 R1: the abandonment time is the deadline, not when it was seen.
+            retryAt = requestStartedAt + REQUEST_TIMEOUT_SECONDS + RETRY_AFTER_ABANDON_SECONDS
             requestOutstanding = false
             requestStartedAt = nil
+            requestAutomatic = false
             -- ADR 0323 R10: the clock covers reading too -- a batched read still
             -- mid-flight past the timeout is abandoned the same way, so its stale
             -- scheduled batches/grace timer become no-ops (checked by identity).
@@ -534,7 +560,80 @@ function MarketScanner.GetRequestState()
         return { outstanding = false, startedAt = nil }
     end
     abandonTimedOutRequest()
-    return { outstanding = requestOutstanding, startedAt = requestStartedAt }
+    return {
+        outstanding = requestOutstanding,
+        startedAt = requestStartedAt,
+        automatic = requestOutstanding and requestAutomatic or false,
+    }
+end
+
+-- ADR 0388 R3: this realm's anchor (server time the last accepted request was sent),
+-- read defensively: not a positive number -> absent; later than now -> now.
+local futureAnchor = nil
+local function readAnchor()
+    local realm = GetRealmName and GetRealmName() or nil
+    if not (realm and type(MarketScannerDB) == "table"
+            and type(MarketScannerDB.scanAnchor) == "table") then
+        return nil
+    end
+    local v = MarketScannerDB.scanAnchor[realm]
+    if type(v) ~= "number" or v <= 0 then return nil end
+    local now = GetServerTime and GetServerTime() or v
+    if v > now then
+        -- Read as the server time it was first seen at, and held there (not rewritten
+        -- in the saved table, and not drifting with the clock).
+        if not (futureAnchor and futureAnchor.realm == realm and futureAnchor.raw == v) then
+            futureAnchor = { realm = realm, raw = v, value = now }
+        end
+        return futureAnchor.value
+    end
+    return v
+end
+
+-- ADR 0388 R1/R4: when the next automatic attempt is due; nil while closed or while a
+-- request is outstanding.
+local function computeNextDue()
+    if not ahOpen or requestOutstanding then return nil end
+    local anchor = readAnchor()
+    local due = anchor and (anchor + SCAN_INTERVAL_SECONDS) or nil
+    if retryAt and (due == nil or retryAt > due) then due = retryAt end
+    return due
+end
+
+function MarketScanner.GetScheduleState()
+    if not isModern then return nil end
+    abandonTimedOutRequest()
+    return {
+        open = ahOpen,
+        outstanding = requestOutstanding,
+        automatic = requestOutstanding and requestAutomatic or false,
+        anchor = readAnchor(),
+        nextDue = computeNextDue(),
+    }
+end
+
+-- ADR 0388 D1: one 1s ticker while the auction house is open (never an After: the
+-- retry and due times are server-clock comparisons, not delays).
+local function scheduleTick()
+    abandonTimedOutRequest()
+    if not ahOpen or requestOutstanding then return end
+    local due = computeNextDue()
+    local now = GetServerTime and GetServerTime() or nil
+    if due and now and now >= due then
+        sendRequest(true)
+    end
+end
+
+local function startSchedule()
+    if scheduleTicker or not (C_Timer and C_Timer.NewTicker) then return end
+    scheduleTicker = C_Timer.NewTicker(1, scheduleTick)
+end
+
+local function stopSchedule()
+    if scheduleTicker then
+        scheduleTicker:Cancel()
+        scheduleTicker = nil
+    end
 end
 
 local function eraScanState()
@@ -674,8 +773,11 @@ end
 local function finishScanRead(rs)
     if readState ~= rs then return end
     readState = nil
+    local sentAt = requestStartedAt
     requestOutstanding = false
     requestStartedAt = nil
+    requestAutomatic = false
+    retryAt = nil
 
     local tokens = {}
     for i = 1, #rs.groupOrder do
@@ -714,6 +816,12 @@ local function finishScanRead(rs)
         data = dataBlob,
     }
     ah[#ah + 1] = record
+
+    -- ADR 0388 D2: an accepted request moves this realm's anchor to its SEND time.
+    if sentAt and realm then
+        MarketScannerDB.scanAnchor = MarketScannerDB.scanAnchor or {}
+        MarketScannerDB.scanAnchor[realm] = sentAt
+    end
 
     latestScan = {
         ts = record.ts,
@@ -896,6 +1004,10 @@ foundationFrame:SetScript("OnEvent", function(self, event, ...)
     if event == "AUCTION_HOUSE_SHOW" then
         if isModern then
             ahOpen = true
+            readAnchor()   -- pin a future-dated stored anchor to this moment (ADR 0388 R3)
+            startSchedule()
+            -- ADR 0388 D1: a quiet automatic attempt on open (no-op if outstanding).
+            sendRequest(true)
         else
             installAHendOfScanWrap()
         end
@@ -907,6 +1019,9 @@ foundationFrame:SetScript("OnEvent", function(self, event, ...)
             -- the close is never recorded either (R2).
             requestOutstanding = false
             requestStartedAt = nil
+            requestAutomatic = false
+            retryAt = nil
+            stopSchedule()
             -- ADR 0323 R10: a batched read still mid-flight when the AH closes is
             -- abandoned the same way (see abandonTimedOutRequest's own comment).
             readState = nil
