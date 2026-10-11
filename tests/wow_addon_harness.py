@@ -38,6 +38,12 @@ _ADDON = Path(__file__).resolve().parent.parent / "addons" / "CharacterTracker" 
 _TOC = _ADDON.parent / "CharacterTracker.toc"
 
 
+def addon_dir() -> Path:
+    """CharacterTracker's own folder, where its toc and core file live. Never the first toc
+    entry's folder: the toc lists the embedded library first (ADR 0381), under Libs."""
+    return _ADDON.parent
+
+
 def addon_files_from_toc() -> list[Path]:
     """The CharacterTracker `.lua` files the toc lists, in toc order (ADR 0336 D10), as paths.
     Comment (`#`) and blank lines are skipped, and so is `ItemCatalog.lua`: the harness stages
@@ -50,7 +56,9 @@ def addon_files_from_toc() -> list[Path]:
             continue
         if line == "ItemCatalog.lua":
             continue
-        out.append(_ADDON.parent / line)
+        # ADR 0381: a toc entry may use backslash separators (`Libs\LibStub\LibStub.lua`);
+        # they become path segments, walked through the Libs symlink (never `.resolve()`d).
+        out.append(_ADDON.parent.joinpath(*line.split("\\")))
     return out
 
 
@@ -75,7 +83,7 @@ def capture_walk_files_from_toc() -> list[Path]:
             continue
         if line in ("ItemCatalog.lua", "HostSteps.lua"):
             continue
-        out.append(_CAPTUREWALK_DIR / line)
+        out.append(_CAPTUREWALK_DIR.joinpath(*line.split("\\")))
     return out
 
 # Single source of truth for the addon schema version. The addon's `SCHEMA_VERSION`
@@ -4747,15 +4755,57 @@ class Addon:
             "function(src, ns) local f = assert((loadstring or load)(src, '=addon')) "
             "return f('CharacterTracker', ns) end")
         self._ns = self.lua.table()
+        # ADR 0381: a /reload rebuilds the Lua state, so the LibStub registry (and the
+        # library's session request set) starts empty; the vendored LibStub re-creates it.
+        self.lua.globals()["LibStub"] = None
+        # the real client's `strmatch` alias (the vendored LibStub calls it); defined here, not
+        # in _PRELUDE, so `api_universe()` and the all-absent profiles never see it
+        self.lua.execute("if strmatch == nil then strmatch = string.match end")
         for p in self._addon_files():
             run(p.read_text(), self._ns)
+
+    # ADR 0381 harness additions -------------------------------------------------
+    def lib(self, major: str = "LibCaptureTooltip-1.0"):
+        """`LibStub(major, true)` from the live runtime: the library table, or None."""
+        ls = self.lua.globals()["LibStub"]
+        if ls is None:
+            return None
+        # LibStub(major, silent) answers (library, minor); the parentheses keep only the first.
+        return self.lua.eval("function(m) return (LibStub(m, true)) end")(major)
+
+    def lib_minor(self, major: str = "LibCaptureTooltip-1.0"):
+        """The registered minor of `major`, or None."""
+        ls = self.lua.globals()["LibStub"]
+        if ls is None:
+            return None
+        return self.lua.eval(
+            "function(m) return LibStub.minors and LibStub.minors[m] end")(major)
+
+    def load_extra_lua(self, source: str, name: str = "=extra") -> None:
+        """Execute a Lua chunk in the live runtime with a throwaway ns (a third addon
+        embedding another copy of a library)."""
+        run = self.lua.eval(
+            "function(src, name, ns) local f = assert((loadstring or load)(src, name)) "
+            "return f('Extra', ns) end")
+        run(source, name, self.lua.table())
 
     def _addon_folder_name(self) -> str:
         """This boot's real client addon identity (fix for issue #72): the first addon
         file's parent directory name -- "CharacterTracker", "ChatWatcher",
         "MarketScanner" -- exactly the name a real client fires `ADDON_LOADED` with, and
         the name its own `.toc` lives under (`<name>/<name>.toc`)."""
-        return self._addon_files()[0].parent.name
+        return self._addon_dir().name
+
+    def _addon_dir(self) -> Path:
+        """The directory of the toc that owns this boot's first file (ADR 0381): with a toc
+        listing `Libs\\...` first, the first file's parent is `LibStub`, not the addon. Walk up
+        (unresolved, through the symlink) to the nearest ancestor holding `<name>/<name>.toc`;
+        a file with no such ancestor keeps the old answer, its own parent."""
+        first = self._addon_files()[0]
+        for anc in first.parents:
+            if (anc / f"{anc.name}.toc").is_file():
+                return anc
+        return first.parent
 
     def _toc_saved_variable_names(self) -> list[str]:
         """The SavedVariables global names THIS boot's own `.toc` declares (`##
@@ -4763,7 +4813,7 @@ class Addon:
         format) -- used by `reload()` (fix for issue #72) to nil them out while the addon's
         files re-execute, then restore them just before `ADDON_LOADED`, the same order
         `__init__` now models on first boot."""
-        toc = self._addon_files()[0].parent / f"{self._addon_folder_name()}.toc"
+        toc = self._addon_dir() / f"{self._addon_folder_name()}.toc"
         names: list[str] = []
         for line in toc.read_text().splitlines():
             line = line.strip()
@@ -8019,17 +8069,18 @@ class Addon:
         return [raw[k] for k in sorted(raw)]
 
     def build_tooltip_lines(self, raw_lines: list[dict] | None):
-        """Call the shared ``ns.buildTooltipLines(rawLines)`` helper DIRECTLY (mirrors
+        """Call the library's ``buildTooltipLines(rawLines)`` helper DIRECTLY (ADR 0381) (mirrors
         :meth:`read_trait_nodes`'s direct-``ns``-call idiom) -- proves Legacy.lua's
         trait-tooltip rows and the item-tooltip walk's rows go through the SAME
         implementation (ADR 0379 D1: "never a second copy"). Returns the real
         ``(lines, secret)`` pair, ``lines`` as a Python dict keyed 1, 2, ... (``item_
         tooltips()``'s own shape) or ``None`` when secret. Raises ``AttributeError`` if
         ``ns.buildTooltipLines`` is not published yet (the feature-missing red reason)."""
-        fn = self._ns.buildTooltipLines
+        lib = self.lib()
+        fn = lib.buildTooltipLines if lib is not None else None
         if fn is None:
-            raise AttributeError("ns.buildTooltipLines is not published (ADR 0379 not yet "
-                                  "implemented)")
+            raise AttributeError("LibCaptureTooltip-1.0 buildTooltipLines is not published "
+                                  "(ADR 0381 not yet implemented)")
         lines, secret = fn(self._py_to_lua(raw_lines if raw_lines is not None else []))
         if lupa.lua_type(lines) == "table":
             lines = _to_py(lines)
@@ -8576,7 +8627,8 @@ def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
                absent_api: tuple = (), absent_events: tuple = (),
                restricted_events: tuple = (), present_api: tuple = (),
                capture_walk: bool = False, start_walk: bool = False,
-               known_events: tuple = ()) -> Addon:
+               known_events: tuple = (),
+               addon_path: "list[Path] | None" = None) -> Addon:
     """Boot the addon with a player unit already present (the minimum every capture path
     needs: `entry()` reads realm/name/class to key the SavedVariables row). Pass
     ``client="classic_era_no_timer"`` to model a client build lacking ``C_Timer``
@@ -8593,7 +8645,7 @@ def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
               absent_api=absent_api, absent_events=absent_events,
               restricted_events=restricted_events, present_api=present_api,
               capture_walk=capture_walk, start_walk=start_walk,
-              known_events=known_events)
+              known_events=known_events, addon_path=addon_path)
     a.g.MOCK_SET_REALM(realm)   # wire the advertised realm kwarg to GetRealmName()
     a.add_unit("player", player_guid, player_name, player_class, player_level, player_race,
                player_surname, sex=player_sex)

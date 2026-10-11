@@ -5,6 +5,8 @@
 ## Dependencies: CharacterTracker
 ## SavedVariables: CaptureWalkDB
 
+Libs\LibStub\LibStub.lua
+Libs\LibCaptureTooltip-1.0\LibCaptureTooltip-1.0.lua
 ItemCatalog.lua
 HostSteps.lua
 CaptureWalk.lua

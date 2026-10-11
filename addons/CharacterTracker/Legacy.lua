@@ -173,7 +173,7 @@ local function clientBuildNumber()
 end
 
 -- ADR 0379 D1: one taken node's tooltip at `rank`, stored into the ROOT, account-wide
--- `legacyTraitTooltips[entryId][rank]` ONLY when `ns.buildTooltipLines` (the SAME helper
+-- `legacyTraitTooltips[entryId][rank]` ONLY when the embedded library's `buildTooltipLines` (the SAME helper
 -- the item-tooltip walk uses -- never a second copy) returns a non-empty, non-secret
 -- lines array. A nil/raising/malformed/secret/empty answer leaves that (entryId, rank)
 -- without an entry and never blocks the caller; latest-wins on every write.
@@ -183,7 +183,10 @@ local function captureTraitEntryTooltip(entryId, rank, buildNumber)
     if not ok or type(data) ~= "table" then return end
     local rawLines = data.lines
     if type(rawLines) ~= "table" then return end
-    local lines, secret = ns.buildTooltipLines(rawLines)
+    -- ADR 0381: resolved at call time, so an absent library captures no trait text (never an error).
+    local tooltipLib = LibStub and LibStub("LibCaptureTooltip-1.0", true)
+    if not (tooltipLib and tooltipLib.buildTooltipLines) then return end
+    local lines, secret = tooltipLib.buildTooltipLines(rawLines)
     if secret or type(lines) ~= "table" or #lines == 0 then return end
 
     local root = CharacterTrackerDB

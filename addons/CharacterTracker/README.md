@@ -189,6 +189,16 @@ ln -s "$PWD/addons/CharacterTracker" \
 A character contributes skills/bags after it logs in since install; bank contents
 after it next visits a bank; a profession's recipes after that window is opened.
 
+The addon embeds the shared tooltip library (`LibCaptureTooltip-1.0`, with LibStub) through
+`Libs`, a relative symlink to `addons/Libs`; CaptureWalk embeds it the same way. A symlinked
+install follows it as is. A **copy** install must dereference it, or the copy holds a dangling
+link and the tooltip capture is unavailable:
+
+```sh
+cp -rL addons/CharacterTracker \
+  "~/.wine/drive_c/Program Files (x86)/World of Warcraft/_classic_era_/Interface/AddOns/"
+```
+
 > **Migrating from SkillsTracker:** repoint the symlink to this folder, update the
 > `[paths] character_savedvars` value in `config.toml`, and log each character in
 > once to regenerate `SavedVariables/CharacterTracker.lua`. The old

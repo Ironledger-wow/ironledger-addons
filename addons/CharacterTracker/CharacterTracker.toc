@@ -4,6 +4,8 @@
 ## Version: 4.12.0
 ## SavedVariables: CharacterTrackerDB
 
+Libs\LibStub\LibStub.lua
+Libs\LibCaptureTooltip-1.0\LibCaptureTooltip-1.0.lua
 CharacterTracker.lua
 QuestLedger.lua
 LootLedger.lua
