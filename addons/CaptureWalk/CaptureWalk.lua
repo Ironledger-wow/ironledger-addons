@@ -1,15 +1,15 @@
--- CaptureWalk (ADR 0377): the operator-facing front of CharacterTracker's capture walks.
+-- CaptureWalk (ADRs 0377, 0382): walks what the game is at a build, from a small window.
 --
--- CharacterTracker owns the walk engine (`CharacterTrackerWalkAPI`: start / pause / resume /
--- stop / state) and never starts one on its own. This addon registers walk "kinds" (today:
--- item tooltips), shows one status row per kind in a small window, and offers the Start /
--- Pause / Stop buttons, a `/walk` slash command and a minimap button.
+-- CaptureWalk owns its walks end to end (ADR 0382 D2): the engine and the walk kinds live in
+-- Walks.lua, every kind's records land in `CaptureWalkDB.walks[kind]` and a finished walk's
+-- receipt in `CaptureWalkDB.receipts[kind]`. This file is the registry and the window: one
+-- status row per kind, the Start / Pause / Stop buttons, a `/walk` slash command, a minimap
+-- button, the freshness of each kind and the terminal steps. It depends on no other addon.
 --
 -- The generated `ItemCatalog.lua` (loaded before this file, and absent on a fresh clone)
--- stages `CharacterTrackerItemCatalog[<client version>] = "id,id,..."`; a missing catalog just
--- makes the kind unavailable. `CaptureWalkDB` holds settings only (minimap angle, window
--- position): captured data stays in CharacterTrackerDB. Globals only, never the vararg addon
--- name.
+-- stages `CharacterTrackerItemCatalog[<client version>] = "id,id,..."`, the item tooltip
+-- walk's list; a missing catalog just makes that kind unavailable. Globals only, never the
+-- vararg addon name.
 
 -- issue #72: the real client assigns an addon's SavedVariables globals only AFTER its
 -- files have finished executing, immediately before firing `ADDON_LOADED` -- so
@@ -42,6 +42,17 @@ local STATE_TEXT = {
 
 local function isActive(state)
     return state == "running" or state == "paused" or state == "paused_combat"
+end
+
+-- A native kind gets the compact row; a kind that counts its skips by reason
+-- (`skipCounts`) gets the row that lists them.
+local function compactRow(kind)
+    return kind.native and not kind.skipCounts
+end
+
+-- The controls a kind answers to: a foreign `api`, or the native engine's own controls.
+local function controls(kind)
+    return kind.api or kind.engine
 end
 
 local function findKind(id)
@@ -79,7 +90,7 @@ function CaptureWalk.viewModel(id)
     local kind = findKind(id)
     if not kind then return nil end
     local version = GetBuildInfo()
-    local s = kind.api.state()
+    local s = controls(kind).state()
     local available = type(kind.list(version)) == "string"
     local state = available and s.state or "unavailable"
     local skipped, skipText = {}, {}
@@ -92,7 +103,7 @@ function CaptureWalk.viewModel(id)
     local otherActive = false
     for _, other in ipairs(CaptureWalk.kinds) do
         if other ~= kind then
-            local ok, os = pcall(other.api.state)
+            local ok, os = pcall(controls(other).state)
             if ok and type(os) == "table" and isActive(os.state) then otherActive = true end
         end
     end
@@ -126,8 +137,8 @@ end
 
 -- ── Freshness (ADR 0382 D5/D6) ────────────────────────────────────────────────
 -- current: a finished walk on this build at this shape; out_of_date: a finished walk on
--- another build or shape; incomplete: started on this build, not finished; never: no
--- finished walk at all. Only a finished walk counts as current.
+-- another build or shape; incomplete: started on this build at this shape, not finished;
+-- never: no finished walk at all. Only a finished walk counts as current.
 CaptureWalk.FRESH_TEXT = {
     current = "Current for this build", out_of_date = "Out of date: new build",
     incomplete = "Not finished on this build", never = "Never walked",
@@ -157,21 +168,11 @@ function CaptureWalk.freshness(kind, available)
     end
     local walks = type(CaptureWalkDB.walks) == "table" and CaptureWalkDB.walks or {}
     local w = walks[kind.id]
-    if type(w) == "table" and w.build == build then return "incomplete" end
+    if type(w) == "table" and w.build == build and w.shape == kind.shape then
+        return "incomplete"
+    end
     if type(r) == "table" then return "out_of_date" end
     return "never"
-end
-
--- The item tooltip walk runs on CharacterTracker's engine, which keeps no receipt: record
--- one the first time it is seen finished on this build.
-local function recordForeignReceipt(kind, state, total)
-    if kind.native or state ~= "done" then return end
-    CaptureWalkDB.receipts = type(CaptureWalkDB.receipts) == "table" and CaptureWalkDB.receipts or {}
-    local r = CaptureWalkDB.receipts[kind.id]
-    local build = currentBuild()
-    if type(r) == "table" and r.build == build and r.shape == kind.shape then return end
-    CaptureWalkDB.receipts[kind.id] = { build = build, shape = kind.shape, total = total,
-        finishedAt = time() }
 end
 
 -- ── Window ────────────────────────────────────────────────────────────────────
@@ -188,16 +189,13 @@ function CaptureWalk.Refresh()
         local ui = CaptureWalk.ui[kind.id]
         local vm = CaptureWalk.viewModel(kind.id)
         if ui and vm then
-            recordForeignReceipt(kind, vm.state, vm.total)
-            vm.fresh = CaptureWalk.freshness(kind, vm.available)
-            vm.freshText = CaptureWalk.FRESH_TEXT[vm.fresh] or ""
             local stateLine = vm.stateText
             if vm.freshText ~= "" then
                 stateLine = stateLine .. "  |  " .. CaptureWalk.FRESH_COLOUR[vm.fresh]
                     .. vm.freshText .. "|r"
             end
             ui.stateText:SetText(stateLine)
-            if vm.native then
+            if compactRow(kind) then
                 if isActive(vm.state) then
                     ui.alreadyText:SetText(string.format("Read %d of %d, stored %d",
                         vm.finished, vm.total, vm.captured))
@@ -227,7 +225,7 @@ function CaptureWalk.startKind(id)
     if kind then
         local csv = kind.list((GetBuildInfo()))
         if type(csv) == "string" then
-            kind.api.start(CaptureWalk.parseList(csv))
+            controls(kind).start(CaptureWalk.parseList(csv))
         end
     end
     CaptureWalk.Refresh()
@@ -236,11 +234,12 @@ end
 function CaptureWalk.pauseKind(id)
     local kind = findKind(id)
     if kind then
-        local state = kind.api.state().state
+        local api = controls(kind)
+        local state = api.state().state
         if state == "paused" then
-            kind.api.resume()
+            api.resume()
         elseif isActive(state) then
-            kind.api.pause()
+            api.pause()
         end
     end
     CaptureWalk.Refresh()
@@ -248,7 +247,7 @@ end
 
 function CaptureWalk.stopKind(id)
     local kind = findKind(id)
-    if kind then kind.api.stop() end
+    if kind then controls(kind).stop() end
     CaptureWalk.Refresh()
 end
 
@@ -269,7 +268,7 @@ local function newButton(parent, name, label, x, y, onClick)
     return b
 end
 
--- One status row in the window for a registered kind.
+-- One status row in the window for a registered kind (`compactRow` picks its layout).
 local NATIVE_ROW_HEIGHT = 96
 local nextRowY = -34
 local function buildRow(kind, index)
@@ -278,7 +277,7 @@ local function buildRow(kind, index)
     title:SetPoint("TOPLEFT", window, "TOPLEFT", 16, y0)
     title:SetText(kind.title)
     local id = kind.id
-    if kind.native then
+    if compactRow(kind) then
         CaptureWalk.ui[id] = {
             title = title,
             stateText = newText(window, 16, y0 - 18, 300),
@@ -314,10 +313,15 @@ local function buildRow(kind, index)
     window:SetHeight(-nextRowY + 16)
 end
 
+-- A kind is { id, title, list(version) -> csv or nil, and its controls }: a foreign `api`
+-- table, or, for a native kind (`native = true`), the engine's own `engine` table. Both answer
+-- start(ids) / pause() / resume() / stop() / state().
 function CaptureWalk.register(kind)
     if type(kind) ~= "table" or type(kind.id) ~= "string" or kind.id == ""
         or type(kind.title) ~= "string" or type(kind.list) ~= "function"
-        or type(kind.api) ~= "table" or findKind(kind.id) then
+        or not (type(kind.api) == "table"
+                or (kind.native == true and type(kind.engine) == "table"))
+        or findKind(kind.id) then
         return false
     end
     CaptureWalk.kinds[#CaptureWalk.kinds + 1] = kind
@@ -475,15 +479,14 @@ mapButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
 -- real client assigns an addon's SavedVariables globals only AFTER its files finish
 -- executing, immediately before firing `ADDON_LOADED`) -- so a top-level
 -- `placeMapButton(CaptureWalkDB.minimapAngle)` here would always place the button at
--- the hardcoded default, never the saved angle. CaptureWalk's own toc declares
--- `## Dependencies: CharacterTracker`, so CharacterTracker has always finished loading
--- (and fired its own ADDON_LOADED already) by the time this frame is even created --
--- the first ADDON_LOADED this frame ever observes is therefore always this addon's own
--- load, with no addon-name check needed. Unregisters itself right after, so the saved
--- angle is read and the shell repaired exactly once.
+-- the hardcoded default, never the saved angle. CaptureWalk depends on no other addon (ADR
+-- 0382 D2), so another addon's ADDON_LOADED may arrive first: the handler waits for its own
+-- name, then unregisters itself, so the saved angle is read and the shell repaired exactly
+-- once. Every kind (Walks.lua registers them) exists by then.
 local capturewalkLoadFrame = CreateFrame("Frame")
 capturewalkLoadFrame:RegisterEvent("ADDON_LOADED")
-capturewalkLoadFrame:SetScript("OnEvent", function(self)
+capturewalkLoadFrame:SetScript("OnEvent", function(self, _, name)
+    if name ~= "CaptureWalk" then return end
     CaptureWalkDB = type(CaptureWalkDB) == "table" and CaptureWalkDB or {}
     if type(CaptureWalkDB.minimapAngle) ~= "number" then CaptureWalkDB.minimapAngle = 225 end
     -- A walk kind that no longer exists (the retired Recipes walk) leaves no data behind.
@@ -498,21 +501,6 @@ capturewalkLoadFrame:SetScript("OnEvent", function(self)
     placeMapButton(CaptureWalkDB.minimapAngle)
     self:UnregisterEvent("ADDON_LOADED")
 end)
-
--- ── Built-in kind: item tooltips ──────────────────────────────────────────────
-CaptureWalk.register({
-    id = "item_tooltips",
-    title = "Item tooltips",
-    shape = 1,
-    list = function(version)
-        local catalog = CharacterTrackerItemCatalog
-        if type(catalog) ~= "table" then return nil end
-        local csv = catalog[version]
-        if type(csv) == "string" then return csv end
-        return nil
-    end,
-    api = CharacterTrackerWalkAPI,
-})
 
 -- ── Open at login when a walk is not current (ADR 0382 D7) ───────────────────
 -- Runs once, after the login UI settles. Never starts a walk.

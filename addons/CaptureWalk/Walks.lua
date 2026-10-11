@@ -1,6 +1,9 @@
--- CaptureWalk's own walk engine and its build-level walk kinds (ADR 0382, Proposed; built
--- ahead of acceptance by operator direction 2026-10-09 so the new Forever build could test
--- it, tests to follow).
+-- CaptureWalk's own walk engine and its build-level walk kinds (ADR 0382).
+--
+-- Two engines, one walk at a time between them. The item tooltip walk (first below) reads
+-- each item through the embedded tooltip library's completeness engine on its own 0.2 s
+-- ticker, the step that library's attempt and NOT_LOADED_TICKS counts were measured
+-- against. Every other kind runs on the frame-driven runner:
 --
 -- A native kind declares: id, title, shape (an integer, raised when its record changes),
 -- available() -> bool, prepare() -> total (and builds any key list it needs),
@@ -67,13 +70,18 @@ local function first(path, ...)
     return copy(v)
 end
 
-local function tooltipLines(fn, ...)
+-- One rank's tooltip answer mapped through the embedded library's `buildTooltipLines`
+-- (resolved at call time), or nil -- a hole -- when the answer is missing, raises, is
+-- malformed, is secret or maps to no line (ADR 0382 D8).
+local function mappedLines(fn, ...)
     if type(fn) ~= "function" then return nil end
     local ok, d = pcall(fn, ...)
     if not ok or type(d) ~= "table" or type(d.lines) ~= "table" then return nil end
-    local out = {}
-    for i, line in ipairs(d.lines) do out[i] = copy(line) end
-    return out
+    local lib = LibStub and LibStub("LibCaptureTooltip-1.0", true)
+    if not (lib and type(lib.buildTooltipLines) == "function") then return nil end
+    local okM, lines, secret = pcall(lib.buildTooltipLines, d.lines)
+    if not okM or secret or type(lines) ~= "table" or #lines == 0 then return nil end
+    return lines
 end
 
 -- ── engine ────────────────────────────────────────────────────────────────────
@@ -208,7 +216,9 @@ function W.history(kind, prior)
     return ids[#ids] or 0, maxGap
 end
 
+-- One walk at a time across both engines: the item walk reports its own activity here.
 function W.busy()
+    if W.itemActive and W.itemActive() then return true end
     return run ~= nil and (run.state == "running" or run.state == "paused")
 end
 
@@ -237,23 +247,30 @@ function W.start(kind)
     runner:Show()
 end
 
-function W.state(kind)
-    if not run or run.kind ~= kind then
-        local db = root()
-        local walk, receipt = db.walks[kind.id], db.receipts[kind.id]
-        local build = buildKey()
-        local stored = (walk and walk.build == build and tonumber(walk.count)) or 0
-        if type(receipt) == "table" and receipt.build == build and receipt.shape == kind.shape then
-            if stored == 0 then stored = tonumber(receipt.stored) or 0 end
-            return { state = "done", alreadyStored = stored, skipped = {},
-                total = receipt.total or 0, finished = receipt.total or 0, remaining = 0,
-                captured = receipt.stored or stored, activeSeconds = receipt.seconds or 0 }
-        end
-        if stored > 0 then
-            return { state = "stopped", alreadyStored = stored, skipped = {} }
-        end
-        return { state = "idle", alreadyStored = stored, skipped = {} }
+-- The state of a kind no walk has run for this session, read from what CaptureWalkDB holds:
+-- done (a receipt on this build at this shape), stopped (walked data on this build at this
+-- shape) or idle.
+local function persistedState(id, shape)
+    local db = root()
+    local walk, receipt = db.walks[id], db.receipts[id]
+    local build = buildKey()
+    local stored = (type(walk) == "table" and walk.build == build and walk.shape == shape
+        and tonumber(walk.count)) or 0
+    if type(receipt) == "table" and receipt.build == build and receipt.shape == shape then
+        if stored == 0 then stored = tonumber(receipt.stored) or 0 end
+        return { state = "done", alreadyStored = stored, skipped = {},
+            total = tonumber(receipt.total) or 0, finished = tonumber(receipt.total) or 0,
+            remaining = 0, captured = tonumber(receipt.stored) or stored,
+            activeSeconds = tonumber(receipt.seconds) or 0 }
     end
+    if stored > 0 then
+        return { state = "stopped", alreadyStored = stored, skipped = {} }
+    end
+    return { state = "idle", alreadyStored = stored, skipped = {} }
+end
+
+function W.state(kind)
+    if not run or run.kind ~= kind then return persistedState(kind.id, kind.shape) end
     local state = run.state
     if state == "running" and run.combat then state = "paused_combat" end
     local active = run.banked + (run.segment and (now() - run.segment) or 0)
@@ -265,14 +282,332 @@ function W.state(kind)
     }
 end
 
+-- ── kind: item tooltips (ADR 0345, 0374, 0376; moved here by ADR 0382 D2) ──────
+-- Walks the generated item list (`CharacterTrackerItemCatalog[<client version>]`), reading
+-- each item's rendered tooltip through the embedded library's completeness engine once the
+-- client has cached the item's data. Its own 0.2 s C_Timer ticker drives it: each tick
+-- re-checks the still-pending ids and requests up to BATCH_SIZE new ones. Out of combat and
+-- not operator-paused only; combat ticks and paused ticks never advance the library's clock.
+--
+-- Storage: CaptureWalkDB.walks.item_tooltips = { build = "<version>.<build>", shape = 1,
+-- count, data = { [itemID] = { lines, name, quality, icon } }, skipped = { [itemID] = reason },
+-- strings = { values, missing } } (the client strings the checks compared against, written at
+-- each Start). A Start on the same build resumes: an id already stored is neither requested
+-- nor read again. A Start on a new build replaces the record. A finished whole list writes
+-- the receipt; a stopped or paused walk writes none.
+do
+    local BATCH_SIZE = 10             -- ids requested per tick (0374 R6)
+    local SHAPE = 1
+    local SKIP_REASONS = { "placeholder", "spell", "unstable", "no_tooltip", "not_found",
+                           "not_loaded" }
+    local lib = LibStub and LibStub("LibCaptureTooltip-1.0", true) or nil
+
+    -- mode: idle (nothing walked this session) | active | manual (operator paused) |
+    -- stopped | done; 'paused_combat' is derived live from the lockdown, never stored.
+    local mode = "idle"
+    local catalogIds, cursor = {}, 1
+    local pending, finished = {}, {}   -- itemID -> true: requested and waiting / finished
+    local walkIds, counted = {}, {}    -- itemID -> true: in this walk / captured or skipped
+    local capturedCount, alreadyCount = 0, 0
+    local skipCount = {}
+    local activeAcc, segStart = 0, nil   -- walking seconds banked, and the open segment's start
+    local ticker = nil
+    local runBuild = nil                 -- the "<version>.<build>" this walk writes under
+
+    local function inCombat() return InCombatLockdown and InCombatLockdown() and true or false end
+
+    local function resetSkips()
+        for _, reason in ipairs(SKIP_REASONS) do skipCount[reason] = 0 end
+    end
+    resetSkips()
+
+    local function spellApisPresent()
+        return C_Item and C_Item.GetItemSpell and C_Spell
+            and C_Spell.IsSpellDataCached and C_Spell.RequestLoadSpellData
+    end
+
+    -- The engine gate (0345 D2, 0321 D1): every API the walk needs, a way to recognise a
+    -- product (0376 D7) and a build number.
+    local function gate()
+        if not (lib and C_TooltipInfo and C_TooltipInfo.GetItemByID
+                and C_Item and C_Item.RequestLoadItemDataByID
+                and C_Item.IsItemDataCachedByID and spellApisPresent()
+                and C_Timer and C_Timer.NewTicker) then
+            return false
+        end
+        if lib.itemDataType() == nil then return false end
+        local _, buildNumber = GetBuildInfo()
+        return buildNumber ~= nil
+    end
+
+    -- The list for the running client version: its csv when it names at least one id, else
+    -- nil (no list, or nothing but junk, is unavailable: never a zero-read walk). The last
+    -- answer is kept, so a long list is parsed once, not on every repaint.
+    local lastCsv, lastHasIds = nil, false
+    local function listFor(version)
+        local catalog = CharacterTrackerItemCatalog
+        local csv = type(catalog) == "table" and catalog[version] or nil
+        if type(csv) ~= "string" then return nil end
+        if csv ~= lastCsv then
+            lastCsv, lastHasIds = csv, #CaptureWalk.parseList(csv) > 0
+        end
+        return lastHasIds and csv or nil
+    end
+
+    -- A fresh walk record for this walk's build, replacing whatever the walk held.
+    local function newRecord()
+        local w = { build = runBuild, shape = SHAPE, count = 0, data = {}, skipped = {} }
+        root().walks.item_tooltips = w
+        return w
+    end
+
+    -- The walk record of this walk's build, its data and skipped tables made sound.
+    local function record()
+        local w = root().walks.item_tooltips
+        if type(w) ~= "table" or w.build ~= runBuild then w = newRecord() end
+        if type(w.data) ~= "table" then w.data, w.count = {}, 0 end
+        if type(w.skipped) ~= "table" then w.skipped = {} end
+        return w
+    end
+
+    local function alreadyStored(data, id)
+        -- Only an entry in the 0374 D2 shape went through the completeness checks; a bare
+        -- 0345 line array on the same build is walked again and replaced.
+        local entry = data[id]
+        return type(entry) == "table" and entry.lines ~= nil
+    end
+
+    -- A walk id that ended without a capture: count it once under its reason.
+    local function countSkip(key, reason)
+        if not (walkIds[key] and not counted[key] and skipCount[reason] ~= nil) then return end
+        counted[key] = true
+        skipCount[reason] = skipCount[reason] + 1
+    end
+
+    -- The library's onSkip: counted once, and recorded in the walk's `skipped`.
+    local function onSkip(key, reason)
+        countSkip(key, reason)
+        record().skipped[key] = reason
+    end
+
+    local function storeItem(id, mapped)
+        local meta, secret = lib.readMeta(id)
+        if secret then return false end
+        local w = record()
+        if w.data[id] == nil then w.count = (tonumber(w.count) or 0) + 1 end
+        w.data[id] = { lines = mapped, name = meta.name, quality = meta.quality, icon = meta.icon }
+        w.skipped[id] = nil   -- a stored capture supersedes a skip recorded earlier this build
+        if walkIds[id] and not counted[id] then
+            counted[id] = true
+            capturedCount = capturedCount + 1
+        end
+    end
+
+    local function finishId(id)
+        finished[id] = true
+        pending[id] = nil
+    end
+
+    -- A walk id the client refused or never answered: record why and stop walking it.
+    local function failWalkId(id, reason)
+        lib.fail(id, reason, onSkip)
+        finishId(id)
+    end
+
+    -- Capture one walk id if it is now cached; one call is one attempt.
+    local function tryCapture(id)
+        if finished[id] then pending[id] = nil; return end
+        local why = lib.failedReason(id)
+        if why then   -- refused or silent as a product of another item: its own entry too
+            failWalkId(id, why)
+            return
+        end
+        local done = lib.attempt(id, id,
+            function() return C_TooltipInfo.GetItemByID(id) end,
+            function(mapped) return storeItem(id, mapped) end, "walk", true,
+            function() finishId(id) end, onSkip)
+        if done then
+            countSkip(id, "no_tooltip")   -- finished with neither a capture nor a reason (secret)
+            finishId(id)
+        end
+    end
+
+    -- Walking seconds are banked in segments; a segment is open only while the walk is
+    -- active (not operator-paused) and the client is out of combat.
+    local function accrue()
+        if segStart then activeAcc = activeAcc + (now() - segStart); segStart = nil end
+    end
+    local function beginSegment()
+        if mode == "active" and segStart == nil and not inCombat() then segStart = now() end
+    end
+
+    local function cancelTicker()
+        if ticker then ticker:Cancel(); ticker = nil end
+    end
+
+    -- The whole list is finished: the walk is done and its receipt written (ADR 0382 D5).
+    local function finishWalk()
+        accrue()
+        mode = "done"
+        cancelTicker()
+        root().receipts.item_tooltips = { build = runBuild, shape = SHAPE,
+            total = #catalogIds, stored = tonumber(record().count) or 0,
+            finishedAt = time(), seconds = activeAcc }
+    end
+
+    local function tick()
+        if mode ~= "active" or inCombat() then return end
+        lib.tick("walk")
+        for id in pairs(pending) do pcall(tryCapture, id) end
+        local requested = 0
+        while cursor <= #catalogIds and requested < BATCH_SIZE do
+            local id = catalogIds[cursor]
+            cursor = cursor + 1
+            if not finished[id] then
+                lib.requestOnce(id, "walk")
+                requested = requested + 1
+                pending[id] = true
+                pcall(tryCapture, id)   -- may already be cached this same tick
+            end
+        end
+        if cursor > #catalogIds and next(pending) == nil then finishWalk() end
+    end
+
+    local function isActiveMode() return mode == "active" or mode == "manual" end
+    W.itemActive = isActiveMode
+
+    local function start(ids)
+        if type(ids) ~= "table" or W.busy() or not gate() then return end
+        local listed, seen = {}, {}
+        for i = 1, #ids do
+            local n = ids[i]
+            if type(n) == "number" and n > 0 and n == math.floor(n) and not seen[n] then
+                seen[n] = true
+                listed[#listed + 1] = n
+            end
+        end
+        if #listed == 0 then return end
+        runBuild = buildKey()
+        -- the walk record: resumed on the same build and shape, replaced otherwise
+        local prior = root().walks.item_tooltips
+        local w
+        if type(prior) == "table" and prior.build == runBuild and prior.shape == SHAPE
+                and type(prior.data) == "table" then
+            w = prior
+            local n = 0
+            for _ in pairs(w.data) do n = n + 1 end
+            w.count = n
+            if type(w.skipped) ~= "table" then w.skipped = {} end
+        else
+            w = newRecord()
+        end
+        local values, missing = lib.stringsReport()
+        w.strings = { values = values, missing = missing }
+        -- the resume check: ids already stored on this build are not walked again
+        catalogIds, walkIds, counted, pending, finished = {}, {}, {}, {}, {}
+        capturedCount, alreadyCount, cursor = 0, 0, 1
+        resetSkips()
+        for _, id in ipairs(listed) do
+            if alreadyStored(w.data, id) then
+                alreadyCount = alreadyCount + 1
+            else
+                catalogIds[#catalogIds + 1] = id
+                walkIds[id] = true
+                lib.forget(id)
+            end
+        end
+        activeAcc, segStart = 0, nil
+        cancelTicker()
+        if #catalogIds == 0 then
+            finishWalk()
+            return
+        end
+        mode = "active"
+        beginSegment()
+        ticker = C_Timer.NewTicker(0.2, tick)
+    end
+
+    local function state()
+        if mode == "idle" then return persistedState("item_tooltips", SHAPE) end
+        local shown = mode
+        if mode == "active" then
+            shown = inCombat() and "paused_combat" or "running"
+        elseif mode == "manual" then
+            shown = "paused"
+        end
+        local skipped, skippedTotal = {}, 0
+        for k, v in pairs(skipCount) do skipped[k] = v; skippedTotal = skippedTotal + v end
+        local done = capturedCount + skippedTotal
+        return {
+            state = shown, total = #catalogIds, alreadyStored = alreadyCount,
+            captured = capturedCount, finished = done, remaining = #catalogIds - done,
+            activeSeconds = activeAcc + (segStart and (now() - segStart) or 0),
+            skipped = skipped,
+        }
+    end
+
+    CaptureWalk.register({
+        id = "item_tooltips", title = "Item tooltips", shape = SHAPE, native = true,
+        skipCounts = true,
+        list = function(version)
+            if not gate() then return nil end
+            return listFor(version)
+        end,
+        engine = {
+            start = function(ids) pcall(start, ids) end,
+            pause = function()
+                if mode ~= "active" then return end
+                accrue()
+                mode = "manual"
+            end,
+            resume = function()
+                if mode ~= "manual" then return end
+                mode = "active"
+                beginSegment()
+            end,
+            stop = function()
+                if not isActiveMode() then return end
+                accrue()
+                mode = "stopped"
+                cancelTicker()
+            end,
+            state = state,
+        },
+    })
+
+    -- Combat boundaries close and reopen the walking segment; the client's answer to a
+    -- request completes (or refuses) a pending id at once (0376 D3).
+    local events = CreateFrame("Frame")
+    for _, event in ipairs({ "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
+                             "ITEM_DATA_LOAD_RESULT" }) do
+        pcall(events.RegisterEvent, events, event)
+    end
+    events:SetScript("OnEvent", function(_, event, itemID, success)
+        if event == "PLAYER_REGEN_DISABLED" then pcall(accrue) return end
+        if event == "PLAYER_REGEN_ENABLED" then pcall(beginSegment) return end
+        if isSecret(itemID) or type(itemID) ~= "number" or itemID <= 0 or not lib then return end
+        if success == false then
+            -- refused: finished for the session at once, and every host naming the refused
+            -- product ends now under the product's reason
+            local wasPending = pending[itemID]
+            if not lib.refuse(itemID, wasPending) then return end
+            if wasPending then failWalkId(itemID, "not_found") end
+            return
+        end
+        if pending[itemID] then pcall(tryCapture, itemID) end
+    end)
+end
+
 -- ── kind: Legacy trees and every node's text ──────────────────────────────────
 -- Every node of the three Legacy trees (position, ranks, entries, edges) and, per entry,
 -- its definition, spell, icon and tooltip text at every rank from 0 to its maximum, taken
--- or not (ADR 0382 D8; the in-game counterpart of the --legacy-trees extract).
+-- or not (ADR 0382 D8; the in-game counterpart of the --legacy-trees extract). Shape 2: each
+-- rank's text is the tooltip library's mapped lines, texts[rank + 1], a hole where the
+-- answer was secret, empty or malformed.
 do
     local entries
     W.register({
-        id = "legacy_trees", title = "Legacy trees and node text", shape = 1, batch = 2,
+        id = "legacy_trees", title = "Legacy trees and node text", shape = 2, batch = 2,
         available = function()
             return type(Constants) == "table" and type(Constants.LegacyConsts) == "table"
                 and has("C_Traits.GetTreeNodes") and has("C_TooltipInfo.GetTraitEntry")
@@ -324,7 +659,7 @@ do
             local maxRanks = (type(ei) == "table" and tonumber(ei.maxRanks)) or e.maxRanks
             local texts = {}
             for rank = 0, maxRanks do
-                texts[rank + 1] = tooltipLines(C_TooltipInfo.GetTraitEntry, e.entryId, rank)
+                texts[rank + 1] = mappedLines(C_TooltipInfo.GetTraitEntry, e.entryId, rank)
             end
             store("entry:" .. e.entryId, {
                 nodeId = e.nodeId, entryInfo = ei, definition = di, spellId = spellId,
@@ -338,10 +673,11 @@ end
 
 -- ── kind: Legacy Challenge definitions ────────────────────────────────────────
 -- Names, descriptions, icons, points and objective texts; never progress (ADR 0382 D8).
+-- Shape 2: each category also records `order`, its position in GetCategoryList.
 do
     local list
     W.register({
-        id = "legacy_challenges", title = "Legacy Challenge definitions", shape = 1, batch = 10,
+        id = "legacy_challenges", title = "Legacy Challenge definitions", shape = 2, batch = 10,
         available = function()
             return type(Constants) == "table" and type(Constants.LegacyConsts) == "table"
                 and has("GetCategoryList") and has("GetAchievementInfo")
@@ -350,10 +686,10 @@ do
             list = {}
             local cats = first("GetCategoryList")
             if type(cats) ~= "table" then return 0 end
-            for _, cat in ipairs(cats) do
+            for order, cat in ipairs(cats) do
                 local ok, name, parent = pcall(GetCategoryInfo, cat)
                 list[#list + 1] = { category = cat, name = ok and name or nil,
-                    parent = ok and parent or nil }
+                    parent = ok and parent or nil, order = order }
                 local okN, n = pcall(GetCategoryNumAchievements, cat)
                 for index = 1, (okN and tonumber(n)) or 0 do
                     list[#list + 1] = { category = cat, index = index }
@@ -364,7 +700,8 @@ do
         read = function(i, store)
             local item = list[i]
             if not item.index then
-                store("category:" .. item.category, { name = item.name, parent = item.parent })
+                store("category:" .. item.category, { name = item.name, parent = item.parent,
+                    order = item.order })
                 return
             end
             local ok, id, name, _, _, _, _, _, description, flags, icon =

@@ -2,7 +2,9 @@
 --
 -- World of Warcraft: Forever's Legacy System: an account-wide points reading (renown-backed
 -- trait currency), each character's OWN committed trait-tree spend (its "build"), and the
--- account-wide Legacy Challenges set (achievements). Classic Era has none of it (D1/D7).
+-- account's progress through the Legacy Challenges (achievements). Classic Era has none of it
+-- (D1/D7). What the game is at a build (each node's text at every rank, each challenge's name,
+-- description, icon, points and objectives) is CaptureWalk's walks since ADR 0382 D8/D10.
 --
 -- D1: the WHOLE arm -- points, build AND the challenge walk -- runs only when BOTH
 -- `Constants.LegacyConsts` and `C_Traits.GetConfigIDByTreeID` exist (the same existence
@@ -10,7 +12,7 @@
 -- ["unavailable"] report); `legacyArmed()` below checks it directly, since the achievement API
 -- itself is a generic, client-wide surface that answers on every client (Era included) and so
 -- cannot be the gate. D5's "not gating" is about each individual achievement/currency CALL
--- (GetAchievementInfo, GetTraitCurrencyForAchievement, ...), each under its own pcall -- never
+-- (GetAchievementInfo, GetAchievementCriteriaInfo, ...), each under its own pcall -- never
 -- about this arm check; an empty/nil category list is a SEPARATE "not loaded yet" signal,
 -- checked only once the arm is already confirmed armed.
 --
@@ -23,8 +25,7 @@
 -- (purchase, refund or tree reset) arrives as a single committed `TRAIT_CONFIG_UPDATED` with
 -- none of the mutating `C_Traits` entry points (PurchaseRank/RefundRank/ResetTree/
 -- RollbackConfig/CommitConfig) having actually run through this addon -- it never calls any
--- of them. Each challenge's points come from `C_Traits.GetTraitCurrencyForAchievement`, never
--- the achievement's own points (always 0) or its reward text (D5).
+-- of them.
 --
 -- Sections (ADR 0375 D3/D4/D5/D8):
 --   `CharacterTrackerDB.legacyPoints` -- ROOT, append-only array, one row per CHANGED account
@@ -46,10 +47,10 @@
 --     independently on its own nil/raise/secret, kept as `{}` when genuinely free -- and
 --     `hideSingleRankNumbers` (GetTreeInfo), omitted on a nil/raising/keyless/secret answer,
 --     scoped to the one tree it failed for.
---   `CharacterTrackerDB.legacyChallenges` -- ROOT, latest-wins, wholesale overwrite:
---     { ts, categories=[{id,name,parent}], challenges={[achievementId]={category, index,
---     name, description, icon, points, completed, month?, day?, year?, wasEarnedByMe,
---     criteria=[{text,completed,quantity,required}]}} }.
+--   `CharacterTrackerDB.legacyChallenges` -- ROOT, latest-wins, wholesale overwrite, the
+--     account's PROGRESS only (ADR 0382 D10): { ts, challenges={[achievementId]={completed,
+--     month?, day?, year?, wasEarnedByMe, criteria={[n]={completed,quantity}}}} }, criteria
+--     keyed by the client's 1-based ordinal (the order CaptureWalk's definitions walk records).
 --
 -- Triggers: PLAYER_LOGIN captures points + build + challenges synchronously and ALSO arms the
 -- shared challenge debounce, as a backstop for achievement data still streaming in just after
@@ -161,70 +162,6 @@ local function readBuildPool(config, professionsTreeId)
     local spent = ns.cleanNumber(p.spent)
     if not (quantity and maxQuantity and spent) then return nil end
     return quantity, maxQuantity, spent
-end
-
--- ADR 0379 D1: `GetBuildInfo()`'s 2nd return (a build-number STRING), the item-tooltip
--- walk's own idiom -- or nil when the client exposes none / the read raises.
-local function clientBuildNumber()
-    if type(GetBuildInfo) ~= "function" then return nil end
-    local ok, _, buildNumber = pcall(GetBuildInfo)
-    if not ok then return nil end
-    return buildNumber
-end
-
--- ADR 0379 D1: one taken node's tooltip at `rank`, stored into the ROOT, account-wide
--- `legacyTraitTooltips[entryId][rank]` ONLY when the embedded library's `buildTooltipLines` (the SAME helper
--- the item-tooltip walk uses -- never a second copy) returns a non-empty, non-secret
--- lines array. A nil/raising/malformed/secret/empty answer leaves that (entryId, rank)
--- without an entry and never blocks the caller; latest-wins on every write.
-local function captureTraitEntryTooltip(entryId, rank, buildNumber)
-    if not (C_TooltipInfo and C_TooltipInfo.GetTraitEntry) then return end
-    local ok, data = pcall(C_TooltipInfo.GetTraitEntry, entryId, rank)
-    if not ok or type(data) ~= "table" then return end
-    local rawLines = data.lines
-    if type(rawLines) ~= "table" then return end
-    -- ADR 0381: resolved at call time, so an absent library captures no trait text (never an error).
-    local tooltipLib = LibStub and LibStub("LibCaptureTooltip-1.0", true)
-    if not (tooltipLib and tooltipLib.buildTooltipLines) then return end
-    local lines, secret = tooltipLib.buildTooltipLines(rawLines)
-    if secret or type(lines) ~= "table" or #lines == 0 then return end
-
-    local root = CharacterTrackerDB
-    if type(root) ~= "table" then return end
-    local byEntry = root["legacyTraitTooltips"]
-    if type(byEntry) ~= "table" then
-        byEntry = {}
-        root["legacyTraitTooltips"] = byEntry
-    end
-    local byRank = byEntry[entryId]
-    if type(byRank) ~= "table" then
-        byRank = {}
-        byEntry[entryId] = byRank
-    end
-    byRank[rank] = { ["build"] = buildNumber, ["lines"] = lines }
-end
-
--- ADR 0379 D1/Q3: for every taken node (rank > 0, the only shape `ns.readTraitNodes`
--- ever emits) across the build's own trees, read its current-rank tooltip and, when
--- not maxed, its next rank too -- the two reads are independent, neither skipped when
--- the other fails. Only ever reached as part of an ACTUAL legacyBuild write: D4's
--- withhold rule in `captureBuild` runs first, so a withheld build issues zero reads.
-local function captureTraitTooltips(trees)
-    local buildNumber = clientBuildNumber()
-    for _, tree in pairs(trees) do
-        local nodes = tree["nodes"]
-        for i = 1, #nodes do
-            local node = nodes[i]
-            local entryId, rank = node["entryId"], node["rank"]
-            if entryId ~= nil and rank ~= nil then
-                captureTraitEntryTooltip(entryId, rank, buildNumber)
-                local maxRanks = node["maxRanks"]
-                if type(maxRanks) == "number" and rank < maxRanks then
-                    captureTraitEntryTooltip(entryId, rank + 1, buildNumber)
-                end
-            end
-        end
-    end
 end
 
 -- ADR 0380 D3 (Stage B): a boolean GetNodeInfo field, or nil when it came back secret (the
@@ -370,107 +307,69 @@ local function captureBuild()
         ["pool"] = { ["quantity"] = quantity, ["maxQuantity"] = maxQuantity, ["spent"] = spent },
         ["trees"] = trees,
     }
-    captureTraitTooltips(trees)
 end
 
--- D5: one challenge row, or nil for an unreadable index (GetAchievementInfo answering nil
--- mid-walk is skipped, not fatal).
-local function readChallenge(categoryId, index)
-    local ok, id, name, _points0, completed, month, day, year, description, _flags, icon,
+-- D5 x ADR 0382 D10: one challenge's progress, or nil for an unreadable index
+-- (GetAchievementInfo answering nil mid-walk is skipped, not fatal).
+local function readChallengeProgress(categoryId, index)
+    local ok, id, _name, _points0, completed, month, day, year, _description, _flags, _icon,
           _rewardText, _isGuild, wasEarnedByMe =
         pcall(GetAchievementInfo, categoryId, index)
     if not ok or id == nil then return nil end
     completed = completed and true or false
-    local row = {
-        ["id"] = id, ["name"] = name, ["completed"] = completed,
-        ["description"] = description, ["icon"] = icon,
-        ["wasEarnedByMe"] = wasEarnedByMe and true or false,
-    }
+    local row = { ["completed"] = completed, ["wasEarnedByMe"] = wasEarnedByMe and true or false }
     if completed then
         row["month"], row["day"], row["year"] = month, day, year
     end
-    return row
+    return id, row
 end
 
--- D5: a challenge's criteria, `{}` (never an absent key) when there are none or the read
--- raises (criteria-read errors never abort the achievement's other fields).
-local function readCriteria(id)
+-- D5 x ADR 0382 D10: a challenge's objective progress by the client's 1-based ordinal, `{}`
+-- (never an absent key) when there are none or the count read raises; one objective whose
+-- read raises leaves its ordinal empty and never aborts the rest.
+local function readCriteriaProgress(id)
     local out = {}
     if not GetAchievementNumCriteria then return out end
     local okN, n = pcall(GetAchievementNumCriteria, id)
     if not okN then return out end
     n = tonumber(n) or 0
     for k = 1, n do
-        local okC, text, _ctype, completed, quantity, required =
-            pcall(GetAchievementCriteriaInfo, id, k)
-        if okC and text ~= nil then
-            out[#out + 1] = {
-                ["text"] = text, ["completed"] = completed and true or false,
-                ["quantity"] = quantity, ["required"] = required,
-            }
+        local okC, _text, _ctype, completed, quantity = pcall(GetAchievementCriteriaInfo, id, k)
+        if okC then
+            out[k] = { ["completed"] = completed and true or false, ["quantity"] = quantity }
         end
     end
     return out
 end
 
--- D5: a challenge's Legacy points come ONLY from `GetTraitCurrencyForAchievement`, never the
--- achievement's own points or reward text; a per-achievement read failure OMITS the key
--- (never fabricated, never cascades to a sibling). A real zero is kept.
-local function readChallengePoints(currencyId, achievementId)
-    if not (C_Traits and C_Traits.GetTraitCurrencyForAchievement) then return nil, false end
-    local ok, pts = pcall(C_Traits.GetTraitCurrencyForAchievement, currencyId, achievementId)
-    if not ok or ns.cleanNumber(pts) == nil then return nil, false end
-    return pts, true
-end
-
--- D5: the whole Legacy Challenges set -- categories (ALL of them, including zero-challenge
--- and "Do Not Display" ones; the hide rule belongs to the query layer/dashboard) and every
--- challenge, keyed by achievement id (a duplicate id across categories keeps the row from the
--- LATER category, the natural result of overwriting in walk order). An empty/nil category
--- list is "not loaded yet" -- writes nothing, prior kept. D1: gated by `legacyArmed()` first --
--- the achievement API itself answers on every client (Era included), so without this check a
--- client with no Legacy System at all would still capture its OWN, unrelated achievements.
+-- D5 x ADR 0382 D10: the account's progress through every Legacy Challenge, keyed by
+-- achievement id (a duplicate id across categories keeps the row from the LATER category, the
+-- natural result of overwriting in walk order). An empty/nil category list is "not loaded
+-- yet" -- writes nothing, prior kept. D1: gated by `legacyArmed()` first -- the achievement
+-- API itself answers on every client (Era included), so without this check a client with no
+-- Legacy System at all would still capture its OWN, unrelated achievements.
 local function captureChallenges()
     if not legacyArmed() then return end
     if type(GetCategoryList) ~= "function" then return end
     local okList, catIds = pcall(GetCategoryList)
     if not okList or type(catIds) ~= "table" or #catIds == 0 then return end
 
-    local ids = readIds()
-    local currencyId = ids and ids.currency or nil
-
-    local categories = {}
     local challenges = {}
     for i = 1, #catIds do
         local categoryId = catIds[i]
-        local okInfo, name, parent = pcall(GetCategoryInfo, categoryId)
-        categories[#categories + 1] = {
-            ["id"] = categoryId,
-            ["name"] = okInfo and name or nil,
-            ["parent"] = okInfo and parent or nil,
-        }
-
         local okN, n = pcall(GetCategoryNumAchievements, categoryId)
         n = (okN and tonumber(n)) or 0
         for index = 1, n do
-            local row = readChallenge(categoryId, index)
-            if row then
-                row["category"] = categoryId
-                row["index"] = index
-                row["criteria"] = readCriteria(row["id"])
-                local pts, havePts = readChallengePoints(currencyId, row["id"])
-                if havePts then row["points"] = pts end
-                local id = row["id"]
-                row["id"] = nil
+            local id, row = readChallengeProgress(categoryId, index)
+            if id ~= nil then
+                row["criteria"] = readCriteriaProgress(id)
                 challenges[id] = row
             end
         end
     end
 
     ns.entry()   -- guarantees CharacterTrackerDB exists
-    CharacterTrackerDB["legacyChallenges"] = {
-        ["ts"] = time(), ["categories"] = categories, ["challenges"] = challenges,
-    }
+    CharacterTrackerDB["legacyChallenges"] = { ["ts"] = time(), ["challenges"] = challenges }
 end
 
 -- RECEIVED_ACHIEVEMENT_LIST / ACHIEVEMENT_EARNED / CRITERIA_UPDATE share ONE shared one-shot

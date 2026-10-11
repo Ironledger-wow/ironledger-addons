@@ -8811,9 +8811,12 @@ end
 
     def legacy_challenges(self) -> dict | None:
         """The ACCOUNT-WIDE ``CharacterTrackerDB.legacyChallenges`` latest-wins snapshot
-        (ADR 0375 D5) as a Python dict ``{ts, categories, challenges}``: ``categories``
-        flattened to a list in stored order; ``challenges`` keyed by PYTHON INT achievement
-        id, each with its ``criteria`` array flattened the same way. ``None`` if unwritten."""
+        (ADR 0375 D5) as a Python dict. Since ADR 0382 it holds PROGRESS only,
+        ``{ts, challenges}``, each challenge ``{completed, wasEarnedByMe, month?, day?, year?,
+        criteria = [{completed, quantity}]}``; the definitions (names, categories, points,
+        criteria text) are CaptureWalk's ``legacy_challenges`` walk. ``challenges`` is keyed by
+        PYTHON INT achievement id with ``criteria`` flattened; an absent ``categories`` reads
+        ``[]``. ``None`` if unwritten."""
         raw = self.db().get("legacyChallenges")
         if not isinstance(raw, dict):
             return None

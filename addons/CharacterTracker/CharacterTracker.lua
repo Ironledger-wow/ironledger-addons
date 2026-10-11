@@ -86,8 +86,7 @@ local _, ns = ...
 --
 --   ["legacyPoints"]    — ROOT (account-wide), the Legacy System's account points reading (append-only)   (ADR 0375; written by Legacy.lua, Forever only -- D1 arm: Constants.LegacyConsts + C_Traits.GetConfigIDByTreeID both exist; one row whenever the (earned, outOf, cap) triple changes, read at PLAYER_LOGIN, the filtered TRAIT_CONFIG_UPDATED and every settled challenge walk; {ts, earned, outOf, cap, currencyId, factionId, realm, name} -- realm/name is the OBSERVING character; ring capped LEGACY_POINTS_CAP, append-only)
 --   ["legacyBuild"]     — per character, the Legacy System's committed trait-tree spend (latest-wins)      (ADR 0375/0380; written by Legacy.lua; ids read fresh from Constants.LegacyConsts each capture; withheld whole (prior kept) on any missing id, a nil/disagreeing per-tree config, staged (uncommitted) changes, or a tree with no nodes; {ts, ids={professions,adventure,progression,currency,faction}, config, pool={quantity,maxQuantity,spent} (one shared pool, read once), trees={[treeId]={nodes=ns.readTraitNodes(config,treeId), states={[nodeId]={activeRank,currentRank,ranksPurchased,ranksIncreased,maxRanks,canPurchaseRank,isAvailable,meetsEdgeRequirements,isVisible,isDisplayError,isCascadeRepurchasable,cost?=[{id,amount},...]}} (ADR 0380 D3 -- EVERY node C_Traits.GetTreeNodes answers, not only taken ones; a node whose GetNodeInfo fails/is secret is omitted, an unreadable GetNodeCost omits only that node's cost), hideSingleRankNumbers?=<bool from C_Traits.GetTreeInfo> (absent on an unreadable GetTreeInfo)}}} -- a tree's own spend is DERIVED from its nodes' ranks, never stored as a second figure; wholesale overwrite)
---   ["legacyChallenges"]— ROOT (account-wide), the Legacy Challenges set (latest-wins)                      (ADR 0375; written by Legacy.lua; the generic, un-gated achievement API (GetCategoryList/GetAchievementInfo/GetAchievementCriteriaInfo), read under pcall per call -- an empty/nil category list is "not loaded yet", writes nothing; refreshed on RECEIVED_ACHIEVEMENT_LIST/ACHIEVEMENT_EARNED/CRITERIA_UPDATE through ONE shared debounce (LEGACY_CHALLENGE_DEBOUNCE_SEC), which also re-reads ["legacyPoints"]; {ts, categories=[{id,name,parent}], challenges={[achievementId]={category,index,name,description,icon,points,completed,month?,day?,year?,wasEarnedByMe,criteria=[{text,completed,quantity,required}]}}} -- points come ONLY from C_Traits.GetTraitCurrencyForAchievement, never the reward text; a duplicate achievement id across categories keeps the LATER category's row; wholesale overwrite)
---   ["legacyTraitTooltips"] — ROOT (account-wide, shared across every character), a taken Legacy node's own tooltip text keyed by entryId/rank (latest-wins per key)   (ADR 0379; written by Legacy.lua as part of an actual captureBuild() write -- a withheld build issues zero reads; for each taken node (rank > 0) reads C_TooltipInfo.GetTraitEntry(entryId, rank), and when rank < maxRanks also (entryId, rank+1), each independently; an answer is passed to the embedded LibCaptureTooltip-1.0 line mapping (the SAME helper the item-tooltip walk uses -- never a second copy) and stored only when it returns a non-empty, non-secret lines array; [entryId][rank] = {build=<GetBuildInfo() 2nd return>, lines=<buildTooltipLines output>}; a nil/raising/malformed/secret/empty answer leaves that (entryId, rank) without an entry and never blocks the build write; never pruned on a later respec)
+--   ["legacyChallenges"]— ROOT (account-wide), the account's Legacy Challenge PROGRESS (latest-wins)    (ADR 0375, cut to progress by ADR 0382 D10; written by Legacy.lua; the generic, un-gated achievement API (GetCategoryList/GetAchievementInfo/GetAchievementCriteriaInfo), read under pcall per call -- an empty/nil category list is "not loaded yet", writes nothing; refreshed on RECEIVED_ACHIEVEMENT_LIST/ACHIEVEMENT_EARNED/CRITERIA_UPDATE through ONE shared debounce (LEGACY_CHALLENGE_DEBOUNCE_SEC), which also re-reads ["legacyPoints"]; {ts, challenges={[achievementId]={completed,month?,day?,year?,wasEarnedByMe,criteria={[n]={completed,quantity}}}}} -- criteria by the client's 1-based ordinal, the order CaptureWalk's definitions walk records; the definitions (name, description, icon, points, category, objective texts) are CaptureWalk's legacy_challenges walk; a duplicate achievement id across categories keeps the LATER category's row; wholesale overwrite)
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
 -- ["spellLearns"], ["xp_gains"], ["deaths"], ["consumables"], ["destroyed"],
@@ -142,8 +141,9 @@ local _, ns = ...
 -- app/ingest_actionbars.py (["actionbars"]/["uiframes"]/["editmode"] -> character_action_slot/
 --   character_action_bar/character_ui_viewport/character_editmode_system, ADR 0260).
 -- app/ingest_quest_turnins.py (["questTurnIns"] -> journal_quest/journal_quest_reward, ADR 0336).
--- app/ingest_item_tooltips.py (["itemTooltips"] -> item_tooltip, ADR 0345 -- ACCOUNT-WIDE,
---   a sibling of ["chars"], not nested under any one character).
+-- app/ingest_item_tooltips.py (["linkTooltips"] -> item_link_tooltip, ADR 0374 D9 -- ACCOUNT-WIDE,
+--   a sibling of ["chars"], not nested under any one character; the item tooltip walk itself
+--   is CaptureWalk's since ADR 0382, and its retired sections are deleted at ADDON_LOADED).
 -- We own this schema, so it is shaped for a clean line-oriented parse (mirrors how we
 -- parse AHDB).
 --
@@ -152,7 +152,8 @@ local _, ns = ...
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 92  -- ADR 0337: the ["auctionLedger"] auction ledger (AuctionLedger.lua)
+local SCHEMA_VERSION = 93  -- ADR 0382: the item walk, Legacy node text and challenge definitions move to CaptureWalk
+-- (92) ADR 0337: the ["auctionLedger"] auction ledger (AuctionLedger.lua)
 -- (91) ADR 0399: a mail collection is recorded when the server confirms it; the file holds one entry per confirmed collection
 -- (89) ADR 0337: the ["mailSentLedger"] sent-mail ledger (MailSentLedger.lua)
 -- (88) ADR 0337: the vendor ledger
@@ -5733,191 +5734,40 @@ local handlers = {
     PETITION_CLOSED = onPetitionClosed,
 }
 
--- ── Item tooltip capture walk (ADR 0345 D1-D3) ────────────────────────────────
--- Walks a list of item ids handed to `CharacterTrackerWalkAPI.start(ids)` (ADR 0377 D2;
--- the list and the window live in the separate CaptureWalk addon, and PLAYER_LOGIN starts
--- nothing), capturing each item's rendered tooltip via C_TooltipInfo.GetItemByID once the
--- client has actually cached its data (C_Item.RequestLoadItemDataByID /
--- C_Item.IsItemDataCachedByID).
--- Existence-gated (0321 D1): a client lacking any of the walk's APIs answers
--- start() 'unsupported' and never touches CharacterTrackerDB.itemTooltips.
+-- ── Held-item link tooltips (ADR 0374 D9, 0381 D6, 0382 D10) ─────────────────
+-- A held item's tooltip with its enchant and suffix is character data, so it stays here:
+-- every item link the bag/bank/gear capture writes is read once per session through the
+-- embedded LibCaptureTooltip-1.0 completeness engine (C_TooltipInfo.GetHyperlink) and stored
+-- in the account-wide `linkTooltips[<build number>][<item string>]`. A link that never
+-- completes is simply not stored: its skip and the client strings are recorded nowhere
+-- (ADR 0382 D10). The plain item tooltip walk is CaptureWalk's (ADR 0382 D2); this addon no
+-- longer walks.
 --
--- Hung ENTIRELY off `handlers` (an EXISTING top-level local) rather than adding a
--- new persistent top-level local of its own: the main chunk sits near Lua 5.1's
--- 200-active-local ceiling (#48, ADR 0331), so every local this facet needs lives
--- inside this one `do...end` block and stops counting the moment `end` is
--- reached -- exactly the discipline the rest of this file already applies to a
--- private helper cluster (see captureStats/armStatsSnapshot above).
+-- Hung ENTIRELY off `handlers`/`ns` (EXISTING top-level locals) rather than adding a new
+-- persistent top-level local of its own: the main chunk sits near Lua 5.1's 200-active-local
+-- ceiling (#48, ADR 0331), so every local this facet needs lives inside this one function
+-- scope and stops counting the moment it ends.
 ;(function()  -- own function scope: its locals do not count against the main chunk's 200
-    local BATCH_SIZE = 10             -- ids requested per tick (R6)
-    -- ADR 0381: the tooltip reading (line mapping, checks, request set, completeness engine)
-    -- lives in the embedded library. Absent (a load order or install fault), the tooltip parts
-    -- are unavailable and every other capture still runs (ADR 0331).
+    -- ADR 0381: the tooltip reading lives in the embedded library. Absent (a load order or
+    -- install fault), link capture is unavailable and every other capture still runs.
     local lib = LibStub and LibStub("LibCaptureTooltip-1.0", true) or nil
 
     local build = nil
-    local catalogIds = {}
-    local cursor = 1
-    local pending = {}    -- itemID -> true: requested, not yet finished
-    local finished = {}   -- itemID -> true: captured / skipped / already stored
-    local ticker = nil
-    local stringsWritten = false
     local linkPending = {}      -- item string -> { link =, id = }
     local linkSeen = {}         -- item string -> true: enqueued this session
     local linkTicker = nil
-    -- ADR 0377 D2: the walk's run state. mode: idle | active | manual (operator paused) |
-    -- stopped | done; 'paused_combat' is never stored, it is derived live from the lockdown.
-    local walkMode = "idle"
-    local walkIds = {}      -- itemID -> true: in this walk's list (after the resume check)
-    local counted = {}      -- itemID -> true: captured or skipped this walk
-    local capturedCount, alreadyCount = 0, 0
-    local skipCount = { placeholder = 0, spell = 0, unstable = 0, no_tooltip = 0,
-                        not_found = 0, not_loaded = 0 }
-    local activeAcc, segStart = 0, nil   -- walking seconds banked, and the open segment's start
 
-    -- The per-build section table `CharacterTrackerDB[name][build]`, created on demand.
-    local function ensureSection(name)
+    -- The per-build table `CharacterTrackerDB.linkTooltips[build]`, created on demand.
+    local function linkSection()
         if type(CharacterTrackerDB) ~= "table" then
             CharacterTrackerDB = { ["v"] = SCHEMA_VERSION, ["chars"] = {} }
         end
-        if type(CharacterTrackerDB[name]) ~= "table" then
-            CharacterTrackerDB[name] = {}
+        if type(CharacterTrackerDB["linkTooltips"]) ~= "table" then
+            CharacterTrackerDB["linkTooltips"] = {}
         end
-        if type(CharacterTrackerDB[name][build]) ~= "table" then
-            CharacterTrackerDB[name][build] = {}
-        end
-        return CharacterTrackerDB[name][build]
-    end
-
-    -- D6: the strings the checks compared against, written once per session when the
-    -- walk or the link queue first starts.
-    local function writeStrings()
-        if stringsWritten or build == nil then return end
-        stringsWritten = true
-        local values, missing = lib.stringsReport()
-        local section = ensureSection("itemTooltipStrings")
-        section["values"] = values
-        section["missing"] = missing
-    end
-
-    local function alreadyStored(id)
-        local root = CharacterTrackerDB
-        if type(root) ~= "table" then return false end
-        local tips = root["itemTooltips"]
-        if type(tips) ~= "table" then return false end
-        local forBuild = tips[build]
-        if type(forBuild) ~= "table" then return false end
-        -- Only an entry in the D2 shape was stored through the D5 completeness checks;
-        -- a 0345 bare line array saved earlier on this same build never was, so it is
-        -- walked again and the complete capture replaces it.
-        local entry = forBuild[id]
-        return type(entry) == "table" and entry.lines ~= nil
-    end
-
-    -- A walk id that ended without a capture: count it once under its reason.
-    local function countSkip(key, reason)
-        if not (walkIds[key] and not counted[key] and skipCount[reason] ~= nil) then return end
-        counted[key] = true
-        skipCount[reason] = skipCount[reason] + 1
-    end
-
-    -- The library's onSkip for both consumers: a key finished under a reason is counted (walk
-    -- ids only) and recorded once under `itemTooltipSkipped`.
-    local function onSkip(key, reason)
-        countSkip(key, reason)
-        ensureSection("itemTooltipSkipped")[key] = reason
-    end
-
-    -- A stored capture supersedes any skip recorded for the key earlier this build.
-    local function clearSkip(key)
-        local sk = CharacterTrackerDB["itemTooltipSkipped"]
-        if type(sk) == "table" and type(sk[build]) == "table" then sk[build][key] = nil end
-    end
-
-    local function storeItem(id, mapped)
-        local meta, secret = lib.readMeta(id)
-        if secret then return false end
-        local entry = { ["lines"] = mapped }
-        entry["name"] = meta.name
-        entry["quality"] = meta.quality
-        entry["icon"] = meta.icon
-        ensureSection("itemTooltips")[id] = entry
-        if walkIds[id] and not counted[id] then
-            counted[id] = true
-            capturedCount = capturedCount + 1
-        end
-        clearSkip(id)
-    end
-
-    local function finish(id)
-        finished[id] = true
-        pending[id] = nil
-    end
-
-    -- A walk id the client refused or never answered: record why and stop walking it.
-    local function failWalkId(id, reason)
-        lib.fail(id, reason, onSkip)
-        finish(id)
-    end
-
-    -- Capture one walk id if it is now cached; one call is one attempt.
-    local function tryCapture(id)
-        if finished[id] then pending[id] = nil; return end
-        local why = lib.failedReason(id)
-        if why then   -- refused / silent as a product of another item: its own entry too
-            failWalkId(id, why)
-            return
-        end
-        local done = lib.attempt(id, id,
-            function() return C_TooltipInfo.GetItemByID(id) end,
-            function(mapped) return storeItem(id, mapped) end, "walk", true,
-            function() finish(id) end, onSkip)
-        if done then
-            countSkip(id, "no_tooltip")   -- finished with neither a capture nor a reason (secret value)
-            finish(id)
-        end
-    end
-
-    local function walkComplete()
-        return cursor > #catalogIds and next(pending) == nil
-    end
-
-    -- ADR 0377 D2: walking seconds are banked in segments; a segment is open only while the
-    -- walk is active (not operator-paused) and the client is out of combat.
-    local function now() return GetTime and GetTime() or 0 end
-    local function accrue()
-        if segStart then activeAcc = activeAcc + (now() - segStart); segStart = nil end
-    end
-    local function beginSegment()
-        if walkMode == "active" and segStart == nil and not InCombatLockdown() then
-            segStart = now()
-        end
-    end
-
-    -- One tick (R6): out of combat, and not operator-paused, only. (a) re-check every
-    -- still-pending id for a cache flip a poll must discover even with no
-    -- ITEM_DATA_LOAD_RESULT ever firing; (b) request the next up to BATCH_SIZE NEW ids.
-    -- Each id runs under its own pcall so one raising item never unwinds its neighbours.
-    local function tick()
-        if walkMode ~= "active" or InCombatLockdown() then return end
-        lib.tick("walk")
-        for id in pairs(pending) do pcall(tryCapture, id) end
-        local requestedThisTick = 0
-        while cursor <= #catalogIds and requestedThisTick < BATCH_SIZE do
-            local id = catalogIds[cursor]
-            cursor = cursor + 1
-            if not finished[id] then
-                lib.requestOnce(id, "walk")
-                requestedThisTick = requestedThisTick + 1
-                pending[id] = true
-                pcall(tryCapture, id)   -- may already be cached this same tick
-            end
-        end
-        if walkComplete() then
-            accrue()
-            walkMode = "done"
-            if ticker then ticker:Cancel(); ticker = nil end
-        end
+        local section = CharacterTrackerDB["linkTooltips"]
+        if type(section[build]) ~= "table" then section[build] = {} end
+        return section[build]
     end
 
     local function spellApisPresent()
@@ -5925,127 +5775,14 @@ local handlers = {
             and C_Spell.IsSpellDataCached and C_Spell.RequestLoadSpellData
     end
 
-    -- D2: the engine gate. Returns the running build number, or nil when the walk cannot run.
-    local function walkGate()
-        if not (lib and C_TooltipInfo and C_TooltipInfo.GetItemByID
-                and C_Item and C_Item.RequestLoadItemDataByID
-                and C_Item.IsItemDataCachedByID and spellApisPresent()
-                and C_Timer and C_Timer.NewTicker) then
-            return nil
-        end
-        if lib.itemDataType() == nil then return nil end   -- D7 gate: no way to recognise a product
-        local _, buildNumber = GetBuildInfo()
-        return buildNumber
-    end
-
-    local function startWalk(ids)
-        if type(ids) ~= "table" then return false, "invalid" end
-        if walkMode == "active" or walkMode == "manual" then return false, "already_running" end
-        local buildNumber = walkGate()
-        if buildNumber == nil then return false, "unsupported" end
-        build = buildNumber
-        -- the walk's own copy: positive integers, once each, first-seen order
-        local listed, seen = {}, {}
-        for i = 1, #ids do
-            local n = ids[i]
-            if type(n) == "number" and n > 0 and n == math.floor(n) and not seen[n] then
-                seen[n] = true
-                listed[#listed + 1] = n
-            end
-        end
-        -- the resume check: ids already stored for this build are not walked again
-        catalogIds, walkIds, counted, pending, finished = {}, {}, {}, {}, {}
-        capturedCount, alreadyCount, cursor = 0, 0, 1
-        for k in pairs(skipCount) do skipCount[k] = 0 end
-        for _, id in ipairs(listed) do
-            if alreadyStored(id) then
-                alreadyCount = alreadyCount + 1
-            else
-                catalogIds[#catalogIds + 1] = id
-                walkIds[id] = true
-                lib.forget(id)
-            end
-        end
-        writeStrings()
-        activeAcc, segStart = 0, nil
-        if ticker then ticker:Cancel(); ticker = nil end
-        if #catalogIds == 0 then
-            walkMode = "done"
-            return true
-        end
-        walkMode = "active"
-        beginSegment()
-        ticker = C_Timer.NewTicker(0.2, tick)
-        return true
-    end
-
-    local function walkState()
-        local mode = walkMode
-        if mode == "active" then
-            mode = InCombatLockdown() and "paused_combat" or "running"
-        elseif mode == "manual" then
-            mode = "paused"
-        end
-        local skipped, skippedTotal = {}, 0
-        for k, v in pairs(skipCount) do skipped[k] = v; skippedTotal = skippedTotal + v end
-        local done = capturedCount + skippedTotal
-        local seconds = activeAcc + (segStart and (now() - segStart) or 0)
-        return {
-            state = mode, total = #catalogIds, alreadyStored = alreadyCount,
-            captured = capturedCount, finished = done, remaining = #catalogIds - done,
-            activeSeconds = seconds, skipped = skipped,
-        }
-    end
-
-    -- D2: the public engine API; the CaptureWalk addon (and any future walk starter) calls it.
-    CharacterTrackerWalkAPI = {
-        start = function(ids)
-            local ok, res, reason = pcall(startWalk, ids)
-            if ok then return res, reason end
-            return false, "unsupported"
-        end,
-        pause = function()
-            if walkMode ~= "active" then return false end
-            accrue()
-            walkMode = "manual"
-            return true
-        end,
-        resume = function()
-            if walkMode ~= "manual" then return false end
-            walkMode = "active"
-            beginSegment()
-            return true
-        end,
-        stop = function()
-            if walkMode ~= "active" and walkMode ~= "manual" then return false end
-            accrue()
-            walkMode = "stopped"
-            if ticker then ticker:Cancel(); ticker = nil end
-            return true
-        end,
-        state = walkState,
-    }
-
-    -- Combat boundaries close and reopen the walking segment (ADR 0377 D2, 0345 D2).
-    local originalRegenEnabled = handlers.PLAYER_REGEN_ENABLED
-    handlers.PLAYER_REGEN_ENABLED = function(...)
-        if originalRegenEnabled then originalRegenEnabled(...) end
-        pcall(beginSegment)
-    end
-    handlers.PLAYER_REGEN_DISABLED = function() pcall(accrue) end
-
-    -- ── D9: links written by bag/bank/gear capture ────────────────────────────
     local function linkTick()
         if InCombatLockdown() then return end
         lib.tick("link")
         for s, q in pairs(linkPending) do
             local ok, done = pcall(lib.attempt, s, q.id,
                 function() return C_TooltipInfo.GetHyperlink(q.link) end,
-                function(mapped)
-                    ensureSection("linkTooltips")[s] = mapped
-                    clearSkip(s)
-                end, "link", false,
-                function() linkPending[s] = nil end, onSkip)
+                function(mapped) linkSection()[s] = mapped end, "link", false,
+                function() linkPending[s] = nil end, nil)
             if ok and done then linkPending[s] = nil end
         end
         if next(linkPending) == nil and linkTicker then
@@ -6059,7 +5796,7 @@ local handlers = {
     ns.enqueueLink = function(link)
         pcall(function()
             if not lib or type(link) ~= "string" or isSecretValue(link) then return end
-            if lib.itemDataType() == nil then return end   -- D7 gate
+            if lib.itemDataType() == nil then return end   -- 0376 D7 gate
             local s = link:match("|H(item:%d[^|]*)")
             if not s or linkSeen[s] then return end
             if not (C_TooltipInfo and C_TooltipInfo.GetHyperlink
@@ -6073,30 +5810,64 @@ local handlers = {
             build = build or buildNumber
             linkSeen[s] = true
             linkPending[s] = { ["link"] = link, ["id"] = id }
-            writeStrings()
             if not linkTicker and C_Timer and C_Timer.NewTicker then
                 linkTicker = C_Timer.NewTicker(0.2, linkTick)
             end
         end)
     end
 
+    -- 0376 D3: a refused item ends every link awaiting it as a product, at once. (A link's
+    -- own item is never requested here, so a success answer needs nothing: the tick polls.)
     handlers.ITEM_DATA_LOAD_RESULT = function(itemID, success)
         if isSecretValue(itemID) or type(itemID) ~= "number" or itemID <= 0 then return end
-        if success == false then
-            -- D3: the client refused the request: finished for the session, at once.
-            -- (every host naming the refused product also ends now, under the product's reason)
-            if not lib then return end
-            local wasPending = pending[itemID]
-            if not lib.refuse(itemID, wasPending) then return end
-            if wasPending then
-                failWalkId(itemID, "not_found")
-            end
-            return
-        end
-        if not pending[itemID] then return end
-        pcall(tryCapture, itemID)
+        if success == false and lib then lib.refuse(itemID, false) end
     end
 end)()
+
+-- ── The ADR 0382 cutover sweep (D10, D11) ─────────────────────────────────────
+-- What the game is at a build moved to CaptureWalk: the item tooltip walk's sections, the
+-- Legacy node text and the Legacy Challenge definitions. At every ADDON_LOADED (not gated by
+-- the version stamp, so a db already stamped current that still holds one is cleaned too) the
+-- retired sections are deleted and `legacyChallenges` is cut back to the account's progress:
+-- `{ ts, challenges = { [id] = { completed, wasEarnedByMe, month?, day?, year?,
+-- criteria = { [n] = { completed, quantity } } } } }`. Idempotent; a non-table value where a
+-- table belongs is removed.
+handlers.ADDON_LOADED = function()
+    local db = CharacterTrackerDB
+    if type(db) ~= "table" then return end
+    for _, section in ipairs({ "itemTooltips", "itemTooltipSkipped", "itemTooltipStrings",
+                               "legacyTraitTooltips" }) do
+        db[section] = nil
+    end
+    local lc = db["legacyChallenges"]
+    if lc == nil then return end
+    if type(lc) ~= "table" then db["legacyChallenges"] = nil; return end
+    -- One challenge row cut back to its progress fields.
+    local function progressOf(row)
+        local progress = {}
+        for _, field in ipairs({ "completed", "wasEarnedByMe", "month", "day", "year" }) do
+            progress[field] = row[field]
+        end
+        if type(row["criteria"]) == "table" then
+            progress["criteria"] = {}
+            for n, crit in pairs(row["criteria"]) do
+                if type(crit) == "table" then
+                    progress["criteria"][n] = { ["completed"] = crit["completed"],
+                                                ["quantity"] = crit["quantity"] }
+                end
+            end
+        end
+        return progress
+    end
+    local kept = { ["ts"] = lc["ts"] }
+    if type(lc["challenges"]) == "table" then
+        kept["challenges"] = {}
+        for id, row in pairs(lc["challenges"]) do
+            if type(row) == "table" then kept["challenges"][id] = progressOf(row) end
+        end
+    end
+    db["legacyChallenges"] = kept
+end
 
 -- `frame` is forward-declared in the dungeon section (the run state machine registers the
 -- dynamic events on it); assign it here.

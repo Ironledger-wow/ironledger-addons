@@ -1,8 +1,7 @@
 ## Interface: 11509, 16001
 ## Title: CaptureWalk
-## Notes: Walks the game's own data at each build (item tooltips, Legacy trees, challenges, items, maps) from a small status window (/walk) and a minimap button.
+## Notes: Walks the game's own data at each build (item tooltips, Legacy trees, challenges, items) from a small status window (/walk) and a minimap button.
 ## Version: 1.0.0
-## Dependencies: CharacterTracker
 ## SavedVariables: CaptureWalkDB
 
 Libs\LibStub\LibStub.lua
