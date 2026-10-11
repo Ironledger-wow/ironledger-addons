@@ -15,4 +15,5 @@ TrainerLedger.lua
 TradeLedger.lua
 VendorLedger.lua
 MailSentLedger.lua
+AuctionLedger.lua
 Legacy.lua

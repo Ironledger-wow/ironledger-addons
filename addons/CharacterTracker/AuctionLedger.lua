@@ -1,0 +1,191 @@
+-- CharacterTracker auction ledger (ADR 0337: D1, D3 to D6, D9, D11, rulings R1 to R11).
+--
+-- Where no third-party addon records auction activity (Journalator is absent), CharacterTracker
+-- writes its own per-character ["auctionLedger"] section: one dated row per auction posted,
+-- cancelled or bought. The sale (ADR 0389), the expiry (ADR 0398) and bids are not captured here.
+--
+-- Measured (Forever 1.60.1.69913 `auction`, 69977 `auction_post`): none of the post or cancel
+-- calls moves money or answers anything. A post is confirmed by AUCTION_HOUSE_AUCTION_CREATED
+-- (auctionID) and its deposit leaves the balance in a PLAYER_MONEY after it; a refused post draws
+-- AUCTION_HOUSE_SHOW_ERROR and nothing else. A cancel is confirmed by AUCTION_CANCELED, whose
+-- argument is 111 on one build and the auction id on another, and which also fires after a
+-- purchase, so its argument is never read.
+--
+-- One action QUEUE in call order (R7): each PostItem / PostCommodity / CancelAuction post-hook
+-- appends a pending action stamped at the hook. CREATED books the OLDEST pending post (the auction
+-- id is the event's), AUCTION_CANCELED the oldest pending cancel, SHOW_ERROR drops the oldest
+-- pending action of either kind. An action older than AUCTION_WINDOW_SEC is dropped unwritten
+-- when the next event is handled; PLAYER_LOGOUT empties the queue.
+--
+-- The deposit (R8): a written post awaits its deposit for AUCTION_WINDOW_SEC after CREATED. A
+-- PLAYER_MONEY whose balance is below the post call's balance sets `deposit` on that written
+-- ring entry, only while exactly ONE written post awaits (with two or more the fall is
+-- attributed to none). A rise, an unreadable balance or a late fall sets nothing.
+--
+-- A cancel's item and quantity come from the owner-list row of its auction, read in the hook
+-- (R9); an auction not on the list arms nothing.
+--
+-- A purchase (R2, R4, R11) is read from the collection CharacterTracker.lua commits once the
+-- server confirms it (ADR 0399, ns.RegisterMailCollected): a mail whose hook-time invoice type is
+-- the literal "buyer", read by position: total paid = 4th, quantity = 11th (never the 5th, the
+-- buyout), seller = 3rd when a non-empty string. The quantity must equal the attachment's count.
+-- One committed collection is one row; a dropped collection writes nothing. The subject is
+-- never read.
+--
+-- Section entries (a nil field is omitted; name is the client's item name at that moment, R1):
+--   post:   { kind = "post", ts, auctionId, itemId, name?, qty, buyout, duration, deposit? }
+--           buyout is the listed buyout TOTAL (a commodity's unit price times the quantity);
+--           duration is the call's raw argument.
+--   cancel: { kind = "cancel", ts, auctionId, itemId, name?, qty }
+--   buyer:  { kind = "buyer", ts, daysLeft?, itemId, name?, qty, paid, counterparty? }
+--           ts is the collection's; paid is the total.
+--
+-- Every handler does nothing while the global `Journalator` exists (ns.onLedgerEvent /
+-- ns.onLedgerHook / ns.ledgerGated).
+
+local _, ns = ...
+
+local AUCTION_LEDGER_CAP = 500   -- ring-buffer rows per character (FIFO)
+local AUCTION_WINDOW_SEC = 10    -- an event is attributed to an action only this soon after it
+
+local onLedgerEvent = ns.onLedgerEvent
+local onLedgerHook = ns.onLedgerHook
+
+local actions = {}    -- pending posts and cancels, oldest first
+local awaiting = {}   -- written posts awaiting their deposit: { ts, balance, row }
+
+local function readBalance()
+    if not GetMoney then return nil end
+    local ok, v = pcall(GetMoney)
+    return ok and ns.cleanNumber(v) or nil
+end
+
+-- A positive whole number that is not secret, else nil.
+local function wholeCount(v)
+    v = ns.cleanNumber(v)
+    if not v or v <= 0 or v ~= math.floor(v) then return nil end
+    return v
+end
+
+-- A non-empty, non-secret string, else nil.
+local function cleanText(v)
+    if type(v) ~= "string" or v == "" or ns.isSecret(v) then return nil end
+    return v
+end
+
+local function itemName(itemId)
+    return cleanText((ns.itemInfoByID(itemId)))
+end
+
+-- Drop the actions and awaiting posts older than the window.
+local function dropStale(now)
+    local live = {}
+    for _, a in ipairs(actions) do
+        if now - a.ts <= AUCTION_WINDOW_SEC then live[#live + 1] = a end
+    end
+    actions = live
+    live = {}
+    for _, w in ipairs(awaiting) do
+        if now - w.ts <= AUCTION_WINDOW_SEC then live[#live + 1] = w end
+    end
+    awaiting = live
+end
+
+-- Remove and return the oldest pending action of `kind` (any kind when nil).
+local function popOldest(kind)
+    for i, a in ipairs(actions) do
+        if kind == nil or a.kind == kind then return table.remove(actions, i) end
+    end
+    return nil
+end
+
+local function armPost(itemLocation, duration, quantity, total)
+    local ok, id = pcall(C_Item.GetItemID, itemLocation)
+    local itemId = ok and wholeCount(id) or nil
+    local qty = wholeCount(quantity)
+    duration = ns.cleanNumber(duration)
+    if not itemId or not qty or not total or not duration or duration ~= math.floor(duration) then
+        return
+    end
+    actions[#actions + 1] = { kind = "post", ts = time(), itemId = itemId, name = itemName(itemId),
+                              qty = qty, buyout = total, duration = duration,
+                              balance = readBalance() }
+end
+
+onLedgerHook("C_AuctionHouse.PostItem", function(itemLocation, duration, quantity, _, buyout)
+    armPost(itemLocation, duration, quantity, wholeCount(buyout))
+end)
+
+onLedgerHook("C_AuctionHouse.PostCommodity", function(itemLocation, duration, quantity, unitPrice)
+    local unit, qty = wholeCount(unitPrice), wholeCount(quantity)
+    armPost(itemLocation, duration, quantity, unit and qty and unit * qty or nil)
+end)
+
+onLedgerHook("C_AuctionHouse.CancelAuction", function(auctionId)
+    auctionId = wholeCount(auctionId)
+    if not auctionId then return end
+    local ok, owned = pcall(C_AuctionHouse.GetOwnedAuctions)
+    if not ok or type(owned) ~= "table" then return end
+    for _, row in ipairs(owned) do
+        if type(row) == "table" and ns.cleanNumber(row.auctionID) == auctionId then
+            local key = row.itemKey
+            local itemId = type(key) == "table" and wholeCount(key.itemID) or nil
+            local qty = wholeCount(row.quantity)
+            if not itemId or not qty then return end
+            actions[#actions + 1] = { kind = "cancel", ts = time(), auctionId = auctionId,
+                                      itemId = itemId, name = itemName(itemId), qty = qty }
+            return
+        end
+    end
+end)
+
+onLedgerEvent("AUCTION_HOUSE_AUCTION_CREATED", function(auctionId)
+    local now = time()
+    dropStale(now)
+    local p = popOldest("post")
+    auctionId = wholeCount(auctionId)
+    if not p or not auctionId then return end
+    local row = { ["kind"] = "post", ["ts"] = p.ts, ["auctionId"] = auctionId,
+                  ["itemId"] = p.itemId, ["name"] = p.name, ["qty"] = p.qty,
+                  ["buyout"] = p.buyout, ["duration"] = p.duration }
+    ns.ringAppend("auctionLedger", row, AUCTION_LEDGER_CAP)
+    if p.balance then awaiting[#awaiting + 1] = { ts = now, balance = p.balance, row = row } end
+end)
+
+onLedgerEvent("AUCTION_CANCELED", function()
+    dropStale(time())
+    local c = popOldest("cancel")
+    if not c then return end
+    ns.ringAppend("auctionLedger", { ["kind"] = "cancel", ["ts"] = c.ts,
+        ["auctionId"] = c.auctionId, ["itemId"] = c.itemId, ["name"] = c.name,
+        ["qty"] = c.qty }, AUCTION_LEDGER_CAP)
+end)
+
+onLedgerEvent("AUCTION_HOUSE_SHOW_ERROR", function()
+    dropStale(time())
+    popOldest(nil)
+end)
+
+onLedgerEvent("PLAYER_MONEY", function()
+    dropStale(time())
+    if #awaiting ~= 1 then return end
+    local balance = readBalance()
+    local w = awaiting[1]
+    if not balance or balance >= w.balance then return end
+    w.row["deposit"] = w.balance - balance
+    awaiting = {}
+end)
+
+onLedgerEvent("PLAYER_LOGOUT", function() actions = {}; awaiting = {} end)
+
+ns.RegisterMailCollected(ns.ledgerGated(function(record)
+    local inv = record.invoice
+    if type(inv) ~= "table" or inv[1] ~= "buyer" then return end
+    local itemId = wholeCount(record.itemId)
+    local paid, qty = wholeCount(inv[4]), wholeCount(inv[11])
+    if not itemId or not paid or not qty or wholeCount(record.qty) ~= qty then return end
+    ns.ringAppend("auctionLedger", { ["kind"] = "buyer", ["ts"] = record.ts,
+        ["daysLeft"] = ns.cleanNumber(record.daysLeft), ["itemId"] = itemId,
+        ["name"] = cleanText(inv[2]) or cleanText(record.name), ["qty"] = qty, ["paid"] = paid,
+        ["counterparty"] = cleanText(inv[3]) }, AUCTION_LEDGER_CAP)
+end))
