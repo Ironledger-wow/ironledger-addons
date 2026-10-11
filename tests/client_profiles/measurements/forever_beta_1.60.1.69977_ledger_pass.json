@@ -19,6 +19,11 @@
         "id": "sale_mail_arrival",
         "for": "ADR 0389 Q1 (was ADR 0337 Q5)",
         "what": "Post a cheap buyout-only item and stay logged in until it sells (AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION type 4). Record how long after the notification the 'Auction successful' mail appears and its daysLeft when it does, to compare with seller_invoice.daysLeft, which read 30 three days after an offline sale."
+      },
+      {
+        "id": "posting_durations",
+        "for": "ADR 0398 Q1",
+        "what": "Post a cheap buyout-only item at duration 1 and another at duration 3, then open the owner tab at once and record each row's timeLeftSeconds, as was done for duration 2 (28789 right after posting, about 8 hours)."
       }
     ]
   },
