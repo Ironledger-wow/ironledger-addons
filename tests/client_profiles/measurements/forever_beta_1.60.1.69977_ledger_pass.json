@@ -17,7 +17,7 @@
     "items": [
       {
         "id": "sale_mail_arrival",
-        "for": "ADR 0337 Q5",
+        "for": "ADR 0389 Q1 (was ADR 0337 Q5)",
         "what": "Post a cheap buyout-only item and stay logged in until it sells (AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION type 4). Record how long after the notification the 'Auction successful' mail appears and its daysLeft when it does, to compare with seller_invoice.daysLeft, which read 30 three days after an offline sale."
       }
     ]
