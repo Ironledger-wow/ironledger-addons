@@ -643,6 +643,24 @@ function MOCK_ADD_INBOX_ITEM(mailIndex, itemId, name, qty, link)
     local m = MOCK.inbox[mailIndex]
     m.items[#m.items + 1] = { itemId = itemId, name = name, qty = qty or 1, link = link }
 end
+-- ADR 0399 inbox-evolution primitives (the server's ack, modelled). An attachment the server
+-- has handed over becomes a HOLE (`false`, never table.remove: the attachment slots do not
+-- shift); GetInboxItem / GetInboxItemLink read a hole as nil and the header's itemCount skips
+-- it. A removed MAIL shifts every later mail down one index (the client's inbox cache).
+function MOCK_CLEAR_INBOX_ITEM(mailIndex, itemIndex)
+    local m = MOCK.inbox[mailIndex]
+    if m and m.items[itemIndex] then m.items[itemIndex] = false end
+end
+function MOCK_REMOVE_INBOX_MAIL(mailIndex) table.remove(MOCK.inbox, mailIndex) end
+function MOCK_SET_INBOX_DAYS_LEFT(mailIndex, days)
+    local m = MOCK.inbox[mailIndex]
+    if m then m.daysLeft = days end
+end
+function MOCK_INBOX_ITEM_COUNT(m)
+    local n = 0
+    for _, it in pairs(m.items) do if it then n = n + 1 end end
+    return n
+end
 
 -- ── mocked WoW API the addon reads ─────────────────────────────────────────
 function time() return MOCK.now end
@@ -1108,6 +1126,64 @@ function MOCK_AUC_PLACE_BID_CALLS() return MOCK.aucPlaceBidCalls end
 function MOCK_AUC_QUERY_OWNED_CALL_COUNT() return MOCK.aucQueryOwnedCalls end
 function MOCK_SET_OWNED_AUCTIONS(rows) MOCK.aucOwnedAuctions = rows end
 function MOCK_SET_TIMELEFT_BAND_INFO(band, lo, hi) MOCK.aucTimeLeftBandInfo[band] = { lo, hi } end
+
+-- ── ADR 0337 auction ledger (harness addition) ───────────────────────────────────
+-- Measured on the Forever beta (forever_beta_1.60.1.69913_ledger_pass.json `auction`,
+-- 69977 `auction_post`): the post calls `C_AuctionHouse.PostItem(itemLocation, duration,
+-- quantity, bid, buyout)` / `PostCommodity(itemLocation, duration, quantity, unitPrice)` and
+-- the cancel call `CancelAuction(auctionID)`. The BASE calls here only count themselves: they
+-- move no money and fire no event (a spec drives AUCTION_HOUSE_AUCTION_CREATED /
+-- AUCTION_HOUSE_SHOW_ERROR / AUCTION_CANCELED and PLAYER_MONEY itself), so a dotted post-hook
+-- the addon installs wraps them. Each is a dotted `_TOGGLABLE_API` entry, so a profile that
+-- omits the name nils it (the whole namespace stays governed by "C_AuctionHouse").
+-- `C_Item.GetItemID(itemLocation)` answers the location's staged id (the client's own sell
+-- frame reads it, `Blizzard_AuctionHouseCommoditiesSellFrame.lua:86`); an ItemLocation is an
+-- opaque table built by MOCK_MAKE_ITEM_LOCATION. `MOCK.auctionReads` counts every read of the
+-- three auction-ledger accessors (C_Item.GetItemID, C_AuctionHouse.GetOwnedAuctions,
+-- GetInboxInvoiceInfo) for the "inert means no reads" spec.
+MOCK.auctionReads = 0
+MOCK.aucPostItemCalls = 0
+MOCK.aucPostCommodityCalls = 0
+MOCK.aucCancelAuctionCalls = 0
+function MOCK_MAKE_ITEM_LOCATION(itemID) return { _mockItemLocation = true, _itemID = itemID } end
+C_Item.GetItemID = function(itemLocation)
+    MOCK.auctionReads = MOCK.auctionReads + 1
+    if type(itemLocation) ~= "table" then return nil end
+    return itemLocation._itemID
+end
+C_AuctionHouse.PostItem = function(itemLocation, duration, quantity, bid, buyout)
+    MOCK.aucPostItemCalls = MOCK.aucPostItemCalls + 1
+end
+C_AuctionHouse.PostCommodity = function(itemLocation, duration, quantity, unitPrice)
+    MOCK.aucPostCommodityCalls = MOCK.aucPostCommodityCalls + 1
+end
+C_AuctionHouse.CancelAuction = function(auctionID)
+    MOCK.aucCancelAuctionCalls = MOCK.aucCancelAuctionCalls + 1
+end
+-- The 0322 owner-list mock, unchanged in what it answers; wrapped only to count the read.
+local _mockBaseGetOwnedAuctions = C_AuctionHouse.GetOwnedAuctions
+C_AuctionHouse.GetOwnedAuctions = function()
+    MOCK.auctionReads = MOCK.auctionReads + 1
+    return _mockBaseGetOwnedAuctions()
+end
+-- GetInboxInvoiceInfo(index): the staged mail's positional returns VERBATIM (a spec stages
+-- the measured tuple: a buyer item invoice reads `"buyer", name, seller, 600, 600, 0, 0, 0,
+-- 0, 0, 1, false`; the client's own reader names them `invoiceType, itemName, playerName,
+-- bid, buyout, deposit, consignment, moneyDelay, etaHour, etaMin, count, commerceAuction`,
+-- `Blizzard_MailFrame/MailFrame.lua:785`). A mail with no staged invoice answers the measured
+-- invoice-less shape (three nils then four zeros: cancellation and expiry mails, 69913/69977).
+function MOCK_SET_INBOX_INVOICE(mailIndex, inv)
+    local m = MOCK.inbox[mailIndex]
+    if m then m.invoice = inv end
+end
+function GetInboxInvoiceInfo(index)
+    MOCK.auctionReads = MOCK.auctionReads + 1
+    local m = MOCK.inbox[index]
+    if not m then return nil end
+    local inv = m.invoice
+    if inv == nil then return nil, nil, nil, 0, 0, 0, 0 end
+    return (table.unpack or unpack)(inv, 1, inv.n)
+end
 
 -- ── Item tooltip capture (ADR 0345 harness addition) ─────────────────────────
 -- C_Item.RequestLoadItemDataByID / C_Item.IsItemDataCachedByID / C_TooltipInfo.GetItemByID
@@ -1723,7 +1799,7 @@ function GetInboxHeaderInfo(index)
     if not m then return end
     -- packageIcon, stationeryIcon, sender, subject, money, cod, daysLeft, itemCount, wasRead
     return nil, nil, m.sender, m.subject or "Subject", m.money or 0, m.cod or 0,
-           m.daysLeft, #m.items, m.wasRead
+           m.daysLeft, MOCK_INBOX_ITEM_COUNT(m), m.wasRead
 end
 -- Classic GetInboxItem(index, itemIndex) -> name, itemID, itemTexture, count, quality, canUse.
 -- Returns nil for a money-only mail slot (no attachment) — the gotcha-1 gate input.
@@ -4598,6 +4674,12 @@ local _TOGGLABLE_API = {
     -- C_Item/C_AuctionHouse family (0321 D1) -- present on Forever, absent from
     -- every `classic_era*` profile.
     "C_Item.DoesItemExistByID",
+    -- ADR 0337 (auction ledger): the post and cancel calls the ledger post-hooks, the item id
+    -- of the posted location and the mail invoice accessor, measured PRESENT on the Forever
+    -- beta (69913 ledger_pass `auction`), unmeasured on Era (out of scope). The owner list
+    -- (`C_AuctionHouse.GetOwnedAuctions`) stays governed by the namespace entry, as 0322 left it.
+    "C_AuctionHouse.PostItem", "C_AuctionHouse.PostCommodity", "C_AuctionHouse.CancelAuction",
+    "C_Item.GetItemID", "GetInboxInvoiceInfo",
 }
 local function _nilTogglableApi(name)
     local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
@@ -6795,6 +6877,102 @@ class Addon:
         self.g.MOCK_MAIL_CLEAR_FRAME()
         self.fire("MAIL_FAILED")
 
+    # received-mail confirmation (ADR 0399) -----------------------------------
+    def inbox_clear_attachment(self, index: int, item_index: int) -> None:
+        """The server hands over one attachment: slot ``(index, item_index)`` becomes a hole
+        (``GetInboxItem`` answers nil, the header's itemCount no longer counts it). Header
+        fields are untouched and the other attachments do not shift."""
+        self.g.MOCK_CLEAR_INBOX_ITEM(index, item_index)
+
+    def inbox_remove_mail(self, index: int) -> None:
+        """Remove one mail from the inbox cache: every later mail shifts down one index."""
+        self.g.MOCK_REMOVE_INBOX_MAIL(index)
+
+    def inbox_set_days_left(self, index: int, days) -> None:
+        """Rewrite one staged mail's ``daysLeft`` header (a later inbox packet's countdown)."""
+        self.g.MOCK_SET_INBOX_DAYS_LEFT(index, days)
+
+    def confirm_collected(self, index: int | None = None, item_index: int | None = None) -> None:
+        """The server's ack for a collect: clear the named attachment (every attachment of
+        every mail when ``index`` is None; every attachment of that mail when ``item_index``
+        is None), then fire ``MAIL_INBOX_UPDATE``."""
+        if index is None:
+            for i in range(1, int(self.g.GetInboxNumItems()[0]) + 1):
+                for j in range(1, 17):
+                    self.g.MOCK_CLEAR_INBOX_ITEM(i, j)
+        elif item_index is None:
+            for j in range(1, 17):
+                self.g.MOCK_CLEAR_INBOX_ITEM(index, j)
+        else:
+            self.g.MOCK_CLEAR_INBOX_ITEM(index, item_index)
+        self.fire("MAIL_INBOX_UPDATE")
+
+    def mail_failed_item(self, item_id) -> None:
+        """``MAIL_FAILED(itemID)``: the client refused a take (bag full). No send frame is
+        cleared: ``mail_failed()`` is the send-failure path and stays as it is."""
+        self.fire("MAIL_FAILED", item_id)
+
+    def register_mail_collected(self, name: str = "cb", raise_error: bool = False) -> None:
+        """Register ONE Lua spy under ``name`` with ``ns.RegisterMailCollected`` (a second
+        call with the same name re-registers the SAME function object). Each call appends
+        ``{record, mailReceivedLen, seq}`` to the per-name list, raising after recording when
+        ``raise_error``."""
+        spies = self.__dict__.setdefault("_mc_spies", {})
+        if name not in spies:
+            mk = self.lua.eval("""
+function(g, name, raise_error)
+    g.MOCK_MC = g.MOCK_MC or { seq = 0, calls = {} }
+    local st = g.MOCK_MC
+    st.calls[name] = st.calls[name] or {}
+    return function(record)
+        st.seq = st.seq + 1
+        local copy = {}
+        for k, v in pairs(record) do copy[k] = v end
+        if type(record.invoice) == "table" then
+            local inv = {}
+            for k, v in pairs(record.invoice) do inv[k] = v end
+            copy.invoice = inv
+        end
+        local n = 0
+        for _, ch in pairs(g.CharacterTrackerDB and g.CharacterTrackerDB.chars or {}) do
+            if ch.mailReceived and #ch.mailReceived > n then n = #ch.mailReceived end
+        end
+        local lst = st.calls[name]
+        lst[#lst + 1] = { record = copy, mailReceivedLen = n, seq = st.seq }
+        if raise_error then error("boom from " .. name) end
+    end
+end
+""")
+            spies[name] = (mk(self.g, name, bool(raise_error)), raise_error)
+        self._ns.RegisterMailCollected(spies[name][0])
+
+    def mail_collected_calls(self, name: str = "cb") -> list[dict]:
+        """The calls the ``register_mail_collected(name)`` spy recorded, in call order, as
+        ``{record: dict, mailReceivedLen: int, seq: int}``; ``record['invoice']`` is a list by
+        positions 1..n (None for holes) or None."""
+        st = self.g.MOCK_MC
+        if st is None or st.calls[name] is None:
+            return []
+        out = []
+        lst = st.calls[name]
+        for i in range(1, len(lst) + 1):
+            c = lst[i]
+            rec = {}
+            for k, v in c.record.items():
+                if k == "invoice" and v is not None:
+                    n = int(v["n"]) if v["n"] is not None else max(int(x) for x in v.keys() if x != "n")
+                    v = [v[j] for j in range(1, n + 1)]
+                rec[k] = v
+            # A Lua nil field is an ABSENT key, so a record whose invoice / wasRead /
+            # subject / sender is nil (ADR 0399 R4: "invoice is nil when there is no
+            # invoice") would otherwise be missing the key; a spec pins `is None`.
+            for k in ("index", "itemIndex", "ts", "sender", "subject", "itemId", "name", "qty",
+                      "daysLeft", "wasRead", "money", "cod", "itemCount", "invoice"):
+                rec.setdefault(k, None)
+            out.append({"record": rec, "mailReceivedLen": int(c.mailReceivedLen),
+                        "seq": int(c.seq)})
+        return out
+
     def remove_attachments_max_send(self) -> None:
         """Nil the client constant ``ATTACHMENTS_MAX_SEND`` (a client that does not define it)."""
         self.g.ATTACHMENTS_MAX_SEND = None
@@ -6812,6 +6990,86 @@ class Addon:
                 entry["items"] = [dict(entry["items"][i]) for i in sorted(entry["items"])]
             out.append(entry)
         return out
+
+    # auction ledger (ADR 0337) ------------------------------------------------
+    def make_item_location(self, item_id):
+        """An opaque ItemLocation stand-in whose ``C_Item.GetItemID`` answers `item_id`
+        (``None`` -> nil, ``"secret"`` -> the secret sentinel, any other value verbatim)."""
+        return self.g.MOCK_MAKE_ITEM_LOCATION(self._taxi_val(item_id))
+
+    def post_item(self, location, duration, quantity, bid, buyout) -> None:
+        """Call ``C_AuctionHouse.PostItem(itemLocation, duration, quantity, bid, buyout)``
+        directly (the post-hook fires; no money moves, no event). Any argument may be ``None``
+        (nil) or ``"secret"``."""
+        v = self._taxi_val
+        self.g.C_AuctionHouse.PostItem(location, v(duration), v(quantity), v(bid), v(buyout))
+
+    def post_commodity(self, location, duration, quantity, unit_price) -> None:
+        """Call ``C_AuctionHouse.PostCommodity(itemLocation, duration, quantity, unitPrice)``
+        directly (the post-hook fires; no money moves, no event)."""
+        v = self._taxi_val
+        self.g.C_AuctionHouse.PostCommodity(location, v(duration), v(quantity), v(unit_price))
+
+    def cancel_auction(self, auction_id) -> None:
+        """Call ``C_AuctionHouse.CancelAuction(auctionID)`` directly (the post-hook fires; no
+        event: a spec fires ``auction_canceled`` itself)."""
+        self.g.C_AuctionHouse.CancelAuction(self._taxi_val(auction_id))
+
+    def set_owned_auctions(self, rows) -> None:
+        """What ``C_AuctionHouse.GetOwnedAuctions()`` answers: a list of owner-list rows in the
+        measured shape (``{"auctionID", "itemKey": {"itemID", ...}, "quantity",
+        "buyoutAmount", "timeLeftSeconds", "status"}``), nested dicts converted to Lua tables
+        (a ``None`` field is absent)."""
+        self.g.MOCK_SET_OWNED_AUCTIONS(self._py_to_lua(list(rows or [])))
+
+    def auction_created(self, auction_id) -> None:
+        """Fire ``AUCTION_HOUSE_AUCTION_CREATED(auctionID)``."""
+        self.fire("AUCTION_HOUSE_AUCTION_CREATED", auction_id)
+
+    def auction_error(self, code: int = 10) -> None:
+        """Fire ``AUCTION_HOUSE_SHOW_ERROR(code)`` (10 is the measured ``DatabaseError``)."""
+        self.fire("AUCTION_HOUSE_SHOW_ERROR", code)
+
+    def auction_canceled(self, arg=111) -> None:
+        """Fire ``AUCTION_CANCELED(arg)`` (measured 111 on 69913, the auction id on 69977, and
+        0 or a bought auction's id after a purchase)."""
+        self.fire("AUCTION_CANCELED", arg)
+
+    def set_inbox_invoice(self, index: int, returns) -> None:
+        """Stage what ``GetInboxInvoiceInfo(index)`` answers for an inbox mail already staged
+        with ``set_inbox``: ``returns`` is the positional return tuple VERBATIM (``None``
+        entries are nils, ``"secret"`` the secret sentinel). ``returns=None`` restores the
+        measured invoice-less shape (three nils then four zeros), which every mail without a
+        staged invoice answers."""
+        if returns is None:
+            self.g.MOCK_SET_INBOX_INVOICE(index, None)
+            return
+        t = self.lua.table()
+        for i, v in enumerate(returns, start=1):
+            if v is not None:
+                t[i] = self._taxi_val(v)
+        t["n"] = len(returns)
+        self.g.MOCK_SET_INBOX_INVOICE(index, t)
+
+    def auction_base_calls(self) -> dict:
+        """How many times each BASE auction call ran (proves the ledger hooks are post-hooks)."""
+        m = self.g.MOCK
+        return {"post_item": int(m.aucPostItemCalls),
+                "post_commodity": int(m.aucPostCommodityCalls),
+                "cancel": int(m.aucCancelAuctionCalls)}
+
+    def auction_api_reads(self) -> int:
+        """Reads so far of ``C_Item.GetItemID``, ``C_AuctionHouse.GetOwnedAuctions`` and
+        ``GetInboxInvoiceInfo`` (the "inert means no reads" spec diffs it)."""
+        return int(self.g.MOCK.auctionReads)
+
+    def auction_ledger(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's ``["auctionLedger"]`` ring (ADR 0337) as a Python list in key order;
+        empty when the section is unwritten."""
+        raw = self.char(realm, name).get("auctionLedger")
+        if not isinstance(raw, dict):
+            return []
+        return [dict(raw[k]) for k in sorted(raw)]
 
     # trades ledger (ADR 0366) -------------------------------------------------
     def set_trade_partner(self, guid, name=None, surname=None, name_secret: bool = False) -> None:

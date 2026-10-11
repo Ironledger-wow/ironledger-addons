@@ -57,7 +57,7 @@ local _, ns = ...
 --   ["groupSessions"]— world group-formation episode ledger    (ADR 0128; always-on GROUP_ROSTER_UPDATE, open-world only (not in any instance); {startTs, endTs, zone, members=[{guid,name,class,level,self}]}, ring capped GROUP_SESSION_CAP, append-only)
 --   ["skill_events"]— per-point skill-up event stream            (ADR 0116; CHAT_MSG_SKILL primary + SKILL_LINES_CHANGED diff safety net; {ts, skill, level}, ring capped SKILL_EVENT_CAP, append-only)
 --   ["flightpoints"]— known flight-point set (latest-wins, accumulate-by-name MAP)  (ADR 0127; TAXIMAP_OPENED, merge-accumulate — never cleared; taxi SPEND is intentionally NOT captured here, it is canonical in Journalator's journal_taxi, ADR 0158)
---   ["mailReceived"]— received-mail item-inflow ledger              (ADR 0129/0243; TakeInboxItem/AutoLootMailItem post-hooks; {ts, sender, itemId, name, qty, subject}, ring capped MAIL_RECEIVED_CAP, append-only)
+--   ["mailReceived"]— received-mail item-inflow ledger              (ADR 0129/0243/0399; TakeInboxItem/AutoLootMailItem post-hooks arm a pending collection per slot and MAIL_INBOX_UPDATE commits it once the slot is empty or changed, MAIL_CLOSED/PLAYER_LOGOUT/MAIL_FAILED(itemID) drop it; {ts, sender, itemId, name, qty, subject, daysLeft, wasRead}, ring capped MAIL_RECEIVED_CAP, append-only)
 --   ["mailMoney"]— received-mail cash-receipt ledger                 (ADR 0202; TakeInboxMoney post-hook; {ts, sender, money, subject, cod}, ring capped MAIL_MONEY_CAP, append-only)
 --   ["respecs"]      — talent-respec history (abandoned build + cost)  (ADR 0115; ADR 0356 D6/R2: one entry per REGRESSED SPEC GROUP carrying `specGroup`, moneyAfter re-read at the first PLAYER_MONEY within 2 s of detection; fires INSIDE the CHARACTER_POINTS_CHANGED/PLAYER_TALENT_UPDATE handler, BEFORE the ["talents"] latest-wins overwrite, whenever total spent points regress; {ts, moneyBefore, moneyAfter, priorBuild={tabs={…}}}, unbounded-enough ring — respec_index is a STABLE position, never renumbered, append-only)
 --   ["guild"]        — own guild affiliation (latest-wins)             (ADR 0123; always-on PLAYER_GUILD_UPDATE + PLAYER_LOGIN call GuildRoster(), snapshotted in GUILD_ROSTER_UPDATE; {ts, guildName, rankName, rankIndex}, nil-safe: unguilded writes no block)
@@ -151,7 +151,8 @@ local _, ns = ...
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 89  -- ADR 0337: the ["mailSentLedger"] sent-mail ledger (MailSentLedger.lua)
+local SCHEMA_VERSION = 91  -- ADR 0399: a mail collection is recorded when the server confirms it; the file holds one entry per confirmed collection
+-- (89) ADR 0337: the ["mailSentLedger"] sent-mail ledger (MailSentLedger.lua)
 -- (88) ADR 0337: the vendor ledger
 -- (87) ADR 0366: the ["tradeLedger"] trades ledger (TradeLedger.lua)
 -- (86) ADR 0383: a death ends when the character is alive again; deaths carry releaseTs and rezRule
@@ -1757,14 +1758,6 @@ end
 -- stale snapshot is left intact, bank/auction-style). An empty inbox while the mailbox
 -- IS open is a genuine "nothing to collect" and clears the section.
 local mailOpen = false
--- Per-inbox-slot double-capture guard (ADR 0247). captureMailReceived is a post-hook
--- that reads the inbox slot synchronously, and the slot still holds its attachment
--- until the server's ack (MAIL_INBOX_UPDATE) — so a retried hook call over the SAME
--- unchanged slot (an "open all mail" retry, or both hooks firing over one attachment)
--- re-reads and would re-append it. Keyed "index|itemIndex" -> a content fingerprint of
--- what was last recorded for that slot; wiped wholesale on MAIL_INBOX_UPDATE/MAIL_CLOSED,
--- at which point a slot is a genuinely fresh occupancy again.
-local mailGuard = {}
 -- The current open dungeon/raid run, if any (ADR 0108). Forward-declared here, above
 -- captureLoot, because the loot handler stamps the run's instanceID onto each pickup
 -- (dungeon-attributed loot). The run state machine that owns it is defined far below.
@@ -1792,35 +1785,109 @@ end
 -- losing receipts): it is captured first-party below by captureMailMoney, a sibling hook
 -- on TakeInboxMoney. `ts` defaults to time() but may be passed explicitly so every item
 -- collected by one AutoLootMailItem call shares the SAME timestamp (gotcha 2).
--- `captureMailReceived`/`captureMailMoney` are called only by the hook installers right
+-- `armMailReceived`/`captureMailMoney` are called only by the hook installers right
 -- below each of them, so neither needs to escape this block at all (ADR 0331: a
 -- `do...end` block costs no upvalues, so its locals stop counting once `end` is reached).
 do
-    local function captureMailReceived(index, itemIndex, ts)
+    -- ADR 0399: a hook-time read is a PENDING collection, committed only when the server's
+    -- ack (MAIL_INBOX_UPDATE) shows the attachment gone. Pending entries live in memory,
+    -- keyed "index|itemIndex", and are never written to CharacterTrackerDB.
+    local mailPending = {}
+    local mailSeq = 0
+    local mailCollectedFns = {}
+
+    local function packN(...) return { n = select("#", ...), ... } end
+
+    -- R4: nil when the accessor is absent or its first return (the invoice type) is nil.
+    local function readInvoice(index)
+        if type(GetInboxInvoiceInfo) ~= "function" then return nil end
+        local ok, r = pcall(function() return packN(GetInboxInvoiceInfo(index)) end)
+        if not ok or r[1] == nil then return nil end
+        return r
+    end
+
+    local function armMailReceived(index, itemIndex, ts)
+        local key = index .. "|" .. itemIndex
+        if mailPending[key] then return end  -- a second hook over a pending slot changes nothing
         local name, itemID, _, count = GetInboxItem(index, itemIndex)
-        local _, _, sender, subject, _, _, daysLeft, _, wasRead = GetInboxHeaderInfo(index)
+        local _, _, sender, subject, money, cod, daysLeft, itemCount, wasRead = GetInboxHeaderInfo(index)
         local link = GetInboxItemLink and GetInboxItemLink(index, itemIndex)
         local itemId = itemID or itemIdFromLink(link)
         if itemId == nil then return end  -- money-only slot: no attachment to record (gotcha 1)
+        mailSeq = mailSeq + 1
+        mailPending[key] = {
+            index = index, itemIndex = itemIndex, seq = mailSeq,
+            money = money, cod = cod, itemCount = itemCount,
+            invoice = readInvoice(index),
+            row = { ["ts"] = ts or time(), ["sender"] = sender, ["itemId"] = itemId,
+                    ["name"] = name, ["qty"] = count, ["subject"] = subject,
+                    ["daysLeft"] = daysLeft, ["wasRead"] = wasRead },
+        }
+    end
 
-        -- Double-capture guard (ADR 0247): a fingerprint of what this slot last recorded,
-        -- built nil-safe (sender/subject can legitimately be nil) so a mismatched retry
-        -- over the SAME still-populated slot returns without appending. The guard is keyed
-        -- per slot, not globally, so distinct slots (a two-attachment mail, seven identical
-        -- mails at seven indices) are unaffected; it is cleared wholesale elsewhere on
-        -- MAIL_INBOX_UPDATE/MAIL_CLOSED, at which point the slot is a fresh occupancy.
-        local key = index .. "|" .. itemIndex
-        local fp = (sender or "") .. "|" .. (subject or "") .. "|" .. tostring(itemId) .. "|" .. tostring(count)
-        if mailGuard[key] == fp then return end  -- same attachment already recorded for this slot
+    -- D2, written once: a pending collection is still UNCONFIRMED while the slot reads the
+    -- same attachment (item, count, sender, subject, countdown) under a live header.
+    local function slotUnchanged(p)
+        local row = p.row
+        local _, itemID, _, count = GetInboxItem(p.index, p.itemIndex)
+        local pkg, _, sender, subject, _, _, daysLeft = GetInboxHeaderInfo(p.index)
+        local itemId = itemID
+        if itemId == nil and GetInboxItemLink then
+            itemId = itemIdFromLink(GetInboxItemLink(p.index, p.itemIndex))
+        end
+        local headerGone = pkg == nil and sender == nil and subject == nil and daysLeft == nil
+        return itemId ~= nil and not headerGone and itemId == row.itemId
+            and count == row.qty and sender == row.sender and subject == row.subject
+            and daysLeft == row.daysLeft
+    end
 
+    -- Append the confirmed collection to the ledger and notify the D4 callbacks.
+    local function commitCollection(p)
+        local row = p.row
         local c = entry()
         local log = c["mailReceived"]
         if type(log) ~= "table" then log = {}; c["mailReceived"] = log end
-        log[#log + 1] = { ["ts"] = ts or time(), ["sender"] = sender, ["itemId"] = itemId,
-                          ["name"] = name, ["qty"] = count, ["subject"] = subject,
-                          ["daysLeft"] = daysLeft, ["wasRead"] = wasRead }
+        log[#log + 1] = { ["ts"] = row.ts, ["sender"] = row.sender, ["itemId"] = row.itemId,
+                          ["name"] = row.name, ["qty"] = row.qty, ["subject"] = row.subject,
+                          ["daysLeft"] = row.daysLeft, ["wasRead"] = row.wasRead }
         while #log > MAIL_RECEIVED_CAP do table.remove(log, 1) end
-        mailGuard[key] = fp
+        for _, fn in ipairs(mailCollectedFns) do
+            pcall(fn, { index = p.index, itemIndex = p.itemIndex, ts = row.ts,
+                        sender = row.sender, subject = row.subject, itemId = row.itemId,
+                        name = row.name, qty = row.qty, daysLeft = row.daysLeft,
+                        wasRead = row.wasRead, money = p.money, cod = p.cod,
+                        itemCount = p.itemCount, invoice = p.invoice })
+        end
+    end
+
+    -- Re-read every pending slot (MAIL_INBOX_UPDATE); commit the ones whose attachment is
+    -- gone or changed, keep the rest. Commits run in arming order (R1). Reachable from the
+    -- event table below via ns (this block's locals end at its `end`).
+    ns.mailPendingCommit = function()
+        local order = {}
+        for key, p in pairs(mailPending) do order[#order + 1] = { key = key, p = p } end
+        table.sort(order, function(x, y) return x.p.seq < y.p.seq end)
+        for _, o in ipairs(order) do
+            if not slotUnchanged(o.p) then
+                mailPending[o.key] = nil
+                commitCollection(o.p)
+            end
+        end
+    end
+    -- MAIL_CLOSED / PLAYER_LOGOUT: nothing can confirm a pending entry any more.
+    ns.mailPendingDropAll = function() mailPending = {} end
+    -- MAIL_FAILED(itemID): the client refused the take; drop that item's pending entries.
+    ns.mailPendingDropItem = function(itemId)
+        if itemId == nil then return end
+        for key, p in pairs(mailPending) do
+            if p.row.itemId == itemId then mailPending[key] = nil end
+        end
+    end
+    -- D4: ledger files register a callback run once per committed collection.
+    ns.RegisterMailCollected = function(fn)
+        if type(fn) ~= "function" then return end
+        for _, f in ipairs(mailCollectedFns) do if f == fn then return end end
+        mailCollectedFns[#mailCollectedFns + 1] = fn
     end
 
     -- Hook TakeInboxItem/AutoLootMailItem to snapshot the attachment BEFORE the server
@@ -1828,22 +1895,19 @@ do
     -- global function and hooksecurefunc exist).
     if TakeInboxItem and hooksecurefunc then
         hooksecurefunc("TakeInboxItem", function(index, itemIndex)
-            captureMailReceived(index, itemIndex)
+            armMailReceived(index, itemIndex)
         end)
     end
     if AutoLootMailItem and hooksecurefunc then
         hooksecurefunc("AutoLootMailItem", function(index)
             -- AutoLootMailItem takes only (index) and collects ALL of that mail's
-            -- attachments at once, so iterate the attachment slots — bounded by
-            -- ATTACHMENTS_MAX_RECEIVE (the SAME bound snapshotInbox uses), NOT
-            -- GetInboxNumItems() (that is the mail COUNT, not the per-mail attachment
-            -- count). Every item shares ONE ts (gotcha 2); nil-item slots (past the
-            -- mail's real attachment count) are skipped naturally by
-            -- captureMailReceived's itemId == nil gate.
+            -- attachments at once, so iterate the attachment slots, bounded by
+            -- ATTACHMENTS_MAX_RECEIVE (the SAME bound snapshotInbox uses). Every item
+            -- shares ONE ts; nil-item slots are skipped by armMailReceived's itemId gate.
             local ts = time()
             local maxAttach = ATTACHMENTS_MAX_RECEIVE or 16
             for a = 1, maxAttach do
-                captureMailReceived(index, a, ts)
+                armMailReceived(index, a, ts)
             end
         end)
     end
@@ -5379,6 +5443,7 @@ local handlers = {
     -- ADR 0331 D1: same isolation as the login sweep -- each teardown step runs through
     -- the guard, so one throwing facet doesn't cost the rest of the flush.
     PLAYER_LOGOUT = function()
+        ns.mailPendingDropAll()      -- ADR 0399 D2: an unconfirmed collection is never written at logout
         consumableUse.pending = {}   -- ADR 0352 D4: a pending use is never written at logout
         ns.resetEventKill()          -- ADR 0355 R5: a pending kill signal settles nothing
         guarded(closeDeathWith, nil)
@@ -5502,11 +5567,13 @@ local handlers = {
         guarded(captureMail)
         if C_Timer and C_Timer.After then C_Timer.After(0.3, function() guarded(captureMail) end) end
     end,
-    -- Both handlers also wipe the ADR 0247 double-capture guard wholesale, UNCONDITIONALLY
-    -- (independent of mailOpen) -- MAIL_INBOX_UPDATE is the server's ack that slot contents
-    -- have re-shuffled, and MAIL_CLOSED is the other point a reopened mailbox starts fresh.
-    MAIL_CLOSED = function() mailOpen = false; mailGuard = {} end,
-    MAIL_INBOX_UPDATE = function() mailGuard = {}; guarded(captureMail) end,
+    -- ADR 0399: MAIL_INBOX_UPDATE is the server's ack, so it commits pending collections
+    -- UNCONDITIONALLY (independent of mailOpen); MAIL_CLOSED drops them (nothing can confirm
+    -- them any more); MAIL_FAILED(itemID) drops that item's pending entries (no argument,
+    -- the send-failure path, drops nothing).
+    MAIL_CLOSED = function() mailOpen = false; ns.mailPendingDropAll() end,
+    MAIL_INBOX_UPDATE = function() guarded(ns.mailPendingCommit); guarded(captureMail) end,
+    MAIL_FAILED = function(itemId) ns.mailPendingDropItem(itemId) end,
     -- XP-gain ledger (ADR 0117): each XP grant (kill or exploration) appends to
     -- ["xp_gains"]; PLAYER_XP_UPDATE maintains the in-memory running total only.
     CHAT_MSG_COMBAT_XP_GAIN = captureXpGain,
