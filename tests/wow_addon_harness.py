@@ -5057,7 +5057,8 @@ class Addon:
         per line, an empty table as `{` / `}`), so REAL addon output can be written to a file
         and fed to `parse_file` / `parse_root` / the ingest modules."""
         def esc(v: str) -> str:
-            return v.replace("\\", "\\\\").replace('"', '\\"')
+            return (v.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+                    .replace("\r", "\\r"))
 
         def scalar(v) -> str:
             if isinstance(v, bool):

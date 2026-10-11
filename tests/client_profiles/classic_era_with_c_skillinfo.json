@@ -94,7 +94,12 @@
     "C_MerchantFrame.GetItemInfo",
     "C_MerchantFrame.SellAllJunkItems",
     "C_MerchantFrame.GetNumJunkItems",
-    "C_Container.UseContainerItem"
+    "C_Container.UseContainerItem",
+    "SendMail",
+    "GetSendMailMoney",
+    "GetSendMailCOD",
+    "GetSendMailPrice",
+    "GetSendMailItem"
   ],
   "unknown_events": [
     "BANK_TABS_CHANGED",

@@ -80,6 +80,7 @@ local _, ns = ...
 --   ["trainerLedger"] — trainer ledger (append-only)                    (ADR 0336; written by TrainerLedger.lua, ONLY while the global `Journalator` is nil; a BuyTrainerService post-hook reads the service, cost, skill line, trainer GUID and balance; a free service commits at once, a paid one is queued and committed by a PLAYER_MONEY fall within TRAINER_WINDOW_SEC: {ts, service, profession?, copper, npcId?}, copper is the hook cost never the money delta, ring capped TRAINER_LEDGER_CAP)
 --   ["tradeLedger"]  — trades ledger (append-only)                      (ADR 0366; written by TradeLedger.lua, ONLY while the global `Journalator` is nil; TRADE_SHOW starts a snapshot of the partner (Player- GUID, full name) and both sides, and UI_INFO_MESSAGE 251 commits the reading taken at the last TRADE_ACCEPT_UPDATE (else the latest non-empty readings): {ts, partner?, partnerGuid?, moneyOut?, moneyIn?, items?={{side, itemId, qty}}}, ring capped TRADE_LEDGER_CAP)
 --   ["vendorLedger"] — vendor ledger (append-only)                      (ADR 0337; written by VendorLedger.lua, ONLY while the global `Journalator` is nil; BuyMerchantItem / BuybackItem / C_Container.UseContainerItem (merchant open) / C_MerchantFrame.SellAllJunkItems post-hooks queue a pending element and a PLAYER_MONEY change whose signed amount equals it (within VENDOR_COMMIT_WINDOW_SEC) books it: {ts, kind = "sale"|"buy", itemId, name?, count, copper}, copper is the hook's amount never the money delta, ring capped VENDOR_LEDGER_CAP)
+--   ["mailSentLedger"] — sent-mail ledger (append-only)                 (ADR 0337 D8; written by MailSentLedger.lua, ONLY while the global `Journalator` is nil; a SendMail post-hook reads the recipient, subject, money, COD, price and the GetSendMailItem slots 1..ATTACHMENTS_MAX_SEND into ONE pending send (a later hook replaces it) and MAIL_SEND_SUCCESS within MAIL_SENT_COMMIT_WINDOW_SEC books it, MAIL_FAILED / PLAYER_LOGOUT drop it: {ts, recipient, subject?, money, cod, postage, items?={{itemId, qty}}}, postage is price less money, the sender is the owning character, ring capped MAIL_SENT_LEDGER_CAP)
 --   ["lootLedger"]   — loot ledger (append-only)                         (ADR 0336; written by LootLedger.lua, ONLY while the global `Journalator` is nil; a window runs LOOT_OPENED..first LOOT_CLOSED, slots snapshotted at open and marked taken by LOOT_SLOT_CLEARED; one row per source GUID with a taken item or coin: {ts, sourceType = "npc"|"world"|"item" | ABSENT, npcId?, objectId?, mapId?, money?, items={{itemId?, qty}}}, ring capped LOOT_LEDGER_CAP, never a sourceName)
 --
 --   ["legacyPoints"]    — ROOT (account-wide), the Legacy System's account points reading (append-only)   (ADR 0375; written by Legacy.lua, Forever only -- D1 arm: Constants.LegacyConsts + C_Traits.GetConfigIDByTreeID both exist; one row whenever the (earned, outOf, cap) triple changes, read at PLAYER_LOGIN, the filtered TRAIT_CONFIG_UPDATED and every settled challenge walk; {ts, earned, outOf, cap, currencyId, factionId, realm, name} -- realm/name is the OBSERVING character; ring capped LEGACY_POINTS_CAP, append-only)
@@ -150,7 +151,8 @@ local _, ns = ...
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 88  -- ADR 0337: the ["vendorLedger"] vendor ledger (VendorLedger.lua)
+local SCHEMA_VERSION = 89  -- ADR 0337: the ["mailSentLedger"] sent-mail ledger (MailSentLedger.lua)
+-- (88) ADR 0337: the vendor ledger
 -- (87) ADR 0366: the ["tradeLedger"] trades ledger (TradeLedger.lua)
 -- (86) ADR 0383: a death ends when the character is alive again; deaths carry releaseTs and rezRule
 -- (85) ADR 0359: the equipment sets, the swap ledger and the loadout stamp on deaths and kill XP
@@ -303,6 +305,13 @@ do
               "BuybackItem", "GetBuybackItemInfo", "GetBuybackItemLink",
               "C_Container.UseContainerItem", "C_Container.GetContainerNumSlots",
               "C_Container.GetContainerItemInfo" },
+        } },
+        -- ADR 0337 (sent mail, D8): the hooked send call, its four frame accessors and the confirm
+        -- event are required; MAIL_FAILED only drops a pending send early (the window does too),
+        -- so a client without it still captures.
+        ["mailSentLedger"] = { alts = {
+            { "event:MAIL_SEND_SUCCESS", "SendMail", "GetSendMailMoney", "GetSendMailCOD",
+              "GetSendMailPrice", "GetSendMailItem" },
         } },
         -- ADR 0375 D1: the Legacy System (account points, per-character build and the
         -- Legacy Challenges walk, all gated together by Legacy.lua's own `legacyArmed()`),
