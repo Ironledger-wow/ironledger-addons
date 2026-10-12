@@ -162,6 +162,7 @@ end
 -- app/ingest_stats.py (["stats"] -> character_stats, the resolved stat-sheet snapshot).
 -- app/ingest_pets.py (["pets"] -> character_pet/character_pet_spell/character_pet_action_slot/
 --   character_pet_stats, ADR 0394).
+-- app/ingest_currency.py (["currencies"] -> character_currency/account_currency, ADR 0396).
 -- app/ingest_weapon_skills.py (["weapon_skills"] -> character_weapon_skill).
 -- app/ingest_actionbars.py (["actionbars"]/["uiframes"]/["editmode"] -> character_action_slot/
 --   character_action_bar/character_ui_viewport/character_editmode_system, ADR 0260).
@@ -177,7 +178,8 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 98  -- ADR 0394: Warlock demons are captured in ["pets"]
+local SCHEMA_VERSION = 99  -- ADR 0396: currencies beyond gold are captured in ["currencies"]
+-- (98) ADR 0394: Warlock demons are captured in ["pets"]
 -- (97) ADR 0391: item durability is captured in ["durability"] and ["durabilityLog"]
 -- (96) ADR 0389: auction sales are captured in ["auctionLedger"]
 -- (95) ADR 0393: the hearthstone cooldown is captured in ["hearth"]
@@ -262,6 +264,18 @@ do
         return ok and not ns.isSecret(classId) and classId == WARLOCK_CLASS_ID
     end
     ns.playerIsWarlock = playerIsWarlock
+    -- ADR 0396 D5: the currency catalog entry for the RUNNING client version (the first return
+    -- of GetBuildInfo, "1.60.1"). The generated CurrencyCatalog.lua is a requirement of the
+    -- currencies facet, named `CharacterTrackerCurrencyCatalog[<version>]` in the report. An
+    -- entry that exists but is the empty string is available (the run found nothing visible).
+    local CATALOG_GLOBAL = "CharacterTrackerCurrencyCatalog"
+    local currencyVersion = type(GetBuildInfo) == "function" and (GetBuildInfo()) or nil
+    ns.currencyCatalogEntry = function()
+        local catalog = _G[CATALOG_GLOBAL]
+        local entry = type(catalog) == "table" and catalog[currencyVersion] or nil
+        if type(entry) == "string" then return entry end
+        return nil
+    end
     local FACETS = {
         ["questlog"] = { alts = {
             { "C_QuestLog.GetNumQuestLogEntries", "C_QuestLog.GetInfo", "C_QuestLog.IsComplete",
@@ -297,6 +311,12 @@ do
               "C_SpecializationInfo.GetActiveSpecGroup",
               "C_SpecializationInfo.GetCombatConfigIDForSpecGroup" },
             { "GetNumTalentTabs", "GetTalentTabInfo", "GetTalentInfo" },
+        } },
+        -- ADR 0396 D5: currencies beyond gold. The by-id read and the generated catalog entry
+        -- for the running version are both required (the catalog is the host step's output).
+        ["currencies"] = { alts = {
+            { "C_CurrencyInfo.GetCurrencyInfo",
+              CATALOG_GLOBAL .. "[" .. tostring(currencyVersion) .. "]" },
         } },
         ["pvpStanding"] = { alts = {
             { "C_MajorFactions.GetMajorFactionProgressionInfo" },   -- ADR 0357 D1: Forever rank points
@@ -438,6 +458,9 @@ do
         local event = name:match("^event:(.+)$")
         if event then
             return ignoreEvents or capture.events[event] == true
+        end
+        if name:sub(1, #CATALOG_GLOBAL + 1) == CATALOG_GLOBAL .. "[" then
+            return ns.currencyCatalogEntry() ~= nil
         end
         local v = _G
         for segment in name:gmatch("[^%.]+") do

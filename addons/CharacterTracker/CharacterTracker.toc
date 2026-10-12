@@ -6,6 +6,7 @@
 
 Libs\LibStub\LibStub.lua
 Libs\LibCaptureTooltip-1.0\LibCaptureTooltip-1.0.lua
+CurrencyCatalog.lua
 CharacterTracker.lua
 Durability.lua
 QuestLedger.lua
@@ -20,3 +21,4 @@ MailSentLedger.lua
 AuctionLedger.lua
 Legacy.lua
 Pets.lua
+Currencies.lua
