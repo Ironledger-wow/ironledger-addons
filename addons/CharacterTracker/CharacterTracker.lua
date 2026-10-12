@@ -180,7 +180,8 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 102  -- ADR 0404: a mail collection is confirmed by the bag/balance rise
+local SCHEMA_VERSION = 103  -- ADR 0394 ruling 8: the pet bar keeps the icon and label the client draws
+-- (102) ADR 0404: a mail collection is confirmed by the bag/balance rise
 -- (100) ADR 0395: map exploration is captured in ["exploration"]
 -- (99) ADR 0396: currencies beyond gold are captured in ["currencies"]
 -- (98) ADR 0394: Warlock demons are captured in ["pets"]

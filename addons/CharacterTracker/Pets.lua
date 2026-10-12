@@ -90,12 +90,29 @@ local function readSpells()
     return spells
 end
 
+-- A client global that holds a non-empty string (a command slot's icon path or label), else nil.
+local function globalString(key)
+    if type(key) ~= "string" then return nil end
+    local v = _G[key]
+    if isSecret(v) or type(v) ~= "string" or v == "" then return nil end
+    return v
+end
+
+-- The lower-cased basename of an icon path, extension stripped:
+-- "Interface\\Icons\\Ability_GhoulFrenzy" -> "ability_ghoulfrenzy".
+local function iconBasename(path)
+    local base = path:match("[^\\/]*$") or path
+    base = base:gsub("%.%w+$", ""):lower()
+    if base == "" then return nil end
+    return base
+end
+
 -- The ten pet-bar slots; an empty slot is {}. Returns the bar, or nil on a secret value.
 local function readBar()
     local bar = {}
     for i = 1, NUM_PET_ACTION_SLOTS do
-        local ok, name, _, isToken, _, allowed, enabled, spellId = pcall(GetPetActionInfo, i)
-        if ok and (isSecret(name) or isSecret(isToken) or isSecret(allowed) or isSecret(enabled)
+        local ok, name, texture, isToken, _, allowed, enabled, spellId = pcall(GetPetActionInfo, i)
+        if ok and (isSecret(name) or isSecret(texture) or isSecret(isToken) or isSecret(allowed) or isSecret(enabled)
                    or isSecret(spellId)) then
             return nil
         end
@@ -104,7 +121,17 @@ local function readBar()
                 ["name"] = ns.cleanString(name), ["spellId"] = ns.cleanNumber(spellId),
                 ["autoCastAllowed"] = allowed == true, ["autoCastEnabled"] = enabled == true,
             }
-            if isToken then slot["isToken"] = true end
+            if isToken then
+                -- ADR 0394 ruling 8: `texture` and `name` are global NAMES on a command slot.
+                slot["isToken"] = true
+                local path = globalString(texture)
+                slot["icon"] = path and iconBasename(path) or nil
+                slot["label"] = globalString(name)
+            else
+                -- ... and the icon FileDataID on a spell slot (0 or negative means no icon).
+                local fdid = ns.cleanNumber(texture)
+                if fdid and fdid > 0 then slot["iconFileId"] = fdid end
+            end
             bar[i] = slot
         else
             bar[i] = {}
