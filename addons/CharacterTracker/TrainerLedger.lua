@@ -34,12 +34,6 @@ local onLedgerHook = ns.onLedgerHook
 
 local queue = {}   -- oldest first: { ts, service, profession, cost, npcId, balance }
 
--- A non-empty, non-secret string, else nil.
-local function cleanString(v)
-    if type(v) ~= "string" or v == "" or ns.isSecret(v) then return nil end
-    return v
-end
-
 -- A Creature GUID's npc id (the 6th dash-separated part of a 7-part GUID), else nil.
 local function creatureId(guid)
     local kind, id = ns.parseGuid(guid)
@@ -63,7 +57,7 @@ end
 
 onLedgerHook("BuyTrainerService", function(index)
     local okName, name = pcall(GetTrainerServiceInfo, index)
-    local service = okName and cleanString(name) or nil
+    local service = okName and ns.cleanString(name) or nil
     if not service then return end
     local okCost, rawCost = pcall(GetTrainerServiceCost, index)
     local cost = okCost and ns.cleanNumber(rawCost) or nil
@@ -72,7 +66,7 @@ onLedgerHook("BuyTrainerService", function(index)
     local profession = nil
     if GetTrainerServiceSkillLine then
         local ok, line = pcall(GetTrainerServiceSkillLine, index)
-        if ok then profession = cleanString(line) end
+        if ok then profession = ns.cleanString(line) end
     end
     local npcId = nil
     if UnitGUID then

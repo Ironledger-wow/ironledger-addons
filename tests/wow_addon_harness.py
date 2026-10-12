@@ -27,6 +27,7 @@ under test.
 """
 from __future__ import annotations
 
+import copy
 import json
 import re
 from pathlib import Path
@@ -4876,6 +4877,89 @@ function MOCK_SET_CURRENCY_RAISES(id, flag) MOCK.currency.raises[id] = flag or n
 function MOCK_CURRENCY_CALLS() return MOCK.currency.calls end
 function MOCK_CURRENCY_RESET_CALLS() MOCK.currency.calls = {} end
 
+-- ── ADR 0392 (group loot rolls): C_LootHistory ──────────────────────────────────────────────
+-- The client's loot history, staged from Python (`Addon.set_loot_history`). Every getter builds
+-- FRESH tables on each call (the client re-sorts `rollInfos` between reads), `winner` / `currentLeader`
+-- are the matching roll-info TABLE (LootHistoryDocumentation.lua:154-156), and a staged value equal
+-- to the sentinel string below reads as MOCK.SECRET_VALUE. `GetInfoForEncounter` answers nil for an
+-- encounter with no staged drop unless it was named explicitly (a `false` entry answers nil too).
+-- Existence-gated through `_TOGGLABLE_API`: present on `forever`, absent on every `classic_era*`.
+MOCK.lh = { drops = {}, encounters = {}, nowMs = nil, raises = {}, calls = {} }
+local LH_SECRET = "<<secret>>"
+local function lh_val(v) if v == LH_SECRET then return MOCK.SECRET_VALUE end return v end
+local function lh_log(name, ...)
+    MOCK.lh.calls[#MOCK.lh.calls + 1] = { name, ... }
+    if MOCK.lh.raises[name] then error(name .. " (mock loot history error)", 0) end
+end
+local function lh_build(d)
+    local info = { lootListKey = d.lootListKey, itemHyperlink = lh_val(d.itemHyperlink),
+                   playerRollState = lh_val(d.playerRollState), isTied = d.isTied or false,
+                   allPassed = d.allPassed or false, startTime = lh_val(d.startTime),
+                   duration = lh_val(d.duration) }
+    if d.rollers ~= nil then
+        info.rollInfos = {}
+        for i, r in ipairs(d.rollers) do
+            local ri = { playerName = lh_val(r.name), playerGUID = lh_val(r.guid),
+                         playerClass = lh_val(r.class), isSelf = r.isSelf or false,
+                         state = lh_val(r.state), isWinner = r.isWinner or false,
+                         roll = lh_val(r.roll) }
+            info.rollInfos[i] = ri
+            if d.winnerGuid ~= nil and r.guid == d.winnerGuid and info.winner == nil then info.winner = ri end
+            if d.currentLeaderGuid ~= nil and r.guid == d.currentLeaderGuid and info.currentLeader == nil then
+                info.currentLeader = ri
+            end
+        end
+    end
+    if d.winnerGuid ~= nil and info.winner == nil then info.winner = { playerGUID = d.winnerGuid } end
+    if d.currentLeaderGuid ~= nil and info.currentLeader == nil then
+        info.currentLeader = { playerGUID = d.currentLeaderGuid }
+    end
+    return info
+end
+C_LootHistory = C_LootHistory or {}
+C_LootHistory.GetSortedInfoForDrop = function(enc, key)
+    lh_log("GetSortedInfoForDrop", enc, key)
+    for _, d in ipairs(MOCK.lh.drops) do
+        if d.encounterID == enc and d.lootListKey == key then return lh_build(d) end
+    end
+    return nil
+end
+C_LootHistory.GetSortedDropsForEncounter = function(enc)
+    lh_log("GetSortedDropsForEncounter", enc)
+    local out = {}
+    for _, d in ipairs(MOCK.lh.drops) do
+        if d.encounterID == enc then out[#out + 1] = lh_build(d) end
+    end
+    if #out == 0 then return nil end
+    return out
+end
+C_LootHistory.GetInfoForEncounter = function(enc)
+    lh_log("GetInfoForEncounter", enc)
+    local named = MOCK.lh.encounters[enc]
+    if named == false then return nil end
+    if named == nil then
+        local staged = false
+        for _, d in ipairs(MOCK.lh.drops) do if d.encounterID == enc then staged = true end end
+        if not staged then return nil end
+        named = "Miscellaneous"
+    end
+    return { encounterName = lh_val(named), encounterID = enc, startTime = 0, duration = 0 }
+end
+C_LootHistory.GetAllEncounterInfos = function()
+    lh_log("GetAllEncounterInfos")
+    return {}
+end
+C_LootHistory.GetLootHistoryTime = function()
+    lh_log("GetLootHistoryTime")
+    return lh_val(MOCK.lh.nowMs)
+end
+function MOCK_SET_LOOT_HISTORY(drops, nowMs, encounters)
+    MOCK.lh.drops = drops; MOCK.lh.nowMs = nowMs; MOCK.lh.encounters = encounters
+end
+function MOCK_SET_LOOT_HISTORY_RAISES(name, flag) MOCK.lh.raises[name] = flag or nil end
+function MOCK_LOOT_HISTORY_CALLS() return MOCK.lh.calls end
+function MOCK_LOOT_HISTORY_RESET_CALLS() MOCK.lh.calls = {} end
+
 -- ── Client-profile API existence (ADR 0321 D6) ───────────────────────────────
 -- The single mechanism `Addon(client=...)` uses to model "this client build lacks X",
 -- replacing four ad-hoc switches that predate it (`Addon(c_timer=False)`, the
@@ -5073,6 +5157,11 @@ local _TOGGLABLE_API = {
     -- in the Forever beta UI source (build 1.60.1.70338), absent from the Era profiles.
     "C_Map.GetFallbackWorldMapID", "C_Map.GetMapChildrenInfo", "C_MapExplorationInfo",
     "C_MapExplorationInfo.GetExploredMapTextures",
+    -- ADR 0392 (group loot rolls): the loot history, measured PRESENT on the Forever beta
+    -- (forever_beta_1.60.1.70338_loot_rolls.json), unmeasured on Era (out of scope).
+    "C_LootHistory", "C_LootHistory.GetSortedInfoForDrop", "C_LootHistory.GetSortedDropsForEncounter",
+    "C_LootHistory.GetInfoForEncounter", "C_LootHistory.GetAllEncounterInfos",
+    "C_LootHistory.GetLootHistoryTime",
 }
 local function _nilTogglableApi(name)
     local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
@@ -8340,6 +8429,144 @@ end
         out = dict(raw)
         lst = out.get("list")
         out["list"] = [lst[k] for k in sorted(lst)] if isinstance(lst, dict) else []
+        return out
+
+    # ── ADR 0392 harness additions: the client's loot history (C_LootHistory) ───────────────
+    LH_SECRET = "<<secret>>"   # a staged value equal to this reads as the secret sentinel
+    _LH_SECRET_FIELDS = {"item_link": ("drop", "itemHyperlink"), "own_state": ("drop", "playerRollState"),
+                         "start_time": ("drop", "startTime"), "duration": ("drop", "duration"),
+                         "roller_name": ("roller", "name"), "roller_class": ("roller", "class"),
+                         "roller_roll": ("roller", "roll"), "roller_guid": ("roller", "guid"),
+                         "now_ms": ("time", None)}
+
+    def _lh_state(self) -> dict:
+        st = self.__dict__.get("_lh")
+        if st is None:
+            st = self.__dict__["_lh"] = {"drops": [], "now_ms": None, "encounters": {},
+                                         "secret": set()}
+        return st
+
+    def _lh_push(self) -> None:
+        """Rebuild the Lua-side staging from the Python-side copy (secrecy applied here)."""
+        st = self._lh_state()
+        sec = st["secret"]
+
+        def sv(value, field):
+            return self.LH_SECRET if field in sec else value
+
+        drops = []
+        for d in st["drops"]:
+            out = {"encounterID": d.get("encounter_id"), "lootListKey": d.get("loot_list_key"),
+                   "itemHyperlink": sv(d.get("item_link"), "item_link"),
+                   "playerRollState": sv(d.get("own_state"), "own_state"),
+                   "startTime": sv(d.get("start_time"), "start_time"),
+                   "duration": sv(d.get("duration"), "duration"),
+                   "isTied": bool(d.get("is_tied", False)),
+                   "allPassed": bool(d.get("all_passed", False)),
+                   "winnerGuid": d.get("winner_guid"),
+                   "currentLeaderGuid": d.get("current_leader_guid")}
+            rollers = d.get("rollers", [])
+            if rollers is not None:
+                out["rollers"] = [
+                    {"guid": sv(r.get("guid"), "roller_guid"), "name": sv(r.get("name"), "roller_name"),
+                     "class": sv(r.get("class"), "roller_class"),
+                     "isSelf": bool(r.get("is_self", False)), "state": r.get("state"),
+                     "isWinner": bool(r.get("is_winner", False)),
+                     "roll": sv(r.get("roll"), "roller_roll")} for r in rollers]
+            drops.append(out)
+        encounters = {k: (False if v is None else v) for k, v in st["encounters"].items()}
+        now_ms = self.LH_SECRET if "now_ms" in sec else st["now_ms"]
+        self.g.MOCK_SET_LOOT_HISTORY(self._py_to_lua(drops), now_ms, self._py_to_lua(encounters))
+
+    def set_loot_history(self, drops: list[dict], now_ms=None, encounters: dict | None = None) -> None:
+        """Stage the client's loot history (ADR 0392), replacing any prior staging (secrecy and
+        raise toggles are kept). Each drop: ``encounter_id``, ``loot_list_key``, ``item_link``,
+        ``own_state`` (playerRollState), ``start_time`` and ``duration`` (ms), ``all_passed``,
+        ``is_tied``, ``winner_guid`` (the roller whose guid matches becomes the API's ``winner``
+        roll-info TABLE), ``current_leader_guid`` and ``rollers`` (``None`` -> no ``rollInfos``),
+        each roller ``{guid, name, class, is_self, state, roll, is_winner}`` in the client's order.
+        ``now_ms`` is what ``GetLootHistoryTime()`` answers (``None`` -> nil). ``encounters`` maps
+        an encounter id to its name (``None`` -> ``GetInfoForEncounter`` answers nil); an encounter
+        with a staged drop and no entry answers ``Miscellaneous``. Fires NO event."""
+        st = self._lh_state()
+        st["drops"] = copy.deepcopy(list(drops))
+        st["now_ms"] = now_ms
+        st["encounters"] = dict(encounters or {})
+        self._lh_push()
+
+    def set_loot_history_time(self, now_ms) -> None:
+        """Move what ``GetLootHistoryTime()`` answers, keeping the staged drops."""
+        self._lh_state()["now_ms"] = now_ms
+        self._lh_push()
+
+    def update_loot_history_drop(self, encounter_id, loot_list_key, **changes) -> None:
+        """Mutate one staged drop (any ``set_loot_history`` drop key) without firing an event."""
+        for d in self._lh_state()["drops"]:
+            if d.get("encounter_id") == encounter_id and d.get("loot_list_key") == loot_list_key:
+                d.update(copy.deepcopy(changes))
+                self._lh_push()
+                return
+        raise KeyError((encounter_id, loot_list_key))
+
+    def remove_loot_history_drop(self, encounter_id, loot_list_key) -> None:
+        """Drop one staged drop from the history without firing an event."""
+        st = self._lh_state()
+        st["drops"] = [d for d in st["drops"] if not (
+            d.get("encounter_id") == encounter_id and d.get("loot_list_key") == loot_list_key)]
+        self._lh_push()
+
+    def clear_loot_history(self) -> None:
+        """Empty the staged history (every getter answers nil / empty) WITHOUT firing
+        LOOT_HISTORY_CLEAR_HISTORY: the spec fires it, or not, to control ordering."""
+        st = self._lh_state()
+        st["drops"] = []
+        st["encounters"] = {}
+        self._lh_push()
+
+    def set_loot_history_secret(self, *fields: str, flag: bool = True) -> None:
+        """Make the named staged fields read as the secret sentinel (``flag=False`` clears them):
+        drop-level ``item_link`` / ``own_state`` / ``start_time`` / ``duration``, roller-level
+        ``roller_name`` / ``roller_class`` / ``roller_roll`` / ``roller_guid`` (on every roller) and
+        ``now_ms`` (``GetLootHistoryTime``). One roller or drop can instead carry
+        ``Addon.LH_SECRET`` as a field value."""
+        st = self._lh_state()
+        for f in fields:
+            if f not in self._LH_SECRET_FIELDS:
+                raise KeyError(f)
+            (st["secret"].add if flag else st["secret"].discard)(f)
+        self._lh_push()
+
+    def set_loot_history_raises(self, name: str, flag: bool = True) -> None:
+        """Make ``C_LootHistory.<name>`` raise a Lua error (``GetSortedInfoForDrop`` ...)."""
+        self.g.MOCK_SET_LOOT_HISTORY_RAISES(name, flag)
+
+    def loot_history_calls(self) -> list[tuple]:
+        """Every C_LootHistory call since boot / the last reset, as ``(name, *args)`` in order."""
+        raw = _to_py(self.g.MOCK_LOOT_HISTORY_CALLS())
+        if not isinstance(raw, dict):
+            return []
+        out = []
+        for k in sorted(raw):
+            row = raw[k]
+            out.append(tuple(row[i] for i in sorted(row)) if isinstance(row, dict) else (row,))
+        return out
+
+    def reset_loot_history_calls(self) -> None:
+        self.g.MOCK_LOOT_HISTORY_RESET_CALLS()
+
+    def loot_rolls(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's ``["lootRolls"]`` section (ADR 0392) as a Python list in array order,
+        each entry's ``rollers`` array flattened to a list (an empty table reads back ``[]``).
+        Empty when the section is unwritten or not a table. Mirror of ``loot_ledger()``."""
+        raw = self.char(realm, name).get("lootRolls")
+        if not isinstance(raw, dict):
+            return []
+        out = []
+        for k in sorted(raw):
+            row = dict(raw[k]) if isinstance(raw[k], dict) else raw[k]
+            if isinstance(row, dict) and isinstance(row.get("rollers"), dict):
+                row["rollers"] = [row["rollers"][i] for i in sorted(row["rollers"])]
+            out.append(row)
         return out
 
     def api_exists(self, dotted: str) -> bool:

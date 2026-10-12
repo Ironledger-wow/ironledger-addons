@@ -29,16 +29,10 @@ local onLedgerHook = ns.onLedgerHook
 
 local pending = nil   -- { ts, row }
 
--- A non-empty, non-secret string, else nil.
-local function cleanString(v)
-    if type(v) ~= "string" or v == "" or ns.isSecret(v) then return nil end
-    return v
-end
-
 local function nodeName(i)
     local ok, name = pcall(TaxiNodeName, i)
     if not ok then return nil end
-    return cleanString(name)
+    return ns.cleanString(name)
 end
 
 -- The slot whose type is CURRENT, or nil.
@@ -91,7 +85,7 @@ local function readFlight(slot)
         ["originNodeId"] = fromSlot and ids[fromSlot] or nil,
         ["targetNodeId"] = ids[slot],
         ["mapId"]        = mapId,
-        ["zone"]         = okZone and cleanString(zone) or nil,
+        ["zone"]         = okZone and ns.cleanString(zone) or nil,
     }
 end
 

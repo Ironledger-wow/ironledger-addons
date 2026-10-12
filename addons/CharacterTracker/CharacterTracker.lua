@@ -164,6 +164,7 @@ end
 --   character_pet_stats, ADR 0394).
 -- app/ingest_currency.py (["currencies"] -> character_currency/account_currency, ADR 0396).
 -- app/ingest_exploration.py (["exploration"] -> character_map_exploration, ADR 0395).
+-- app/ingest_loot_rolls.py (["lootRolls"] -> character_loot_roll/character_loot_roll_entry, ADR 0392).
 -- app/ingest_weapon_skills.py (["weapon_skills"] -> character_weapon_skill).
 -- app/ingest_actionbars.py (["actionbars"]/["uiframes"]/["editmode"] -> character_action_slot/
 --   character_action_bar/character_ui_viewport/character_editmode_system, ADR 0260).
@@ -179,7 +180,8 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 100  -- ADR 0395: map exploration is captured in ["exploration"]
+local SCHEMA_VERSION = 101  -- ADR 0392: group loot rolls are captured in ["lootRolls"]
+-- (100) ADR 0395: map exploration is captured in ["exploration"]
 -- (99) ADR 0396: currencies beyond gold are captured in ["currencies"]
 -- (98) ADR 0394: Warlock demons are captured in ["pets"]
 -- (97) ADR 0391: item durability is captured in ["durability"] and ["durabilityLog"]
@@ -319,6 +321,12 @@ do
         ["currencies"] = { alts = {
             { "C_CurrencyInfo.GetCurrencyInfo",
               CATALOG_GLOBAL .. "[" .. tostring(currencyVersion) .. "]" },
+        } },
+        -- ADR 0392 D11: group loot rolls (LootRolls.lua). Not Journalator-gated, no class gate.
+        ["lootRolls"] = { alts = {
+            { "event:LOOT_HISTORY_UPDATE_DROP", "C_LootHistory.GetSortedInfoForDrop",
+              "C_LootHistory.GetSortedDropsForEncounter", "C_LootHistory.GetInfoForEncounter",
+              "C_LootHistory.GetLootHistoryTime" },
         } },
         -- ADR 0395 D4: map exploration (Exploration.lua). The zone enumeration, the explored-overlay
         -- read and the discovery event are all required.
@@ -3025,11 +3033,6 @@ do
         return nil
     end
 
-    -- A table answer that is neither nil nor a secret value.
-    local function plainTable(v)
-        return type(v) == "table" and not ns.isSecret(v)
-    end
-
     -- D2 item 6: the character's Legacy allocation, for the fingerprint and build store only.
     -- Returns { { treeId=, ranks = { {nodeId=, rank=}, … } }, … } in ascending tree id (empty
     -- when the client has no Legacy System), or nil when a piece of it is unreadable (D3).
@@ -3054,7 +3057,7 @@ do
             -- an empty node list is "not loaded" (D3, R4); readTraitNodes answers {} for it
             -- and for "nothing spent" alike, so the id list itself is asked
             local all = try(C_Traits.GetTreeNodes, treeId)
-            if not plainTable(all) or #all == 0 then return nil end
+            if not ns.plainTable(all) or #all == 0 then return nil end
             local rows = ns.readTraitNodes(config, treeId)
             if rows == nil then return nil end
             local ranks = {}
@@ -3072,17 +3075,17 @@ do
         local config = ns.cleanNumber(try(C_SpecializationInfo.GetCombatConfigIDForSpecGroup, group))
         if config == nil then return nil end
         local info = try(C_Traits.GetConfigInfo, config)
-        if not plainTable(info) or not plainTable(info.treeIDs) then return nil end
+        if not ns.plainTable(info) or not ns.plainTable(info.treeIDs) then return nil end
         local tree = ns.cleanNumber(info.treeIDs[1])
         if tree == nil then return nil end
         local okStaged, staged = pcall(C_Traits.ConfigHasStagedChanges, config)
         if not okStaged or staged then return nil end
 
         local display = try(C_Traits.GetGroupDisplayInfoByTreeID, tree)
-        if not plainTable(display) then return nil end
+        if not ns.plainTable(display) then return nil end
         local groups = {}
         for _, row in ipairs(display) do
-            if plainTable(row) then
+            if ns.plainTable(row) then
                 local gid, order = ns.cleanNumber(row.groupID), ns.cleanNumber(row.orderIndex)
                 if gid and order then
                     local nm = row.displayName
@@ -3126,13 +3129,13 @@ do
 
         -- D2 item 2: a tab's spent is the client's own figure; an empty answer is 0
         local currency = try(C_Traits.GetGroupCurrencyInfo, config, groupIds)
-        if not plainTable(currency) then return nil end
+        if not ns.plainTable(currency) then return nil end
         local spentBy = {}
         for _, row in ipairs(currency) do
-            if plainTable(row) and plainTable(row.currencyInfos) then
+            if ns.plainTable(row) and ns.plainTable(row.currencyInfos) then
                 local gid = ns.cleanNumber(row.traitNodeGroupID)
                 local ci = row.currencyInfos[1]
-                local spent = plainTable(ci) and ns.cleanNumber(ci.spent) or nil
+                local spent = ns.plainTable(ci) and ns.cleanNumber(ci.spent) or nil
                 if gid and spent then spentBy[gid] = spent end
             end
         end
@@ -6099,6 +6102,15 @@ do
         if type(v) == "number" then return v end
         return nil
     end
+    -- A non-empty string that is not secret, else nil.
+    ns.cleanString = function(v)
+        if type(v) ~= "string" or v == "" or isSecretValue(v) then return nil end
+        return v
+    end
+    -- A table answer that is neither nil nor a secret value.
+    ns.plainTable = function(v)
+        return type(v) == "table" and not isSecretValue(v)
+    end
     -- ADR 0394: the ONE GUID parser. `kind, id`: kind is the leading token (Creature, Pet,
     -- GameObject, Item, Player, Vehicle ...); id is the 6th dash-separated part when the GUID
     -- has at least 7 parts and that part is numeric, else nil. Kind-agnostic: each caller keeps
@@ -6142,6 +6154,32 @@ do
             for i = 1, n - excess do log[i] = log[i + excess] end
             for i = n, n - excess + 1, -1 do log[i] = nil end
         end
+    end
+    -- ADR 0392: upsert into a ring section of `target`. The first row `match(row)` accepts is
+    -- REPLACED in place by `build(row)` (position kept); with none, `build(nil)` is appended
+    -- through ns.ringAppendTo (FIFO beyond `cap`). A section that is not a clean array of tables
+    -- is discarded first.
+    ns.ringUpsertTo = function(target, sectionName, match, build, cap)
+        local log = target[sectionName]
+        if type(log) == "table" then
+            local n = 0
+            for _ in pairs(log) do n = n + 1 end
+            local clean = n == #log
+            for i = 1, #log do
+                if type(log[i]) ~= "table" then clean = false end
+            end
+            if not clean then log = nil end
+        else
+            log = nil
+        end
+        if log == nil then target[sectionName] = {} ; log = target[sectionName] end
+        for i = 1, #log do
+            if match(log[i]) then
+                log[i] = build(log[i])
+                return
+            end
+        end
+        ns.ringAppendTo(target, sectionName, build(nil), cap)
     end
     -- Append `row` to the character's ring section `sectionName`, evicting the oldest rows
     -- (FIFO) beyond `cap`.

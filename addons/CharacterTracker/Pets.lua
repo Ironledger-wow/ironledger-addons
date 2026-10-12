@@ -32,12 +32,6 @@ local secretPending = false           -- a read was skipped for a secret value; 
 
 local function isSecret(v) return ns.isSecret(v) end
 
--- A plain string, else nil.
-local function cleanString(v)
-    if isSecret(v) or type(v) ~= "string" then return nil end
-    return v
-end
-
 -- The pet's identity and display fields. Returns `ident` (a table), or nil + a reason:
 -- "secret" (retry after combat), or "none" (no pet / unidentifiable, write nothing).
 local function readIdentity()
@@ -58,8 +52,8 @@ local function readIdentity()
         if kind == "Pet" then creatureId = id end
     end
     return {
-        familyId = familyId, familyName = cleanString(familyName), creatureId = creatureId,
-        name = okName and cleanString(name) or nil, level = okLevel and ns.cleanNumber(level) or nil,
+        familyId = familyId, familyName = ns.cleanString(familyName), creatureId = creatureId,
+        name = okName and ns.cleanString(name) or nil, level = okLevel and ns.cleanNumber(level) or nil,
     }
 end
 
@@ -86,7 +80,7 @@ local function readSpells()
                 if spellId then
                     spells[#spells + 1] = {
                         ["spellId"] = spellId, ["actionId"] = ns.cleanNumber(actionId),
-                        ["name"] = cleanString(name), ["subName"] = cleanString(subName),
+                        ["name"] = ns.cleanString(name), ["subName"] = ns.cleanString(subName),
                         ["passive"] = passive == true,
                     }
                 end
@@ -107,7 +101,7 @@ local function readBar()
         end
         if ok and name ~= nil then
             local slot = {
-                ["name"] = cleanString(name), ["spellId"] = ns.cleanNumber(spellId),
+                ["name"] = ns.cleanString(name), ["spellId"] = ns.cleanNumber(spellId),
                 ["autoCastAllowed"] = allowed == true, ["autoCastEnabled"] = enabled == true,
             }
             if isToken then slot["isToken"] = true end

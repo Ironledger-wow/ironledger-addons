@@ -170,7 +170,13 @@
     "C_Map.GetFallbackWorldMapID",
     "C_Map.GetMapChildrenInfo",
     "C_MapExplorationInfo",
-    "C_MapExplorationInfo.GetExploredMapTextures"
+    "C_MapExplorationInfo.GetExploredMapTextures",
+    "C_LootHistory",
+    "C_LootHistory.GetSortedInfoForDrop",
+    "C_LootHistory.GetSortedDropsForEncounter",
+    "C_LootHistory.GetInfoForEncounter",
+    "C_LootHistory.GetAllEncounterInfos",
+    "C_LootHistory.GetLootHistoryTime"
   ],
   "restricted_events": [
     "COMBAT_LOG_EVENT_UNFILTERED"

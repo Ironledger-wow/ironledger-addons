@@ -34,12 +34,6 @@ local onLedgerEvent = ns.onLedgerEvent
 
 local snap = nil   -- { partner, partnerGuid, latestOut, latestIn, accepted, lastClose }
 
--- A non-empty, non-secret string, else nil.
-local function cleanString(v)
-    if type(v) ~= "string" or v == "" or ns.isSecret(v) then return nil end
-    return v
-end
-
 -- One side's reading: { copper = n|nil, items = { {itemId, qty}... } }, or nil when empty or
 -- unreadable. `info` is GetTradePlayerItemInfo / GetTradeTargetItemInfo, `idSlot` the position
 -- of the item id in its returns, `money` the side's copper accessor.
@@ -74,11 +68,11 @@ local function readPartner()
     local guid, name
     if UnitGUID then
         local ok, g = pcall(UnitGUID, "NPC")
-        if ok and cleanString(g) and g:match("^Player%-") then guid = g end
+        if ok and ns.cleanString(g) and g:match("^Player%-") then guid = g end
     end
     if GetUnitName then
         local ok, n = pcall(GetUnitName, "NPC", false)
-        if ok then name = cleanString(n) end
+        if ok then name = ns.cleanString(n) end
     end
     return name, guid
 end
