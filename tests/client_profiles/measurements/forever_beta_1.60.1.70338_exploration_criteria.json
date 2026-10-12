@@ -1,0 +1,19 @@
+{
+  "_about": "In-game measurement on the Forever beta client (wow_classic_beta 1.60.1.70338), 2026-10-11, by ProbeKit, a throwaway read-only addon: account macros that print and record each read, plus listeners that log their event's arguments. A secret value would be recorded as '<secret>' (none occurred); a player GUID keeps only its type and realm id. Character names are the first word only (UnitName). Rows: local wall time, character, GetTime(), tag, the values in call order. Taken for ADR 0395 P1 and issue #82.",
+  "product": "wow_classic_beta",
+  "build": "1.60.1.70338",
+  "calls": {
+    "read": "GetAchievementCriteriaInfo(achievementID, index): criteriaString, criteriaType, completed, quantity, reqQuantity, charName, flags, assetID, quantityString, criteriaID, eligible, ..."
+  },
+  "findings": {
+    "chain": "Criterion 6 of 62355 is 'Durotar', criteriaType 8 (achievement), assetID 728: the continent challenge names the zone achievement by id.",
+    "area": "Criterion 1 of 728 is 'Orgrimmar', criteriaType 43 (explore area), assetID 262, criteriaID 832.",
+    "per_character": "The same criterion (728, 1) reads completed=false quantity 0 charName nil on one character and completed=true quantity 1 charName 'Heeling' on another, on the same account: exploration criteria progress is per character (issue #82)."
+  },
+  "rows": [
+    "2026-10-11 18:43:19 Tammy gt=1571439.632 read: 62355,6 Durotar 8 false 0 1 nil 0 728 0 112658 true nil nil",
+    "2026-10-11 18:43:21 Tammy gt=1571441.409 read: 728,1 Orgrimmar 43 false 0 1 nil 0 262 0 832 true nil nil",
+    "2026-10-11 18:45:51 Heeling gt=1571591.542 read: 62355,6 Durotar 8 false 0 1 nil 0 728 0 112658 true nil nil",
+    "2026-10-11 18:52:36 Heeling gt=1571995.698 read: 728,1 Orgrimmar 43 true 1 1 Heeling 0 262 1 832 true 0 71"
+  ]
+}
