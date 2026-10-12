@@ -163,6 +163,7 @@ end
 -- app/ingest_pets.py (["pets"] -> character_pet/character_pet_spell/character_pet_action_slot/
 --   character_pet_stats, ADR 0394).
 -- app/ingest_currency.py (["currencies"] -> character_currency/account_currency, ADR 0396).
+-- app/ingest_exploration.py (["exploration"] -> character_map_exploration, ADR 0395).
 -- app/ingest_weapon_skills.py (["weapon_skills"] -> character_weapon_skill).
 -- app/ingest_actionbars.py (["actionbars"]/["uiframes"]/["editmode"] -> character_action_slot/
 --   character_action_bar/character_ui_viewport/character_editmode_system, ADR 0260).
@@ -178,7 +179,8 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 99  -- ADR 0396: currencies beyond gold are captured in ["currencies"]
+local SCHEMA_VERSION = 100  -- ADR 0395: map exploration is captured in ["exploration"]
+-- (99) ADR 0396: currencies beyond gold are captured in ["currencies"]
 -- (98) ADR 0394: Warlock demons are captured in ["pets"]
 -- (97) ADR 0391: item durability is captured in ["durability"] and ["durabilityLog"]
 -- (96) ADR 0389: auction sales are captured in ["auctionLedger"]
@@ -317,6 +319,12 @@ do
         ["currencies"] = { alts = {
             { "C_CurrencyInfo.GetCurrencyInfo",
               CATALOG_GLOBAL .. "[" .. tostring(currencyVersion) .. "]" },
+        } },
+        -- ADR 0395 D4: map exploration (Exploration.lua). The zone enumeration, the explored-overlay
+        -- read and the discovery event are all required.
+        ["exploration"] = { alts = {
+            { "C_MapExplorationInfo.GetExploredMapTextures", "C_Map.GetMapChildrenInfo",
+              "C_Map.GetFallbackWorldMapID", "event:MAP_EXPLORATION_UPDATED" },
         } },
         ["pvpStanding"] = { alts = {
             { "C_MajorFactions.GetMajorFactionProgressionInfo" },   -- ADR 0357 D1: Forever rank points

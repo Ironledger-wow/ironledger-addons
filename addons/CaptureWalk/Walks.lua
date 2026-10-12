@@ -674,10 +674,12 @@ end
 -- ── kind: Legacy Challenge definitions ────────────────────────────────────────
 -- Names, descriptions, icons, points and objective texts; never progress (ADR 0382 D8).
 -- Shape 2: each category also records `order`, its position in GetCategoryList.
+-- Shape 3 (ADR 0395 D7): each criterion also records `asset`, the 8th return of
+-- GetAchievementCriteriaInfo (an achievement id for type 8, a WorldMapOverlay id for type 43).
 do
     local list
     W.register({
-        id = "legacy_challenges", title = "Legacy Challenge definitions", shape = 2, batch = 10,
+        id = "legacy_challenges", title = "Legacy Challenge definitions", shape = 3, batch = 10,
         available = function()
             return type(Constants) == "table" and type(Constants.LegacyConsts) == "table"
                 and has("GetCategoryList") and has("GetAchievementInfo")
@@ -710,9 +712,10 @@ do
             local criteria = {}
             local okC, nc = pcall(GetAchievementNumCriteria, id)
             for j = 1, (okC and tonumber(nc)) or 0 do
-                local okT, text, ctype, _, _, required = pcall(GetAchievementCriteriaInfo, id, j)
+                local okT, text, ctype, _, _, required, _, _, asset =
+                    pcall(GetAchievementCriteriaInfo, id, j)
                 if okT then criteria[j] = { text = copy(text), type = copy(ctype),
-                    required = copy(required) } end
+                    required = copy(required), asset = copy(asset) } end
             end
             local currencyId = Constants.LegacyConsts.LEGACY_POINTS_TRAIT_CURRENCY_ID
             store("challenge:" .. id, {
