@@ -13,6 +13,7 @@ TaxiLedger.lua
 RepairLedger.lua
 TrainerLedger.lua
 TradeLedger.lua
+Hearthstone.lua
 VendorLedger.lua
 MailSentLedger.lua
 AuctionLedger.lua

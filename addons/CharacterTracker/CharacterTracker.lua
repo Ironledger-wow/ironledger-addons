@@ -73,6 +73,7 @@ local _, ns = ...
 --   ["uiframes"]     — resolved action-bar/button geometry (latest-wins)       (ADR 0260; DEBOUNCED on the SAME shared timer as ["actionbars"] (amendment A1); PLAYER_LOGIN/PLAYER_LOGOUT/UI_SCALE_CHANGED/DISPLAY_SIZE_CHANGED (amendment A3, supersedes the original Edit-Mode-exit trigger); { ts=, screen={w=,h=,scale=}, bars = { [barName] = {shown=, scale=, rect={l,b,w,h}} }, buttons = { [slot] = {l,b,w,h} } } — every walked button gets a rect, occupied or not (D6/amendment A2))
 --   ["editmode"]     — Edit Mode layout metadata (latest-wins)                 (ADR 0260, re-read FLAT by ADR 0334 D4-D6; independent clock — PLAYER_LOGIN + EDIT_MODE_LAYOUTS_UPDATED ONLY, never polled (D8); every C_EditMode read pcall-guarded behind an existence check; { ts=, activeLayout=, presetCount= (KEY ABSENT when the preset manager is absent/errors), activePreset={name=,type=} (ONLY when activeLayout indexes a known preset), layouts = { [i] = {name=, type=, systems = { [j] = {system=, systemIndex=(nil for a single-instance system), systemName=(reverse Enum.EditModeSystem lookup, absent if unknown), isInDefaultPosition=} } } } — `anchorInfo`/`settings` are NEVER emitted; OMITTED ENTIRELY — never partial — when C_EditMode is absent, lacks a `layouts` key, or a read errors; an explicit EMPTY `layouts` still writes the section)
 --   ["charters"]     — guild/arena charter petition encounters (append-only)        (ADR 0312; PETITION_SHOW opens an in-memory pending record from GetPetitionInfo(), a SignPetition hooksecurefunc stamps signedTs (first stamp wins), PETITION_CLOSED/PLAYER_LOGOUT commits; identity-keyed re-show refreshes in place; {shownTs, signedTs, petitionType, title, originator, isOriginator, minSigs, maxSigs}, ring capped CHARTER_BUFFER_CAP, append-only; NO persisted scratch slot -- a hard disconnect loses the pending record, unlike ["openRun"])
+--   ["hearth"]       — hearthstone cooldown (latest-wins)                           (ADR 0393; written by Hearthstone.lua; C_Container.GetItemCooldown(6948) read on BAG_UPDATE_COOLDOWN and HEARTHSTONE_BOUND only, stored as an ABSOLUTE ready time; {ts, item, ready? (absent = ready or on hold), duration, enabled, bind?}, rewritten only when ready (>1 s), enabled or bind differs from the stored section)
 --
 --   ["questTurnIns"] — quest turn-in ledger (append-only)                (ADR 0336; written by QuestLedger.lua, ONLY while the global `Journalator` is nil; QUEST_TURNED_IN opens a record, QUEST_LOOT_RECEIVED rewards join it by questID, a QUEST_COMPLETE reputation baseline is diffed at a ~1s settle; {ts, questId, questName, xp, money, mapId, rewards={{itemId, qty}}, rep={{factionId, change}} | ABSENT = unknown}, ring capped QUEST_TURNIN_CAP, append-only)
 --   ["taxiLedger"]   — flight ledger (append-only)                       (ADR 0336; written by TaxiLedger.lua, ONLY while the global `Journalator` is nil; a TakeTaxiNode post-hook reads the flight and a PLAYER_CONTROL_LOST within TAXI_TAKEOFF_WINDOW_SEC commits it: {ts, origin?, target, copper?, originNodeId?, targetNodeId?, mapId?, zone?}, ring capped TAXI_LEDGER_CAP)
@@ -152,7 +153,8 @@ local _, ns = ...
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 94  -- ADR 0398: auction expiries are captured in ["auctionLedger"]
+local SCHEMA_VERSION = 95  -- ADR 0393: the hearthstone cooldown is captured in ["hearth"]
+-- (94) ADR 0398: auction expiries are captured in ["auctionLedger"]
 -- (93) ADR 0382: the item walk, Legacy node text and challenge definitions move to CaptureWalk
 -- (92) ADR 0337: the ["auctionLedger"] auction ledger (AuctionLedger.lua)
 -- (91) ADR 0399: a mail collection is recorded when the server confirms it; the file holds one entry per confirmed collection
@@ -327,6 +329,11 @@ do
             { "C_AuctionHouse.PostItem", "C_AuctionHouse.PostCommodity",
               "C_AuctionHouse.CancelAuction", "C_AuctionHouse.GetOwnedAuctions",
               "C_Item.GetItemID", "GetInboxInvoiceInfo" },
+        } },
+        -- ADR 0393 D5: the hearthstone cooldown. GetBindLocation and HEARTHSTONE_BOUND lower to an
+        -- absent `bind` and are not requirements.
+        ["hearth"] = { alts = {
+            { "C_Container.GetItemCooldown", "GetTime", "event:BAG_UPDATE_COOLDOWN" },
         } },
         -- ADR 0375 D1: the Legacy System (account points, per-character build and the
         -- Legacy Challenges walk, all gated together by Legacy.lua's own `legacyArmed()`),
@@ -5912,6 +5919,7 @@ do
     ns.guarded = guarded
     ns.snapshotReputation = snapshotReputation
     ns.isSecret = isSecretValue
+    ns.captureOk = capture.ok   -- ADR 0393: a separate file asks the facet table, never names accessors
     -- ADR 0375 D4, shared with ADR 0356: the ONE trait-node read, published here so either
     -- ADR reuses the other's implementation rather than a second copy. Walks
     -- `C_Traits.GetTreeNodes(treeId)` in order; for each node, `GetNodeInfo(configId, nodeId)`,

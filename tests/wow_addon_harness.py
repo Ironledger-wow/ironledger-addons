@@ -3238,6 +3238,30 @@ MOCK.SECRET_VALUE = setmetatable({ __secret__ = true }, {
 -- back out, modelling a client with no secret-value system at all.
 function issecretvalue(v) return v == MOCK.SECRET_VALUE end
 
+-- ── ADR 0393 (the hearthstone cooldown): C_Container.GetItemCooldown + GetBindLocation ──
+-- `C_Container.GetItemCooldown(itemId)` -> (start, duration, enable): start is on the GetTime()
+-- clock. Unstaged ids answer the measured ready stone (0, 0, 1). Each call is recorded in
+-- MOCK.itemCooldownCalls (the id asked). A staged entry can answer the secret sentinel in any
+-- slot, a non-number, nil, or raise. Defined on every client, removable with `absent_api`.
+MOCK.itemCooldown = {}
+MOCK.itemCooldownCalls = {}
+function MOCK_SET_ITEM_COOLDOWN(id, entry) MOCK.itemCooldown[id] = entry end
+C_Container.GetItemCooldown = function(itemId)
+    MOCK.itemCooldownCalls[#MOCK.itemCooldownCalls + 1] = itemId
+    local c = MOCK.itemCooldown[itemId]
+    if not c then return 0, 0, 1 end
+    if c.raises then error("GetItemCooldown failed") end
+    return c.start, c.duration, c.enable
+end
+-- `GetBindLocation()` -> the inn name (a string); MOCK.bind is a string, nil, or the sentinel.
+MOCK.bind = "The Crossroads"
+MOCK.bindRaises = false
+function GetBindLocation()
+    if MOCK.bindRaises then error("GetBindLocation failed") end
+    return MOCK.bind
+end
+function MOCK_SET_BIND_LOCATION(v, raises) MOCK.bind = v; MOCK.bindRaises = raises and true or false end
+
 -- ── Character stat-sheet snapshot (ADR 0126, corrected by ADR 0300) ──────────
 -- ADR 0300 D6: `captureStats` called five APIs Classic Era 1.15.9 does not have
 -- (UnitSpellDamage, GetCombatRatingBonus via CR_CRIT_MELEE/CR_HIT_MELEE, UnitDodge,
@@ -6454,6 +6478,47 @@ class Addon:
     # frame clock (ADR 0351 R1/H2) -----------------------------------------
     def set_gettime(self, x: float) -> None:
         self.g.MOCK_SET_GETTIME(x)
+
+    # hearthstone cooldown (ADR 0393) ----------------------------------------
+    def set_item_cooldown(self, item_id: int, start, duration, enable=1, *, secret=None,
+                          raises: bool = False, nonnumeric=None) -> None:
+        """Stage ``C_Container.GetItemCooldown(item_id)``'s ``(start, duration, enable)``.
+        The string ``"secret"`` in any slot answers ``MOCK.SECRET_VALUE`` there; ``None`` answers
+        nil. ``secret=`` ``"start"|"duration"|"enable"|"all"`` makes those slots the sentinel;
+        ``nonnumeric=`` substitutes the duration with a string/table; ``raises=True`` makes the
+        call raise. Unstaged ids answer ``(0, 0, 1)``."""
+        S = self.g.MOCK.SECRET_VALUE
+        vals = {"start": start, "duration": duration, "enable": enable}
+        if nonnumeric is not None:
+            vals["duration"] = (self._py_to_lua(nonnumeric) if isinstance(nonnumeric, dict)
+                                else nonnumeric)
+        for k in list(vals):
+            if vals[k] == "secret" or secret == k or secret == "all":
+                vals[k] = S
+        entry = self.lua.table_from({"start": vals["start"], "duration": vals["duration"],
+                                     "enable": vals["enable"], "raises": bool(raises)})
+        self.g.MOCK_SET_ITEM_COOLDOWN(item_id, entry)
+
+    def item_cooldown_calls(self) -> list[int]:
+        """The item ids passed to ``C_Container.GetItemCooldown`` so far, in order."""
+        calls = self.g.MOCK.itemCooldownCalls
+        return [int(calls[i]) for i in range(1, len(calls) + 1)]
+
+    def item_cooldown_reads(self) -> int:
+        return len(self.item_cooldown_calls())
+
+    def clear_item_cooldown_calls(self) -> None:
+        self.g.MOCK.itemCooldownCalls = self.lua.table_from([])
+
+    def set_bind_location(self, value, *, raises: bool = False) -> None:
+        """Stage ``GetBindLocation()``: a string, ``None`` (nil) or ``"secret"`` (the sentinel)."""
+        self.g.MOCK_SET_BIND_LOCATION(self.g.MOCK.SECRET_VALUE if value == "secret" else value,
+                                      raises)
+
+    def hearth(self, realm: str = "Whitemane", name: str = "Bob") -> dict:
+        """The character's ``["hearth"]`` section (ADR 0393) as a plain dict; ``{}`` when unwritten."""
+        raw = self.char(realm, name).get("hearth")
+        return dict(raw) if isinstance(raw, dict) else {}
 
     def advance_frame(self, dt: float = 0.5) -> None:
         self.g.MOCK_ADVANCE_FRAME(dt)
