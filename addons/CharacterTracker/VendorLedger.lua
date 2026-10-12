@@ -10,13 +10,13 @@
 -- C_Container.UseContainerItem does not remove the item, so the post-hook still sees the slot.
 -- A sell-all-junk makes ONE money change for the whole batch.
 --
--- Each post-hook appends a pending element { ts, amount, direction, rows } to a QUEUE (-1 for a
--- purchase or buyback, +1 for a sale). The last known balance is read when the first element is
--- queued onto an empty queue and refreshed at every PLAYER_MONEY. A PLAYER_MONEY drops the
--- elements older than VENDOR_COMMIT_WINDOW_SEC unwritten, then books the OLDEST remaining element
--- whose direction * amount equals the balance change (the hook's amount is stored, never the
--- delta). A change matching nothing books nothing and leaves the queue. PLAYER_LOGOUT empties
--- it; MERCHANT_CLOSED never touches it (it only clears the merchant-open flag).
+-- Each post-hook pushes a pending element onto a balance-rise QUEUE (ns.newBalanceQueue, ADR 0404
+-- D5) with a signed amount (-1 * amount for a purchase or buyback, +1 * amount for a sale). The
+-- queue reads the balance (ns.readBalance) when the first element lands on an empty queue and refreshes it at
+-- every PLAYER_MONEY. A PLAYER_MONEY drops the elements older than ns.LEDGER_WINDOW_SEC unwritten, then
+-- books the OLDEST remaining element whose signed amount equals the balance change (the hook's
+-- amount is stored, never the delta). A change matching nothing books nothing and leaves the queue.
+-- PLAYER_LOGOUT empties it; MERCHANT_CLOSED never touches it (it only clears the merchant-open flag).
 --
 -- A sell-all-junk is armed only when the junk it enumerates (quality 0, not hasNoValue, a
 -- positive readable sell price) is non-empty and as many as GetNumJunkItems says; its one element
@@ -32,21 +32,13 @@
 local _, ns = ...
 
 local VENDOR_LEDGER_CAP = 500        -- ring-buffer rows per character (FIFO)
-local VENDOR_COMMIT_WINDOW_SEC = 10  -- a change is attributed to a hook only this soon after it
 local MAX_BAG = 4                    -- bags 0..4 hold the player's items
 
 local onLedgerEvent = ns.onLedgerEvent
 local onLedgerHook = ns.onLedgerHook
 
-local queue = {}             -- pending elements, oldest first
-local lastBalance = nil      -- the balance as of the last queued hook / PLAYER_MONEY
+local queue = ns.newBalanceQueue()   -- pending elements, oldest first
 local merchantOpen = false   -- MERCHANT_SHOW .. MERCHANT_CLOSED
-
-local function readBalance()
-    if not GetMoney then return nil end
-    local ok, v = pcall(GetMoney)
-    return ok and ns.cleanNumber(v) or nil
-end
 
 -- A positive whole number that is not secret, else nil.
 local function wholeCount(v)
@@ -55,17 +47,22 @@ local function wholeCount(v)
     return v
 end
 
--- Queue an element; the balance baseline is taken when the queue was empty.
 -- The client's display name for a row (ADR 0337 R1), or nil when unreadable.
 local function cleanName(v)
     if type(v) ~= "string" or v == "" or ns.isSecret(v) then return nil end
     return v
 end
 
+-- Queue an element; the balance baseline is taken when the queue was empty.
 local function arm(kind, direction, amount, rows)
-    if #queue == 0 then lastBalance = readBalance() end
-    queue[#queue + 1] = { ts = time(), kind = kind, amount = amount, direction = direction,
-                          rows = rows }
+    queue:push(direction * amount, function(element)
+        for _, r in ipairs(rows) do
+            ns.ringAppend("vendorLedger", { ["ts"] = element.ts, ["kind"] = r.kind,
+                ["itemId"] = r.itemId, ["name"] = r.name, ["count"] = r.count,
+                ["copper"] = r.copper },
+                VENDOR_LEDGER_CAP)
+        end
+    end)
 end
 
 onLedgerEvent("MERCHANT_SHOW", function() merchantOpen = true end)
@@ -140,31 +137,6 @@ onLedgerHook("C_MerchantFrame.SellAllJunkItems", function()
     arm("sale", 1, sum, rows)
 end)
 
-onLedgerEvent("PLAYER_MONEY", function()
-    local balance = readBalance()
-    local previous = lastBalance
-    if balance then lastBalance = balance end
-    if #queue == 0 then return end
-    local now = time()
-    local live = {}
-    for _, p in ipairs(queue) do
-        if now - p.ts <= VENDOR_COMMIT_WINDOW_SEC then live[#live + 1] = p end
-    end
-    queue = live
-    if not balance or not previous then return end
-    local delta = balance - previous
-    for i, p in ipairs(queue) do
-        if p.direction * p.amount == delta then
-            table.remove(queue, i)
-            for _, r in ipairs(p.rows) do
-                ns.ringAppend("vendorLedger", { ["ts"] = p.ts, ["kind"] = r.kind,
-                    ["itemId"] = r.itemId, ["name"] = r.name, ["count"] = r.count,
-                    ["copper"] = r.copper },
-                    VENDOR_LEDGER_CAP)
-            end
-            return
-        end
-    end
-end)
+onLedgerEvent("PLAYER_MONEY", function() queue:onPlayerMoney() end)
 
-onLedgerEvent("PLAYER_LOGOUT", function() queue = {}; lastBalance = nil end)
+onLedgerEvent("PLAYER_LOGOUT", function() queue:clear() end)

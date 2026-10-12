@@ -76,8 +76,8 @@ end
 --   ["groupSessions"]— world group-formation episode ledger    (ADR 0128; always-on GROUP_ROSTER_UPDATE, open-world only (not in any instance); {startTs, endTs, zone, members=[{guid,name,class,level,self}]}, ring capped GROUP_SESSION_CAP, append-only)
 --   ["skill_events"]— per-point skill-up event stream            (ADR 0116; CHAT_MSG_SKILL primary + SKILL_LINES_CHANGED diff safety net; {ts, skill, level}, ring capped SKILL_EVENT_CAP, append-only)
 --   ["flightpoints"]— known flight-point set (latest-wins, accumulate-by-name MAP)  (ADR 0127; TAXIMAP_OPENED, merge-accumulate — never cleared; taxi SPEND is intentionally NOT captured here, it is canonical in Journalator's journal_taxi, ADR 0158)
---   ["mailReceived"]— received-mail item-inflow ledger              (ADR 0129/0243/0399; TakeInboxItem/AutoLootMailItem post-hooks arm a pending collection per slot and MAIL_INBOX_UPDATE commits it once the slot is empty or changed, MAIL_CLOSED/PLAYER_LOGOUT/MAIL_FAILED(itemID) drop it; {ts, sender, itemId, name, qty, subject, daysLeft, wasRead}, ring capped MAIL_RECEIVED_CAP, append-only)
---   ["mailMoney"]— received-mail cash-receipt ledger                 (ADR 0202; TakeInboxMoney post-hook; {ts, sender, money, subject, cod}, ring capped MAIL_MONEY_CAP, append-only)
+--   ["mailReceived"]— received-mail item-inflow ledger              (ADR 0129/0243/0399/0404; TakeInboxItem/AutoLootMailItem post-hooks arm a pending collection and the carried-bag count rise at BAG_UPDATE_DELAYED commits it (oldest first, against a per-item baseline), an entry older than ns.LEDGER_WINDOW_SEC/PLAYER_LOGOUT/MAIL_FAILED(itemID) drops it, MAIL_CLOSED and MAIL_INBOX_UPDATE neither commit nor drop; {ts, sender, itemId, name, qty, subject, daysLeft, wasRead}, ring capped MAIL_RECEIVED_CAP, append-only)
+--   ["mailMoney"]— received-mail cash-receipt ledger                 (ADR 0202/0404; TakeInboxMoney and AutoLootMailItem post-hooks arm a pending receipt that the PLAYER_MONEY rise equal to its money books (ns.newBalanceQueue); {ts, sender, money, subject, cod, daysLeft, wasRead}, ring capped MAIL_MONEY_CAP, append-only)
 --   ["respecs"]      — talent-respec history (abandoned build + cost)  (ADR 0115; ADR 0356 D6/R2: one entry per REGRESSED SPEC GROUP carrying `specGroup`, moneyAfter re-read at the first PLAYER_MONEY within 2 s of detection; fires INSIDE the CHARACTER_POINTS_CHANGED/PLAYER_TALENT_UPDATE handler, BEFORE the ["talents"] latest-wins overwrite, whenever total spent points regress; {ts, moneyBefore, moneyAfter, priorBuild={tabs={…}}}, unbounded-enough ring — respec_index is a STABLE position, never renumbered, append-only)
 --   ["guild"]        — own guild affiliation (latest-wins)             (ADR 0123; always-on PLAYER_GUILD_UPDATE + PLAYER_LOGIN call GuildRoster(), snapshotted in GUILD_ROSTER_UPDATE; {ts, guildName, rankName, rankIndex}, nil-safe: unguilded writes no block)
 --   ["guildRoster"]  — full guild-roster snapshot (latest-wins)        (ADR 0123; written in the SAME GUILD_ROSTER_UPDATE callback; array of {name, rankName, rankIndex, level, classStr, lastOnline}, overwrites the prior snapshot each flush; roster API calls pcall-guarded)
@@ -101,9 +101,9 @@ end
 --   ["repairLedger"] — repair ledger (append-only)                      (ADR 0336; written by RepairLedger.lua, ONLY while the global `Journalator` is nil; a RepairAllItems post-hook reads the cost and balance and a PLAYER_MONEY fall within REPAIR_COMMIT_WINDOW_SEC commits it: {ts, copper, npcId?}, copper is the hook cost never the money delta, npcId from the Creature GUID seen at MERCHANT_SHOW, ring capped REPAIR_LEDGER_CAP)
 --   ["trainerLedger"] — trainer ledger (append-only)                    (ADR 0336; written by TrainerLedger.lua, ONLY while the global `Journalator` is nil; a BuyTrainerService post-hook reads the service, cost, skill line, trainer GUID and balance; a free service commits at once, a paid one is queued and committed by a PLAYER_MONEY fall within TRAINER_WINDOW_SEC: {ts, service, profession?, copper, npcId?}, copper is the hook cost never the money delta, ring capped TRAINER_LEDGER_CAP)
 --   ["tradeLedger"]  — trades ledger (append-only)                      (ADR 0366; written by TradeLedger.lua, ONLY while the global `Journalator` is nil; TRADE_SHOW starts a snapshot of the partner (Player- GUID, full name) and both sides, and UI_INFO_MESSAGE 251 commits the reading taken at the last TRADE_ACCEPT_UPDATE (else the latest non-empty readings): {ts, partner?, partnerGuid?, moneyOut?, moneyIn?, items?={{side, itemId, qty}}}, ring capped TRADE_LEDGER_CAP)
---   ["vendorLedger"] — vendor ledger (append-only)                      (ADR 0337; written by VendorLedger.lua, ONLY while the global `Journalator` is nil; BuyMerchantItem / BuybackItem / C_Container.UseContainerItem (merchant open) / C_MerchantFrame.SellAllJunkItems post-hooks queue a pending element and a PLAYER_MONEY change whose signed amount equals it (within VENDOR_COMMIT_WINDOW_SEC) books it: {ts, kind = "sale"|"buy", itemId, name?, count, copper}, copper is the hook's amount never the money delta, ring capped VENDOR_LEDGER_CAP)
+--   ["vendorLedger"] — vendor ledger (append-only)                      (ADR 0337; written by VendorLedger.lua, ONLY while the global `Journalator` is nil; BuyMerchantItem / BuybackItem / C_Container.UseContainerItem (merchant open) / C_MerchantFrame.SellAllJunkItems post-hooks queue a pending element and a PLAYER_MONEY change whose signed amount equals it (within ns.LEDGER_WINDOW_SEC) books it: {ts, kind = "sale"|"buy", itemId, name?, count, copper}, copper is the hook's amount never the money delta, ring capped VENDOR_LEDGER_CAP)
 --   ["mailSentLedger"] — sent-mail ledger (append-only)                 (ADR 0337 D8; written by MailSentLedger.lua, ONLY while the global `Journalator` is nil; a SendMail post-hook reads the recipient, subject, money, COD, price and the GetSendMailItem slots 1..ATTACHMENTS_MAX_SEND into ONE pending send (a later hook replaces it) and MAIL_SEND_SUCCESS within MAIL_SENT_COMMIT_WINDOW_SEC books it, MAIL_FAILED / PLAYER_LOGOUT drop it: {ts, recipient, subject?, money, cod, postage, items?={{itemId, qty}}}, postage is price less money, the sender is the owning character, ring capped MAIL_SENT_LEDGER_CAP)
---   ["auctionLedger"] — auction ledger (append-only)                  (ADR 0337; written by AuctionLedger.lua, ONLY while the global `Journalator` is nil; C_AuctionHouse.PostItem / PostCommodity / CancelAuction post-hooks queue pending actions in call order, AUCTION_HOUSE_AUCTION_CREATED books the oldest pending post, AUCTION_CANCELED the oldest pending cancel (within AUCTION_WINDOW_SEC), AUCTION_HOUSE_SHOW_ERROR drops the oldest action, PLAYER_LOGOUT empties them; a PLAYER_MONEY fall within the window, with exactly one written post awaiting, sets that row's deposit; a buyer-invoice mail collection committed through ns.RegisterMailCollected (ADR 0399) is a purchase, and an invoice-less, money 0, COD 0, not-returned, one-attachment one is an expiry candidate (ADR 0398; matched to its posting at ingest); AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION type 4 is a sale notification, and a seller-invoice mail read at the TakeInboxMoney / AutoLootMailItem post-hooks is a sale booked by the PLAYER_MONEY rise equal to its money (ADR 0389; paired with its notification at ingest): {kind = "post", ts, auctionId, itemId, name?, qty, buyout, duration, deposit?} | {kind = "cancel", ts, auctionId, itemId, name?, qty} | {kind = "buyer", ts, daysLeft?, itemId, name?, qty, paid, counterparty?} | {kind = "expired", ts, daysLeft, itemId, name?, qty} | {kind = "sold", ts, auctionId} | {kind = "seller", ts, daysLeft, name?, qty, total, deposit, cut, counterparty?}, ring capped AUCTION_LEDGER_CAP)
+--   ["auctionLedger"] — auction ledger (append-only)                  (ADR 0337; written by AuctionLedger.lua, ONLY while the global `Journalator` is nil; C_AuctionHouse.PostItem / PostCommodity / CancelAuction post-hooks queue pending actions in call order, AUCTION_HOUSE_AUCTION_CREATED books the oldest pending post, AUCTION_CANCELED the oldest pending cancel (within AUCTION_WINDOW_SEC), AUCTION_HOUSE_SHOW_ERROR drops the oldest action, PLAYER_LOGOUT empties them; a PLAYER_MONEY fall within the window, with exactly one written post awaiting, sets that row's deposit; a buyer-invoice mail collection committed through ns.RegisterMailCollected (ADR 0399) is a purchase, and an invoice-less, money 0, COD 0, not-returned, one-attachment one is an expiry candidate (ADR 0398; matched to its posting at ingest); AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION type 4 is a sale notification, and a seller-invoice cash receipt confirmed through ns.RegisterMailMoneyCollected (ADR 0404, ADR 0389; paired with its notification at ingest): {kind = "post", ts, auctionId, itemId, name?, qty, buyout, duration, deposit?} | {kind = "cancel", ts, auctionId, itemId, name?, qty} | {kind = "buyer", ts, daysLeft?, itemId, name?, qty, paid, counterparty?} | {kind = "expired", ts, daysLeft, itemId, name?, qty} | {kind = "sold", ts, auctionId} | {kind = "seller", ts, daysLeft, name?, qty, total, deposit, cut, counterparty?}, ring capped AUCTION_LEDGER_CAP)
 --   ["lootLedger"]   — loot ledger (append-only)                         (ADR 0336; written by LootLedger.lua, ONLY while the global `Journalator` is nil; a window runs LOOT_OPENED..first LOOT_CLOSED, slots snapshotted at open and marked taken by LOOT_SLOT_CLEARED; one row per source GUID with a taken item or coin: {ts, sourceType = "npc"|"world"|"item" | ABSENT, npcId?, objectId?, mapId?, money?, items={{itemId?, qty}}}, ring capped LOOT_LEDGER_CAP, never a sourceName)
 --   ["pets"]        — a Warlock's demons (latest-wins)                  (ADR 0394; written by Pets.lua; {activeKey?, pets = { ["family:<id>"] = {kind, key, familyName, creatureId?, name, level, hpMax, powerMax, powerType, firstSeen, lastSeen, spells = {{spellId, actionId, name, subName, passive}}, bar = { [1..10] = {} | {name, isToken?, spellId?, autoCastAllowed, autoCastEnabled} }, stats = {armor, apBase, apPos, apNeg, dmgMin, dmgMax, dmgSpeed, spellPower, meleeHit, spellHit, meleeHaste, spellHaste, res = { [2..6] = n }, degraded}} }}; debounced read on UNIT_PET/PET_BAR_UPDATE/SPELLS_CHANGED and friends, Warlock only; pet crit is never captured, the client's pet sheet shows the player's)
 --
@@ -180,7 +180,7 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 101  -- ADR 0392: group loot rolls are captured in ["lootRolls"]
+local SCHEMA_VERSION = 102  -- ADR 0404: a mail collection is confirmed by the bag/balance rise
 -- (100) ADR 0395: map exploration is captured in ["exploration"]
 -- (99) ADR 0396: currencies beyond gold are captured in ["currencies"]
 -- (98) ADR 0394: Warlock demons are captured in ["pets"]
@@ -1913,19 +1913,103 @@ end
 -- Money-only mail has no item slot: GetInboxItem returns a nil itemID and no link, so
 -- itemId resolves nil and NO row is appended (gotcha 1). The cash leg of a collect is no
 -- longer delegated to Journalator (ADR 0202 retracts that delegation — it was silently
--- losing receipts): it is captured first-party below by captureMailMoney, a sibling hook
+-- losing receipts): it is captured first-party below by armMailCash, a sibling hook
 -- on TakeInboxMoney. `ts` defaults to time() but may be passed explicitly so every item
 -- collected by one AutoLootMailItem call shares the SAME timestamp (gotcha 2).
--- `armMailReceived`/`captureMailMoney` are called only by the hook installers right
--- below each of them, so neither needs to escape this block at all (ADR 0331: a
--- `do...end` block costs no upvalues, so its locals stop counting once `end` is reached).
+-- `armMailReceived`/`armMailCash` are called only by the hook installers inside the
+-- `do...end` block below, so neither needs to escape it (ADR 0331: a `do...end` block
+-- costs no upvalues, so its locals stop counting once `end` is reached).
+-- ── shared helpers (ADR 0404 D5, D6, D7) ─────────────────────────────────────────
+-- One balance reader, one balance-rise queue, one carried-count walk and one window
+-- constant, on the namespace so the mail block below and every ledger file share them.
+-- (No locals: ADR 0331's cap.) Nothing here is ledger-gated; each caller keeps its own gate.
+ns.LEDGER_WINDOW_SEC = 10   -- D7: an element is attributed to a hook only this soon after it
+
+-- The elements of `list` no older than the window as of `now`, oldest first. `stamp(el)`
+-- is the element's time; by default the element's own `ts`.
+ns.freshWithin = function(list, now, stamp)
+    local live = {}
+    for _, el in ipairs(list) do
+        local ts = stamp and stamp(el) or el.ts
+        if now - ts <= ns.LEDGER_WINDOW_SEC then live[#live + 1] = el end
+    end
+    return live
+end
+
+-- The player's copper as a clean number, or nil when GetMoney is absent, raises or is secret.
+ns.readBalance = function()
+    if not GetMoney then return nil end
+    local ok, v = pcall(GetMoney)
+    return ok and ns.cleanNumber(v) or nil
+end
+
+-- D5: a queue of pending money changes. `q:push(amount, book)` queues an element with a
+-- signed amount (the baseline balance is read when it lands on an empty queue);
+-- `q:onPlayerMoney()` refreshes the baseline, drops elements older than the window, then
+-- books the OLDEST element whose amount equals the change (one per event); `q:clear()`
+-- empties it. Each caller owns its own instance.
+ns.newBalanceQueue = function()
+    local q = { elements = {}, baseline = nil }
+    function q:push(amount, book)
+        if #self.elements == 0 then self.baseline = ns.readBalance() end
+        local element = { ts = time(), amount = amount, book = book }
+        self.elements[#self.elements + 1] = element
+        return element
+    end
+    function q:onPlayerMoney()
+        local balance = ns.readBalance()
+        local previous = self.baseline
+        if balance then self.baseline = balance end
+        if #self.elements == 0 then return end
+        self.elements = ns.freshWithin(self.elements, time())
+        if not balance or not previous then return end
+        local change = balance - previous
+        if change == 0 then return end
+        for i, el in ipairs(self.elements) do
+            if el.amount == change then
+                table.remove(self.elements, i)
+                if el.book then el.book(el) end
+                return
+            end
+        end
+    end
+    function q:clear()
+        self.elements = {}
+        self.baseline = nil
+    end
+    return q
+end
+
+-- D6: `visit(itemId, count)` is called once per occupied carried slot (ADR 0352); nothing
+-- is visited when this client lacks the container accessors.
+ns.walkCarried = function(visit)
+    if type(C_Container) ~= "table" or not C_Container.GetContainerNumSlots
+        or not C_Container.GetContainerItemInfo then
+        return
+    end
+    for _, bag in ipairs(carriedContainers()) do
+        local size = C_Container.GetContainerNumSlots(bag)
+        if size and size > 0 then
+            for slot = 1, size do
+                local info = C_Container.GetContainerItemInfo(bag, slot)
+                if info and info.itemID then visit(info.itemID, info.stackCount or 1) end
+            end
+        end
+    end
+end
+
 do
-    -- ADR 0399: a hook-time read is a PENDING collection, committed only when the server's
-    -- ack (MAIL_INBOX_UPDATE) shows the attachment gone. Pending entries live in memory,
-    -- keyed "index|itemIndex", and are never written to CharacterTrackerDB.
-    local mailPending = {}
-    local mailSeq = 0
+    -- ADR 0404: a hook-time read is a PENDING collection, committed only when what it
+    -- delivered shows: the carried-bag count rises (items, D1), the balance rises (cash,
+    -- D3). The inbox cache is never the confirmation (Open All re-indexes it). Pending
+    -- entries live in memory and are never written to CharacterTrackerDB.
+    local armSeq = 0
+    local itemState = {}      -- itemId -> { base = carried count when armed, committed = qty, list = {entries} }
+    local recentItems = {}    -- committed entries still inside the retry window (R1)
     local mailCollectedFns = {}
+    local mailMoneyFns = {}
+    local cashQueue = ns.newBalanceQueue()
+    local cashRecent = {}     -- receipts armed (pending or booked) inside the retry window (R1)
 
     local function packN(...) return { n = select("#", ...), ... } end
 
@@ -1940,9 +2024,47 @@ do
         return r, true
     end
 
+    local function sameInvoice(a, b)
+        if a == nil or b == nil then return a == b end
+        if a.n ~= b.n then return false end
+        for i = 1, a.n do
+            if a[i] ~= b[i] then return false end
+        end
+        return true
+    end
+
+    -- Carried counts per item id, or nil when the container accessors are unreadable (R3).
+    local function carriedCounts()
+        if type(C_Container) ~= "table" or not C_Container.GetContainerNumSlots
+            or not C_Container.GetContainerItemInfo then
+            return nil
+        end
+        local counts = {}
+        local ok = pcall(ns.walkCarried, function(iid, n) counts[iid] = (counts[iid] or 0) + n end)
+        if not ok then return nil end
+        return counts
+    end
+
+    -- R1: every row field but ts and wasRead, the slot number, and the invoice. The mail
+    -- index is never compared.
+    local function sameItemEntry(p, q)
+        local a, b = p.row, q.row
+        return a.sender == b.sender and a.itemId == b.itemId and a.name == b.name
+            and a.qty == b.qty and a.subject == b.subject and a.daysLeft == b.daysLeft
+            and p.itemIndex == q.itemIndex and sameInvoice(p.invoice, q.invoice)
+    end
+
+    local function rowTs(p) return p.row.ts end
+
+    local function dropStaleItems(now)
+        for itemId, st in pairs(itemState) do
+            st.list = ns.freshWithin(st.list, now, rowTs)
+            if #st.list == 0 then itemState[itemId] = nil end
+        end
+        recentItems = ns.freshWithin(recentItems, now, rowTs)
+    end
+
     local function armMailReceived(index, itemIndex, ts)
-        local key = index .. "|" .. itemIndex
-        if mailPending[key] then return end  -- a second hook over a pending slot changes nothing
         local name, itemID, _, count = GetInboxItem(index, itemIndex)
         local _, _, sender, subject, money, cod, daysLeft, itemCount, wasRead, wasReturned =
             GetInboxHeaderInfo(index)
@@ -1950,31 +2072,32 @@ do
         local itemId = itemID or itemIdFromLink(link)
         if itemId == nil then return end  -- money-only slot: no attachment to record (gotcha 1)
         local invoice, invoiceRead = readInvoice(index)
-        mailSeq = mailSeq + 1
-        mailPending[key] = {
-            index = index, itemIndex = itemIndex, seq = mailSeq,
+        armSeq = armSeq + 1
+        local p = {
+            index = index, itemIndex = itemIndex, seq = armSeq,
             money = money, cod = cod, itemCount = itemCount, wasReturned = wasReturned,
             invoice = invoice, invoiceRead = invoiceRead,
             row = { ["ts"] = ts or time(), ["sender"] = sender, ["itemId"] = itemId,
                     ["name"] = name, ["qty"] = count, ["subject"] = subject,
                     ["daysLeft"] = daysLeft, ["wasRead"] = wasRead },
         }
-    end
-
-    -- D2, written once: a pending collection is still UNCONFIRMED while the slot reads the
-    -- same attachment (item, count, sender, subject, countdown) under a live header.
-    local function slotUnchanged(p)
-        local row = p.row
-        local _, itemID, _, count = GetInboxItem(p.index, p.itemIndex)
-        local pkg, _, sender, subject, _, _, daysLeft = GetInboxHeaderInfo(p.index)
-        local itemId = itemID
-        if itemId == nil and GetInboxItemLink then
-            itemId = itemIdFromLink(GetInboxItemLink(p.index, p.itemIndex))
+        dropStaleItems(time())
+        -- R1: a hook equal to a pending or recently committed entry is the client's retry.
+        local st = itemState[itemId]
+        if st then
+            for _, q in ipairs(st.list) do
+                if sameItemEntry(p, q) then return end
+            end
         end
-        local headerGone = pkg == nil and sender == nil and subject == nil and daysLeft == nil
-        return itemId ~= nil and not headerGone and itemId == row.itemId
-            and count == row.qty and sender == row.sender and subject == row.subject
-            and daysLeft == row.daysLeft
+        for _, q in ipairs(recentItems) do
+            if sameItemEntry(p, q) then return end
+        end
+        if not st then
+            local counts = carriedCounts()
+            st = { base = counts and (counts[itemId] or 0) or nil, committed = 0, list = {} }
+            itemState[itemId] = st
+        end
+        st.list[#st.list + 1] = p
     end
 
     -- Append the confirmed collection to the ledger and notify the D4 callbacks.
@@ -1997,28 +2120,50 @@ do
         end
     end
 
-    -- Re-read every pending slot (MAIL_INBOX_UPDATE); commit the ones whose attachment is
-    -- gone or changed, keep the rest. Commits run in arming order (R1). Reachable from the
-    -- event table below via ns (this block's locals end at its `end`).
+    -- D1/D2/R2: BAG_UPDATE_DELAYED. Stale entries drop first; per item the rise over its
+    -- baseline (less what it already committed) confirms entries oldest first while their
+    -- cumulative qty fits, stopping at the first that does not; the confirmed entries of all
+    -- items commit in arming order. Reachable from the event table via ns.
     ns.mailPendingCommit = function()
-        local order = {}
-        for key, p in pairs(mailPending) do order[#order + 1] = { key = key, p = p } end
-        table.sort(order, function(x, y) return x.p.seq < y.p.seq end)
-        for _, o in ipairs(order) do
-            if not slotUnchanged(o.p) then
-                mailPending[o.key] = nil
-                commitCollection(o.p)
+        if next(itemState) == nil then return end
+        dropStaleItems(time())
+        if next(itemState) == nil then return end
+        local counts = carriedCounts()
+        if not counts then return end
+        local ready = {}
+        for itemId, st in pairs(itemState) do
+            if st.base ~= nil then
+                local rise = (counts[itemId] or 0) - st.base - st.committed
+                local done = 0
+                for i, p in ipairs(st.list) do
+                    local qty = p.row.qty or 1
+                    if qty > rise then break end
+                    rise = rise - qty
+                    st.committed = st.committed + qty
+                    ready[#ready + 1] = p
+                    done = i
+                end
+                for _ = 1, done do table.remove(st.list, 1) end
+                if #st.list == 0 then itemState[itemId] = nil end
             end
         end
+        table.sort(ready, function(x, y) return x.seq < y.seq end)
+        for _, p in ipairs(ready) do
+            recentItems[#recentItems + 1] = p
+            commitCollection(p)
+        end
     end
-    -- MAIL_CLOSED / PLAYER_LOGOUT: nothing can confirm a pending entry any more.
-    ns.mailPendingDropAll = function() mailPending = {} end
+    -- PLAYER_LOGOUT: nothing can confirm a pending entry any more. MAIL_CLOSED drops nothing.
+    ns.mailPendingDropAll = function()
+        itemState = {}
+        recentItems = {}
+        cashQueue:clear()
+        cashRecent = {}
+    end
     -- MAIL_FAILED(itemID): the client refused the take; drop that item's pending entries.
     ns.mailPendingDropItem = function(itemId)
         if itemId == nil then return end
-        for key, p in pairs(mailPending) do
-            if p.row.itemId == itemId then mailPending[key] = nil end
-        end
+        itemState[itemId] = nil
     end
     -- D4: ledger files register a callback run once per committed collection.
     ns.RegisterMailCollected = function(fn)
@@ -2026,10 +2171,58 @@ do
         for _, f in ipairs(mailCollectedFns) do if f == fn then return end end
         mailCollectedFns[#mailCollectedFns + 1] = fn
     end
+    -- D3/D4: the same for a balance-confirmed cash receipt.
+    ns.RegisterMailMoneyCollected = function(fn)
+        if type(fn) ~= "function" then return end
+        for _, f in ipairs(mailMoneyFns) do if f == fn then return end end
+        mailMoneyFns[#mailMoneyFns + 1] = fn
+    end
 
-    -- Hook TakeInboxItem/AutoLootMailItem to snapshot the attachment BEFORE the server
-    -- moves it. Guarded exactly like the BuyTrainerService hook (only installs if both the
-    -- global function and hooksecurefunc exist).
+    -- ── received-mail cash receipt (ADR 0202, confirmed by ADR 0404 D3) ───────────
+    -- Append-only per-collect cash ledger: one entry per mail whose cash the balance showed,
+    -- {ts, sender, money, subject, cod, daysLeft, wasRead}. The TakeInboxMoney and
+    -- AutoLootMailItem post-hooks read the header at hook time (the local inbox cache is not
+    -- cleared until the server acks) and arm a pending receipt in a balance-rise queue; the
+    -- PLAYER_MONEY rise equal to its money books it. `ts` is the hook's.
+    local function sameReceipt(a, b)
+        return a.sender == b.sender and a.money == b.money and a.subject == b.subject
+            and a.cod == b.cod and a.daysLeft == b.daysLeft and sameInvoice(a.invoice, b.invoice)
+    end
+
+    local function bookReceipt(r)
+        local c = entry()
+        local log = c["mailMoney"]
+        if type(log) ~= "table" then log = {}; c["mailMoney"] = log end
+        log[#log + 1] = { ["ts"] = r.ts, ["sender"] = r.sender, ["money"] = r.money,
+                          ["subject"] = r.subject, ["cod"] = r.cod,
+                          ["daysLeft"] = r.daysLeft, ["wasRead"] = r.wasRead }
+        while #log > MAIL_MONEY_CAP do table.remove(log, 1) end
+        for _, fn in ipairs(mailMoneyFns) do pcall(fn, r) end
+    end
+
+    local function armMailCash(index, ts)
+        local _, _, sender, subject, money, cod, daysLeft, _, wasRead = GetInboxHeaderInfo(index)
+        money = ns.cleanNumber(money)
+        if not money or money <= 0 or money ~= math.floor(money) then return end
+        -- D3: the invoice is snapshotted at the hook, whatever Journalator does; by the rise
+        -- the inbox may have re-indexed, so it is never read later (R8 gates the callback).
+        local invoice = readInvoice(index)
+        local now = time()
+        local r = { index = index, ts = ts or now, sender = sender, money = money,
+                    subject = subject, cod = cod, daysLeft = daysLeft, wasRead = wasRead,
+                    invoice = invoice }
+        cashRecent = ns.freshWithin(cashRecent, now)
+        for _, o in ipairs(cashRecent) do
+            if sameReceipt(r, o) then return end  -- R1: the client's retry
+        end
+        cashRecent[#cashRecent + 1] = r
+        cashQueue:push(money, function() bookReceipt(r) end)
+    end
+    ns.mailCashOnPlayerMoney = function() cashQueue:onPlayerMoney() end
+
+    -- Hook TakeInboxItem/AutoLootMailItem/TakeInboxMoney to snapshot the attachment BEFORE
+    -- the server moves it. Guarded exactly like the BuyTrainerService hook (only installs if
+    -- both the global function and hooksecurefunc exist).
     if TakeInboxItem and hooksecurefunc then
         hooksecurefunc("TakeInboxItem", function(index, itemIndex)
             armMailReceived(index, itemIndex)
@@ -2038,7 +2231,7 @@ do
     if AutoLootMailItem and hooksecurefunc then
         hooksecurefunc("AutoLootMailItem", function(index)
             -- AutoLootMailItem takes only (index) and collects ALL of that mail's
-            -- attachments at once, so iterate the attachment slots, bounded by
+            -- attachments and cash at once, so iterate the attachment slots, bounded by
             -- ATTACHMENTS_MAX_RECEIVE (the SAME bound snapshotInbox uses). Every item
             -- shares ONE ts; nil-item slots are skipped by armMailReceived's itemId gate.
             local ts = time()
@@ -2046,43 +2239,12 @@ do
             for a = 1, maxAttach do
                 armMailReceived(index, a, ts)
             end
+            armMailCash(index, ts)
         end)
     end
-
-    -- ── received-mail cash receipt (ADR 0202) ────────────────────────────────────
-    -- Append-only per-collect cash ledger: one entry per COLLECT ACTION that moved money,
-    -- {ts, sender, money, subject, cod}. Populated by a SECURE POST-HOOK on the one call
-    -- that moves cash out of a mail — TakeInboxMoney(index) — mirroring captureMailReceived's
-    -- reliability note: hooksecurefunc runs the post-hook SYNCHRONOUSLY right after the
-    -- original call, before the server acks and clears the local inbox cache, so
-    -- GetInboxHeaderInfo still reads the header at hook time. TakeInboxMoney takes ONLY
-    -- (index) — there is no per-attachment iteration (unlike TakeInboxItem/AutoLootMailItem),
-    -- and OpenAllMail routes cash collection through it, so this one hook covers both the
-    -- manual coin button and mass-collect.
-    --
-    -- The whole header is captured, not bare money — sender/subject/cod are load-bearing for
-    -- a future in-transit match (ADR 0065) and cost nothing extra to read. No dedup: two
-    -- identical same-second receipts append two entries, content-keyed per ADR 0203 (an
-    -- ordinal derived from array order disambiguates them downstream).
-    local function captureMailMoney(index, ts)
-        local _, _, sender, subject, money, cod, daysLeft, _, wasRead = GetInboxHeaderInfo(index)
-        if not money or money == 0 then return end  -- money-only receipt scoped to money > 0
-
-        local c = entry()
-        local log = c["mailMoney"]
-        if type(log) ~= "table" then log = {}; c["mailMoney"] = log end
-        log[#log + 1] = { ["ts"] = ts or time(), ["sender"] = sender, ["money"] = money,
-                          ["subject"] = subject, ["cod"] = cod,
-                          ["daysLeft"] = daysLeft, ["wasRead"] = wasRead }
-        while #log > MAIL_MONEY_CAP do table.remove(log, 1) end
-    end
-
-    -- Hook TakeInboxMoney to snapshot the header BEFORE the server moves the cash. Guarded
-    -- exactly like the TakeInboxItem install above (only installs if both the global function
-    -- and hooksecurefunc exist).
     if TakeInboxMoney and hooksecurefunc then
         hooksecurefunc("TakeInboxMoney", function(index)
-            captureMailMoney(index)
+            armMailCash(index)
         end)
     end
 end
@@ -3672,20 +3834,6 @@ local selfDmgIdx  = 0
 local consumableCache = {}
 local consumableUse = { pending = {} }
 
--- Total count per item id across the carried containers, or nil when this client lacks
--- the container accessors. `visit(itemId, count)` is called once per occupied slot.
-local function walkCarried(visit)
-    for _, bag in ipairs(carriedContainers()) do
-        local size = C_Container.GetContainerNumSlots(bag)
-        if size and size > 0 then
-            for slot = 1, size do
-                local info = C_Container.GetContainerItemInfo(bag, slot)
-                if info and info.itemID then visit(info.itemID, info.stackCount or 1) end
-            end
-        end
-    end
-end
-
 -- ADR 0352 D2/R5: modern arm first, each arm under pcall; an error or no answer moves to
 -- the next arm; no arm answering means the item is not a candidate.
 function consumableUse.spellOf(itemId)
@@ -3707,7 +3855,7 @@ local function buildConsumableCache()
     consumableCache = {}
     if not capture.ok("consumables") then return end
     local counts, order = {}, {}
-    walkCarried(function(iid, n)
+    ns.walkCarried(function(iid, n)
         if counts[iid] == nil then counts[iid] = 0; order[#order + 1] = iid end
         counts[iid] = counts[iid] + n
     end)
@@ -3740,7 +3888,7 @@ function consumableUse.settle()
     consumableUse.pending = {}
     if #pending == 0 then return end
     local live = {}
-    walkCarried(function(iid, n) live[iid] = (live[iid] or 0) + n end)
+    ns.walkCarried(function(iid, n) live[iid] = (live[iid] or 0) + n end)
     for _, p in ipairs(pending) do
         local faller, falls = nil, 0
         for _, cand in ipairs(p.cands) do
@@ -5565,7 +5713,7 @@ local handlers = {
     -- ADR 0331 D1: same isolation as the login sweep -- each teardown step runs through
     -- the guard, so one throwing facet doesn't cost the rest of the flush.
     PLAYER_LOGOUT = function()
-        ns.mailPendingDropAll()      -- ADR 0399 D2: an unconfirmed collection is never written at logout
+        ns.mailPendingDropAll()      -- ADR 0404 D2: an unconfirmed collection is never written at logout
         consumableUse.pending = {}   -- ADR 0352 D4: a pending use is never written at logout
         ns.resetEventKill()          -- ADR 0355 R5: a pending kill signal settles nothing
         guarded(closeDeathWith, nil)
@@ -5583,7 +5731,7 @@ local handlers = {
         guarded(flushPendingXpAppends)
     end,
     TIME_PLAYED_MSG = onTimePlayed,                       -- /played anchor (ADR 0080)
-    PLAYER_MONEY = captureMoneyDebounced,
+    PLAYER_MONEY = function() guarded(captureMoneyDebounced); guarded(ns.mailCashOnPlayerMoney) end,
     -- ADR 0126: equipment changes also arm the debounced stat-sheet snapshot. ADR 0331
     -- D1: two independent capture steps, each guarded.
     PLAYER_EQUIPMENT_CHANGED = function() guarded(captureGear); guarded(armStatsSnapshot) end,  -- ADR 0049/0126
@@ -5599,6 +5747,7 @@ local handlers = {
     BAG_UPDATE_DELAYED = function()
         guarded(captureBags)
         guarded(captureBank)
+        guarded(ns.mailPendingCommit)   -- ADR 0404 D1: the bag rise confirms a mail item take
         guarded(consumableUse.settle)   -- ADR 0352 D4: settle + clear pending BEFORE the rebuild
         guarded(buildConsumableCache)
     end,
@@ -5689,12 +5838,12 @@ local handlers = {
         guarded(captureMail)
         if C_Timer and C_Timer.After then C_Timer.After(0.3, function() guarded(captureMail) end) end
     end,
-    -- ADR 0399: MAIL_INBOX_UPDATE is the server's ack, so it commits pending collections
-    -- UNCONDITIONALLY (independent of mailOpen); MAIL_CLOSED drops them (nothing can confirm
-    -- them any more); MAIL_FAILED(itemID) drops that item's pending entries (no argument,
-    -- the send-failure path, drops nothing).
-    MAIL_CLOSED = function() mailOpen = false; ns.mailPendingDropAll() end,
-    MAIL_INBOX_UPDATE = function() guarded(ns.mailPendingCommit); guarded(captureMail) end,
+    -- ADR 0404: the inbox is never the confirmation. A collection commits on the bag-count
+    -- rise (BAG_UPDATE_DELAYED) or the balance rise (PLAYER_MONEY); MAIL_CLOSED and
+    -- MAIL_INBOX_UPDATE drop and commit nothing; MAIL_FAILED(itemID) drops that item's pending
+    -- entries (no argument, the send-failure path, drops nothing).
+    MAIL_CLOSED = function() mailOpen = false end,
+    MAIL_INBOX_UPDATE = function() guarded(captureMail) end,
     MAIL_FAILED = function(itemId) ns.mailPendingDropItem(itemId) end,
     -- XP-gain ledger (ADR 0117): each XP grant (kill or exploration) appends to
     -- ["xp_gains"]; PLAYER_XP_UPDATE maintains the in-memory running total only.

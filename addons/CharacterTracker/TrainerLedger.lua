@@ -42,11 +42,7 @@ local function creatureId(guid)
     return id
 end
 
-local function readBalance()
-    if not GetMoney then return nil end
-    local ok, v = pcall(GetMoney)
-    return ok and ns.cleanNumber(v) or nil
-end
+local readBalance = ns.readBalance   -- ADR 0404 D5: the one balance reader
 
 local function commit(p)
     ns.ringAppend("trainerLedger", {

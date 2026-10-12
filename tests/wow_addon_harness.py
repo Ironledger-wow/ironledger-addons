@@ -2006,6 +2006,64 @@ function MOCK_CONSUME(itemID, n)
         end
     end
 end
+-- ADR 0404 harness additions (the server honouring a mail take). MOCK_BAG_ADD raises the
+-- carried count of an item with NO event: it stacks onto the lowest (bag, slot) already holding
+-- the item, else takes the first free slot of `bag` (default 0), registering the item link.
+-- MOCK_CARRIED sums the carried count of an item over every mock container.
+function MOCK_BAG_ADD(itemID, qty, bag, name)
+    local bags = {}
+    for b in pairs(MOCK.bags) do bags[#bags + 1] = b end
+    table.sort(bags)
+    for _, b in ipairs(bags) do
+        local slots = MOCK.bags[b].slots
+        local idx = {}
+        for sl in pairs(slots) do idx[#idx + 1] = sl end
+        table.sort(idx)
+        for _, sl in ipairs(idx) do
+            if slots[sl].itemID == itemID then
+                slots[sl].stackCount = slots[sl].stackCount + qty
+                return
+            end
+        end
+    end
+    bag = bag or 0
+    if not MOCK.bags[bag] then MOCK.bags[bag] = { size = 0, slots = {} } end
+    local slot = 1
+    while MOCK.bags[bag].slots[slot] do slot = slot + 1 end
+    MOCK_SET_BAG_ITEM(bag, slot, itemID, qty, "|Hitem:" .. itemID .. ":0|h[" .. (name or "Item") .. "]|h")
+end
+function MOCK_CARRIED(itemID)
+    local n = 0
+    for _, b in pairs(MOCK.bags) do
+        for _, it in pairs(b.slots) do
+            if it.itemID == itemID then n = n + it.stackCount end
+        end
+    end
+    return n
+end
+-- The server hands over ONE attachment: when the slot holds one, (if `bags`) its item and
+-- quantity land in the bags BEFORE the slot is cleared; returns true when something moved.
+function MOCK_TAKE_INBOX_ITEM(mailIndex, itemIndex, bags)
+    local m = MOCK.inbox[mailIndex]
+    local it = m and m.items[itemIndex]
+    if not it then return false end
+    if bags then
+        local id = it.itemId
+        if id == nil and it.link then id = tonumber(string.match(it.link, "|Hitem:(%d+)")) end
+        if id ~= nil then MOCK_BAG_ADD(id, it.qty or 1, 0, it.name) end
+    end
+    m.items[itemIndex] = false
+    return true
+end
+-- The server pays the cash leg of one mail: the header money becomes 0 and the previous
+-- amount is returned (nil when there was no positive numeric money to pay).
+function MOCK_CLEAR_INBOX_MONEY(mailIndex)
+    local m = MOCK.inbox[mailIndex]
+    if not m or type(m.money) ~= "number" or m.money <= 0 then return nil end
+    local paid = m.money
+    m.money = 0
+    return paid
+end
 -- ADR 0260: 2nd return is the item's full link (nil while uncached — R7 no-fabrication).
 function GetItemInfo(itemID) return MOCK.itemNames[itemID], MOCK.itemLinks[itemID] end
 function MOCK_SET_ITEM_LINK(itemID, link) MOCK.itemLinks[itemID] = link end
@@ -7524,20 +7582,78 @@ class Addon:
         """Rewrite one staged mail's ``daysLeft`` header (a later inbox packet's countdown)."""
         self.g.MOCK_SET_INBOX_DAYS_LEFT(index, days)
 
-    def confirm_collected(self, index: int | None = None, item_index: int | None = None) -> None:
-        """The server's ack for a collect: clear the named attachment (every attachment of
-        every mail when ``index`` is None; every attachment of that mail when ``item_index``
-        is None), then fire ``MAIL_INBOX_UPDATE``."""
+    def bag_add(self, item_id: int, qty: int, bag: int = 0, name: str = "Item") -> None:
+        """Raise the carried count of ``item_id`` by ``qty`` with NO event (ADR 0404): stack onto
+        the lowest (bag, slot) already holding the item, else the first free slot of ``bag``.
+        Follow with ``bag_update()`` (or use ``deliver_item``)."""
+        self.g.MOCK_BAG_ADD(item_id, qty, bag, name)
+
+    def deliver_item(self, item_id: int, qty: int, name: str = "Item") -> None:
+        """The server puts ``qty`` of ``item_id`` in the bags: ``bag_add`` then ONE
+        BAG_UPDATE_DELAYED. The inbox is untouched and MAIL_INBOX_UPDATE does not fire."""
+        self.bag_add(item_id, qty, name=name)
+        self.fire("BAG_UPDATE_DELAYED")
+
+    def carried(self, item_id: int) -> int:
+        """The carried count of ``item_id`` summed over every mock container (ADR 0404)."""
+        return int(self.g.MOCK_CARRIED(item_id))
+
+    def get_money(self) -> int:
+        """The mock ``GetMoney()`` balance in copper."""
+        return int(self.g.MOCK.money)
+
+    def confirm_collected(self, index: int | None = None, item_index: int | None = None, *,
+                          bags: bool = True) -> None:
+        """The server's honouring of a collect (ADR 0404 redefinition; before it the ack was an
+        inbox-slot clear alone): clear the named attachment (every attachment of every mail when
+        ``index`` is None; every attachment of that mail when ``item_index`` is None), and when
+        ``bags`` deliver each cleared attachment's item and quantity to the carried bags BEFORE
+        clearing it. Then fire BAG_UPDATE_DELAYED ONCE (only when ``bags`` and something was
+        delivered), then MAIL_INBOX_UPDATE. ``bags=False`` is the old inbox-only behaviour."""
         if index is None:
-            for i in range(1, int(self.g.GetInboxNumItems()[0]) + 1):
-                for j in range(1, 17):
-                    self.g.MOCK_CLEAR_INBOX_ITEM(i, j)
+            targets = [(i, j) for i in range(1, int(self.g.GetInboxNumItems()[0]) + 1)
+                       for j in range(1, 17)]
         elif item_index is None:
-            for j in range(1, 17):
-                self.g.MOCK_CLEAR_INBOX_ITEM(index, j)
+            targets = [(index, j) for j in range(1, 17)]
         else:
-            self.g.MOCK_CLEAR_INBOX_ITEM(index, item_index)
+            targets = [(index, item_index)]
+        delivered = False
+        for i, j in targets:
+            if self.g.MOCK_TAKE_INBOX_ITEM(i, j, bool(bags)) and bags:
+                delivered = True
+        if delivered:
+            self.fire("BAG_UPDATE_DELAYED")
         self.fire("MAIL_INBOX_UPDATE")
+
+    def confirm_money(self, index: int | None = None, *, coalesce: bool = False) -> None:
+        """The server pays the cash leg (ADR 0404): for the named mail (every staged mail with
+        positive header money when ``index`` is None) the header money is added to the mock
+        balance and zeroed, and PLAYER_MONEY fires once per mail in index order; with
+        ``coalesce`` all the rises are added first and PLAYER_MONEY fires ONCE."""
+        indexes = (range(1, int(self.g.GetInboxNumItems()[0]) + 1) if index is None
+                   else [index])
+        total = 0
+        for i in indexes:
+            paid = self.g.MOCK_CLEAR_INBOX_MONEY(i)
+            if paid is None:
+                continue
+            paid = int(paid)
+            if coalesce:
+                total += paid
+            else:
+                self.set_money(self.get_money() + paid)
+                self.fire("PLAYER_MONEY")
+        if coalesce and total:
+            self.set_money(self.get_money() + total)
+            self.fire("PLAYER_MONEY")
+
+    def change_money(self, delta: int, at: int | None = None) -> None:
+        """Move the mock balance by ``delta`` copper and fire PLAYER_MONEY (ADR 0404); ``at``
+        sets the clock first."""
+        if at is not None:
+            self.set_time(at)
+        self.set_money(self.get_money() + delta)
+        self.fire("PLAYER_MONEY")
 
     def mail_failed_item(self, item_id) -> None:
         """``MAIL_FAILED(itemID)``: the client refused a take (bag full). No send frame is
@@ -7603,6 +7719,64 @@ end
                 rec.setdefault(k, None)
             out.append({"record": rec, "mailReceivedLen": int(c.mailReceivedLen),
                         "seq": int(c.seq)})
+        return out
+
+    def register_mail_money_collected(self, name: str = "cb", raise_error: bool = False) -> None:
+        """Twin of ``register_mail_collected`` for ``ns.RegisterMailMoneyCollected`` (ADR 0404):
+        ONE Lua spy per ``name``; each call appends ``{record, mailMoneyLen, seq}`` (the seq is
+        shared with the item spies), raising after recording when ``raise_error``."""
+        spies = self.__dict__.setdefault("_mmc_spies", {})
+        if name not in spies:
+            mk = self.lua.eval("""
+function(g, name, raise_error)
+    g.MOCK_MC = g.MOCK_MC or { seq = 0, calls = {} }
+    local st = g.MOCK_MC
+    local key = "money:" .. name
+    st.calls[key] = st.calls[key] or {}
+    return function(record)
+        st.seq = st.seq + 1
+        local copy = {}
+        for k, v in pairs(record) do copy[k] = v end
+        if type(record.invoice) == "table" then
+            local inv = {}
+            for k, v in pairs(record.invoice) do inv[k] = v end
+            copy.invoice = inv
+        end
+        local n = 0
+        for _, ch in pairs(g.CharacterTrackerDB and g.CharacterTrackerDB.chars or {}) do
+            if ch.mailMoney and #ch.mailMoney > n then n = #ch.mailMoney end
+        end
+        local lst = st.calls[key]
+        lst[#lst + 1] = { record = copy, mailMoneyLen = n, seq = st.seq }
+        if raise_error then error("boom from " .. name) end
+    end
+end
+""")
+            spies[name] = mk(self.g, name, bool(raise_error))
+        self._ns.RegisterMailMoneyCollected(spies[name])
+
+    def mail_money_collected_calls(self, name: str = "cb") -> list[dict]:
+        """The calls the ``register_mail_money_collected(name)`` spy recorded, in call order, as
+        ``{record: dict, mailMoneyLen: int, seq: int}``; ``record['invoice']`` is a list by
+        positions 1..n (None for holes) or None, and absent fields read None."""
+        st = self.g.MOCK_MC
+        key = "money:" + name
+        if st is None or st.calls[key] is None:
+            return []
+        out = []
+        lst = st.calls[key]
+        for i in range(1, len(lst) + 1):
+            c = lst[i]
+            rec = {}
+            for k, v in c.record.items():
+                if k == "invoice" and v is not None:
+                    n = int(v["n"]) if v["n"] is not None else max(int(x) for x in v.keys() if x != "n")
+                    v = [v[j] for j in range(1, n + 1)]
+                rec[k] = v
+            for k in ("ts", "sender", "money", "subject", "cod", "daysLeft", "wasRead",
+                      "invoice"):
+                rec.setdefault(k, None)
+            out.append({"record": rec, "mailMoneyLen": int(c.mailMoneyLen), "seq": int(c.seq)})
         return out
 
     def remove_attachments_max_send(self) -> None:

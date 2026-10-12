@@ -43,15 +43,12 @@
 -- A sale (ADR 0389) is two rows. AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION(notification, text,
 -- auctionID) with notification 4 (AuctionSold) and a whole auction id appends a `sold` row; the
 -- text is never read. The sale mail carries money and no attachment, so 0399's confirmed
--- collection never fires for it: the TakeInboxMoney and AutoLootMailItem post-hooks read the
--- header (money 5th, countdown 7th) and the invoice by position, and a "seller" invoice with
--- readable money, total, quantity, deposit, cut and countdown arms a pending sale. Pending sales
--- form a SALES QUEUE in VendorLedger.lua's idiom: the balance is read when the first is queued
--- onto an empty queue and refreshed at every PLAYER_MONEY; a PLAYER_MONEY drops the sales older
--- than AUCTION_WINDOW_SEC, then books the OLDEST one whose header money equals that event's rise
--- (a change matching nothing books nothing). One mail hooked by both calls arms once (R1).
--- MAIL_FAILED and PLAYER_LOGOUT empty the queue; closing the mailbox does not (R2: the open mail
--- closes before its PLAYER_MONEY arrives). The time is paired at ingest (D4, D5).
+-- collection never fires for it. Its `seller` row is built on the confirmed CASH collection
+-- (ADR 0404 D4): CharacterTracker.lua arms a receipt at the TakeInboxMoney / AutoLootMailItem
+-- post-hooks, books it on the PLAYER_MONEY rise equal to its money, and calls the
+-- ns.RegisterMailMoneyCollected callbacks. A receipt whose invoice is a "seller" with readable
+-- money, total, quantity, deposit, cut and countdown writes the row, stamped with the hook's ts.
+-- There is no sales queue here any more. The time is paired at ingest (D4, D5).
 --
 -- Section entries (a nil field is omitted; name is the client's item name at that moment, R1):
 --   post:   { kind = "post", ts, auctionId, itemId, name?, qty, buyout, duration, deposit? }
@@ -82,11 +79,7 @@ local onLedgerHook = ns.onLedgerHook
 local actions = {}    -- pending posts and cancels, oldest first
 local awaiting = {}   -- written posts awaiting their deposit: { ts, balance, row }
 
-local function readBalance()
-    if not GetMoney then return nil end
-    local ok, v = pcall(GetMoney)
-    return ok and ns.cleanNumber(v) or nil
-end
+local readBalance = ns.readBalance   -- ADR 0404 D5: the one balance reader
 
 -- A positive whole number that is not secret, else nil.
 local function wholeCount(v)
@@ -234,10 +227,7 @@ ns.RegisterMailCollected(ns.ledgerGated(function(record)
         ["counterparty"] = cleanText(inv[3]) }, AUCTION_LEDGER_CAP)
 end))
 
--- ── sales (ADR 0389) ──────────────────────────────────────────────────────────
-
-local sales = {}            -- pending sales, oldest first
-local lastBalance = nil     -- the balance as of the last queued sale / PLAYER_MONEY
+-- ── sales (ADR 0389, ADR 0404 D4) ───────────────────────────────────────────
 
 -- A whole number of at least 0 that is not secret, else nil.
 local function wholeAmount(v)
@@ -253,58 +243,18 @@ onLedgerEvent("AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION", function(notification
         ["auctionId"] = auctionId }, AUCTION_LEDGER_CAP)
 end)
 
--- Arm a pending sale from the mail at `index` when its invoice is a seller's (D2, D3).
-local function armSale(index)
-    local okH, _, _, _, _, money, _, daysLeft = pcall(GetInboxHeaderInfo, index)
-    local okI, invType, name, buyer, total, _, deposit, cut, _, _, _, qty =
-        pcall(GetInboxInvoiceInfo, index)
-    if not okH or not okI or invType ~= "seller" then return end
-    money, daysLeft = wholeCount(money), ns.cleanNumber(daysLeft)
-    total, qty = wholeCount(total), wholeCount(qty)
-    deposit, cut = wholeAmount(deposit), wholeAmount(cut)
+-- The seller row is built on the balance-confirmed cash collection (ns.RegisterMailMoneyCollected):
+-- a receipt whose invoice is a seller's, read by position (name 2nd, buyer 3rd, total 4th,
+-- deposit 6th, cut 7th, quantity 11th) with the header's money and countdown.
+ns.RegisterMailMoneyCollected(ns.ledgerGated(function(receipt)
+    local inv = receipt.invoice
+    if type(inv) ~= "table" or inv[1] ~= "seller" then return end
+    local money, daysLeft = wholeCount(receipt.money), ns.cleanNumber(receipt.daysLeft)
+    local total, qty = wholeCount(inv[4]), wholeCount(inv[11])
+    local deposit, cut = wholeAmount(inv[6]), wholeAmount(inv[7])
     if not money or not daysLeft or not total or not qty or not deposit or not cut then return end
-    local sale = { ts = time(), index = index, money = money, daysLeft = daysLeft,
-                   name = cleanText(name), qty = qty, total = total, deposit = deposit, cut = cut,
-                   counterparty = cleanText(buyer) }
-    -- R1: one mail reached by both calls arms once.
-    for _, p in ipairs(sales) do
-        if p.index == index and p.money == money and p.daysLeft == daysLeft and p.name == sale.name
-            and p.qty == qty and p.total == total and p.deposit == deposit and p.cut == cut
-            and p.counterparty == sale.counterparty then
-            return
-        end
-    end
-    if #sales == 0 then lastBalance = readBalance() end
-    sales[#sales + 1] = sale
-end
-
-onLedgerHook("TakeInboxMoney", armSale)
-onLedgerHook("AutoLootMailItem", armSale)
-
-onLedgerEvent("PLAYER_MONEY", function()
-    local balance = readBalance()
-    local previous = lastBalance
-    if balance then lastBalance = balance end
-    if #sales == 0 then return end
-    local now = time()
-    local live = {}
-    for _, p in ipairs(sales) do
-        if now - p.ts <= AUCTION_WINDOW_SEC then live[#live + 1] = p end
-    end
-    sales = live
-    if not balance or not previous then return end
-    local rise = balance - previous
-    for i, p in ipairs(sales) do
-        if p.money == rise then
-            table.remove(sales, i)
-            ns.ringAppend("auctionLedger", { ["kind"] = "seller", ["ts"] = p.ts,
-                ["daysLeft"] = p.daysLeft, ["name"] = p.name, ["qty"] = p.qty,
-                ["total"] = p.total, ["deposit"] = p.deposit, ["cut"] = p.cut,
-                ["counterparty"] = p.counterparty }, AUCTION_LEDGER_CAP)
-            return
-        end
-    end
-end)
-
-onLedgerEvent("MAIL_FAILED", function() sales = {}; lastBalance = nil end)
-onLedgerEvent("PLAYER_LOGOUT", function() sales = {}; lastBalance = nil end)
+    ns.ringAppend("auctionLedger", { ["kind"] = "seller", ["ts"] = receipt.ts,
+        ["daysLeft"] = daysLeft, ["name"] = cleanText(inv[2]), ["qty"] = qty,
+        ["total"] = total, ["deposit"] = deposit, ["cut"] = cut,
+        ["counterparty"] = cleanText(inv[3]) }, AUCTION_LEDGER_CAP)
+end))
