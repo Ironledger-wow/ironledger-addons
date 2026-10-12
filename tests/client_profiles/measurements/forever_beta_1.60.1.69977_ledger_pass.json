@@ -19,11 +19,6 @@
         "id": "sale_mail_arrival",
         "for": "ADR 0389 Q1 (was ADR 0337 Q5)",
         "what": "Post a cheap buyout-only item and stay logged in until it sells (AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION type 4). Record how long after the notification the 'Auction successful' mail appears and its daysLeft when it does, to compare with seller_invoice.daysLeft, which read 30 three days after an offline sale."
-      },
-      {
-        "id": "posting_durations",
-        "for": "ADR 0398 Q1",
-        "what": "Post a cheap buyout-only item at duration 1 and another at duration 3, then open the owner tab at once and record each row's timeLeftSeconds, as was done for duration 2 (28789 right after posting, about 8 hours)."
       }
     ]
   },
@@ -271,5 +266,30 @@
     "IsThrottledMessageSystemReady": "true at every call, refused ones included; it does not report this throttle.",
     "refusal_is_silent": "confirmed again: the three refused calls produced no event of any kind.",
     "rows": "GetReplicateItemInfo's owner and ownerFullName were nil on all 25 rows LedgerProbe kept from each answer, as on build 69913; at least 40 of the first 4,000 rows carried a stack count above 1."
+  },
+  "posting_durations": {
+    "_about": "ADR 0398 Q1. Taken on a later build than the rest of this file, 1.60.1.70338, on 2026-10-11 on a Horde character on Classic Beta PvP 2, by the operator. Two buyout-only posts of 1 Malachite (item 774), at duration 1 and duration 3, recorded by CharacterTracker v93's auctionLedger (post time, auction id, duration argument); 392 and 382 s later C_AuctionHouse.GetOwnedAuctionInfo was read for each owned row. Full length = timeLeftSeconds + (read time - post time).",
+    "read_call": "/run local n=C_AuctionHouse.GetNumOwnedAuctions() print(time(),n) for i=1,n do local a=C_AuctionHouse.GetOwnedAuctionInfo(i) if a then print(i,a.auctionID,a.itemKey.itemID,a.quantity,a.timeLeftSeconds,a.timeLeft) end end",
+    "read_time": 1791774294,
+    "rows": [
+      {
+        "duration": 1,
+        "auctionId": 56116882,
+        "posted_ts": 1791773902,
+        "timeLeftSeconds": 6811,
+        "timeLeft": null,
+        "full_length_seconds": 7203
+      },
+      {
+        "duration": 3,
+        "auctionId": 56117130,
+        "posted_ts": 1791773912,
+        "timeLeftSeconds": 86021,
+        "timeLeft": null,
+        "full_length_seconds": 86403
+      }
+    ],
+    "duration_2": "Measured in forever_beta_1.60.1.69913_ledger_pass.json: timeLeftSeconds 28789 right after posting.",
+    "finding": "Duration 1 is 2 hours (7200 s), duration 2 is 8 hours (28800 s), duration 3 is 24 hours (86400 s). Each read sits about 3 s past the whole value, the same offset on all three, which is the post hook's timestamp preceding the server's creation. The owner list's timeLeft band read nil on both rows; the client's time-left column shows 2h and 24h."
   }
 }
