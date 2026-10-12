@@ -14,11 +14,12 @@
   },
   "owed": {
     "_about": "The single list of what this pass still has to measure. Issue #53 and epic #38 point here and carry no copy. An entry is deleted when its result lands in this file; the issue closes when the list is empty. Each needs the client.",
-    "items": [
+    "items": [],
+    "withdrawn": [
       {
         "id": "sale_mail_arrival",
-        "for": "ADR 0389 Q1 (was ADR 0337 Q5)",
-        "what": "Post a cheap buyout-only item and stay logged in until it sells (AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION type 4). Record how long after the notification the 'Auction successful' mail appears and its daysLeft when it does, to compare with seller_invoice.daysLeft, which read 30 three days after an offline sale."
+        "for": "ADR 0389 Q1",
+        "why": "Withdrawn 2026-10-11 when 0389 was accepted: a sale is timed by the client's sale notification whenever one was received, and the one measured offline sale already shows the mail's arrival trailing by days, so the online delay this would have measured does not bear on the decision."
       }
     ]
   },
