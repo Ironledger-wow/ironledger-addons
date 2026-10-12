@@ -192,16 +192,7 @@ local function settle()
     for _, fn in ipairs(settleListeners) do ns.guarded(fn, n > 0) end
 end
 
-local pending = false
-local function arm()
-    if not (C_Timer and C_Timer.After) then settle(); return end
-    if pending then return end
-    pending = true
-    C_Timer.After(DURABILITY_DEBOUNCE_SEC, function()
-        pending = false
-        ns.guarded(settle)
-    end)
-end
+local arm = ns.debounce(DURABILITY_DEBOUNCE_SEC, function() settle() end)
 
 -- D5: ONE live read when a death opens; also cancels the previous death's pending durAfter (R3).
 -- Returns durBefore, durMax (both nil when no worn slot answers).

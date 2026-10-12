@@ -8479,6 +8479,16 @@ end
             return []
         return [raw[k] for k in sorted(raw)]
 
+    def ns_call(self, name: str, *args):
+        """Call `ns.<name>(*args)` on this boot's shared addon namespace table (the `ns` every
+        toc file receives as its second vararg) and return the Lua result: a multi-return as a
+        tuple, a single value bare, no return (or a lone nil) as None. Raises AttributeError
+        when the addon never defined `ns.<name>`."""
+        fn = self._ns[name]
+        if fn is None:
+            raise AttributeError(f"ns.{name} is not defined by the addon")
+        return fn(*args)
+
     # ── ADR 0359 harness additions: the C_EquipmentSet mock ───────────────────────
     def create_equipment_set(self, name, items=None, ignored=(), icon=132341,
                              assigned_spec=None, fire_events=True) -> int:

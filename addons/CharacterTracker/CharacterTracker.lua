@@ -5,6 +5,25 @@
 -- after this file in the toc) needs: ns.entry, ns.guarded, ns.snapshotReputation,
 -- ns.questTitle, ns.isSecret and ns.on.
 local _, ns = ...
+
+-- The one shared debounce (CLAUDE.md: a missing shared helper is never a licence for another
+-- inline copy). `local arm = ns.debounce <seconds, fn>`: `arm()` schedules ONE `fn()` after
+-- `seconds` via C_Timer.After; further arms before it fires coalesce; without C_Timer.After
+-- `fn()` runs synchronously. `fn` runs through ns.guarded, looked up when it FIRES (guarded
+-- is assigned later in this file). Extra arguments to arm are ignored. `arm.pending()` is
+-- true between a scheduling arm and the timer firing.
+ns.debounce = function(seconds, fn)
+    local armed = false
+    local function fire() armed = false; ns.guarded(fn) end
+    local arm = {}
+    arm.pending = function() return armed end
+    return setmetatable(arm, { __call = function()
+        if not (C_Timer and C_Timer.After) then ns.guarded(fn); return end
+        if armed then return end
+        armed = true
+        C_Timer.After(seconds, fire)
+    end })
+end
 --
 -- One job: snapshot THIS character's persistent state into an account-wide
 -- SavedVariables table (`CharacterTrackerDB`), refreshed just by playing. It
@@ -1794,13 +1813,10 @@ do
     -- Debounced re-capture when an item record arrives (GET_ITEM_INFO_RECEIVED), but only
     -- while gear is still incomplete — guarantees full links even on a cold cache that the
     -- fixed login timers miss, then goes quiet.
-    local gearInfoPending = false
+    local armGearInfo = ns.debounce(1, function() captureGear() end)
     captureGearOnItemInfo = function()
         if not gearIncomplete() then return end
-        if not (C_Timer and C_Timer.After) then captureGear(); return end
-        if gearInfoPending then return end
-        gearInfoPending = true
-        C_Timer.After(1, function() gearInfoPending = false; captureGear() end)
+        armGearInfo()
     end
 end
 
@@ -2043,14 +2059,11 @@ end
 -- so a burst caches its NEWEST value rather than freezing on the first. Then (re)arm a
 -- one-shot timer that flushes that cached value when it fires (or, without C_Timer,
 -- append it immediately, change-gated as usual).
-local moneyPending = false
 local pendingMoney = 0
+local moneyArm = ns.debounce(MONEY_DEBOUNCE_SEC, function() appendMoney(false, pendingMoney) end)
 local function captureMoneyDebounced()
     pendingMoney = GetMoney()
-    if not (C_Timer and C_Timer.After) then appendMoney(false, pendingMoney); return end
-    if moneyPending then return end
-    moneyPending = true
-    C_Timer.After(MONEY_DEBOUNCE_SEC, function() moneyPending = false; appendMoney(false, pendingMoney) end)
+    moneyArm()
 end
 
 -- ── loot ledger (ADR 0070) ────────────────────────────────────────────────────
@@ -2880,13 +2893,7 @@ do
     -- Debounce the six quest-log-change triggers: (re)arm ONE shared one-shot timer;
     -- unconditional overwrite on settle (no change-gate), exactly like armStatsSnapshot.
     -- Falls back to an immediate synchronous capture without C_Timer.
-    local questLogPending = false
-    armQuestLogSnapshot = function()
-        if not (C_Timer and C_Timer.After) then captureQuestLog(); return end
-        if questLogPending then return end
-        questLogPending = true
-        C_Timer.After(QUESTLOG_DEBOUNCE_SEC, function() questLogPending = false; captureQuestLog() end)
-    end
+    armQuestLogSnapshot = ns.debounce(QUESTLOG_DEBOUNCE_SEC, function() captureQuestLog() end)
 end
 
 -- ── trade-window (ADR 0158: capture retired) ─────────────────────────────────
@@ -4411,13 +4418,7 @@ do
     -- this file than armStatsSnapshot, so the closure below cannot close over it as an
     -- upvalue without moving one of the two — out of scope for this change (flagged in
     -- the green-phase report rather than reordering large blocks of the file).
-    local statsPending = false
-    armStatsSnapshot = function()
-        if not (C_Timer and C_Timer.After) then captureStats(); return end
-        if statsPending then return end
-        statsPending = true
-        C_Timer.After(STAT_DEBOUNCE_SEC, function() statsPending = false; captureStats() end)
-    end
+    armStatsSnapshot = ns.debounce(STAT_DEBOUNCE_SEC, function() captureStats() end)
 end
 
 -- ── action bars, resolved UI geometry, Edit Mode metadata (ADR 0260) ─────────
@@ -4612,13 +4613,7 @@ do
     -- PLAYER_LOGIN/PLAYER_LOGOUT/UI_SCALE_CHANGED/DISPLAY_SIZE_CHANGED (geometry, amendment A3)
     -- all arm the SAME timer, exactly like armStatsSnapshot/armQuestLogSnapshot. Falls back to
     -- an immediate synchronous capture without C_Timer.
-    local actionBarsPending = false
-    armActionBarsSnapshot = function()
-        if not (C_Timer and C_Timer.After) then captureActionBarsAndUiFrames(); return end
-        if actionBarsPending then return end
-        actionBarsPending = true
-        C_Timer.After(ACTIONBAR_DEBOUNCE_SEC, function() actionBarsPending = false; captureActionBarsAndUiFrames() end)
-    end
+    armActionBarsSnapshot = ns.debounce(ACTIONBAR_DEBOUNCE_SEC, function() captureActionBarsAndUiFrames() end)
 
     -- D8: Edit Mode is supplementary metadata only — geometry (above) no longer depends on it.
     -- Read ONLY on PLAYER_LOGIN + EDIT_MODE_LAYOUTS_UPDATED (never polled, never debounced — its
@@ -5517,7 +5512,7 @@ local handlers = {
         guarded(commitRun)
         guarded(closeGroupSession)
         guarded(commitCharter)
-        if moneyPending then moneyPending = false; guarded(appendMoney, true, pendingMoney) end
+        if moneyArm.pending() then guarded(appendMoney, true, pendingMoney) end
         guarded(appendSession)
         -- ADR 0268 D3: SYNCHRONOUS at logout — armActionBarsSnapshot()'s C_Timer.After(1s)
         -- never fires before the client writes SavedVariables and exits, so the logout

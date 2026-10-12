@@ -375,21 +375,10 @@ end
 -- RECEIVED_ACHIEVEMENT_LIST / ACHIEVEMENT_EARNED / CRITERIA_UPDATE share ONE shared one-shot
 -- debounce (a timer already armed is not re-armed); the settled walk writes challenges, then
 -- re-reads points (D5/D8: a changed account triple at walk time appends its own row).
-local challengeWalkPending = false
-local function armChallengeWalk()
-    if not (C_Timer and C_Timer.After) then
-        ns.guarded(captureChallenges)
-        ns.guarded(capturePoints)
-        return
-    end
-    if challengeWalkPending then return end
-    challengeWalkPending = true
-    C_Timer.After(LEGACY_CHALLENGE_DEBOUNCE_SEC, function()
-        challengeWalkPending = false
-        ns.guarded(captureChallenges)
-        ns.guarded(capturePoints)
-    end)
-end
+local armChallengeWalk = ns.debounce(LEGACY_CHALLENGE_DEBOUNCE_SEC, function()
+    ns.guarded(captureChallenges)
+    ns.guarded(capturePoints)
+end)
 
 ns.on("PLAYER_LOGIN", function()
     ns.guarded(capturePoints)
