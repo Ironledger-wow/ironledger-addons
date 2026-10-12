@@ -54,8 +54,8 @@ def addon_files_from_toc() -> list[Path]:
         line = line.strip()
         if not line or line.startswith("#") or not line.endswith(".lua"):
             continue
-        if line == "ItemCatalog.lua":
-            continue
+        if line in ("ItemCatalog.lua", "CurrencyCatalog.lua"):
+            continue   # ADR 0396: `currency_catalog=` stages the global, like `item_catalog=`
         # ADR 0381: a toc entry may use backslash separators (`Libs\LibStub\LibStub.lua`);
         # they become path segments, walked through the Libs symlink (never `.resolve()`d).
         out.append(_ADDON.parent.joinpath(*line.split("\\")))
@@ -733,8 +733,8 @@ function GetUnitName(u, showRealm)
     if showRealm and x.realm then full = full .. "-" .. x.realm end
     return full
 end
-function UnitClass(u) local x = MOCK.units[u]; return nil, (x and x.class or nil) end  -- (localized, TOKEN)
-function UnitLevel(u) local x = MOCK.units[u]; return x and x.level or nil end
+function UnitClass(u) local x = MOCK.units[u]; return (x and x.localizedClass or nil), (x and x.class or nil), (x and x.classId or nil) end  -- (localized, TOKEN, classID); ADR 0394 adds the 3rd return
+function UnitLevel(u) local x = MOCK.units[u]; if x and x.levelSecret then return MOCK.SECRET_VALUE end; return x and x.level or nil end
 function UnitFactionGroup(u) return MOCK.faction end
 -- `UnitRace` (ADR 0339 harness addition 2) -- a core unit accessor present on every
 -- client (D1), so unlike the togglable `api`-profile namespaces it is UNCONDITIONAL
@@ -2151,6 +2151,55 @@ C_Map = {
     end,
 }
 
+-- ── Map exploration (ADR 0395 harness addition) ──────────────────────────────
+-- The world-map data the exploration walk reads, modelled on the Forever beta UI source
+-- (MapDocumentation.lua:80,198-213,696-705; MapExplorationDocumentation.lua:27-41,55-79):
+-- `C_Map.GetFallbackWorldMapID()`, `C_Map.GetMapChildrenInfo(uiMapID, mapType, allDescendants)`
+-- (answers the staged zones ONLY when asked as (fallback, Enum.UIMapType.Zone, true), else {}),
+-- and `C_MapExplorationInfo.GetExploredMapTextures(uiMapID)` (the CURRENT staged answer; a
+-- re-stage REPLACES it; an unstaged map answers {}). Existence-gated per client profile via
+-- _TOGGLABLE_API below. Every call is logged so a spec can pin the zone set and the walk count.
+Enum.UIMapType = { Cosmic = 0, World = 1, Continent = 2, Zone = 3, Dungeon = 4, Micro = 5,
+                   Orphan = 6 }
+MOCK.explore = { fallback = 947, zones = {}, zonesMode = nil, textures = {}, textureMode = {},
+                 textureCalls = {}, childrenCalls = {} }
+C_Map.GetFallbackWorldMapID = function() return MOCK.explore.fallback end
+C_Map.GetMapChildrenInfo = function(mapID, mapType, allDescendants)
+    local e = MOCK.explore
+    e.childrenCalls[#e.childrenCalls + 1] = { mapID, mapType, allDescendants }
+    if e.zonesMode == "nil" then return nil end
+    if e.zonesMode == "error" then error("MOCK_MAP_CHILDREN_ERROR", 0) end
+    if mapID ~= e.fallback or mapType ~= Enum.UIMapType.Zone or allDescendants ~= true then
+        return {}
+    end
+    return e.zones
+end
+C_MapExplorationInfo = {
+    GetExploredMapTextures = function(uiMapID)
+        local e = MOCK.explore
+        e.textureCalls[#e.textureCalls + 1] = uiMapID
+        local mode = e.textureMode[uiMapID]
+        if mode == "nil" then return nil end
+        if mode == "error" then error("MOCK_EXPLORED_TEXTURES_ERROR", 0) end
+        if mode == "secret" then return MOCK.SECRET_VALUE end
+        return e.textures[uiMapID] or {}
+    end,
+}
+function MOCK_SET_EXPLORE_ZONES(fallback, zones, mode)
+    MOCK.explore.fallback = fallback
+    MOCK.explore.zones = zones or {}
+    MOCK.explore.zonesMode = mode
+end
+function MOCK_SET_EXPLORED_TEXTURES(uiMapID, list, mode)
+    MOCK.explore.textures[uiMapID] = list
+    MOCK.explore.textureMode[uiMapID] = mode
+end
+function MOCK_EXPLORE_CALLS() return MOCK.explore.textureCalls, MOCK.explore.childrenCalls end
+function MOCK_RESET_EXPLORE_CALLS()
+    MOCK.explore.textureCalls = {}
+    MOCK.explore.childrenCalls = {}
+end
+
 -- ── Loot window (ADR 0336 loot ledger) ───────────────────────────────────────
 -- The five loot accessors, measured on the Forever beta (forever_beta_1.60.1.69913_ledger_pass.json
 -- `loot`): GetLootSlotInfo -> icon, name, quantity, currencyID, quality, locked, isQuestItem,
@@ -3465,6 +3514,7 @@ end
 -- UnitAttackPower has NO effective slot: the displayed value IS base + posBuff - negBuff, so
 -- the base is derived back off the staged (displayed) number.
 function UnitAttackPower(unit)
+    if unit == "pet" then return MOCK_PET_UnitAttackPower() end   -- ADR 0394 harness addition
     if MOCK.statSecret["UnitAttackPower"] then
         return MOCK.SECRET_VALUE, MOCK.SECRET_VALUE, MOCK.SECRET_VALUE
     end
@@ -3547,6 +3597,7 @@ function UnitDefense(unit)
     return MOCK.stats.defense - MOCK.stats.defenseModifier, MOCK.stats.defenseModifier
 end
 function UnitArmor(unit)
+    if unit == "pet" then return MOCK_PET_UnitArmor() end   -- ADR 0394 harness addition
     if MOCK.statSecret["UnitArmor"] then
         return MOCK.SECRET_VALUE, MOCK.SECRET_VALUE, MOCK.SECRET_VALUE, MOCK.SECRET_VALUE, MOCK.SECRET_VALUE
     end
@@ -3556,22 +3607,206 @@ function UnitArmor(unit)
     return a - pos, a, a, pos, 0          -- base, effectiveArmor, armor, posBuff, negBuff
 end
 function UnitResistance(unit, school)
+    if unit == "pet" then return MOCK_PET_UnitResistance(school) end   -- ADR 0394 harness addition
     if MOCK.statSecret["UnitResistance"] then return MOCK.SECRET_VALUE end
     local key = "UnitResistance(" .. tostring(school) .. ")"
     if MOCK.statApiAbsent[key] then error(key .. " unavailable on this client") end
     return MOCK.stats.resist[school] or 0
 end
 function UnitHealthMax(unit)
+    if unit == "pet" then return MOCK_PET_UnitHealthMax() end   -- ADR 0394 harness addition
     if MOCK.statSecret["UnitHealthMax"] then return MOCK.SECRET_VALUE end
     if MOCK.statApiAbsent["UnitHealthMax"] then error("UnitHealthMax unavailable on this client") end
     return MOCK.stats.hpMax
 end
 function UnitPowerMax(unit, powerType)
+    if unit == "pet" then return MOCK_PET_UnitPowerMax(powerType) end   -- ADR 0394 harness addition
     if MOCK.statSecret["UnitPowerMax"] then return MOCK.SECRET_VALUE end
     local key = "UnitPowerMax(" .. tostring(powerType) .. ")"
     if MOCK.statApiAbsent[key] then error(key .. " unavailable on this client") end
     return MOCK.stats.manaMax
 end
+
+-- ── Pets (ADR 0394 harness additions; additive, the "player" path above is untouched) ─────────
+-- Pet scope is a SEPARATE staged world: `MOCK.petStats` (per-return, the shapes measured on the
+-- Forever beta, forever_beta_1.60.1.70338_warlock_pets.json), `MOCK.petBook` (the pet bank of
+-- C_SpellBook), `MOCK.petBar` (GetPetActionInfo) and the "pet" unit's family/hasUI/level.
+-- UnitArmor / UnitAttackPower / UnitResistance / UnitHealthMax / UnitPowerMax branch on
+-- unit == "pet" into the MOCK_PET_* readers below; every other unit keeps the player path.
+-- Secrecy and absence are pet-scoped (`MOCK.petStatSecret` / `MOCK.petStatAbsent`, keyed by the
+-- bare accessor name or "Name(arg)") so a player-stat spec is unaffected. Every pet read is
+-- counted per accessor in `MOCK.petCalls` (observability for the debounce collapse).
+MOCK.petStatDefaults = {
+    armor = 362, armorPosBuff = 116,                  -- UnitArmor -> base 246, effective 362
+    apBase = 44, apPos = 3, apNeg = 0,                -- UnitAttackPower -> 44, 3, 0 (no effective slot)
+    dmgMin = 18.777730941772, dmgMax = 24.768741607666,
+    dmgOffMin = 9.3888654708862, dmgOffMax = 12.384370803833,
+    dmgPosBonus = 0, dmgNegBonus = 0, dmgPercent = 1,
+    attackSpeed = 1.5,                                -- UnitAttackSpeed("pet") first return
+    spellPower = 2, petHit = 5, petSpellHit = 6, petMeleeHaste = 7, spellHaste = 8,
+    fireRes = 10, natureRes = 20, frostRes = 30, shadowRes = 40, arcaneRes = 50,
+}
+MOCK.petStats = {}
+MOCK.petStatSecret = {}
+MOCK.petStatAbsent = {}
+MOCK.petCalls = {}
+MOCK.petBook = nil
+MOCK.petBookCalls = {}
+MOCK.petBar = {}
+function MOCK_PET_RESET_STATS()
+    for k, v in pairs(MOCK.petStatDefaults) do MOCK.petStats[k] = v end
+end
+MOCK_PET_RESET_STATS()
+function MOCK_PET_SET_STAT(key, value) MOCK.petStats[key] = value end
+function MOCK_PET_SET_SECRET(name, flag) MOCK.petStatSecret[name] = flag and true or nil end
+function MOCK_PET_SET_ABSENT(name, flag) MOCK.petStatAbsent[name] = flag and true or nil end
+function MOCK_PET_CALLS(name) return MOCK.petCalls[name] or 0 end
+-- Count the call; true when the accessor is staged secret, raise when staged absent.
+function _petGate(name, key)
+    MOCK.petCalls[name] = (MOCK.petCalls[name] or 0) + 1
+    if MOCK.petStatSecret[name] or (key and MOCK.petStatSecret[key]) then return true end
+    if MOCK.petStatAbsent[name] or (key and MOCK.petStatAbsent[key]) then
+        error(name .. " unavailable on this client")
+    end
+    return false
+end
+function _petStats() return MOCK.petStats end
+function _petSecret5() local v = MOCK.SECRET_VALUE; return v, v, v, v, v end
+function MOCK_PET_UnitArmor()
+    if _petGate("UnitArmor") then return _petSecret5() end
+    local s = _petStats()
+    return s.armor - s.armorPosBuff, s.armor, s.armor, s.armorPosBuff, 0   -- base, effective, armor, pos, neg
+end
+function MOCK_PET_UnitAttackPower()
+    if _petGate("UnitAttackPower") then return MOCK.SECRET_VALUE, MOCK.SECRET_VALUE, MOCK.SECRET_VALUE end
+    local s = _petStats()
+    return s.apBase, s.apPos, s.apNeg
+end
+function MOCK_PET_UnitResistance(school)
+    if _petGate("UnitResistance", "UnitResistance(" .. tostring(school) .. ")") then return MOCK.SECRET_VALUE end
+    local s = _petStats()
+    local key = ({ [2] = "fireRes", [3] = "natureRes", [4] = "frostRes", [5] = "shadowRes", [6] = "arcaneRes" })[school]
+    return key and s[key] or 0
+end
+function MOCK_PET_UnitHealthMax()
+    if _petGate("UnitHealthMax") then return MOCK.SECRET_VALUE end
+    local x = MOCK.units["pet"]
+    return x and x.hpMax or 0
+end
+function MOCK_PET_UnitPowerMax(powerType)
+    if _petGate("UnitPowerMax", "UnitPowerMax(" .. tostring(powerType) .. ")") then return MOCK.SECRET_VALUE end
+    local x = MOCK.units["pet"]
+    return x and x.powerMax or 0
+end
+-- UnitDamage -> min, max, offMin, offMax, posBonus, negBonus, percent (measured row `dmg`).
+function UnitDamage(unit)
+    if unit ~= "pet" then return 0, 0, 0, 0, 0, 0, 1 end
+    if _petGate("UnitDamage") then
+        local v = MOCK.SECRET_VALUE
+        return v, v, v, v, v, v, v
+    end
+    local s = _petStats()
+    return s.dmgMin, s.dmgMax, s.dmgOffMin, s.dmgOffMax, s.dmgPosBonus, s.dmgNegBonus, s.dmgPercent
+end
+-- UnitAttackSpeed -> mainhand, offhand (the client's pet damage line reads the first return).
+function UnitAttackSpeed(unit)
+    if unit ~= "pet" then return 2, 0 end
+    if _petGate("UnitAttackSpeed") then return MOCK.SECRET_VALUE, MOCK.SECRET_VALUE end
+    return _petStats().attackSpeed, 0
+end
+function UnitSpellHaste(unit)
+    if unit ~= "pet" then return 0 end
+    if _petGate("UnitSpellHaste") then return MOCK.SECRET_VALUE end
+    return _petStats().spellHaste
+end
+function GetPetSpellBonusDamage()
+    if _petGate("GetPetSpellBonusDamage") then return MOCK.SECRET_VALUE end
+    return _petStats().spellPower
+end
+function GetPetHitChanceModifier()
+    if _petGate("GetPetHitChanceModifier") then return MOCK.SECRET_VALUE end
+    return _petStats().petHit
+end
+function GetPetSpellHitChanceModifier()
+    if _petGate("GetPetSpellHitChanceModifier") then return MOCK.SECRET_VALUE end
+    return _petStats().petSpellHit
+end
+function GetPetMeleeHaste()
+    if _petGate("GetPetMeleeHaste") then return MOCK.SECRET_VALUE end
+    return _petStats().petMeleeHaste
+end
+-- The pet unit. HasPetUI answers (hasUI, isHunterPet) like the client (measured `true false`).
+function MOCK_SET_PET_UNIT(guid, name, familyName, familyId, level, hpMax, powerMax, powerType, hasUI)
+    MOCK.units["pet"] = { guid = guid, name = name, level = level, hpMax = hpMax, powerMax = powerMax,
+        powerType = powerType, hasUI = hasUI and true or false,
+        family = familyName ~= nil and { name = familyName, id = familyId } or nil }
+end
+function MOCK_DISMISS_PET() MOCK.units["pet"] = nil end
+function MOCK_SET_PET_SECRET(field, flag)
+    local x = MOCK.units["pet"]
+    if not x then return end
+    x[field .. "Secret"] = flag and true or nil
+end
+function MOCK_SET_CLASS(unit, token, classId)
+    local x = MOCK.units[unit]
+    if not x then x = {}; MOCK.units[unit] = x end
+    x.class = token
+    x.classId = classId
+    x.localizedClass = token and (token:sub(1, 1) .. token:sub(2):lower()) or nil
+end
+function HasPetUI()
+    local x = MOCK.units["pet"]
+    return (x ~= nil and x.hasUI == true), false
+end
+function UnitCreatureFamily(unit)
+    if unit == "pet" then MOCK.petCalls["UnitCreatureFamily"] = (MOCK.petCalls["UnitCreatureFamily"] or 0) + 1 end
+    local x = MOCK.units[unit]
+    if unit ~= "pet" or not x then return end
+    if x.familySecret then return MOCK.SECRET_VALUE, MOCK.SECRET_VALUE end
+    if not x.family then return end
+    return x.family.name, x.family.id
+end
+function UnitPowerType(unit)
+    local x = MOCK.units[unit]
+    return (x and x.powerType) or 0, "MANA"
+end
+-- GetPetActionInfo(i) -> name, texture, isToken, isActive, autoCastAllowed, autoCastEnabled,
+-- spellID, checksRange, inRange (measured order). An empty slot answers a single nil.
+function GetPetActionInfo(i)
+    local s = MOCK.petBar[i]
+    if not s then return nil end
+    return s.name, s.texture or 0, s.isToken and 1 or nil, s.isActive or false,
+           s.autoCastAllowed or false, s.autoCastEnabled or false, s.spellID, false, false
+end
+function MOCK_SET_PET_BAR(slots) MOCK.petBar = slots or {} end
+-- The pet bank of C_SpellBook: bank 1 (Enum.SpellBookSpellBank.Pet). Any other bank answers nil.
+Enum.SpellBookSpellBank = { Player = 0, Pet = 1 }
+C_SpellBook = {
+    HasPetSpells = function()
+        local b = MOCK.petBook
+        if not b then return end
+        local n = b.count
+        if n == nil then n = b.n end
+        if n == nil or (n == 0 and b.count == nil) then return end
+        return n, "PET"
+    end,
+    GetSpellBookItemInfo = function(slot, bank)
+        MOCK.petBookCalls[#MOCK.petBookCalls + 1] = { slot = slot, bank = bank }
+        if bank ~= 1 then return nil end
+        local b = MOCK.petBook
+        local e = b and b.entries[slot]
+        if not e then return nil end
+        local out = {}
+        for k, v in pairs(e) do out[k] = v end
+        if out.itemType == nil then out.itemType = out.spellID and 1 or 2 end
+        return out
+    end,
+}
+function MOCK_SET_PET_BOOK(entries, n, count)
+    if entries == nil then MOCK.petBook = nil; return end
+    MOCK.petBook = { entries = entries, n = n, count = count }
+end
+function MOCK_PET_BOOK_CALLS() return MOCK.petBookCalls end
 
 -- ── Life-state accessors (ADR 0383 R4) ───────────────────────────────────────
 -- `UnitIsDeadOrGhost` / `UnitIsGhost` / `UnitIsDead` / `UnitHealth` are long-standing unit-state
@@ -4382,7 +4617,12 @@ function GetAchievementCriteriaInfo(id, k)
     if not row or row.criteria == "error" then return nil end
     local c = row.criteria[k]
     if not c then return nil end
-    return c.text, 0, c.completed or false, c.quantity or 0, c.required or 0
+    -- The client's own return order (Blizzard_AchievementUI.lua:1586): criteriaString,
+    -- criteriaType, completed, quantity, reqQuantity, charName, flags, assetID. ADR 0395
+    -- harness addition: `type` and `asset` ride on the staged criterion (type defaults to 0,
+    -- an unstaged asset is nil, so every earlier legacy spec is unchanged).
+    return c.text, c.type or 0, c.completed or false, c.quantity or 0, c.required or 0,
+           c.charName, c.flags or 0, c.asset
 end
 C_Traits.GetTraitCurrencyForAchievement = function(currencyId, achievementId)
     local row = _legacyFindChallenge(achievementId)
@@ -4618,6 +4858,24 @@ function MOCK_DB_HOLDS_SECRET()
     return type(CharacterTrackerDB) == "table" and walk(CharacterTrackerDB)
 end
 
+-- ── ADR 0396 (currencies beyond gold): C_CurrencyInfo.GetCurrencyInfo ──────────────────────
+-- `GetCurrencyInfo(id)` answers the CurrencyInfo table staged for `id` (a nil field is simply
+-- absent; a field may be the secret sentinel), or NOTHING for an id never staged (measured:
+-- it answers exactly the client's own nine). Every call is recorded in MOCK.currency.calls (the
+-- id asked, in order); an id marked `raises` errors. Existence-gated through `_TOGGLABLE_API`:
+-- present on `forever`, absent on every `classic_era*` profile.
+MOCK.currency = { info = {}, raises = {}, calls = {} }
+C_CurrencyInfo = C_CurrencyInfo or {}
+C_CurrencyInfo.GetCurrencyInfo = function(id)
+    MOCK.currency.calls[#MOCK.currency.calls + 1] = id
+    if MOCK.currency.raises[id] then error("GetCurrencyInfo (mock currency error)", 0) end
+    return MOCK.currency.info[id]
+end
+function MOCK_SET_CURRENCY(id, t) MOCK.currency.info[id] = t end
+function MOCK_SET_CURRENCY_RAISES(id, flag) MOCK.currency.raises[id] = flag or nil end
+function MOCK_CURRENCY_CALLS() return MOCK.currency.calls end
+function MOCK_CURRENCY_RESET_CALLS() MOCK.currency.calls = {} end
+
 -- ── Client-profile API existence (ADR 0321 D6) ───────────────────────────────
 -- The single mechanism `Addon(client=...)` uses to model "this client build lacks X",
 -- replacing four ad-hoc switches that predate it (`Addon(c_timer=False)`, the
@@ -4800,6 +5058,21 @@ local _TOGGLABLE_API = {
     -- (`C_AuctionHouse.GetOwnedAuctions`) stays governed by the namespace entry, as 0322 left it.
     "C_AuctionHouse.PostItem", "C_AuctionHouse.PostCommodity", "C_AuctionHouse.CancelAuction",
     "C_Item.GetItemID", "GetInboxInvoiceInfo",
+    -- ADR 0394 (pets): the pet identity, spellbook, action-bar and stat-sheet accessors, measured
+    -- PRESENT on the Forever beta (forever_beta_1.60.1.70338_warlock_pets.json), unmeasured on Era
+    -- (out of scope). UnitArmor / UnitAttackPower / UnitResistance / UnitHealthMax / UnitPowerMax
+    -- are older, unconditional globals and stay out of this list.
+    "HasPetUI", "UnitCreatureFamily", "GetPetActionInfo", "UnitDamage", "UnitAttackSpeed",
+    "UnitSpellHaste", "GetPetSpellBonusDamage", "GetPetHitChanceModifier",
+    "GetPetSpellHitChanceModifier", "GetPetMeleeHaste", "C_SpellBook",
+    "C_SpellBook.HasPetSpells", "C_SpellBook.GetSpellBookItemInfo",
+    -- ADR 0396 (currencies): the by-id currency read, measured PRESENT on the Forever beta
+    -- (forever_beta_1.60.1.70338_currencies.json), unmeasured on Era (out of scope).
+    "C_CurrencyInfo", "C_CurrencyInfo.GetCurrencyInfo",
+    -- ADR 0395 (map exploration): the zone enumeration and the explored-overlay read, measured
+    -- in the Forever beta UI source (build 1.60.1.70338), absent from the Era profiles.
+    "C_Map.GetFallbackWorldMapID", "C_Map.GetMapChildrenInfo", "C_MapExplorationInfo",
+    "C_MapExplorationInfo.GetExploredMapTextures",
 }
 local function _nilTogglableApi(name)
     local ns, field = name:match("^([%a_]+)%.([%a_]+)$")
@@ -4906,8 +5179,14 @@ class Addon:
                  restricted_events: tuple = (), present_api: tuple = (),
                  capture_walk: bool = False, start_walk: bool = False,
                  known_events: tuple = (), capture_walk_only: bool = False,
-                 defer_addon_loaded: bool = False):
-        """`capture_walk_only` (ADR 0382 D2): boot ONLY CaptureWalk's toc files, with no
+                 defer_addon_loaded: bool = False,
+                 currency_catalog: dict[str, "list[int] | str"] | None = None):
+        """`currency_catalog` (ADR 0396 harness addition): exactly the `item_catalog=` mechanism
+        for the global `CharacterTrackerCurrencyCatalog = { ["<version>"] = "<csv>" }`, staged
+        before the addon chunk runs (list -> comma-joined verbatim, str -> verbatim, `{}` ->
+        an empty table, `None` -> the global left entirely undefined).
+
+        `capture_walk_only` (ADR 0382 D2): boot ONLY CaptureWalk's toc files, with no
         CharacterTracker at all (CaptureWalk no longer depends on it). `defer_addon_loaded`
         (ADR 0382): skip the automatic ADDON_LOADED(s) after the files run and `saved_vars`
         staging; the spec delivers them itself with :meth:`fire_addon_loaded`, so a foreign
@@ -5064,6 +5343,14 @@ class Addon:
                 entries.append('["%s"] = "%s"' % (version, csv))
             self.lua.execute(
                 "CharacterTrackerItemCatalog = {%s}" % ", ".join(entries)
+            )
+        if currency_catalog is not None:
+            entries = []
+            for version, ids in currency_catalog.items():
+                csv = ids if isinstance(ids, str) else ",".join(str(i) for i in ids)
+                entries.append('["%s"] = "%s"' % (version, csv))
+            self.lua.execute(
+                "CharacterTrackerCurrencyCatalog = {%s}" % ", ".join(entries)
             )
         # ADR 0336 D10 harness addition: Journalator is a third-party addon whose presence the
         # quest ledger gates on. Default: loaded on the Era profiles (where the operator runs
@@ -7442,6 +7729,79 @@ end
         raw = self.char(realm, name).get("flightpoints")
         return raw if isinstance(raw, dict) else None
 
+    # ADR 0395 harness additions: map exploration --------------------------------------------
+    def set_exploration_zones(self, zones: list[dict] | None, fallback_map_id: int = 947,
+                              error: bool = False) -> None:
+        """Stage the zone enumeration the exploration walk reads: `C_Map.GetFallbackWorldMapID()`
+        answers `fallback_map_id` and `C_Map.GetMapChildrenInfo(mapID, mapType, allDescendants)`
+        answers `zones` (each `{mapID, name, mapType=3, parentMapID}`) ONLY when asked as
+        `(fallback_map_id, 3, True)`, else `{}`. `[]` answers an empty table (the zone list not
+        loaded yet); `None` answers nil; `error=True` makes the call raise."""
+        mode = "error" if error else ("nil" if zones is None else None)
+        rows = []
+        for z in (zones or []):
+            rows.append({"mapID": z["mapID"], "name": z.get("name", ""),
+                         "mapType": z.get("mapType", 3), "parentMapID": z.get("parentMapID", 0),
+                         "flags": z.get("flags", 0)})
+        self.g.MOCK_SET_EXPLORE_ZONES(fallback_map_id, self._py_to_lua(rows), mode)
+
+    def set_explored_textures(self, ui_map_id: int, overlays=None) -> None:
+        """Stage what `C_MapExplorationInfo.GetExploredMapTextures(ui_map_id)` answers from here
+        on; a later call REPLACES the earlier one (the client's current answer). `overlays` is a
+        list of `{fileDataIDs, offsetX=0, offsetY=0, textureWidth=0, textureHeight=0}`; `[]` or
+        `None`-less default answers an empty table; the markers `"nil"`, `"error"` (the call
+        raises) and `"secret"` (answers `MOCK.SECRET_VALUE`) model a failed read. A map never
+        staged answers `{}`."""
+        if isinstance(overlays, str):
+            self.g.MOCK_SET_EXPLORED_TEXTURES(ui_map_id, None, overlays)
+            return
+        rows = []
+        for o in (overlays or []):
+            row = dict(o)
+            row.setdefault("offsetX", 0)
+            row.setdefault("offsetY", 0)
+            row.setdefault("textureWidth", 0)
+            row.setdefault("textureHeight", 0)
+            row.setdefault("isShownByMouseOver", False)
+            row.setdefault("isDrawOnTopLayer", False)
+            row.setdefault("hitRect", {})
+            rows.append(row)
+        self.g.MOCK_SET_EXPLORED_TEXTURES(ui_map_id, self._py_to_lua(rows), None)
+
+    def exploration_api_calls(self) -> dict:
+        """`{"textures": [uiMapID, ...], "children": [(mapID, mapType, allDescendants), ...]}`:
+        every `GetExploredMapTextures` / `GetMapChildrenInfo` call since boot or the last
+        `reset_exploration_api_calls()`, in order."""
+        textures, children = self.g.MOCK_EXPLORE_CALLS()
+        t = _to_py(textures)
+        c = _to_py(children)
+        return {"textures": [t[k] for k in sorted(t)] if isinstance(t, dict) else [],
+                "children": [(c[k][1], c[k][2], c[k][3]) for k in sorted(c)]
+                if isinstance(c, dict) else []}
+
+    def reset_exploration_api_calls(self) -> None:
+        self.g.MOCK_RESET_EXPLORE_CALLS()
+
+    def exploration(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+        """The character's `["exploration"]` section as `{ts, maps={uiMapID: {firstFileDataID:
+        {fileDataIDs=[...], offsetX, offsetY, textureWidth, textureHeight, firstSeen,
+        baseline?}}}}` (each `fileDataIDs` array flattened to a list in key order), or None when
+        the section is unwritten."""
+        raw = self.char(realm, name).get("exploration")
+        if not isinstance(raw, dict):
+            return None
+        out = {k: v for k, v in raw.items() if k != "maps"}
+        out["maps"] = {}
+        for ui_map, overlays in (raw.get("maps") or {}).items():
+            out["maps"][ui_map] = {}
+            for first, entry in overlays.items():
+                entry = dict(entry)
+                ids = entry.get("fileDataIDs")
+                if isinstance(ids, dict):
+                    entry["fileDataIDs"] = [ids[i] for i in sorted(ids)]
+                out["maps"][ui_map][first] = entry
+        return out
+
     # open-run recovery across disconnect (ADR 0136) ------------------------
     def reload(self) -> None:
         """Model a ``/reload`` (or a hard disconnect + relogin) by RE-EXECUTING the addon
@@ -7919,6 +8279,68 @@ end
     def drop_api(self, dotted: str) -> None:
         """Nil one API name (``"C_QuestLog.GetInfo"`` or a bare global) from here on."""
         self.g.MOCK_DROP_API(dotted)
+
+    # ADR 0396 harness additions: currencies ------------------------------------------------
+    _CURRENCY_FIELDS = (
+        ("quantity", "quantity"), ("max_quantity", "maxQuantity"), ("discovered", "discovered"),
+        ("is_account_wide", "isAccountWide"), ("is_account_transferable", "isAccountTransferable"),
+        ("is_tradeable", "isTradeable"), ("total_earned", "totalEarned"),
+        ("use_total_earned_for_max", "useTotalEarnedForMax"),
+        ("can_earn_per_week", "canEarnPerWeek"),
+        ("earned_this_week", "quantityEarnedThisWeek"), ("max_weekly", "maxWeeklyQuantity"),
+        ("icon_file_id", "iconFileID"), ("quality", "quality"))
+
+    def set_currency(self, currency_id: int, *, quantity=None, max_quantity=None,
+                     discovered=True, is_account_wide=None, is_account_transferable=None,
+                     is_tradeable=None, total_earned=None, use_total_earned_for_max=None,
+                     can_earn_per_week=None, earned_this_week=None, max_weekly=None,
+                     icon_file_id=None, quality=None, secret: tuple = ()) -> None:
+        """Stage what `C_CurrencyInfo.GetCurrencyInfo(currency_id)` answers, with the client's
+        own CurrencyInfo field names (`quantityEarnedThisWeek`, `maxWeeklyQuantity`,
+        `iconFileID` ...). A `None` kwarg leaves that field nil. Names in `secret` (the kwarg
+        names, e.g. `("quantity",)`) answer the secret-value sentinel for those fields. An id
+        never staged answers nothing."""
+        given = {"quantity": quantity, "max_quantity": max_quantity, "discovered": discovered,
+                 "is_account_wide": is_account_wide,
+                 "is_account_transferable": is_account_transferable,
+                 "is_tradeable": is_tradeable, "total_earned": total_earned,
+                 "use_total_earned_for_max": use_total_earned_for_max,
+                 "can_earn_per_week": can_earn_per_week, "earned_this_week": earned_this_week,
+                 "max_weekly": max_weekly, "icon_file_id": icon_file_id, "quality": quality}
+        info = {"name": f"Currency {currency_id}"}
+        for kwarg, lua_name in self._CURRENCY_FIELDS:
+            if kwarg in secret:
+                info[lua_name] = self.g.MOCK.SECRET_VALUE
+            elif given[kwarg] is not None:
+                info[lua_name] = given[kwarg]
+        self.g.MOCK_SET_CURRENCY(currency_id, self.lua.table_from(info))
+
+    def clear_currency(self, currency_id: int) -> None:
+        """Make `GetCurrencyInfo(currency_id)` answer nothing again."""
+        self.g.MOCK_SET_CURRENCY(currency_id, None)
+
+    def set_currency_raises(self, currency_id: int, flag: bool = True) -> None:
+        """Make `GetCurrencyInfo(currency_id)` raise a Lua error."""
+        self.g.MOCK_SET_CURRENCY_RAISES(currency_id, flag)
+
+    def currency_calls(self) -> list[int]:
+        """Every id passed to `GetCurrencyInfo` since boot / the last `reset_currency_calls()`."""
+        raw = _to_py(self.g.MOCK_CURRENCY_CALLS())
+        return [raw[k] for k in sorted(raw)] if isinstance(raw, dict) else []
+
+    def reset_currency_calls(self) -> None:
+        self.g.MOCK_CURRENCY_RESET_CALLS()
+
+    def currencies(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+        """The character's `["currencies"]` latest-wins section as `{ts, list: [entry dicts in
+        written order]}`, or None when it has not been written."""
+        raw = self.char(realm, name).get("currencies")
+        if not isinstance(raw, dict):
+            return None
+        out = dict(raw)
+        lst = out.get("list")
+        out["list"] = [lst[k] for k in sorted(lst)] if isinstance(lst, dict) else []
+        return out
 
     def api_exists(self, dotted: str) -> bool:
         """Whether the dotted/bare API name is non-nil in the booted client."""
@@ -8479,6 +8901,7 @@ end
             return []
         return [raw[k] for k in sorted(raw)]
 
+    # ── ADR 0394 harness additions: pets, the shared GUID helper, the class id ──────────────
     def ns_call(self, name: str, *args):
         """Call `ns.<name>(*args)` on this boot's shared addon namespace table (the `ns` every
         toc file receives as its second vararg) and return the Lua result: a multi-return as a
@@ -8488,6 +8911,141 @@ end
         if fn is None:
             raise AttributeError(f"ns.{name} is not defined by the addon")
         return fn(*args)
+
+    def set_class(self, token: str, class_id: int | None, unit: str = "player") -> None:
+        """Stage `UnitClass(unit)` as (localizedName, TOKEN, classID) like the real client
+        (Warlock = ("WARLOCK", 9), Hunter = ("HUNTER", 3), Mage = ("MAGE", 8)). `class_id=None`
+        models a client that answers no third return. Call AFTER any `add_unit` of the same unit."""
+        self.g.MOCK_SET_CLASS(unit, token, class_id)
+
+    def set_pet_unit(self, guid, name, family_name, family_id, level=17, hp_max=0, power_max=0,
+                     power_type=0, has_ui: bool = True) -> None:
+        """Stage the player's pet unit: `UnitGUID("pet")`, `UnitName("pet")`, `UnitLevel("pet")`,
+        `UnitCreatureFamily("pet")` -> (family_name, family_id) (nothing when `family_name` is
+        None; just the name when `family_id` is None), `UnitHealthMax` / `UnitPowerMax("pet")`,
+        `UnitPowerType("pet")` and `HasPetUI()` -> `has_ui`. Replaces the whole unit (any pet
+        secrecy is cleared); does NOT fire an event."""
+        self.g.MOCK_SET_PET_UNIT(guid, name, family_name, family_id, level, hp_max, power_max,
+                                 power_type, bool(has_ui))
+
+    def set_pet_unit_secret(self, *fields: str, flag: bool = True) -> None:
+        """Make the staged pet unit's `family` (UnitCreatureFamily, both returns), `name`
+        (UnitName) or `level` (UnitLevel) answer the secret sentinel. Call after `set_pet_unit`."""
+        for f in fields:
+            if f not in ("family", "name", "level"):
+                raise ValueError(f"unknown pet unit field {f!r}")
+            self.g.MOCK_SET_PET_SECRET(f, bool(flag))
+
+    def dismiss_pet(self) -> None:
+        """Remove the pet unit: `UnitGUID("pet")` is nil, `UnitCreatureFamily("pet")` answers
+        nothing and `HasPetUI()` is false. Fires nothing."""
+        self.g.MOCK_DISMISS_PET()
+
+    def set_pet_book(self, entries, count=None) -> None:
+        """Stage the pet bank of `C_SpellBook`: `HasPetSpells()` -> (len(entries), "PET") (nothing
+        for an empty list or None; `count` overrides the answer, 0 included) and
+        `GetSpellBookItemInfo(slot, Enum.SpellBookSpellBank.Pet)` -> the entry table. Entries use
+        the client's key names: `spellID` (omit for a command or stance), `actionID`, `name`,
+        `subName`, `isPassive`, `itemType`. A `None` entry is a slot the client answers nil for.
+        Any other bank answers nil."""
+        if entries is None:
+            self.g.MOCK_SET_PET_BOOK(None, None, None)
+            return
+        lua_entries = self.lua.table()
+        for i, e in enumerate(entries, start=1):
+            if e is not None:
+                lua_entries[i] = self._py_to_lua(e)
+        self.g.MOCK_SET_PET_BOOK(lua_entries, len(entries), count)
+
+    def pet_book_calls(self) -> list[tuple]:
+        """Every `C_SpellBook.GetSpellBookItemInfo` call as `(slot, bank)`, in order."""
+        raw = _to_py(self.g.MOCK_PET_BOOK_CALLS())
+        if not isinstance(raw, dict):
+            return []
+        return [(int(raw[k]["slot"]), raw[k].get("bank")) for k in sorted(raw)]
+
+    def set_pet_bar(self, slots) -> None:
+        """Stage `GetPetActionInfo(1..10)`. `slots` maps slot -> a dict or None (an empty slot,
+        which answers a single nil). Dict keys: `name`, `texture`, `isToken` (True for a command
+        or stance token), `isActive`, `autoCastAllowed`, `autoCastEnabled`, `spellID`. Values may
+        be `self.SECRET`."""
+        t = self.lua.table()
+        for i, s in (slots or {}).items():
+            if s is not None:
+                t[int(i)] = self._py_to_lua(s)
+        self.g.MOCK_SET_PET_BAR(t)
+
+    # Every pet stat field `set_pet_stats` stages (Lua `MOCK.petStatDefaults`): per-return values,
+    # distinct from each other, so a wrong-slot or wrong-accessor read fails a spec.
+    _PET_STAT_FIELDS = (
+        "armor", "armorPosBuff", "apBase", "apPos", "apNeg", "dmgMin", "dmgMax", "dmgOffMin",
+        "dmgOffMax", "dmgPosBonus", "dmgNegBonus", "dmgPercent", "attackSpeed", "spellPower",
+        "petHit", "petSpellHit", "petMeleeHaste", "spellHaste", "fireRes", "natureRes",
+        "frostRes", "shadowRes", "arcaneRes")
+
+    def set_pet_stats(self, **overrides) -> None:
+        """Reset the pet stat sheet to its distinct defaults, then apply `overrides`. `armor` is
+        the EFFECTIVE value (the base is `armor - armorPosBuff`); `apBase` / `apPos` / `apNeg` are
+        the three `UnitAttackPower("pet")` returns; resistances are `fireRes` (school 2) ..
+        `arcaneRes` (6). An unknown keyword raises TypeError."""
+        invalid = set(overrides) - set(self._PET_STAT_FIELDS)
+        if invalid:
+            raise TypeError(f"set_pet_stats() got unexpected keyword argument(s): {sorted(invalid)}")
+        self.g.MOCK_PET_RESET_STATS()
+        for k, v in overrides.items():
+            self.g.MOCK_PET_SET_STAT(k, v)
+
+    def set_pet_stat_secret(self, *names: str, flag: bool = True) -> None:
+        """Make pet-scope accessors answer the secret sentinel in every slot (the call succeeds).
+        Keyed by bare accessor name (`"UnitArmor"`, `"GetPetMeleeHaste"`, `"UnitResistance"`) or
+        `"UnitResistance(4)"` / `"UnitPowerMax(0)"` for one argument. Player stats unaffected."""
+        for n in names:
+            self.g.MOCK_PET_SET_SECRET(n, bool(flag))
+
+    def set_pet_stat_absent(self, *names: str, flag: bool = True) -> None:
+        """Make pet-scope accessors RAISE (same keying as `set_pet_stat_secret`)."""
+        for n in names:
+            self.g.MOCK_PET_SET_ABSENT(n, bool(flag))
+
+    def pet_stat_calls(self, name: str) -> int:
+        """How many times the pet-scope accessor `name` was called (`UnitCreatureFamily` counts
+        only calls for unit "pet")."""
+        return int(self.g.MOCK_PET_CALLS(name))
+
+    def pets(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+        """The character's `["pets"]` section as plain Python, or None while it is unwritten:
+        `{activeKey (None when absent), pets: {key: record}}` where each record's `spells` is a
+        list in book order, `bar` a dict keyed by int slot, `stats.res` a dict keyed by int
+        school and `stats.degraded` a list. An empty Lua table under any of those reads as
+        `[]` / `{}`."""
+        raw = self.char(realm, name).get("pets")
+        if not isinstance(raw, dict):
+            return None
+        out = dict(raw)
+        out.setdefault("activeKey", None)
+        pets = out.get("pets")
+        if isinstance(pets, dict):
+            fixed = {}
+            for key, rec in pets.items():
+                rec = dict(rec) if isinstance(rec, dict) else rec
+                if isinstance(rec, dict):
+                    sp = rec.get("spells")
+                    if isinstance(sp, dict):
+                        rec["spells"] = [sp[k] for k in sorted(sp)]
+                    bar = rec.get("bar")
+                    if isinstance(bar, dict):
+                        rec["bar"] = {int(k): v for k, v in bar.items()}
+                    st = rec.get("stats")
+                    if isinstance(st, dict):
+                        st = dict(st)
+                        if isinstance(st.get("res"), dict):
+                            st["res"] = {int(k): v for k, v in st["res"].items()}
+                        if isinstance(st.get("degraded"), dict):
+                            st["degraded"] = [st["degraded"][k] for k in sorted(st["degraded"])]
+                        rec["stats"] = st
+                fixed[key] = rec
+            out["pets"] = fixed
+        return out
 
     # ── ADR 0359 harness additions: the C_EquipmentSet mock ───────────────────────
     def create_equipment_set(self, name, items=None, ignored=(), icon=132341,
@@ -8861,7 +9419,10 @@ end
             else:
                 row["criteria"] = [
                     {"text": cc.get("text"), "completed": bool(cc.get("completed", False)),
-                     "quantity": cc.get("quantity", 0), "required": cc.get("required", 0)}
+                     "quantity": cc.get("quantity", 0), "required": cc.get("required", 0),
+                     # ADR 0395: the criterion's type (2nd return, default 0) and asset id (8th
+                     # return, `asset_id`; omitted = nil). A None value is dropped by _py_to_lua.
+                     "type": cc.get("type", 0), "asset": cc.get("asset_id")}
                     for cc in criteria
                 ]
             rows.append(row)
@@ -9602,7 +10163,8 @@ def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
                known_events: tuple = (),
                addon_path: "list[Path] | None" = None,
                capture_walk_only: bool = False,
-               defer_addon_loaded: bool = False) -> Addon:
+               defer_addon_loaded: bool = False,
+               currency_catalog: dict[str, "list[int] | str"] | None = None) -> Addon:
     """Boot the addon with a player unit already present (the minimum every capture path
     needs: `entry()` reads realm/name/class to key the SavedVariables row). Pass
     ``client="classic_era_no_timer"`` to model a client build lacking ``C_Timer``
@@ -9620,7 +10182,8 @@ def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
               restricted_events=restricted_events, present_api=present_api,
               capture_walk=capture_walk, start_walk=start_walk,
               known_events=known_events, addon_path=addon_path,
-              capture_walk_only=capture_walk_only, defer_addon_loaded=defer_addon_loaded)
+              capture_walk_only=capture_walk_only, defer_addon_loaded=defer_addon_loaded,
+              currency_catalog=currency_catalog)
     a.g.MOCK_SET_REALM(realm)   # wire the advertised realm kwarg to GetRealmName()
     a.add_unit("player", player_guid, player_name, player_class, player_level, player_race,
                player_surname, sex=player_sex)

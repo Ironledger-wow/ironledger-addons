@@ -42,11 +42,8 @@ end
 
 -- A Creature GUID's npc id (the 6th dash-separated part of a 7-part GUID), else nil.
 local function creatureId(guid)
-    if type(guid) ~= "string" or guid == "" or ns.isSecret(guid) then return nil end
-    if not guid:match("^Creature%-") then return nil end
-    local parts = {}
-    for part in guid:gmatch("[^%-]+") do parts[#parts + 1] = part end
-    local id = #parts >= 7 and tonumber(parts[6]) or nil
+    local kind, id = ns.parseGuid(guid)
+    if kind ~= "Creature" then return nil end
     if not id or id <= 0 or id ~= math.floor(id) then return nil end
     return id
 end

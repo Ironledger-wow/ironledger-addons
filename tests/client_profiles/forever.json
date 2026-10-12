@@ -151,7 +151,26 @@
     "C_EquipmentSet.SaveEquipmentSet",
     "C_EquipmentSet.UnassignEquipmentSetSpec",
     "C_EquipmentSet.UnignoreSlotForSave",
-    "C_EquipmentSet.UseEquipmentSet"
+    "C_EquipmentSet.UseEquipmentSet",
+    "HasPetUI",
+    "UnitCreatureFamily",
+    "GetPetActionInfo",
+    "UnitDamage",
+    "UnitAttackSpeed",
+    "UnitSpellHaste",
+    "GetPetSpellBonusDamage",
+    "GetPetHitChanceModifier",
+    "GetPetSpellHitChanceModifier",
+    "GetPetMeleeHaste",
+    "C_SpellBook",
+    "C_SpellBook.HasPetSpells",
+    "C_SpellBook.GetSpellBookItemInfo",
+    "C_CurrencyInfo",
+    "C_CurrencyInfo.GetCurrencyInfo",
+    "C_Map.GetFallbackWorldMapID",
+    "C_Map.GetMapChildrenInfo",
+    "C_MapExplorationInfo",
+    "C_MapExplorationInfo.GetExploredMapTextures"
   ],
   "restricted_events": [
     "COMBAT_LOG_EVENT_UNFILTERED"

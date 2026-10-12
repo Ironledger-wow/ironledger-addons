@@ -19,3 +19,4 @@ VendorLedger.lua
 MailSentLedger.lua
 AuctionLedger.lua
 Legacy.lua
+Pets.lua

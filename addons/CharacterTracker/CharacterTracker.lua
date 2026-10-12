@@ -105,6 +105,7 @@ end
 --   ["mailSentLedger"] — sent-mail ledger (append-only)                 (ADR 0337 D8; written by MailSentLedger.lua, ONLY while the global `Journalator` is nil; a SendMail post-hook reads the recipient, subject, money, COD, price and the GetSendMailItem slots 1..ATTACHMENTS_MAX_SEND into ONE pending send (a later hook replaces it) and MAIL_SEND_SUCCESS within MAIL_SENT_COMMIT_WINDOW_SEC books it, MAIL_FAILED / PLAYER_LOGOUT drop it: {ts, recipient, subject?, money, cod, postage, items?={{itemId, qty}}}, postage is price less money, the sender is the owning character, ring capped MAIL_SENT_LEDGER_CAP)
 --   ["auctionLedger"] — auction ledger (append-only)                  (ADR 0337; written by AuctionLedger.lua, ONLY while the global `Journalator` is nil; C_AuctionHouse.PostItem / PostCommodity / CancelAuction post-hooks queue pending actions in call order, AUCTION_HOUSE_AUCTION_CREATED books the oldest pending post, AUCTION_CANCELED the oldest pending cancel (within AUCTION_WINDOW_SEC), AUCTION_HOUSE_SHOW_ERROR drops the oldest action, PLAYER_LOGOUT empties them; a PLAYER_MONEY fall within the window, with exactly one written post awaiting, sets that row's deposit; a buyer-invoice mail collection committed through ns.RegisterMailCollected (ADR 0399) is a purchase, and an invoice-less, money 0, COD 0, not-returned, one-attachment one is an expiry candidate (ADR 0398; matched to its posting at ingest); AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION type 4 is a sale notification, and a seller-invoice mail read at the TakeInboxMoney / AutoLootMailItem post-hooks is a sale booked by the PLAYER_MONEY rise equal to its money (ADR 0389; paired with its notification at ingest): {kind = "post", ts, auctionId, itemId, name?, qty, buyout, duration, deposit?} | {kind = "cancel", ts, auctionId, itemId, name?, qty} | {kind = "buyer", ts, daysLeft?, itemId, name?, qty, paid, counterparty?} | {kind = "expired", ts, daysLeft, itemId, name?, qty} | {kind = "sold", ts, auctionId} | {kind = "seller", ts, daysLeft, name?, qty, total, deposit, cut, counterparty?}, ring capped AUCTION_LEDGER_CAP)
 --   ["lootLedger"]   — loot ledger (append-only)                         (ADR 0336; written by LootLedger.lua, ONLY while the global `Journalator` is nil; a window runs LOOT_OPENED..first LOOT_CLOSED, slots snapshotted at open and marked taken by LOOT_SLOT_CLEARED; one row per source GUID with a taken item or coin: {ts, sourceType = "npc"|"world"|"item" | ABSENT, npcId?, objectId?, mapId?, money?, items={{itemId?, qty}}}, ring capped LOOT_LEDGER_CAP, never a sourceName)
+--   ["pets"]        — a Warlock's demons (latest-wins)                  (ADR 0394; written by Pets.lua; {activeKey?, pets = { ["family:<id>"] = {kind, key, familyName, creatureId?, name, level, hpMax, powerMax, powerType, firstSeen, lastSeen, spells = {{spellId, actionId, name, subName, passive}}, bar = { [1..10] = {} | {name, isToken?, spellId?, autoCastAllowed, autoCastEnabled} }, stats = {armor, apBase, apPos, apNeg, dmgMin, dmgMax, dmgSpeed, spellPower, meleeHit, spellHit, meleeHaste, spellHaste, res = { [2..6] = n }, degraded}} }}; debounced read on UNIT_PET/PET_BAR_UPDATE/SPELLS_CHANGED and friends, Warlock only; pet crit is never captured, the client's pet sheet shows the player's)
 --
 --   ["legacyPoints"]    — ROOT (account-wide), the Legacy System's account points reading (append-only)   (ADR 0375; written by Legacy.lua, Forever only -- D1 arm: Constants.LegacyConsts + C_Traits.GetConfigIDByTreeID both exist; one row whenever the (earned, outOf, cap) triple changes, read at PLAYER_LOGIN, the filtered TRAIT_CONFIG_UPDATED and every settled challenge walk; {ts, earned, outOf, cap, currencyId, factionId, realm, name} -- realm/name is the OBSERVING character; ring capped LEGACY_POINTS_CAP, append-only)
 --   ["legacyBuild"]     — per character, the Legacy System's committed trait-tree spend (latest-wins)      (ADR 0375/0380; written by Legacy.lua; ids read fresh from Constants.LegacyConsts each capture; withheld whole (prior kept) on any missing id, a nil/disagreeing per-tree config, staged (uncommitted) changes, or a tree with no nodes; {ts, ids={professions,adventure,progression,currency,faction}, config, pool={quantity,maxQuantity,spent} (one shared pool, read once), trees={[treeId]={nodes=ns.readTraitNodes(config,treeId), states={[nodeId]={activeRank,currentRank,ranksPurchased,ranksIncreased,maxRanks,canPurchaseRank,isAvailable,meetsEdgeRequirements,isVisible,isDisplayError,isCascadeRepurchasable,cost?=[{id,amount},...]}} (ADR 0380 D3 -- EVERY node C_Traits.GetTreeNodes answers, not only taken ones; a node whose GetNodeInfo fails/is secret is omitted, an unreadable GetNodeCost omits only that node's cost), hideSingleRankNumbers?=<bool from C_Traits.GetTreeInfo> (absent on an unreadable GetTreeInfo)}}} -- a tree's own spend is DERIVED from its nodes' ranks, never stored as a second figure; wholesale overwrite)
@@ -159,6 +160,8 @@ end
 -- app/ingest_guild.py (["guild"]/["guildRoster"] -> character_guild/guild_member).
 -- app/ingest_pvp.py (["pvpKills"]/["pvpStanding"]/["bgResults"] -> character_pvp_kill/character_pvp_standing/character_bg_result).
 -- app/ingest_stats.py (["stats"] -> character_stats, the resolved stat-sheet snapshot).
+-- app/ingest_pets.py (["pets"] -> character_pet/character_pet_spell/character_pet_action_slot/
+--   character_pet_stats, ADR 0394).
 -- app/ingest_weapon_skills.py (["weapon_skills"] -> character_weapon_skill).
 -- app/ingest_actionbars.py (["actionbars"]/["uiframes"]/["editmode"] -> character_action_slot/
 --   character_action_bar/character_ui_viewport/character_editmode_system, ADR 0260).
@@ -174,7 +177,8 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 97  -- ADR 0391: item durability is captured in ["durability"] and ["durabilityLog"]
+local SCHEMA_VERSION = 98  -- ADR 0394: Warlock demons are captured in ["pets"]
+-- (97) ADR 0391: item durability is captured in ["durability"] and ["durabilityLog"]
 -- (96) ADR 0389: auction sales are captured in ["auctionLedger"]
 -- (95) ADR 0393: the hearthstone cooldown is captured in ["hearth"]
 -- (94) ADR 0398: auction expiries are captured in ["auctionLedger"]
@@ -248,6 +252,16 @@ do
         alt[#alt + 1] = extra
         return alt
     end
+    -- ADR 0394 R3: the pet facets belong to a Warlock only (UnitClass("player")'s third return,
+    -- classID 9). A class without pets, or a class id that is absent or secret, has nothing to
+    -- report, so its pet facets are neither written nor listed in ["unavailable"].
+    local WARLOCK_CLASS_ID = 9
+    local function playerIsWarlock()
+        if type(UnitClass) ~= "function" then return false end
+        local ok, _, _, classId = pcall(UnitClass, "player")
+        return ok and not ns.isSecret(classId) and classId == WARLOCK_CLASS_ID
+    end
+    ns.playerIsWarlock = playerIsWarlock
     local FACETS = {
         ["questlog"] = { alts = {
             { "C_QuestLog.GetNumQuestLogEntries", "C_QuestLog.GetInfo", "C_QuestLog.IsComplete",
@@ -370,6 +384,18 @@ do
         ["durability.cost"] = { alts = {
             { "C_TooltipInfo.GetInventoryItem", "C_TooltipInfo.GetBagItem" },
         } },
+        -- ADR 0394 D8: a Warlock's demons (Pets.lua). `gate`: only a character the facet applies
+        -- to is reported. HasPetUI is the read's own gate; the stat accessors are their own entry
+        -- so a client missing one still records the pet book and bar, naming the gap per field.
+        ["pets"] = { gate = playerIsWarlock, alts = {
+            { "UnitCreatureFamily", "C_SpellBook.HasPetSpells", "C_SpellBook.GetSpellBookItemInfo",
+              "GetPetActionInfo", "HasPetUI", "event:UNIT_PET" },
+        } },
+        ["pets.stats"] = { gate = playerIsWarlock, alts = {
+            { "UnitArmor", "UnitAttackPower", "UnitDamage", "UnitAttackSpeed", "GetPetSpellBonusDamage",
+              "GetPetHitChanceModifier", "GetPetSpellHitChanceModifier", "GetPetMeleeHaste",
+              "UnitSpellHaste", "UnitResistance" },
+        } },
         -- ADR 0393 D5: the hearthstone cooldown. GetBindLocation and HEARTHSTONE_BOUND lower to an
         -- absent `bind` and are not requirements.
         ["hearth"] = { alts = {
@@ -487,7 +513,7 @@ do
     function capture.report()
         local out = {}
         for key, facet in pairs(FACETS) do
-            if not facetOk(facet) then
+            if not facetOk(facet) and not (facet.gate and not facet.gate()) then
                 local seen, names = {}, {}
                 local anySatisfied = false
                 for _, alt in ipairs(facet.alts) do
@@ -3557,9 +3583,9 @@ end
 -- the npcID; Vehicle GUIDs share the same layout. Reusable seam for always-on
 -- combat-log subscriptions (ADRs 0119/0128) that must parse GUIDs outside a run gate.
 local function npcIDFromGUID(guid)
-    local kind, rawID = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
+    local kind, id = ns.parseGuid(guid)
     if not (kind == "Creature" or kind == "Vehicle") then return nil end
-    return tonumber(rawID)
+    return id
 end
 
 -- ADR 0119's open-world kill census bucket, shared by the combat-log arm (PARTY_KILL) and
@@ -6041,6 +6067,21 @@ do
         if isSecretValue(v) then return nil end
         if type(v) == "number" then return v end
         return nil
+    end
+    -- ADR 0394: the ONE GUID parser. `kind, id`: kind is the leading token (Creature, Pet,
+    -- GameObject, Item, Player, Vehicle ...); id is the 6th dash-separated part when the GUID
+    -- has at least 7 parts and that part is numeric, else nil. Kind-agnostic: each caller keeps
+    -- its own kind filter. A non-string, empty or secret value, or a string with no `Kind-`
+    -- prefix, answers nil.
+    ns.parseGuid = function(guid)
+        if type(guid) ~= "string" or guid == "" or isSecretValue(guid) then return nil end
+        local kind = guid:match("^(%a+)%-")
+        if not kind then return nil end
+        local parts = {}
+        for part in guid:gmatch("[^%-]+") do parts[#parts + 1] = part end
+        local id = nil
+        if #parts >= 7 and parts[6]:match("^%d+$") then id = tonumber(parts[6]) end
+        return kind, id
     end
     -- A stack quantity: the clean number when it is positive, else 1.
     ns.positiveQty = function(v)

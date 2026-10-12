@@ -37,16 +37,12 @@ end
 
 -- guid -> key, sourceType, id. A key of nil means the source is unidentified.
 local function classify(guid)
-    if type(guid) ~= "string" or ns.isSecret(guid) then return nil end
-    local kind = guid:match("^(%a+)%-")
+    local kind, id = ns.parseGuid(guid)
     if kind == "Item" then return "item", "item", nil end
     local sourceType, field
     if kind == "Creature" then sourceType, field = "npc", "npcId"
     elseif kind == "GameObject" then sourceType, field = "world", "objectId"
     else return nil end
-    local parts = {}
-    for part in guid:gmatch("[^%-]+") do parts[#parts + 1] = part end
-    local id = #parts >= 7 and tonumber(parts[6]) or nil
     if not id then return nil end
     return sourceType .. ":" .. id, sourceType, id, field
 end
