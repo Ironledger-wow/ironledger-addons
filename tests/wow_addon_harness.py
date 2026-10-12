@@ -3655,6 +3655,18 @@ function UnitDefense(unit)
     if MOCK.statApiAbsent["UnitDefense"] then error("UnitDefense unavailable on this client") end
     return MOCK.stats.defense - MOCK.stats.defenseModifier, MOCK.stats.defenseModifier
 end
+-- ADR 0415: Forever's defense accessor (skill rank, gear modifier; measured 53,0 / 53,1 in the
+-- ledger pass `defense_skill`); absent on Era (1.15.9 facet pass). `MOCK.stats.defenseSkillAnswer`
+-- is an optional raw override ({nil, 0} / {53}) for the non-number-answer specs.
+function UnitDefenseSkill(unit)
+    if MOCK.statSecret["UnitDefenseSkill"] then return MOCK.SECRET_VALUE, MOCK.SECRET_VALUE end
+    if MOCK.statApiAbsent["UnitDefenseSkill"] then error("UnitDefenseSkill unavailable on this client") end
+    if MOCK.stats.defenseSkillAnswer then
+        local r = MOCK.stats.defenseSkillAnswer
+        return r[1], r[2]
+    end
+    return MOCK.stats.defense - MOCK.stats.defenseModifier, MOCK.stats.defenseModifier
+end
 function UnitArmor(unit)
     if unit == "pet" then return MOCK_PET_UnitArmor() end   -- ADR 0394 harness addition
     if MOCK.statSecret["UnitArmor"] then
@@ -5057,6 +5069,9 @@ local _TOGGLABLE_API = {
     -- "UnitDefense": "ABSENT") — every classic_era* profile lists it present (measured/
     -- harness-derived, unchanged from every pre-#44 caller), `forever.json` omits it.
     "UnitDefense",
+    -- ADR 0415: Forever's defense accessor, measured in the ledger pass (`defense_skill`:
+    -- 53,0 / 53,1); ABSENT on Era (1.15.9 facet pass), so only forever.json lists it.
+    "UnitDefenseSkill",
     -- ADR 0334 D3/D7, harness addition 4: the shared spell/item lookup helper's two
     -- arms. "C_Spell.GetSpellInfo" is already registered above (ADR 0321-era entry);
     -- its modern sibling "C_Spell.GetSpellSubtext" and the item-side modern accessor
@@ -9154,7 +9169,7 @@ end
     _STAT_ACCESSOR_NAMES = (
         "UnitStat", "UnitAttackPower", "UnitRangedAttackPower",
         "GetCritChance", "GetRangedCritChance", "GetHitModifier", "GetSpellHitModifier",
-        "UnitDefense", "GetDodgeChance", "GetParryChance", "GetBlockChance",
+        "UnitDefense", "UnitDefenseSkill", "GetDodgeChance", "GetParryChance", "GetBlockChance",
         "UnitArmor", "UnitResistance", "UnitHealthMax", "UnitPowerMax",
         *(f"GetSpellBonusDamage({school})" for school in range(1, 8)),
         *(f"GetSpellCritChance({school})" for school in range(1, 8)),

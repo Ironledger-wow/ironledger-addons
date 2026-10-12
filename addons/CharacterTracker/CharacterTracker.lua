@@ -180,7 +180,8 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 104  -- ADR 0408 D5: a gold change may settle a run of pending collections
+local SCHEMA_VERSION = 105  -- ADR 0415: defense is read from UnitDefenseSkill (UnitDefense is absent on Forever)
+-- (104) ADR 0408 D5: a gold change may settle a run of pending collections
 -- (103) ADR 0394 ruling 8: the pet bar keeps the icon and label the client draws
 -- (102) ADR 0404: a mail collection is confirmed by the bag/balance rise
 -- (100) ADR 0395: map exploration is captured in ["exploration"]
@@ -4454,7 +4455,8 @@ end
 -- (ADR 0300's lesson):
 --   UnitArmor          -> base, EFFECTIVE, armor, posBuff, negBuff   (958 1233 1233 275 0)
 --   UnitAttackPower    -> base, posBuff, negBuff; no effective slot  (235 63 0)
---   UnitDefense        -> base, modifier                             (141 0)
+--   UnitDefenseSkill   -> skill, modifier                            (53 1)
+--     (measured on the Forever beta, build 1.60.1.69913; UnitDefense is absent there, ADR 0415)
 --   UnitStat           -> slot 1 ALREADY carries the buffed total    (100 100 48 0)
 -- UnitStat is therefore left reading slot 1 deliberately: adding its posBuff would double
 -- count (100 + 48 = 148 for a stat the game shows as 100).
@@ -4554,8 +4556,8 @@ do
 
         -- base + modifier; the modifier is what +defense gear contributes. Sum deferred
         -- past the secrecy gate below, same reason as ap/rap above.
-        local okDef, defBase, defMod = pcall(UnitDefense, "player")
-        noteRead(okDef, "UnitDefense", defBase, defMod)
+        local okDef, defBase, defMod = pcall(UnitDefenseSkill, "player")
+        noteRead(okDef, "UnitDefenseSkill", defBase, defMod)
         local dodgePct = readStat("GetDodgeChance", GetDodgeChance)
         local parryPct = readStat("GetParryChance", GetParryChance)
         local blockPct = readStat("GetBlockChance", GetBlockChance)
@@ -4604,7 +4606,16 @@ do
         -- Arithmetic on the read values happens only now, past the secrecy gate above.
         local ap = okAp and ((apBase or 0) + (apPos or 0) - (apNeg or 0)) or nil
         local rap = okRap and ((rapBase or 0) + (rapPos or 0) - (rapNeg or 0)) or nil
-        local defense = okDef and ((defBase or 0) + (defMod or 0)) or nil
+        -- ADR 0415 D1: both slots must be numbers; a call that answered without one is a
+        -- failing read (named in degraded), never a zero.
+        local defense = nil
+        if okDef then
+            if type(defBase) == "number" and type(defMod) == "number" then
+                defense = defBase + defMod
+            else
+                degraded[#degraded + 1] = "UnitDefenseSkill"
+            end
+        end
 
         entry()["stats"] = {
             ["ts"]            = time(),
@@ -4619,7 +4630,7 @@ do
             ["rangedCritPct"] = rangedCritPct,
             ["meleeHitPct"]   = meleeHitPct,
             ["spellHitPct"]   = spellHitPct,
-            ["defense"]       = okDef and defense or nil,
+            ["defense"]       = defense,
             ["dodgePct"]      = dodgePct,
             ["parryPct"]      = parryPct,
             ["blockPct"]      = blockPct,

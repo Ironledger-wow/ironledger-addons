@@ -33,6 +33,7 @@
     "issecretvalue",
     "UnitIsDeadOrGhost",
     "UnitIsGhost",
+    "UnitDefenseSkill",
     "UnitIsDead",
     "UnitHealth",
     "C_Spell.GetSpellSubtext",
