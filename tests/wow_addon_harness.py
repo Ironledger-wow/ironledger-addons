@@ -3279,6 +3279,77 @@ function GetBindLocation()
 end
 function MOCK_SET_BIND_LOCATION(v, raises) MOCK.bind = v; MOCK.bindRaises = raises and true or false end
 
+-- ── ADR 0391 (item durability) ─────────────────────────────────────────────────
+-- Worn: `GetInventoryItemDurability(slot)` -> (cur, max), nil for an item without durability or
+-- an empty slot. While MOCK.durabLoaded is false EVERY slot answers nil (the measured login
+-- window: the client has not loaded durability yet). Carried: `C_Container.GetContainerItemDurability(
+-- bag, slot)` -> (cur, max) | nil. Every call of either is counted (MOCK.durabReads) and the bag
+-- reads are logged in order (MOCK.durabBagLog) so a spec can prove the bank is never read.
+-- Values pass through verbatim (numbers, the secret sentinel, junk), staged by the Python side.
+-- `C_TooltipInfo.GetInventoryItem(unit, slot)` / `GetBagItem(bag, slot)` answer a tooltip-data
+-- table whose `repairCost` is the staged value (absent when none is staged, as measured for an
+-- item with nothing to repair). `GetInventoryAlertStatus(index)` -> 0/1/2 over the eleven alert
+-- slots; `C_GameRules.IsGameRuleActive(Enum.GameRule.RepairArmorDisabled)` -> MOCK.repairDisabled.
+-- `GetInventoryItemID(unit, slot)` reads the equipped link. All are plain definitions, so an
+-- Era profile has them too and `absent_api=` removes any one.
+MOCK.durab = {}
+MOCK.durabLoaded = true
+MOCK.durabReads = 0
+MOCK.durabBagLog = {}
+MOCK.bagDurab = {}
+MOCK.invCost = {}
+MOCK.bagCost = {}
+MOCK.invAlert = {}
+MOCK.repairDisabled = false
+function GetInventoryItemDurability(slot)
+    MOCK.durabReads = MOCK.durabReads + 1
+    if not MOCK.durabLoaded then return nil end
+    local d = MOCK.durab[slot]
+    if not d then return nil end
+    return d[1], d[2]
+end
+C_Container.GetContainerItemDurability = function(bag, slot)
+    MOCK.durabReads = MOCK.durabReads + 1
+    MOCK.durabBagLog[#MOCK.durabBagLog + 1] = { bag, slot }
+    local d = MOCK.bagDurab[tostring(bag) .. ":" .. tostring(slot)]
+    if not d then return nil end
+    return d[1], d[2]
+end
+function MOCK_TIP_WITH_COST(cost)
+    if cost == nil then return { lines = {} } end
+    return { lines = {}, repairCost = cost }
+end
+C_TooltipInfo.GetInventoryItem = function(unit, slot) return MOCK_TIP_WITH_COST(MOCK.invCost[slot]) end
+C_TooltipInfo.GetBagItem = function(bag, slot)
+    return MOCK_TIP_WITH_COST(MOCK.bagCost[tostring(bag) .. ":" .. tostring(slot)])
+end
+function GetInventoryAlertStatus(index) return MOCK.invAlert[index] or 0 end
+Enum.GameRule = { RepairArmorDisabled = 17 }
+MOCK.gameRules = {
+    IsGameRuleActive = function(rule)
+        return rule == Enum.GameRule.RepairArmorDisabled and MOCK.repairDisabled
+    end,
+}
+C_GameRules = MOCK.gameRules
+function GetInventoryItemID(unit, slot)
+    local link = MOCK.equippedLinks[slot]
+    if type(link) ~= "string" then return nil end
+    return tonumber(link:match("item:(%d+)"))
+end
+function MOCK_SET_WORN_DURABILITY(slot, cur, max)
+    if cur == nil and max == nil then MOCK.durab[slot] = nil else MOCK.durab[slot] = { cur, max } end
+end
+function MOCK_SET_INV_COST(slot, cost) MOCK.invCost[slot] = cost end
+function MOCK_SET_BAG_DURABILITY(bag, slot, cur, max)
+    local k = tostring(bag) .. ":" .. tostring(slot)
+    if cur == nil and max == nil then MOCK.bagDurab[k] = nil else MOCK.bagDurab[k] = { cur, max } end
+end
+function MOCK_SET_BAG_COST(bag, slot, cost) MOCK.bagCost[tostring(bag) .. ":" .. tostring(slot)] = cost end
+function MOCK_SET_INV_ALERT(index, status) MOCK.invAlert[index] = status end
+function MOCK_SET_REPAIR_DISABLED(flag)
+    if flag == nil then C_GameRules = nil else C_GameRules = MOCK.gameRules; MOCK.repairDisabled = flag end
+end
+
 -- ── Character stat-sheet snapshot (ADR 0126, corrected by ADR 0300) ──────────
 -- ADR 0300 D6: `captureStats` called five APIs Classic Era 1.15.9 does not have
 -- (UnitSpellDamage, GetCombatRatingBonus via CR_CRIT_MELEE/CR_HIT_MELEE, UnitDodge,
@@ -6538,6 +6609,90 @@ class Addon:
         """The character's ``["hearth"]`` section (ADR 0393) as a plain dict; ``{}`` when unwritten."""
         raw = self.char(realm, name).get("hearth")
         return dict(raw) if isinstance(raw, dict) else {}
+
+    # item durability (ADR 0391) -----------------------------------------------
+    _DURABILITY_WORN_SLOTS = range(1, 20)
+
+    def _item_link(self, item_id: int) -> str:
+        return "|cffffffff|Hitem:%d:0:0:0:0:0:0:0|h[Item %d]|h|r" % (item_id, item_id)
+
+    def set_worn_durability(self, slot: int, cur, max, item_id: int | None = None,
+                            cost=None) -> None:
+        """Stage one worn slot: ``GetInventoryItemDurability(slot)`` -> ``(cur, max)`` (either may
+        be ``None`` = nil, ``"secret"`` = the sentinel, or any junk value verbatim), the equipped
+        item (``GetInventoryItemLink`` / ``GetInventoryItemID``) and the tooltip's ``repairCost``
+        (``cost``; ``None`` = the field is absent, ``"secret"`` = the sentinel). ``item_id``
+        defaults to ``1000 + slot`` when ``cur`` is given; ``cur=None, max=None`` with no
+        ``item_id`` EMPTIES the slot. A slot with an ``item_id`` and ``cur=None`` is an equipped
+        item without durability (a ring). No event."""
+        if item_id is None and (cur is not None or max is not None):
+            item_id = 1000 + slot
+        self.g.MOCK_SET_WORN_DURABILITY(slot, self._taxi_val(cur), self._taxi_val(max))
+        self.g.MOCK_SET_EQUIPPED_LINK(slot, None if item_id is None else self._item_link(item_id))
+        self.g.MOCK_SET_INV_COST(slot, self._taxi_val(cost))
+
+    def set_worn_durabilities(self, vec: dict, items: dict | None = None,
+                              costs: dict | None = None) -> None:
+        """Replace the WHOLE worn set: ``vec`` is ``{slot: (cur, max)}``; every other slot is
+        emptied (answers nil, no item). ``items`` maps slot -> item id (default ``1000 + slot``),
+        ``costs`` slot -> repairCost."""
+        for slot in self._DURABILITY_WORN_SLOTS:
+            if slot in vec:
+                cur, mx = vec[slot]
+                self.set_worn_durability(slot, cur, mx, (items or {}).get(slot),
+                                         (costs or {}).get(slot))
+            else:
+                self.set_worn_durability(slot, None, None)
+
+    def set_bag_durability(self, bag: int, slot: int, item_id: int, cur, max, cost=None) -> None:
+        """Put `item_id` in a bag slot (``set_bag_item``) and stage
+        ``C_Container.GetContainerItemDurability(bag, slot)`` -> ``(cur, max)`` (``None`` = nil)
+        and ``C_TooltipInfo.GetBagItem(bag, slot).repairCost``. No event."""
+        self.set_bag_item(bag, slot, item_id)
+        self.g.MOCK_SET_BAG_DURABILITY(bag, slot, self._taxi_val(cur), self._taxi_val(max))
+        self.g.MOCK_SET_BAG_COST(bag, slot, self._taxi_val(cost))
+
+    def set_inventory_alert(self, index: int, status: int) -> None:
+        """``GetInventoryAlertStatus(index)`` answers `status` (0 default, 1 yellow, 2 red)."""
+        self.g.MOCK_SET_INV_ALERT(index, status)
+
+    def set_repair_disabled(self, flag) -> None:
+        """``C_GameRules.IsGameRuleActive(Enum.GameRule.RepairArmorDisabled)`` answers `flag`;
+        ``None`` removes ``C_GameRules`` entirely (a client without the game-rule system)."""
+        self.g.MOCK_SET_REPAIR_DISABLED(flag)
+
+    def set_durability_loaded(self, flag: bool) -> None:
+        """``False`` models the login window: every ``GetInventoryItemDurability`` answers nil
+        even for staged values; ``True`` releases them."""
+        self.g.MOCK.durabLoaded = bool(flag)
+
+    def durability_api_reads(self) -> int:
+        """Calls of ``GetInventoryItemDurability`` plus ``C_Container.GetContainerItemDurability``."""
+        return int(self.g.MOCK.durabReads)
+
+    def durability_bag_reads(self) -> list[tuple[int, int]]:
+        """Every ``(bag, slot)`` ``C_Container.GetContainerItemDurability`` was asked, in order."""
+        log = self.g.MOCK.durabBagLog
+        return [(int(log[i][1]), int(log[i][2])) for i in range(1, len(log) + 1)]
+
+    def durability(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+        """The character's ``["durability"]`` section as a plain dict (``worn``/``alerts`` keyed
+        by integer slot / alert index, ``carried`` a list in order); ``None`` when unwritten."""
+        raw = self.char(realm, name).get("durability")
+        if not isinstance(raw, dict):
+            return None
+        out = dict(raw)
+        carried = raw.get("carried")
+        if isinstance(carried, dict):
+            out["carried"] = [dict(carried[k]) for k in sorted(carried)]
+        return out
+
+    def durability_log(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+        """The character's ``["durabilityLog"]`` ring as a list in key order; ``[]`` unwritten."""
+        raw = self.char(realm, name).get("durabilityLog")
+        if not isinstance(raw, dict):
+            return []
+        return [dict(raw[k]) for k in sorted(raw)]
 
     def advance_frame(self, dt: float = 0.5) -> None:
         self.g.MOCK_ADVANCE_FRAME(dt)

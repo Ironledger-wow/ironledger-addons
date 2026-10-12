@@ -73,6 +73,8 @@ local _, ns = ...
 --   ["uiframes"]     — resolved action-bar/button geometry (latest-wins)       (ADR 0260; DEBOUNCED on the SAME shared timer as ["actionbars"] (amendment A1); PLAYER_LOGIN/PLAYER_LOGOUT/UI_SCALE_CHANGED/DISPLAY_SIZE_CHANGED (amendment A3, supersedes the original Edit-Mode-exit trigger); { ts=, screen={w=,h=,scale=}, bars = { [barName] = {shown=, scale=, rect={l,b,w,h}} }, buttons = { [slot] = {l,b,w,h} } } — every walked button gets a rect, occupied or not (D6/amendment A2))
 --   ["editmode"]     — Edit Mode layout metadata (latest-wins)                 (ADR 0260, re-read FLAT by ADR 0334 D4-D6; independent clock — PLAYER_LOGIN + EDIT_MODE_LAYOUTS_UPDATED ONLY, never polled (D8); every C_EditMode read pcall-guarded behind an existence check; { ts=, activeLayout=, presetCount= (KEY ABSENT when the preset manager is absent/errors), activePreset={name=,type=} (ONLY when activeLayout indexes a known preset), layouts = { [i] = {name=, type=, systems = { [j] = {system=, systemIndex=(nil for a single-instance system), systemName=(reverse Enum.EditModeSystem lookup, absent if unknown), isInDefaultPosition=} } } } — `anchorInfo`/`settings` are NEVER emitted; OMITTED ENTIRELY — never partial — when C_EditMode is absent, lacks a `layouts` key, or a read errors; an explicit EMPTY `layouts` still writes the section)
 --   ["charters"]     — guild/arena charter petition encounters (append-only)        (ADR 0312; PETITION_SHOW opens an in-memory pending record from GetPetitionInfo(), a SignPetition hooksecurefunc stamps signedTs (first stamp wins), PETITION_CLOSED/PLAYER_LOGOUT commits; identity-keyed re-show refreshes in place; {shownTs, signedTs, petitionType, title, originator, isOriginator, minSigs, maxSigs}, ring capped CHARTER_BUFFER_CAP, append-only; NO persisted scratch slot -- a hard disconnect loses the pending record, unlike ["openRun"])
+--   ["durability"]   — item durability snapshot (latest-wins)                        (ADR 0391; written by Durability.lua; GetInventoryItemDurability over the worn slots and C_Container.GetContainerItemDurability over the carried bags, read on a debounced settle after UPDATE_INVENTORY_DURABILITY/UPDATE_INVENTORY_ALERTS/PLAYER_EQUIPMENT_CHANGED/BAG_UPDATE_DELAYED; {ts, repairDisabled?, worn={[invSlot]={item,cur,max,cost?}}, carried?={{bag,slot,item,cur,max,cost?}}, alerts?={[alertIndex]=1|2}})
+--   ["durabilityLog"] — worn durability history (append-only ring, change-deduped)   (ADR 0391; {ts, worn={[invSlot]={item,cur,max}}}, one row per settled read whose worn vector differs from the last, capped ns.DURABILITY_LOG_CAP; a death carries durBefore/durAfter/durMax)
 --   ["hearth"]       — hearthstone cooldown (latest-wins)                           (ADR 0393; written by Hearthstone.lua; C_Container.GetItemCooldown(6948) read on BAG_UPDATE_COOLDOWN and HEARTHSTONE_BOUND only, stored as an ABSOLUTE ready time; {ts, item, ready? (absent = ready or on hold), duration, enabled, bind?}, rewritten only when ready (>1 s), enabled or bind differs from the stored section)
 --
 --   ["questTurnIns"] — quest turn-in ledger (append-only)                (ADR 0336; written by QuestLedger.lua, ONLY while the global `Journalator` is nil; QUEST_TURNED_IN opens a record, QUEST_LOOT_RECEIVED rewards join it by questID, a QUEST_COMPLETE reputation baseline is diffed at a ~1s settle; {ts, questId, questName, xp, money, mapId, rewards={{itemId, qty}}, rep={{factionId, change}} | ABSENT = unknown}, ring capped QUEST_TURNIN_CAP, append-only)
@@ -153,7 +155,8 @@ local _, ns = ...
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 96  -- ADR 0389: auction sales are captured in ["auctionLedger"]
+local SCHEMA_VERSION = 97  -- ADR 0391: item durability is captured in ["durability"] and ["durabilityLog"]
+-- (96) ADR 0389: auction sales are captured in ["auctionLedger"]
 -- (95) ADR 0393: the hearthstone cooldown is captured in ["hearth"]
 -- (94) ADR 0398: auction expiries are captured in ["auctionLedger"]
 -- (93) ADR 0382: the item walk, Legacy node text and challenge definitions move to CaptureWalk
@@ -338,6 +341,15 @@ do
               "C_AuctionHouse.CancelAuction", "C_AuctionHouse.GetOwnedAuctions",
               "C_Item.GetItemID", "GetInboxInvoiceInfo", "TakeInboxMoney", "AutoLootMailItem",
               "GetInboxHeaderInfo", "event:AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION" },
+        } },
+        -- ADR 0391 D10: item durability (Durability.lua). The alert and game-rule readers degrade
+        -- to absent fields and are not requirements; the per-item repair cost is its own facet.
+        ["durability"] = { alts = {
+            { "GetInventoryItemDurability", "C_Container.GetContainerItemDurability",
+              "event:UPDATE_INVENTORY_DURABILITY" },
+        } },
+        ["durability.cost"] = { alts = {
+            { "C_TooltipInfo.GetInventoryItem", "C_TooltipInfo.GetBagItem" },
         } },
         -- ADR 0393 D5: the hearthstone cooldown. GetBindLocation and HEARTHSTONE_BOUND lower to an
         -- absent `bind` and are not requirements.
@@ -3908,6 +3920,8 @@ local function closeDeathWith(rezTs)
     if type(log) ~= "table" then log = {}; c["deaths"] = log end
     log[#log + 1] = d
     while #log > DEATH_BUFFER_CAP do table.remove(log, 1) end
+    -- ADR 0391 D5/R1: a real close (not the logout flush) arms the settled read that stamps durAfter
+    if rezTs ~= nil and ns.durabilityAfterClose then pcall(ns.durabilityAfterClose, d) end
 end
 
 -- PLAYER_DEAD (`onPlayerDead`, defined after `isSecretValue` below, ADR 0355 D5).
@@ -5108,7 +5122,16 @@ do
             local okStamp, stamp = pcall(ns.loadoutStamp)
             if okStamp then loadout = stamp end
         end
+        -- ADR 0391 D5/R2: durBefore and durMax are ONE live read taken as the death opens, which
+        -- also cancels the previous death's pending durAfter (R3); nil when nothing answers
+        local durBefore, durMax
+        if ns.durabilityOnDeathOpen then
+            local okDur, before, mx = pcall(ns.durabilityOnDeathOpen)
+            if okDur then durBefore, durMax = before, mx end
+        end
         openDeath = {
+            ["durBefore"]  = durBefore,
+            ["durMax"]     = durMax,
             ["loadout"]    = loadout,
             ["ts"]         = time(),
             ["level"]      = UnitLevel("player"),
@@ -5936,6 +5959,7 @@ do
     ns.guarded = guarded
     ns.snapshotReputation = snapshotReputation
     ns.isSecret = isSecretValue
+    ns.carriedContainers = carriedContainers   -- ADR 0391 R13: the walked bags, never the bank
     ns.captureOk = capture.ok   -- ADR 0393: a separate file asks the facet table, never names accessors
     -- ADR 0375 D4, shared with ADR 0356: the ONE trait-node read, published here so either
     -- ADR reuses the other's implementation rather than a second copy. Walks

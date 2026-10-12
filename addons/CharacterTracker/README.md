@@ -164,6 +164,19 @@ crafts/character). **Attribution / analysis only** — reagents consumed already
 decrease in the next `bags`/`bank` snapshot, so this is never an additive outflow term in
 net-worth arithmetic, and like every facet it is never an engine input (ADRs 0026/0034).
 
+`durability` and `durabilityLog` (ADR 0391, `Durability.lua`) record how worn each item is.
+`durability` is the latest settled read: every worn slot with durability
+(`GetInventoryItemDurability`) and every carried bag item (`C_Container.GetContainerItemDurability`;
+the bank is never read), each as `{ item, cur, max, cost? }` where `cost` is the item's own tooltip
+`repairCost`, plus `repairDisabled` (the realm's repair game rule) and `alerts` (the game's own
+damaged/broken verdict per alert slot, non-zero only). `durabilityLog` is an append-only ring of
+`{ ts, worn }` rows, one per settled read whose worn vector changed. Both are read on a debounced
+settle after `UPDATE_INVENTORY_DURABILITY`, `UPDATE_INVENTORY_ALERTS`, `PLAYER_EQUIPMENT_CHANGED` and
+`BAG_UPDATE_DELAYED`; there is no login or logout read, and a read in which no worn slot answers
+writes nothing. A death carries `durBefore`/`durMax` (one read as it opens) and `durAfter` (the
+first settled read after it closes), and a single-item repair is a `repairLedger` row with
+`kind = "item"` (a repair-all row carries `kind = "all"`).
+
 This addon **captures** only. Using the data to gate/annotate strategy signals
 (ADR 0026) is done as a read-time overlay by separate ADRs (0034/0040 and a
 deferred inventory-consumption ADR) — current-state data must never enter the
