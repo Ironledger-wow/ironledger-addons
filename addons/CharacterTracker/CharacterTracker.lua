@@ -77,7 +77,7 @@ end
 --   ["skill_events"]— per-point skill-up event stream            (ADR 0116; CHAT_MSG_SKILL primary + SKILL_LINES_CHANGED diff safety net; {ts, skill, level}, ring capped SKILL_EVENT_CAP, append-only)
 --   ["flightpoints"]— known flight-point set (latest-wins, accumulate-by-name MAP)  (ADR 0127; TAXIMAP_OPENED, merge-accumulate — never cleared; taxi SPEND is intentionally NOT captured here, it is canonical in Journalator's journal_taxi, ADR 0158)
 --   ["mailReceived"]— received-mail item-inflow ledger              (ADR 0129/0243/0399/0404; TakeInboxItem/AutoLootMailItem post-hooks arm a pending collection and the carried-bag count rise at BAG_UPDATE_DELAYED commits it (oldest first, against a per-item baseline), an entry older than ns.LEDGER_WINDOW_SEC/PLAYER_LOGOUT/MAIL_FAILED(itemID) drops it, MAIL_CLOSED and MAIL_INBOX_UPDATE neither commit nor drop; {ts, sender, itemId, name, qty, subject, daysLeft, wasRead}, ring capped MAIL_RECEIVED_CAP, append-only)
---   ["mailMoney"]— received-mail cash-receipt ledger                 (ADR 0202/0404; TakeInboxMoney and AutoLootMailItem post-hooks arm a pending receipt that the PLAYER_MONEY rise equal to its money books (ns.newBalanceQueue); {ts, sender, money, subject, cod, daysLeft, wasRead}, ring capped MAIL_MONEY_CAP, append-only)
+--   ["mailMoney"]— received-mail cash-receipt ledger                 (ADR 0202/0404; TakeInboxMoney and AutoLootMailItem post-hooks arm a pending receipt that a PLAYER_MONEY rise equal to its money, or to the sum of a coalesced consecutive run of receipts, books it (ns.newBalanceQueue, ADR 0408); {ts, sender, money, subject, cod, daysLeft, wasRead}, ring capped MAIL_MONEY_CAP, append-only)
 --   ["respecs"]      — talent-respec history (abandoned build + cost)  (ADR 0115; ADR 0356 D6/R2: one entry per REGRESSED SPEC GROUP carrying `specGroup`, moneyAfter re-read at the first PLAYER_MONEY within 2 s of detection; fires INSIDE the CHARACTER_POINTS_CHANGED/PLAYER_TALENT_UPDATE handler, BEFORE the ["talents"] latest-wins overwrite, whenever total spent points regress; {ts, moneyBefore, moneyAfter, priorBuild={tabs={…}}}, unbounded-enough ring — respec_index is a STABLE position, never renumbered, append-only)
 --   ["guild"]        — own guild affiliation (latest-wins)             (ADR 0123; always-on PLAYER_GUILD_UPDATE + PLAYER_LOGIN call GuildRoster(), snapshotted in GUILD_ROSTER_UPDATE; {ts, guildName, rankName, rankIndex}, nil-safe: unguilded writes no block)
 --   ["guildRoster"]  — full guild-roster snapshot (latest-wins)        (ADR 0123; written in the SAME GUILD_ROSTER_UPDATE callback; array of {name, rankName, rankIndex, level, classStr, lastOnline}, overwrites the prior snapshot each flush; roster API calls pcall-guarded)
@@ -101,7 +101,7 @@ end
 --   ["repairLedger"] — repair ledger (append-only)                      (ADR 0336; written by RepairLedger.lua, ONLY while the global `Journalator` is nil; a RepairAllItems post-hook reads the cost and balance and a PLAYER_MONEY fall within REPAIR_COMMIT_WINDOW_SEC commits it: {ts, copper, npcId?}, copper is the hook cost never the money delta, npcId from the Creature GUID seen at MERCHANT_SHOW, ring capped REPAIR_LEDGER_CAP)
 --   ["trainerLedger"] — trainer ledger (append-only)                    (ADR 0336; written by TrainerLedger.lua, ONLY while the global `Journalator` is nil; a BuyTrainerService post-hook reads the service, cost, skill line, trainer GUID and balance; a free service commits at once, a paid one is queued and committed by a PLAYER_MONEY fall within TRAINER_WINDOW_SEC: {ts, service, profession?, copper, npcId?}, copper is the hook cost never the money delta, ring capped TRAINER_LEDGER_CAP)
 --   ["tradeLedger"]  — trades ledger (append-only)                      (ADR 0366; written by TradeLedger.lua, ONLY while the global `Journalator` is nil; TRADE_SHOW starts a snapshot of the partner (Player- GUID, full name) and both sides, and UI_INFO_MESSAGE 251 commits the reading taken at the last TRADE_ACCEPT_UPDATE (else the latest non-empty readings): {ts, partner?, partnerGuid?, moneyOut?, moneyIn?, items?={{side, itemId, qty}}}, ring capped TRADE_LEDGER_CAP)
---   ["vendorLedger"] — vendor ledger (append-only)                      (ADR 0337; written by VendorLedger.lua, ONLY while the global `Journalator` is nil; BuyMerchantItem / BuybackItem / C_Container.UseContainerItem (merchant open) / C_MerchantFrame.SellAllJunkItems post-hooks queue a pending element and a PLAYER_MONEY change whose signed amount equals it (within ns.LEDGER_WINDOW_SEC) books it: {ts, kind = "sale"|"buy", itemId, name?, count, copper}, copper is the hook's amount never the money delta, ring capped VENDOR_LEDGER_CAP)
+--   ["vendorLedger"] — vendor ledger (append-only)                      (ADR 0337; written by VendorLedger.lua, ONLY while the global `Journalator` is nil; BuyMerchantItem / BuybackItem / C_Container.UseContainerItem (merchant open) / C_MerchantFrame.SellAllJunkItems post-hooks queue a pending element and a PLAYER_MONEY change whose signed amount equals it, or that equals the sum of a coalesced consecutive run of them (ADR 0408), within ns.LEDGER_WINDOW_SEC, books it: {ts, kind = "sale"|"buy", itemId, name?, count, copper}, copper is the hook's amount never the money delta, ring capped VENDOR_LEDGER_CAP)
 --   ["mailSentLedger"] — sent-mail ledger (append-only)                 (ADR 0337 D8; written by MailSentLedger.lua, ONLY while the global `Journalator` is nil; a SendMail post-hook reads the recipient, subject, money, COD, price and the GetSendMailItem slots 1..ATTACHMENTS_MAX_SEND into ONE pending send (a later hook replaces it) and MAIL_SEND_SUCCESS within MAIL_SENT_COMMIT_WINDOW_SEC books it, MAIL_FAILED / PLAYER_LOGOUT drop it: {ts, recipient, subject?, money, cod, postage, items?={{itemId, qty}}}, postage is price less money, the sender is the owning character, ring capped MAIL_SENT_LEDGER_CAP)
 --   ["auctionLedger"] — auction ledger (append-only)                  (ADR 0337; written by AuctionLedger.lua, ONLY while the global `Journalator` is nil; C_AuctionHouse.PostItem / PostCommodity / CancelAuction post-hooks queue pending actions in call order, AUCTION_HOUSE_AUCTION_CREATED books the oldest pending post, AUCTION_CANCELED the oldest pending cancel (within AUCTION_WINDOW_SEC), AUCTION_HOUSE_SHOW_ERROR drops the oldest action, PLAYER_LOGOUT empties them; a PLAYER_MONEY fall within the window, with exactly one written post awaiting, sets that row's deposit; a buyer-invoice mail collection committed through ns.RegisterMailCollected (ADR 0399) is a purchase, and an invoice-less, money 0, COD 0, not-returned, one-attachment one is an expiry candidate (ADR 0398; matched to its posting at ingest); AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION type 4 is a sale notification, and a seller-invoice cash receipt confirmed through ns.RegisterMailMoneyCollected (ADR 0404, ADR 0389; paired with its notification at ingest): {kind = "post", ts, auctionId, itemId, name?, qty, buyout, duration, deposit?} | {kind = "cancel", ts, auctionId, itemId, name?, qty} | {kind = "buyer", ts, daysLeft?, itemId, name?, qty, paid, counterparty?} | {kind = "expired", ts, daysLeft, itemId, name?, qty} | {kind = "sold", ts, auctionId} | {kind = "seller", ts, daysLeft, name?, qty, total, deposit, cut, counterparty?}, ring capped AUCTION_LEDGER_CAP)
 --   ["lootLedger"]   — loot ledger (append-only)                         (ADR 0336; written by LootLedger.lua, ONLY while the global `Journalator` is nil; a window runs LOOT_OPENED..first LOOT_CLOSED, slots snapshotted at open and marked taken by LOOT_SLOT_CLEARED; one row per source GUID with a taken item or coin: {ts, sourceType = "npc"|"world"|"item" | ABSENT, npcId?, objectId?, mapId?, money?, items={{itemId?, qty}}}, ring capped LOOT_LEDGER_CAP, never a sourceName)
@@ -180,7 +180,8 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 103  -- ADR 0394 ruling 8: the pet bar keeps the icon and label the client draws
+local SCHEMA_VERSION = 104  -- ADR 0408 D5: a gold change may settle a run of pending collections
+-- (103) ADR 0394 ruling 8: the pet bar keeps the icon and label the client draws
 -- (102) ADR 0404: a mail collection is confirmed by the bag/balance rise
 -- (100) ADR 0395: map exploration is captured in ["exploration"]
 -- (99) ADR 0396: currencies beyond gold are captured in ["currencies"]
@@ -1947,8 +1948,10 @@ end
 -- D5: a queue of pending money changes. `q:push(amount, book)` queues an element with a
 -- signed amount (the baseline balance is read when it lands on an empty queue);
 -- `q:onPlayerMoney()` refreshes the baseline, drops elements older than the window, then
--- books the OLDEST element whose amount equals the change (one per event); `q:clear()`
--- empties it. Each caller owns its own instance.
+-- books the OLDEST element whose amount equals the change (D1) or, when none does, the
+-- consecutive run of two or more live elements (earliest start, shortest there) whose
+-- signed amounts sum to it, each booked in push order (ADR 0408 D2); one booking per
+-- event. `q:clear()` empties it. Each caller owns its own instance.
 ns.newBalanceQueue = function()
     local q = { elements = {}, baseline = nil }
     function q:push(amount, book)
@@ -1966,11 +1969,29 @@ ns.newBalanceQueue = function()
         if not balance or not previous then return end
         local change = balance - previous
         if change == 0 then return end
-        for i, el in ipairs(self.elements) do
+        local els = self.elements
+        for i, el in ipairs(els) do
             if el.amount == change then
-                table.remove(self.elements, i)
+                table.remove(els, i)
                 if el.book then el.book(el) end
                 return
+            end
+        end
+        -- ADR 0408 D2: no single element equals the change, so a coalesced event may be a
+        -- consecutive run: earliest start, shortest there, booked together in push order.
+        for first = 1, #els - 1 do
+            local sum = els[first].amount
+            for last = first + 1, #els do
+                sum = sum + els[last].amount
+                if sum == change then
+                    local run = {}
+                    for k = first, last do run[#run + 1] = els[k] end
+                    for _ = first, last do table.remove(els, first) end
+                    for _, el in ipairs(run) do
+                        if el.book then el.book(el) end
+                    end
+                    return
+                end
             end
         end
     end

@@ -15,7 +15,8 @@
 -- queue reads the balance (ns.readBalance) when the first element lands on an empty queue and refreshes it at
 -- every PLAYER_MONEY. A PLAYER_MONEY drops the elements older than ns.LEDGER_WINDOW_SEC unwritten, then
 -- books the OLDEST remaining element whose signed amount equals the balance change (the hook's
--- amount is stored, never the delta). A change matching nothing books nothing and leaves the queue.
+-- amount is stored, never the delta); failing that, a coalesced change books the consecutive run
+-- of elements whose signed amounts sum to it, each in push order (ADR 0408). A change matching nothing books nothing and leaves the queue.
 -- PLAYER_LOGOUT empties it; MERCHANT_CLOSED never touches it (it only clears the merchant-open flag).
 --
 -- A sell-all-junk is armed only when the junk it enumerates (quality 0, not hasNoValue, a
