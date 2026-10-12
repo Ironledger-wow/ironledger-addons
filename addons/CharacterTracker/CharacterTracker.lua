@@ -82,7 +82,7 @@ local _, ns = ...
 --   ["tradeLedger"]  — trades ledger (append-only)                      (ADR 0366; written by TradeLedger.lua, ONLY while the global `Journalator` is nil; TRADE_SHOW starts a snapshot of the partner (Player- GUID, full name) and both sides, and UI_INFO_MESSAGE 251 commits the reading taken at the last TRADE_ACCEPT_UPDATE (else the latest non-empty readings): {ts, partner?, partnerGuid?, moneyOut?, moneyIn?, items?={{side, itemId, qty}}}, ring capped TRADE_LEDGER_CAP)
 --   ["vendorLedger"] — vendor ledger (append-only)                      (ADR 0337; written by VendorLedger.lua, ONLY while the global `Journalator` is nil; BuyMerchantItem / BuybackItem / C_Container.UseContainerItem (merchant open) / C_MerchantFrame.SellAllJunkItems post-hooks queue a pending element and a PLAYER_MONEY change whose signed amount equals it (within VENDOR_COMMIT_WINDOW_SEC) books it: {ts, kind = "sale"|"buy", itemId, name?, count, copper}, copper is the hook's amount never the money delta, ring capped VENDOR_LEDGER_CAP)
 --   ["mailSentLedger"] — sent-mail ledger (append-only)                 (ADR 0337 D8; written by MailSentLedger.lua, ONLY while the global `Journalator` is nil; a SendMail post-hook reads the recipient, subject, money, COD, price and the GetSendMailItem slots 1..ATTACHMENTS_MAX_SEND into ONE pending send (a later hook replaces it) and MAIL_SEND_SUCCESS within MAIL_SENT_COMMIT_WINDOW_SEC books it, MAIL_FAILED / PLAYER_LOGOUT drop it: {ts, recipient, subject?, money, cod, postage, items?={{itemId, qty}}}, postage is price less money, the sender is the owning character, ring capped MAIL_SENT_LEDGER_CAP)
---   ["auctionLedger"] — auction ledger (append-only)                  (ADR 0337; written by AuctionLedger.lua, ONLY while the global `Journalator` is nil; C_AuctionHouse.PostItem / PostCommodity / CancelAuction post-hooks queue pending actions in call order, AUCTION_HOUSE_AUCTION_CREATED books the oldest pending post, AUCTION_CANCELED the oldest pending cancel (within AUCTION_WINDOW_SEC), AUCTION_HOUSE_SHOW_ERROR drops the oldest action, PLAYER_LOGOUT empties them; a PLAYER_MONEY fall within the window, with exactly one written post awaiting, sets that row's deposit; a buyer-invoice mail collection committed through ns.RegisterMailCollected (ADR 0399) is a purchase, and an invoice-less, money 0, COD 0, not-returned, one-attachment one is an expiry candidate (ADR 0398; matched to its posting at ingest): {kind = "post", ts, auctionId, itemId, name?, qty, buyout, duration, deposit?} | {kind = "cancel", ts, auctionId, itemId, name?, qty} | {kind = "buyer", ts, daysLeft?, itemId, name?, qty, paid, counterparty?} | {kind = "expired", ts, daysLeft, itemId, name?, qty}, ring capped AUCTION_LEDGER_CAP)
+--   ["auctionLedger"] — auction ledger (append-only)                  (ADR 0337; written by AuctionLedger.lua, ONLY while the global `Journalator` is nil; C_AuctionHouse.PostItem / PostCommodity / CancelAuction post-hooks queue pending actions in call order, AUCTION_HOUSE_AUCTION_CREATED books the oldest pending post, AUCTION_CANCELED the oldest pending cancel (within AUCTION_WINDOW_SEC), AUCTION_HOUSE_SHOW_ERROR drops the oldest action, PLAYER_LOGOUT empties them; a PLAYER_MONEY fall within the window, with exactly one written post awaiting, sets that row's deposit; a buyer-invoice mail collection committed through ns.RegisterMailCollected (ADR 0399) is a purchase, and an invoice-less, money 0, COD 0, not-returned, one-attachment one is an expiry candidate (ADR 0398; matched to its posting at ingest); AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION type 4 is a sale notification, and a seller-invoice mail read at the TakeInboxMoney / AutoLootMailItem post-hooks is a sale booked by the PLAYER_MONEY rise equal to its money (ADR 0389; paired with its notification at ingest): {kind = "post", ts, auctionId, itemId, name?, qty, buyout, duration, deposit?} | {kind = "cancel", ts, auctionId, itemId, name?, qty} | {kind = "buyer", ts, daysLeft?, itemId, name?, qty, paid, counterparty?} | {kind = "expired", ts, daysLeft, itemId, name?, qty} | {kind = "sold", ts, auctionId} | {kind = "seller", ts, daysLeft, name?, qty, total, deposit, cut, counterparty?}, ring capped AUCTION_LEDGER_CAP)
 --   ["lootLedger"]   — loot ledger (append-only)                         (ADR 0336; written by LootLedger.lua, ONLY while the global `Journalator` is nil; a window runs LOOT_OPENED..first LOOT_CLOSED, slots snapshotted at open and marked taken by LOOT_SLOT_CLEARED; one row per source GUID with a taken item or coin: {ts, sourceType = "npc"|"world"|"item" | ABSENT, npcId?, objectId?, mapId?, money?, items={{itemId?, qty}}}, ring capped LOOT_LEDGER_CAP, never a sourceName)
 --
 --   ["legacyPoints"]    — ROOT (account-wide), the Legacy System's account points reading (append-only)   (ADR 0375; written by Legacy.lua, Forever only -- D1 arm: Constants.LegacyConsts + C_Traits.GetConfigIDByTreeID both exist; one row whenever the (earned, outOf, cap) triple changes, read at PLAYER_LOGIN, the filtered TRAIT_CONFIG_UPDATED and every settled challenge walk; {ts, earned, outOf, cap, currencyId, factionId, realm, name} -- realm/name is the OBSERVING character; ring capped LEGACY_POINTS_CAP, append-only)
@@ -153,7 +153,8 @@ local _, ns = ...
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 95  -- ADR 0393: the hearthstone cooldown is captured in ["hearth"]
+local SCHEMA_VERSION = 96  -- ADR 0389: auction sales are captured in ["auctionLedger"]
+-- (95) ADR 0393: the hearthstone cooldown is captured in ["hearth"]
 -- (94) ADR 0398: auction expiries are captured in ["auctionLedger"]
 -- (93) ADR 0382: the item walk, Legacy node text and challenge definitions move to CaptureWalk
 -- (92) ADR 0337: the ["auctionLedger"] auction ledger (AuctionLedger.lua)
@@ -325,10 +326,18 @@ do
         -- record carries). `absentSystemWhenNoneExist`: a client without the modern auction
         -- house (Classic Era) has none of them, which is the system being absent, not a
         -- capture gap. GetMoney degrades to an absent deposit and is not a requirement.
-        ["auctionLedger"] = { absentSystemWhenNoneExist = true, alts = {
+        -- ADR 0389 adds the sale's readers: the two money-collecting calls the seller invoice is
+        -- read on, the mail header, and the sale notification. Those mail calls exist on every
+        -- client, so `systemNames` names the auction house itself: the system is absent when
+        -- none of THOSE exist.
+        ["auctionLedger"] = { absentSystemWhenNoneExist = true,
+            systemNames = { "C_AuctionHouse.PostItem", "C_AuctionHouse.PostCommodity",
+                            "C_AuctionHouse.CancelAuction", "C_AuctionHouse.GetOwnedAuctions" },
+            alts = {
             { "C_AuctionHouse.PostItem", "C_AuctionHouse.PostCommodity",
               "C_AuctionHouse.CancelAuction", "C_AuctionHouse.GetOwnedAuctions",
-              "C_Item.GetItemID", "GetInboxInvoiceInfo" },
+              "C_Item.GetItemID", "GetInboxInvoiceInfo", "TakeInboxMoney", "AutoLootMailItem",
+              "GetInboxHeaderInfo", "event:AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION" },
         } },
         -- ADR 0393 D5: the hearthstone cooldown. GetBindLocation and HEARTHSTONE_BOUND lower to an
         -- absent `bind` and are not requirements.
@@ -441,7 +450,9 @@ do
     -- `absentSystemWhenNoneExist` (ADR 0375 D1) is OMITTED entirely when NONE of its
     -- requirement names exist anywhere -- that client simply lacks the whole system, not a
     -- capture gap -- but still reported normally the moment at least one name exists (a
-    -- genuine partial-requirement gap on a client that does have the system).
+    -- genuine partial-requirement gap on a client that does have the system). A facet that
+    -- also lists `systemNames` judges "the system exists" on those names alone (ADR 0389), for
+    -- a facet whose requirements include calls every client has.
     function capture.report()
         local out = {}
         for key, facet in pairs(FACETS) do
@@ -456,6 +467,12 @@ do
                             seen[name] = true
                             names[#names + 1] = name
                         end
+                    end
+                end
+                if facet.systemNames then
+                    anySatisfied = false
+                    for _, name in ipairs(facet.systemNames) do
+                        if satisfied(name) then anySatisfied = true; break end
                     end
                 end
                 local wholeSystemAbsent = facet.absentSystemWhenNoneExist and not anySatisfied

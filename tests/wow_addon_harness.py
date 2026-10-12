@@ -1837,6 +1837,23 @@ function AutoLootMailItem(index) end
 -- per-attachment iteration (unlike TakeInboxItem's itemIndex), and OpenAllMail routes cash
 -- collection through it, so the one hook covers the manual coin button and mass-collect alike.
 function TakeInboxMoney(index) end
+-- ADR 0389 harness addition: make either inbox reader the sale ledger's collect hooks call
+-- (GetInboxHeaderInfo, GetInboxInvoiceInfo) RAISE, by name, so a spec can pin that a reader
+-- error never escapes the hook. Wraps the base readers in place; the profile's api pass still
+-- nils GetInboxInvoiceInfo on a client that lacks it (it runs later, at boot).
+MOCK.mailApiErr = {}
+function MOCK_SET_MAIL_API_ERR(name, flag) MOCK.mailApiErr[name] = flag and true or nil end
+do
+    local baseHeader, baseInvoice = GetInboxHeaderInfo, GetInboxInvoiceInfo
+    GetInboxHeaderInfo = function(index)
+        if MOCK.mailApiErr.GetInboxHeaderInfo then error("mock: GetInboxHeaderInfo raised") end
+        return baseHeader(index)
+    end
+    GetInboxInvoiceInfo = function(index)
+        if MOCK.mailApiErr.GetInboxInvoiceInfo then error("mock: GetInboxInvoiceInfo raised") end
+        return baseInvoice(index)
+    end
+end
 -- C_Container: bag-backed so the consumable-use cache (ADR 0122) and captureBags (ADR
 -- 0036/0099) can scan stocked bags. Both default to empty (size 0) when no bag is
 -- stocked, so every pre-0122 login-cascade spec keeps the old no-op behaviour.
@@ -5871,14 +5888,16 @@ class Addon:
 
         ``money`` / ``cod`` / ``was_returned`` (ADR 0398): ``money`` and ``cod`` follow the
         ``days_left`` rule, by KEY PRESENCE: absent serves the byte-compatible ``0``, present
-        with ``None`` stages a genuine nil (an unreadable header field). ``was_returned`` is the
+        with ``None`` stages a genuine nil (an unreadable header field). ``money`` ``"secret"``
+        stages the secret sentinel (ADR 0389). ``was_returned`` is the
         header's 10th return (``wasReturned``), new like ``was_read``: absent or ``None`` serves
         nil, ``True`` / ``False`` stage a returned / not-returned mail."""
         self.g.MOCK_CLEAR_INBOX()
         for m in mails:
             days_left = m["days_left"] if "days_left" in m else 30.0
             was_read = m.get("was_read")
-            money = m["money"] if "money" in m else 0
+            # ADR 0389: money "secret" stages the secret sentinel (an unreadable header money).
+            money = self._taxi_val(m["money"]) if "money" in m else 0
             cod = m["cod"] if "cod" in m else 0
             idx = self.g.MOCK_ADD_INBOX_MAIL(m.get("sender"), money,
                                              m.get("subject"), cod,
@@ -7116,6 +7135,22 @@ end
         """Fire ``AUCTION_CANCELED(arg)`` (measured 111 on 69913, the auction id on 69977, and
         0 or a bought auction's id after a purchase)."""
         self.fire("AUCTION_CANCELED", arg)
+
+    def auction_notification(self, notification=4, text="", auction_id=None) -> None:
+        """Fire ``AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION(notification, text, auctionID)``
+        (ADR 0389 D1; type 4 is ``Enum.AuctionHouseNotification.AuctionSold``). Any argument may
+        be ``None`` (a real Lua nil) or ``"secret"`` (the secret sentinel); everything else is
+        passed verbatim (a float, a string)."""
+        v = self._taxi_val
+        self.fire("AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION", v(notification), v(text),
+                  v(auction_id))
+
+    def set_mail_api_error(self, *names: str, flag: bool = True) -> None:
+        """Make the named inbox readers RAISE (``GetInboxHeaderInfo``, ``GetInboxInvoiceInfo``;
+        both when no name is given); ``flag=False`` restores them (ADR 0389: a reader error
+        must never escape the collect hooks)."""
+        for name in names or ("GetInboxHeaderInfo", "GetInboxInvoiceInfo"):
+            self.g.MOCK_SET_MAIL_API_ERR(name, flag)
 
     def set_inbox_invoice(self, index: int, returns) -> None:
         """Stage what ``GetInboxInvoiceInfo(index)`` answers for an inbox mail already staged
