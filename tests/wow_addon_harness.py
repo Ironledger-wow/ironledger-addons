@@ -633,10 +633,16 @@ function MOCK_TAXI_ERR(name, flag) MOCK.taxiErr[name] = flag and true or nil end
 -- backward-compatible DEFAULT (30 when a spec never stages daysLeft at all) is applied on the
 -- PYTHON side, by key PRESENCE, before this call — never here (see Addon.set_inbox).
 function MOCK_CLEAR_INBOX() MOCK.inbox = {} end
-function MOCK_ADD_INBOX_MAIL(sender, money, subject, cod, daysLeft, wasRead)
-    MOCK.inbox[#MOCK.inbox + 1] = { sender = sender, money = money or 0,
+--
+-- money/cod/wasReturned (ADR 0398 harness addition): the same literal passthrough. The
+-- default (0 money, 0 COD when a spec stages neither) is applied Python-side by key presence,
+-- so a spec can stage a genuine nil money or COD (an unreadable header field). wasReturned is
+-- the header's 10th return; the key absent serves nil.
+function MOCK_ADD_INBOX_MAIL(sender, money, subject, cod, daysLeft, wasRead, wasReturned)
+    MOCK.inbox[#MOCK.inbox + 1] = { sender = sender, money = money,
                                     subject = subject, cod = cod,
-                                    daysLeft = daysLeft, wasRead = wasRead, items = {} }
+                                    daysLeft = daysLeft, wasRead = wasRead,
+                                    wasReturned = wasReturned, items = {} }
     return #MOCK.inbox
 end
 function MOCK_ADD_INBOX_ITEM(mailIndex, itemId, name, qty, link)
@@ -1797,9 +1803,11 @@ function GetInboxNumItems() return #MOCK.inbox, 0 end
 function GetInboxHeaderInfo(index)
     local m = MOCK.inbox[index]
     if not m then return end
-    -- packageIcon, stationeryIcon, sender, subject, money, cod, daysLeft, itemCount, wasRead
-    return nil, nil, m.sender, m.subject or "Subject", m.money or 0, m.cod or 0,
-           m.daysLeft, MOCK_INBOX_ITEM_COUNT(m), m.wasRead
+    -- packageIcon, stationeryIcon, sender, subject, money, cod, daysLeft, itemCount, wasRead,
+    -- wasReturned (ADR 0398: the 10th return; money/cod passed through literally, their
+    -- default applied by key presence in Addon.set_inbox)
+    return nil, nil, m.sender, m.subject or "Subject", m.money, m.cod,
+           m.daysLeft, MOCK_INBOX_ITEM_COUNT(m), m.wasRead, m.wasReturned
 end
 -- Classic GetInboxItem(index, itemIndex) -> name, itemID, itemTexture, count, quality, canUse.
 -- Returns nil for a money-only mail slot (no attachment) — the gotcha-1 gate input.
@@ -5817,7 +5825,8 @@ class Addon:
     def set_inbox(self, mails: list[dict]) -> None:
         """Stage the mailbox inbox the collect hooks read (ADRs 0129 items / 0202 cash / 0270
         daysLeft+wasRead). ``mails`` is a list of ``{"sender": <str>, "items": [{"item_id",
-        "name", "qty", "link"?}], "money"?, "subject"?, "cod"?, "days_left"?, "was_read"?}`` in
+        "name", "qty", "link"?}], "money"?, "subject"?, "cod"?, "days_left"?, "was_read"?,
+        "was_returned"?}`` in
         inbox order (index 1 = first mail). Each item's attachment slot is its position in
         ``items``. A mail with an empty/absent ``items`` list models a MONEY-ONLY mail
         (``GetInboxItem`` returns nil → the 0129 item hook appends no row; gotcha 1).
@@ -5834,14 +5843,22 @@ class Addon:
         nil" and passes an actual Lua nil through untouched — the case D4 (a receipt whose
         arrival can never be derived) needs to be testable at all. ``was_read`` has no
         backward-compat constraint (the 9th return never existed before), so it simply
-        defaults to ``None`` whether the key is absent or explicitly ``None`` (ruling S4)."""
+        defaults to ``None`` whether the key is absent or explicitly ``None`` (ruling S4).
+
+        ``money`` / ``cod`` / ``was_returned`` (ADR 0398): ``money`` and ``cod`` follow the
+        ``days_left`` rule, by KEY PRESENCE: absent serves the byte-compatible ``0``, present
+        with ``None`` stages a genuine nil (an unreadable header field). ``was_returned`` is the
+        header's 10th return (``wasReturned``), new like ``was_read``: absent or ``None`` serves
+        nil, ``True`` / ``False`` stage a returned / not-returned mail."""
         self.g.MOCK_CLEAR_INBOX()
         for m in mails:
             days_left = m["days_left"] if "days_left" in m else 30.0
             was_read = m.get("was_read")
-            idx = self.g.MOCK_ADD_INBOX_MAIL(m.get("sender"), m.get("money", 0),
-                                             m.get("subject"), m.get("cod"),
-                                             days_left, was_read)
+            money = m["money"] if "money" in m else 0
+            cod = m["cod"] if "cod" in m else 0
+            idx = self.g.MOCK_ADD_INBOX_MAIL(m.get("sender"), money,
+                                             m.get("subject"), cod,
+                                             days_left, was_read, m.get("was_returned"))
             for it in m.get("items", []) or []:
                 item_id = it.get("item_id")
                 name = it.get("name", "Item")

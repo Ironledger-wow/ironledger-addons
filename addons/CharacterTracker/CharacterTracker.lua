@@ -81,7 +81,7 @@ local _, ns = ...
 --   ["tradeLedger"]  — trades ledger (append-only)                      (ADR 0366; written by TradeLedger.lua, ONLY while the global `Journalator` is nil; TRADE_SHOW starts a snapshot of the partner (Player- GUID, full name) and both sides, and UI_INFO_MESSAGE 251 commits the reading taken at the last TRADE_ACCEPT_UPDATE (else the latest non-empty readings): {ts, partner?, partnerGuid?, moneyOut?, moneyIn?, items?={{side, itemId, qty}}}, ring capped TRADE_LEDGER_CAP)
 --   ["vendorLedger"] — vendor ledger (append-only)                      (ADR 0337; written by VendorLedger.lua, ONLY while the global `Journalator` is nil; BuyMerchantItem / BuybackItem / C_Container.UseContainerItem (merchant open) / C_MerchantFrame.SellAllJunkItems post-hooks queue a pending element and a PLAYER_MONEY change whose signed amount equals it (within VENDOR_COMMIT_WINDOW_SEC) books it: {ts, kind = "sale"|"buy", itemId, name?, count, copper}, copper is the hook's amount never the money delta, ring capped VENDOR_LEDGER_CAP)
 --   ["mailSentLedger"] — sent-mail ledger (append-only)                 (ADR 0337 D8; written by MailSentLedger.lua, ONLY while the global `Journalator` is nil; a SendMail post-hook reads the recipient, subject, money, COD, price and the GetSendMailItem slots 1..ATTACHMENTS_MAX_SEND into ONE pending send (a later hook replaces it) and MAIL_SEND_SUCCESS within MAIL_SENT_COMMIT_WINDOW_SEC books it, MAIL_FAILED / PLAYER_LOGOUT drop it: {ts, recipient, subject?, money, cod, postage, items?={{itemId, qty}}}, postage is price less money, the sender is the owning character, ring capped MAIL_SENT_LEDGER_CAP)
---   ["auctionLedger"] — auction ledger (append-only)                  (ADR 0337; written by AuctionLedger.lua, ONLY while the global `Journalator` is nil; C_AuctionHouse.PostItem / PostCommodity / CancelAuction post-hooks queue pending actions in call order, AUCTION_HOUSE_AUCTION_CREATED books the oldest pending post, AUCTION_CANCELED the oldest pending cancel (within AUCTION_WINDOW_SEC), AUCTION_HOUSE_SHOW_ERROR drops the oldest action, PLAYER_LOGOUT empties them; a PLAYER_MONEY fall within the window, with exactly one written post awaiting, sets that row's deposit; a buyer-invoice mail collection committed through ns.RegisterMailCollected (ADR 0399) is a purchase: {kind = "post", ts, auctionId, itemId, name?, qty, buyout, duration, deposit?} | {kind = "cancel", ts, auctionId, itemId, name?, qty} | {kind = "buyer", ts, daysLeft?, itemId, name?, qty, paid, counterparty?}, ring capped AUCTION_LEDGER_CAP)
+--   ["auctionLedger"] — auction ledger (append-only)                  (ADR 0337; written by AuctionLedger.lua, ONLY while the global `Journalator` is nil; C_AuctionHouse.PostItem / PostCommodity / CancelAuction post-hooks queue pending actions in call order, AUCTION_HOUSE_AUCTION_CREATED books the oldest pending post, AUCTION_CANCELED the oldest pending cancel (within AUCTION_WINDOW_SEC), AUCTION_HOUSE_SHOW_ERROR drops the oldest action, PLAYER_LOGOUT empties them; a PLAYER_MONEY fall within the window, with exactly one written post awaiting, sets that row's deposit; a buyer-invoice mail collection committed through ns.RegisterMailCollected (ADR 0399) is a purchase, and an invoice-less, money 0, COD 0, not-returned, one-attachment one is an expiry candidate (ADR 0398; matched to its posting at ingest): {kind = "post", ts, auctionId, itemId, name?, qty, buyout, duration, deposit?} | {kind = "cancel", ts, auctionId, itemId, name?, qty} | {kind = "buyer", ts, daysLeft?, itemId, name?, qty, paid, counterparty?} | {kind = "expired", ts, daysLeft, itemId, name?, qty}, ring capped AUCTION_LEDGER_CAP)
 --   ["lootLedger"]   — loot ledger (append-only)                         (ADR 0336; written by LootLedger.lua, ONLY while the global `Journalator` is nil; a window runs LOOT_OPENED..first LOOT_CLOSED, slots snapshotted at open and marked taken by LOOT_SLOT_CLEARED; one row per source GUID with a taken item or coin: {ts, sourceType = "npc"|"world"|"item" | ABSENT, npcId?, objectId?, mapId?, money?, items={{itemId?, qty}}}, ring capped LOOT_LEDGER_CAP, never a sourceName)
 --
 --   ["legacyPoints"]    — ROOT (account-wide), the Legacy System's account points reading (append-only)   (ADR 0375; written by Legacy.lua, Forever only -- D1 arm: Constants.LegacyConsts + C_Traits.GetConfigIDByTreeID both exist; one row whenever the (earned, outOf, cap) triple changes, read at PLAYER_LOGIN, the filtered TRAIT_CONFIG_UPDATED and every settled challenge walk; {ts, earned, outOf, cap, currencyId, factionId, realm, name} -- realm/name is the OBSERVING character; ring capped LEGACY_POINTS_CAP, append-only)
@@ -152,7 +152,8 @@ local _, ns = ...
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 93  -- ADR 0382: the item walk, Legacy node text and challenge definitions move to CaptureWalk
+local SCHEMA_VERSION = 94  -- ADR 0398: auction expiries are captured in ["auctionLedger"]
+-- (93) ADR 0382: the item walk, Legacy node text and challenge definitions move to CaptureWalk
 -- (92) ADR 0337: the ["auctionLedger"] auction ledger (AuctionLedger.lua)
 -- (91) ADR 0399: a mail collection is recorded when the server confirms it; the file holds one entry per confirmed collection
 -- (89) ADR 0337: the ["mailSentLedger"] sent-mail ledger (MailSentLedger.lua)
@@ -1811,27 +1812,32 @@ do
 
     local function packN(...) return { n = select("#", ...), ... } end
 
-    -- R4: nil when the accessor is absent or its first return (the invoice type) is nil.
+    -- R4: the invoice is nil when the accessor is absent or its first return (the invoice
+    -- type) is nil. The second return (ADR 0398) is true iff the accessor exists and answered
+    -- without error, so an invoice-less mail is told apart from an unread invoice.
     local function readInvoice(index)
-        if type(GetInboxInvoiceInfo) ~= "function" then return nil end
+        if type(GetInboxInvoiceInfo) ~= "function" then return nil, false end
         local ok, r = pcall(function() return packN(GetInboxInvoiceInfo(index)) end)
-        if not ok or r[1] == nil then return nil end
-        return r
+        if not ok then return nil, false end
+        if r[1] == nil then return nil, true end
+        return r, true
     end
 
     local function armMailReceived(index, itemIndex, ts)
         local key = index .. "|" .. itemIndex
         if mailPending[key] then return end  -- a second hook over a pending slot changes nothing
         local name, itemID, _, count = GetInboxItem(index, itemIndex)
-        local _, _, sender, subject, money, cod, daysLeft, itemCount, wasRead = GetInboxHeaderInfo(index)
+        local _, _, sender, subject, money, cod, daysLeft, itemCount, wasRead, wasReturned =
+            GetInboxHeaderInfo(index)
         local link = GetInboxItemLink and GetInboxItemLink(index, itemIndex)
         local itemId = itemID or itemIdFromLink(link)
         if itemId == nil then return end  -- money-only slot: no attachment to record (gotcha 1)
+        local invoice, invoiceRead = readInvoice(index)
         mailSeq = mailSeq + 1
         mailPending[key] = {
             index = index, itemIndex = itemIndex, seq = mailSeq,
-            money = money, cod = cod, itemCount = itemCount,
-            invoice = readInvoice(index),
+            money = money, cod = cod, itemCount = itemCount, wasReturned = wasReturned,
+            invoice = invoice, invoiceRead = invoiceRead,
             row = { ["ts"] = ts or time(), ["sender"] = sender, ["itemId"] = itemId,
                     ["name"] = name, ["qty"] = count, ["subject"] = subject,
                     ["daysLeft"] = daysLeft, ["wasRead"] = wasRead },
@@ -1869,7 +1875,8 @@ do
                         sender = row.sender, subject = row.subject, itemId = row.itemId,
                         name = row.name, qty = row.qty, daysLeft = row.daysLeft,
                         wasRead = row.wasRead, money = p.money, cod = p.cod,
-                        itemCount = p.itemCount, invoice = p.invoice })
+                        itemCount = p.itemCount, wasReturned = p.wasReturned,
+                        invoice = p.invoice, invoiceRead = p.invoiceRead })
         end
     end
 

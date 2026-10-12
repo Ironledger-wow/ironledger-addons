@@ -2,7 +2,8 @@
 --
 -- Where no third-party addon records auction activity (Journalator is absent), CharacterTracker
 -- writes its own per-character ["auctionLedger"] section: one dated row per auction posted,
--- cancelled or bought. The sale (ADR 0389), the expiry (ADR 0398) and bids are not captured here.
+-- cancelled or bought, and one candidate row per mail shaped like an auction expiry (ADR 0398).
+-- The sale (ADR 0389) and bids are not captured here.
 --
 -- Measured (Forever 1.60.1.69913 `auction`, 69977 `auction_post`): none of the post or cancel
 -- calls moves money or answers anything. A post is confirmed by AUCTION_HOUSE_AUCTION_CREATED
@@ -32,6 +33,13 @@
 -- One committed collection is one row; a dropped collection writes nothing. The subject is
 -- never read.
 --
+-- An expiry (ADR 0398, 0337 D12) is read from the same committed collection: a mail whose
+-- invoice was read and is absent, with money 0, COD 0, wasReturned false (the header's 10th
+-- return) and exactly one attachment. Each of those must be readable; nil is not a candidate,
+-- and neither is a countdown the header does not state. Sender and subject are never read, so a
+-- cancellation return or a player's mail of this shape is a candidate too: the ingest matches it
+-- to a posting that was not cancelled and has ended by the mail's arrival, or drops it.
+--
 -- Section entries (a nil field is omitted; name is the client's item name at that moment, R1):
 --   post:   { kind = "post", ts, auctionId, itemId, name?, qty, buyout, duration, deposit? }
 --           buyout is the listed buyout TOTAL (a commodity's unit price times the quantity);
@@ -39,6 +47,8 @@
 --   cancel: { kind = "cancel", ts, auctionId, itemId, name?, qty }
 --   buyer:  { kind = "buyer", ts, daysLeft?, itemId, name?, qty, paid, counterparty? }
 --           ts is the collection's; paid is the total.
+--   expired: { kind = "expired", ts, daysLeft, itemId, name?, qty }
+--           ts is the collection's; qty is the attachment's count.
 --
 -- Every handler does nothing while the global `Journalator` exists (ns.onLedgerEvent /
 -- ns.onLedgerHook / ns.ledgerGated).
@@ -178,8 +188,24 @@ end)
 
 onLedgerEvent("PLAYER_LOGOUT", function() actions = {}; awaiting = {} end)
 
+-- An expiry candidate (ADR 0398): an invoice-less, money 0, COD 0, not-returned, one-attachment
+-- mail with a stated countdown.
+local function recordExpiry(record)
+    if record.invoiceRead ~= true or record.invoice ~= nil or record.money ~= 0
+        or record.cod ~= 0 or record.itemCount ~= 1 or record.wasReturned ~= false then
+        return
+    end
+    local itemId, qty = wholeCount(record.itemId), wholeCount(record.qty)
+    local daysLeft = ns.cleanNumber(record.daysLeft)
+    if not itemId or not qty or not daysLeft then return end
+    ns.ringAppend("auctionLedger", { ["kind"] = "expired", ["ts"] = record.ts,
+        ["daysLeft"] = daysLeft, ["itemId"] = itemId, ["name"] = cleanText(record.name),
+        ["qty"] = qty }, AUCTION_LEDGER_CAP)
+end
+
 ns.RegisterMailCollected(ns.ledgerGated(function(record)
     local inv = record.invoice
+    if inv == nil then return recordExpiry(record) end
     if type(inv) ~= "table" or inv[1] ~= "buyer" then return end
     local itemId = wholeCount(record.itemId)
     local paid, qty = wholeCount(inv[4]), wholeCount(inv[11])
