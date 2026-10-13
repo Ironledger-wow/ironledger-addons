@@ -1,0 +1,92 @@
+{
+  "_about": "In-game measurement on the Forever beta client (wow_classic_beta 1.60.1.70338), 2026-10-12, by LaunchProbe, a throwaway read-only addon, plus nine throwaway LPToc* addon folders that each set a marker from the file their toc loaded. Identity is recorded at every login and on UNIT_FACTION; every CHAT_MSG_CHANNEL and CHAT_MSG_YELL is logged with a per-argument secret flag and C_ChatInfo.InChatMessagingLockdown(). Message text and sender names are kept as their length only; a player GUID keeps only its type and realm id. Character names are the first word only. Taken for the measurements still owed on issue #38 (from #31 and #34). Rows: local wall time, character, tag, values.",
+  "product": "wow_classic_beta",
+  "build": "1.60.1.70338",
+  "findings": {
+    "toc_suffix": "A folder holding only a suffixed toc loads for _Camelot, _Mainline and _Forever; _Vanilla and _Classic are not listed at all (GetAddOnInfo reason MISSING). With a plain toc and all five suffixed tocs in one folder, the client takes _Camelot (title 'LPTocAll Camelot', marker LPTocAll:Camelot).",
+    "toc_allowloadgametype_header": "'## AllowLoadGameType: camelot' loads; '## AllowLoadGameType: vanilla' is listed and loadable but never loaded.",
+    "toc_allowloadgametype_per_file": "In one toc, files tagged [AllowLoadGameType camelot] and [AllowLoadGameType mainline] load and [AllowLoadGameType vanilla] does not, beside an untagged file that loads.",
+    "ruleset_selection": "There is no realm list on Forever. Character select offers a Ruleset button (no Change Realm); it opens 'Choose Your Gameplay Ruleset' ('You will only be able to interact with players who choose the same ruleset') with two choices on the beta, Normal and PvP (operator screenshots, 2026-10-12). Per the operator, launch adds Roleplaying and Hardcore; neither exists on the beta.",
+    "realm_per_ruleset": "The client names the realm after the ruleset: Normal is GetRealmName() 'Classic Beta PvE 2', GetNormalizedRealmName() 'ClassicBetaPvE2', GetRealmID() 4620; PvP is 'Classic Beta PvP 2', 'ClassicBetaPvP2', 4613. The player GUID's realm segment equals GetRealmID() on both.",
+    "ruleset_not_in_game_rules": "C_GameRules answers the same on both rulesets: GetActiveGameMode() 1 (Enum.GameMode Standard), IsHardcoreActive() false, IsStandard() true, IsSelfFoundAllowed() false. On the beta the realm name is the only read that separates Normal from PvP. GetZonePVPInfo is absent.",
+    "region": "GetCurrentRegion() answers 110 on the beta; GetCurrentRegionName() answers an empty string.",
+    "client_identity": "GetBuildInfo() 1.60.1, 70338, 'Oct  9 2026', 16001; WOW_PROJECT_ID 18.",
+    "skyborne_faction": "A Skyborne reads a faction from its first login, never Neutral: Windshaper is Horde at level 1 (Celery, PvP 2, fresh character), High Order is Alliance (Binkbonk, PvE 2, level 11). UNIT_FACTION fired 17 s after the Windshaper's login and the faction stayed Horde.",
+    "skyborne_variant": "UnitRace returns the variant in the localized name and race id only: High Order is ('High Order Skyborne', 'Skyborne', 95), Windshaper is ('Windshaper Skyborne', 'Skyborne', 96). The token both store is 'Skyborne'.",
+    "chat_msg_channel": "CHAT_MSG_CHANNEL fires on Forever: 644 messages over nine logins in the open world and capitals, every argument plain (no secret value), InChatMessagingLockdown() false throughout. CHAT_MSG_YELL likewise (37 messages). No message arrived in combat or in an instance, so the lockdown case the API documentation declares (SecretInChatMessagingLockdown: encounters, challenge mode, PvP matches, dungeons and raids) is unmeasured.",
+    "chat_channel_names": "Trade is a cross-zone language channel ('Trade - English', zoneChannelID 2), beside 'Trade (Services) - English', 'Trade (Local) - <city>', 'General - <zone>' and 'LocalDefense - <zone>'. languageName is empty and languageID 0 on Trade - English."
+  },
+  "chat_counts": {
+    "CHAT_MSG_CHANNEL Trade - English": 564,
+    "CHAT_MSG_CHANNEL Trade (Services) - English": 15,
+    "CHAT_MSG_CHANNEL General - Thunder Bluff": 3,
+    "CHAT_MSG_YELL": 37,
+    "CHAT_MSG_CHANNEL General - Orgrimmar": 49,
+    "CHAT_MSG_CHANNEL Trade (Local) - Orgrimmar": 2,
+    "CHAT_MSG_CHANNEL LocalDefense - Orgrimmar": 3,
+    "CHAT_MSG_CHANNEL General - The Barrens": 8
+  },
+  "rows": {
+    "identity": [
+      "2026-10-12 19:44:31 Turnip id: login | faction Horde Horde | race Tauren Tauren 6 | class Druid DRUID 11 | level 7",
+      "2026-10-12 19:44:31 Turnip realm: name Classic Beta PvP 2 | normalized ClassicBetaPvP2 | id 4613 | guid Player-4613-<id> | region 110 ",
+      "2026-10-12 19:44:31 Turnip rules: gameMode 1 (Standard) | hardcore false | standard true | selfFound false",
+      "2026-10-12 19:44:31 Turnip build: 1.60.1 70338 Oct  9 2026 16001    | project 18 | pvpZone <absent>",
+      "2026-10-12 19:57:09 Cabbage id: login | faction Horde Horde | race Orc Orc 2 | class Shaman SHAMAN 7 | level 13",
+      "2026-10-12 19:57:09 Cabbage realm: name Classic Beta PvP 2 | normalized ClassicBetaPvP2 | id 4613 | guid Player-4613-<id> | region 110 ",
+      "2026-10-12 19:57:09 Cabbage rules: gameMode 1 (Standard) | hardcore false | standard true | selfFound false",
+      "2026-10-12 19:57:09 Cabbage build: 1.60.1 70338 Oct  9 2026 16001    | project 18 | pvpZone <absent>",
+      "2026-10-12 20:04:31 Powerbottom id: login | faction Horde Horde | race Undead Scourge 5 | class Mage MAGE 8 | level 4",
+      "2026-10-12 20:04:31 Powerbottom realm: name Classic Beta PvP 2 | normalized ClassicBetaPvP2 | id 4613 | guid Player-4613-<id> | region 110 ",
+      "2026-10-12 20:04:31 Powerbottom rules: gameMode 1 (Standard) | hardcore false | standard true | selfFound false",
+      "2026-10-12 20:04:31 Powerbottom build: 1.60.1 70338 Oct  9 2026 16001    | project 18 | pvpZone <absent>",
+      "2026-10-12 20:05:03 Lurch id: login | faction Horde Horde | race Tauren Tauren 6 | class Warrior WARRIOR 1 | level 11",
+      "2026-10-12 20:05:03 Lurch realm: name Classic Beta PvP 2 | normalized ClassicBetaPvP2 | id 4613 | guid Player-4613-<id> | region 110 ",
+      "2026-10-12 20:05:03 Lurch rules: gameMode 1 (Standard) | hardcore false | standard true | selfFound false",
+      "2026-10-12 20:05:03 Lurch build: 1.60.1 70338 Oct  9 2026 16001    | project 18 | pvpZone <absent>",
+      "2026-10-12 20:05:42 Tittee id: login | faction Horde Horde | race Troll Troll 8 | class Mage MAGE 8 | level 11",
+      "2026-10-12 20:05:42 Tittee realm: name Classic Beta PvP 2 | normalized ClassicBetaPvP2 | id 4613 | guid Player-4613-<id> | region 110 ",
+      "2026-10-12 20:05:42 Tittee rules: gameMode 1 (Standard) | hardcore false | standard true | selfFound false",
+      "2026-10-12 20:05:42 Tittee build: 1.60.1 70338 Oct  9 2026 16001    | project 18 | pvpZone <absent>",
+      "2026-10-12 20:06:29 Heeling id: login | faction Horde Horde | race Undead Scourge 5 | class Warlock WARLOCK 9 | level 17",
+      "2026-10-12 20:06:29 Heeling realm: name Classic Beta PvP 2 | normalized ClassicBetaPvP2 | id 4613 | guid Player-4613-<id> | region 110 ",
+      "2026-10-12 20:06:29 Heeling rules: gameMode 1 (Standard) | hardcore false | standard true | selfFound false",
+      "2026-10-12 20:06:29 Heeling build: 1.60.1 70338 Oct  9 2026 16001    | project 18 | pvpZone <absent>",
+      "2026-10-12 20:08:57 Binkbonk id: login | faction Alliance Alliance | race High Order Skyborne Skyborne 95 | class Druid DRUID 11 | level 11",
+      "2026-10-12 20:08:57 Binkbonk realm: name Classic Beta PvE 2 | normalized ClassicBetaPvE2 | id 4620 | guid Player-4620-<id> | region 110 ",
+      "2026-10-12 20:08:57 Binkbonk rules: gameMode 1 (Standard) | hardcore false | standard true | selfFound false",
+      "2026-10-12 20:08:57 Binkbonk build: 1.60.1 70338 Oct  9 2026 16001    | project 18 | pvpZone <absent>",
+      "2026-10-12 20:36:07 Celery id: login | faction Horde Horde | race Windshaper Skyborne Skyborne 96 | class Druid DRUID 11 | level 1",
+      "2026-10-12 20:36:07 Celery realm: name Classic Beta PvP 2 | normalized ClassicBetaPvP2 | id 4613 | guid Player-4613-<id> | region 110 ",
+      "2026-10-12 20:36:07 Celery rules: gameMode 1 (Standard) | hardcore false | standard true | selfFound false",
+      "2026-10-12 20:36:07 Celery build: 1.60.1 70338 Oct  9 2026 16001    | project 18 | pvpZone <absent>",
+      "2026-10-12 20:36:24 Celery id: UNIT_FACTION | faction Horde Horde | race Windshaper Skyborne Skyborne 96 | class Druid DRUID 11 | level 1"
+    ],
+    "toc": [
+      "2026-10-12 20:36:07 Celery toc: LPTocCamelot | info LPTocCamelot LPToc Camelot only Throwaway toc-suffix test for LaunchProbe. Delete after use. true  INSECURE | loaded true true",
+      "2026-10-12 20:36:07 Celery toc: LPTocVanilla | info LPTocVanilla nil nil false MISSING INSECURE | loaded false false",
+      "2026-10-12 20:36:07 Celery toc: LPTocClassic | info LPTocClassic nil nil false MISSING INSECURE | loaded false false",
+      "2026-10-12 20:36:07 Celery toc: LPTocMainline | info LPTocMainline LPToc Mainline only Throwaway toc-suffix test for LaunchProbe. Delete after use. true  INSECURE | loaded true true",
+      "2026-10-12 20:36:07 Celery toc: LPTocForever | info LPTocForever LPToc Forever only Throwaway toc-suffix test for LaunchProbe. Delete after use. true  INSECURE | loaded true true",
+      "2026-10-12 20:36:07 Celery toc: LPTocAll | info LPTocAll LPTocAll Camelot Throwaway toc-suffix test for LaunchProbe. Delete after use. true  INSECURE | loaded true true",
+      "2026-10-12 20:36:07 Celery toc: LPTocTypeCamelot | info LPTocTypeCamelot LPToc AllowLoadGameType camelot Throwaway toc-suffix test for LaunchProbe. Delete after use. true  INSECURE | loaded true true",
+      "2026-10-12 20:36:07 Celery toc: LPTocTypeVanilla | info LPTocTypeVanilla LPToc AllowLoadGameType vanilla Throwaway toc-suffix test for LaunchProbe. Delete after use. true  INSECURE | loaded false false",
+      "2026-10-12 20:36:07 Celery toc: LPTocFileType | info LPTocFileType LPToc per-file AllowLoadGameType Throwaway toc test for LaunchProbe. Delete after use. true  INSECURE | loaded true true",
+      "2026-10-12 20:36:07 Celery toc: markers LPTocAll:Camelot,LPTocCamelot:Camelot,LPTocFileType:always,LPTocFileType:camelot,LPTocFileType:mainline,LPTocForever:Forever,LPTocMainline:Mainline,LPTocTypeCamelot:header",
+      "2026-10-12 20:36:07 Celery toc: count 21"
+    ],
+    "chat_examples": [
+      "2026-10-12 19:44:35 Turnip CHAT_MSG_CHANNEL: lockdown false combat false | text=<24 chars> playerName=<11 chars> languageName= channelName=2. Trade - English playerName2=<11 chars> specialFlags= zoneChannelID=2 channelIndex=2 channelBaseName=Trade - English languageID=0 lineID=10 guid=Player-4613-<id> bnSenderID=0 isMobile=false isSubtitle=false hideSenderInLetterbox=false suppressRaidIcons=true",
+      "2026-10-12 19:44:35 Turnip CHAT_MSG_CHANNEL: lockdown false combat false | text=<118 chars> playerName=<12 chars> languageName= channelName=2. Trade - English playerName2=<12 chars> specialFlags= zoneChannelID=2 channelIndex=2 channelBaseName=Trade - English languageID=0 lineID=13 guid=Player-4613-<id> bnSenderID=0 isMobile=false isSubtitle=false hideSenderInLetterbox=false suppressRaidIcons=true",
+      "2026-10-12 19:44:48 Turnip CHAT_MSG_CHANNEL: lockdown false combat false | text=<111 chars> playerName=<11 chars> languageName= channelName=2. Trade - English playerName2=<11 chars> specialFlags= zoneChannelID=2 channelIndex=2 channelBaseName=Trade - English languageID=0 lineID=51 guid=Player-4613-<id> bnSenderID=0 isMobile=false isSubtitle=false hideSenderInLetterbox=false suppressRaidIcons=true",
+      "2026-10-12 19:58:02 Cabbage CHAT_MSG_YELL: lockdown false combat false | text=<18 chars> playerName=<17 chars> languageName= channelName= playerName2=<17 chars> specialFlags= zoneChannelID=0 channelIndex=0 channelBaseName= languageID=1 lineID=1702 guid=Player-4619-<id> bnSenderID=0 isMobile=false isSubtitle=false hideSenderInLetterbox=false suppressRaidIcons=false"
+    ],
+    "channel_notices": [
+      "2026-10-12 20:35:41 Cabbage CHAT_MSG_CHANNEL_NOTICE: CHAT_MSG_CHANNEL_NOTICE SUSPENDED 1. General - Orgrimmar General - Orgrimmar 0 5819 nil 0 false false false true table: 0000000069829E90",
+      "2026-10-12 20:35:41 Cabbage CHAT_MSG_CHANNEL_NOTICE: CHAT_MSG_CHANNEL_NOTICE SUSPENDED 2. Trade - English Trade - English 0 5820 nil 0 false false false true table: 000000006982C310",
+      "2026-10-12 20:35:41 Cabbage CHAT_MSG_CHANNEL_NOTICE: CHAT_MSG_CHANNEL_NOTICE SUSPENDED 3. LocalDefense - Orgrimmar LocalDefense - Orgrimmar 0 5821 nil 0 false false false true table: 000000006982C770",
+      "2026-10-12 20:35:41 Cabbage CHAT_MSG_CHANNEL_NOTICE: CHAT_MSG_CHANNEL_NOTICE SUSPENDED 4. Trade (Services) - English Trade (Services) - English 0 5822 nil 0 false false false true table: 000000006982CBD0",
+      "2026-10-12 20:35:41 Cabbage CHAT_MSG_CHANNEL_NOTICE: CHAT_MSG_CHANNEL_NOTICE SUSPENDED 5. Trade (Local) - Orgrimmar Trade (Local) - Orgrimmar 0 5823 nil 0 false false false true table: 000000006982D030"
+    ]
+  }
+}
