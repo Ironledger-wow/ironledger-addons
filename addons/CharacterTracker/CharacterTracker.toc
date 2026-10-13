@@ -15,8 +15,8 @@ TaxiLedger.lua
 RepairLedger.lua
 TrainerLedger.lua
 TradeLedger.lua
-Hearthstone.lua
 VendorLedger.lua
+Hearthstone.lua
 MailSentLedger.lua
 AuctionLedger.lua
 Legacy.lua
