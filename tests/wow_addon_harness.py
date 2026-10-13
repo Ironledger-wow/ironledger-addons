@@ -35,6 +35,8 @@ from pathlib import Path
 import lupa
 from lupa import LuaRuntime
 
+from tests.suite_defaults import CLIENT as DEFAULT_CLIENT, REALM as DEFAULT_REALM
+
 _ADDON = Path(__file__).resolve().parent.parent / "addons" / "CharacterTracker" / "CharacterTracker.lua"
 _TOC = _ADDON.parent / "CharacterTracker.toc"
 
@@ -189,7 +191,7 @@ SlashCmdList = {}
 
 MOCK = {
     now = 1000,
-    realm = "Whitemane",
+    realm = nil,            -- staged by Addon.__init__ (the suite default, ADR 0424 D1)
     -- Client-profile-driven state (ADR 0321 D6/D7): faction, max level, and the
     -- GetBuildInfo() tuple are now MODEL data (a named client profile), not hardcoded
     -- constants -- MOCK_SET_FACTION/MOCK_SET_MAX_LEVEL/MOCK_SET_BUILD_INFO below are
@@ -5538,7 +5540,7 @@ class Addon:
             "You've collected this appearance, but not from this item",
     }
 
-    def __init__(self, client: str = "classic_era",
+    def __init__(self, client: str = DEFAULT_CLIENT,
                  addon_path: Path | list[Path] | None = None,
                  saved_vars: dict | None = None, cvars: dict | None = None,
                  item_list: "list[int] | None" = None,
@@ -5608,10 +5610,9 @@ class Addon:
         `GetMaxPlayerLevel()`, and `UnitFactionGroup` all read the profile's values, and
         every togglable namespace/function ABSENT from the profile's `api` list is
         nilled (`C_Timer`, `C_EditMode`, `C_Container`, … — see `MOCK_APPLY_API_PROFILE`
-        in `_PRELUDE`). Defaults to `"classic_era"`, so `Addon()` boots byte-identical to
-        every pre-0321 caller (the harness's own long-standing constants — Alliance,
-        level 60, every togglable namespace present — are exactly that profile's
-        content). `c_timer=False` no longer exists; model that client build with
+        in `_PRELUDE`). Defaults to the suite's client, `forever` (ADR 0424 D1), and
+        `GetRealmName()` to the suite's realm; a spec about another client names it.
+        `c_timer=False` no longer exists; model that client build with
         `client="classic_era_no_timer"` instead (`TypeError` on the retired kwarg is
         the point — a removed switch must not silently no-op).
 
@@ -5655,6 +5656,7 @@ class Addon:
         self.lua.execute(_PRELUDE)
         profile = load_client_profile(client)
         g = self.lua.globals()
+        g.MOCK_SET_REALM(DEFAULT_REALM)
         build = profile["build"]
         g.MOCK_SET_BUILD_INFO(build.get("version"), build.get("build"),
                               build.get("date"), build.get("toc"))
@@ -5954,7 +5956,7 @@ class Addon:
     def unavailable(self, realm: str | None = None, name: str | None = None):
         """The character entry's `["unavailable"]` report as `{facet: [names]}` (arrays
         flattened to lists in key order), or `None` when the entry has no such key."""
-        raw = self.char(realm or "Whitemane", name or "Bob").get("unavailable")
+        raw = self.char(realm or DEFAULT_REALM, name or "Bob").get("unavailable")
         if not isinstance(raw, dict):
             return None
         return {k: ([v[i] for i in sorted(v)] if isinstance(v, dict) else v)
@@ -6297,7 +6299,7 @@ class Addon:
         hook reads it unconditionally)."""
         return int(self.g.MOCK.trainerReads)
 
-    def trainer_ledger(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def trainer_ledger(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's ``["trainerLedger"]`` ring (ADR 0336) as a Python list in key order;
         empty when the section is unwritten."""
         raw = self.char(realm, name).get("trainerLedger")
@@ -6383,7 +6385,7 @@ class Addon:
     def clear_target(self) -> None:
         self.g.MOCK_CLEAR_TARGET()
 
-    def xp_gains(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def xp_gains(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's `["xp_gains"]` array as a Python list in key order."""
         raw = self.char(realm, name).get("xp_gains")
         if not isinstance(raw, dict):
@@ -6473,7 +6475,7 @@ class Addon:
         self.g.MOCK_DAMAGE(subevent, src_guid, src_name, dest_guid, spell_id, spell_name)
         self.fire("COMBAT_LOG_EVENT_UNFILTERED")
 
-    def deaths(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def deaths(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's `["deaths"]` array as a Python list (parse_file yields a Lua array
         as {1:…, 2:…}; flatten to a list in key order). Empty if none yet. Mirrors
         `levelups()` / `session()` (ADR 0114)."""
@@ -6482,7 +6484,7 @@ class Addon:
             return []
         return [raw[k] for k in sorted(raw)]
 
-    def world_kills(self, realm: str = "Whitemane", name: str = "Bob") -> dict:
+    def world_kills(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict:
         """The character's `["world_kills"]` coalesced census (ADR 0119) as a Python dict
         keyed by the string `"<npcID>:<zoneID>"`, each value
         `{npc, name, zone, n, firstTs, lastTs}`. Empty if no world kill has been captured
@@ -6743,7 +6745,7 @@ class Addon:
         2). Stage the inbox with ``set_inbox`` first."""
         self.g.AutoLootMailItem(index)
 
-    def mail_received(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def mail_received(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's ``["mailReceived"]`` append-only item-inflow ring as a Python list
         in key order (ADR 0129). parse_file yields the bare array as {1:…, 2:…}; flatten to a
         list. Empty if no attachment has been collected yet. Each entry is
@@ -6763,7 +6765,7 @@ class Addon:
         ``set_inbox`` first (a money-only mail: ``{"sender": …, "money": …, "items": []}``)."""
         self.g.TakeInboxMoney(index)
 
-    def mail_money(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def mail_money(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's ``["mailMoney"]`` append-only cash-receipt ring as a Python list in
         key order (ADR 0202). parse_file yields the bare array as {1:…, 2:…}; flatten to a
         list. Empty if no cash mail has been collected yet. Each entry is
@@ -7033,7 +7035,7 @@ class Addon:
         self.g.MOCK_CAST_SUCCESS(src_guid, spell_id, spell_name)
         self.fire("COMBAT_LOG_EVENT_UNFILTERED")
 
-    def consumables(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def consumables(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's ``["consumables"]`` append-only use-event array as a Python list
         in key order (ADR 0122). parse_file yields the bare array as {1:…, 2:…}; flatten to a
         list. Empty if no item-use has been captured yet. Mirrors `loot()` / `deaths()`."""
@@ -7117,7 +7119,7 @@ class Addon:
         resolution — that is ingest's job against the seeded spell map)."""
         self.fire("UNIT_SPELLCAST_SUCCEEDED", unit, "Cast-1", spell_id)
 
-    def crafts(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def crafts(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's ``["crafts"]`` append-only craft-event array as a Python list in
         key order (ADR 0121/0268). parse_file yields the bare array as {1:…, 2:…}; flatten
         to a list. Empty if no craft has been captured yet. Post-ADR-0268 each entry is
@@ -7127,7 +7129,7 @@ class Addon:
             return []
         return [raw[k] for k in sorted(raw)]
 
-    def seed_crafts(self, entries: list[dict], realm: str = "Whitemane",
+    def seed_crafts(self, entries: list[dict], realm: str = DEFAULT_REALM,
                     name: str = "Bob") -> None:
         """Inject ``entries`` directly into the char record's ``["crafts"]`` array,
         bypassing the normal ``craft()``-driven emit path entirely (mirrors
@@ -7138,7 +7140,7 @@ class Addon:
         rec = self._char_shell(realm, name)
         rec["crafts"] = self._py_to_lua(entries)
 
-    def seed_recipes(self, recipes: dict, realm: str = "Whitemane",
+    def seed_recipes(self, recipes: dict, realm: str = DEFAULT_REALM,
                      name: str = "Bob") -> None:
         """Inject ``recipes`` directly into the char record's ``["recipes"]`` map,
         bypassing ``captureRecipes()`` entirely (mirrors ``seed_crafts``). Lets a spec
@@ -7148,7 +7150,7 @@ class Addon:
         rec = self._char_shell(realm, name)
         rec["recipes"] = self._py_to_lua(recipes)
 
-    def seed_character_shell(self, realm: str = "Whitemane", name: str = "Bob") -> None:
+    def seed_character_shell(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> None:
         """Ensure a bare character record exists for ``(realm, name)`` with NO facet data
         at all — models an account character already present in the SavedVariables file
         (has logged in before) but with no ``["crafts"]`` section yet (e.g. has never
@@ -7158,7 +7160,7 @@ class Addon:
         0268 Purge)."""
         self._char_shell(realm, name)
 
-    def recipes(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+    def recipes(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
         """The character's ``["recipes"]`` latest-wins map (ADR 0038), keyed by profession
         name, each value ``{ts, known=[{spell,item,name}, ...]}`` with ``known`` flattened
         to a Python list in slot order (parse_file yields it as {1:…, 2:…}). ``None`` if
@@ -7375,7 +7377,7 @@ class Addon:
         self.g.MOCK_SET_BIND_LOCATION(self.g.MOCK.SECRET_VALUE if value == "secret" else value,
                                       raises)
 
-    def hearth(self, realm: str = "Whitemane", name: str = "Bob") -> dict:
+    def hearth(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict:
         """The character's ``["hearth"]`` section (ADR 0393) as a plain dict; ``{}`` when unwritten."""
         raw = self.char(realm, name).get("hearth")
         return dict(raw) if isinstance(raw, dict) else {}
@@ -7445,7 +7447,7 @@ class Addon:
         log = self.g.MOCK.durabBagLog
         return [(int(log[i][1]), int(log[i][2])) for i in range(1, len(log) + 1)]
 
-    def durability(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+    def durability(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
         """The character's ``["durability"]`` section as a plain dict (``worn``/``alerts`` keyed
         by integer slot / alert index, ``carried`` a list in order); ``None`` when unwritten."""
         raw = self.char(realm, name).get("durability")
@@ -7457,7 +7459,7 @@ class Addon:
             out["carried"] = [dict(carried[k]) for k in sorted(carried)]
         return out
 
-    def durability_log(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def durability_log(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's ``["durabilityLog"]`` ring as a list in key order; ``[]`` unwritten."""
         raw = self.char(realm, name).get("durabilityLog")
         if not isinstance(raw, dict):
@@ -7502,7 +7504,7 @@ class Addon:
                     self.split(bag, slot, e["args"][2])
             # StaticPopup_Show rows carry nothing the addon may read: ignored
 
-    def destroyed(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def destroyed(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's ``["destroyed"]`` append-only destroy-event ring as a Python
         list in key order (ADR 0125/0268). parse_file yields the bare array as {1:…, 2:…};
         flatten to a list. Empty if no destroy has been committed yet. Mirrors
@@ -7523,7 +7525,7 @@ class Addon:
         registration is itself under test.)"""
         self.fire("GROUP_ROSTER_UPDATE")
 
-    def group_sessions(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def group_sessions(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's ``["groupSessions"]`` append-only world-episode array as a Python
         list in key order (ADR 0128). parse_file yields the bare array as {1:…, 2:…}; flatten
         to a list. Empty if no world group episode has been committed yet (the section is
@@ -7579,7 +7581,7 @@ class Addon:
         not (ADR 0312)."""
         self.fire("PETITION_CLOSED")
 
-    def charters(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def charters(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's ``["charters"]`` append-only ring as a Python list in key
         order (ADR 0312). parse_file yields the bare array as {1:…, 2:…}; flatten to a
         list. Empty if no charter has been committed yet. Mirrors
@@ -7610,7 +7612,7 @@ class Addon:
         EXPANDED, so a spec that never calls this sees the full skill list (pre-0169 behavior)."""
         self.g.MOCK_COLLAPSE_HEADER(header)
 
-    def weapon_skills(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+    def weapon_skills(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
         """The character's ``["weapon_skills"]`` latest-wins facet (ADR 0169): the lines under
         the "Weapon Skills" header, in the SAME name-keyed ``{<skill>: {rank, max}}`` shape as
         ``["skills"]``. Returns ``{}`` after a login with no Weapon Skills header (mirroring how
@@ -7634,7 +7636,7 @@ class Addon:
         first. (Also the ADR 0031/0036 latest-wins snapshot refresh — unchanged.)"""
         self.fire("SKILL_LINES_CHANGED")
 
-    def skill_events(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def skill_events(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's ``["skill_events"]`` append-only per-point skill-up ring as a
         Python list in key order (ADR 0116). parse_file yields the bare array as {1:…, 2:…};
         flatten to a list. Empty if no skill-up has been captured yet. Each entry is
@@ -7754,7 +7756,7 @@ class Addon:
         """Fire PLAYER_MONEY (set the new balance with ``set_money`` first)."""
         self.fire("PLAYER_MONEY")
 
-    def repair_ledger(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def repair_ledger(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's ``["repairLedger"]`` ring (ADR 0336) as a Python list in key order;
         empty when the section is unwritten."""
         raw = self.char(realm, name).get("repairLedger")
@@ -7835,7 +7837,7 @@ class Addon:
         return {"buy": int(m.buyCalls), "use": int(m.useCalls),
                 "buyback": int(m.buybackCalls), "junk": int(m.junkCalls)}
 
-    def vendor_ledger(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def vendor_ledger(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's ``["vendorLedger"]`` ring (ADR 0337) as a Python list in key order;
         empty when the section is unwritten."""
         raw = self.char(realm, name).get("vendorLedger")
@@ -8119,7 +8121,7 @@ end
         """Nil the client constant ``ATTACHMENTS_MAX_SEND`` (a client that does not define it)."""
         self.g.ATTACHMENTS_MAX_SEND = None
 
-    def mail_sent_ledger(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def mail_sent_ledger(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's ``["mailSentLedger"]`` ring (ADR 0337) as a Python list in key order,
         each entry's ``items`` flattened to a list of dicts in key order; empty when unwritten."""
         raw = self.char(realm, name).get("mailSentLedger")
@@ -8221,7 +8223,7 @@ end
         ``GetInboxInvoiceInfo`` (the "inert means no reads" spec diffs it)."""
         return int(self.g.MOCK.auctionReads)
 
-    def auction_ledger(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def auction_ledger(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's ``["auctionLedger"]`` ring (ADR 0337) as a Python list in key order;
         empty when the section is unwritten."""
         raw = self.char(realm, name).get("auctionLedger")
@@ -8275,7 +8277,7 @@ end
         npc = sum(1 for unit, _ in self.get_unit_name_calls() if unit == "NPC")
         return int(self.g.MOCK.tradeReads) + npc
 
-    def trade_ledger(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def trade_ledger(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's ``["tradeLedger"]`` ring (ADR 0366) as a Python list in key order, each
         entry's ``items`` flattened to a list of dicts in key order; empty when unwritten."""
         raw = self.char(realm, name).get("tradeLedger")
@@ -8289,7 +8291,7 @@ end
             out.append(entry)
         return out
 
-    def taxi_ledger(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def taxi_ledger(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's ``["taxiLedger"]`` ring (ADR 0336) as a Python list in key order;
         empty when the section is unwritten."""
         raw = self.char(realm, name).get("taxiLedger")
@@ -8320,7 +8322,7 @@ end
         for n in names:
             self.g.MOCK_TAXI_ERR(n, flag)
 
-    def flightpoints(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+    def flightpoints(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
         """The character's ``["flightpoints"]`` latest-wins accumulator (ADR 0127) as a
         Python dict ``{ts, nodes={<nodeName>: {type, ts}}}``, or None if no TAXIMAP_OPENED has
         written it yet (the section is unwritten). Unlike the append-only ledgers this is a
@@ -8381,7 +8383,7 @@ end
     def reset_exploration_api_calls(self) -> None:
         self.g.MOCK_RESET_EXPLORE_CALLS()
 
-    def exploration(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+    def exploration(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
         """The character's `["exploration"]` section as `{ts, maps={uiMapID: {firstFileDataID:
         {fileDataIDs=[...], offsetX, offsetY, textureWidth, textureHeight, firstSeen,
         baseline?}}}}` (each `fileDataIDs` array flattened to a list in key order), or None when
@@ -8484,7 +8486,7 @@ end
             db["chars"][key] = rec
         return rec
 
-    def open_run_slot(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+    def open_run_slot(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
         """The character's ``["openRun"]`` write-through SV scratch slot (ADR 0136) as a
         pure-Python dict, or None when the slot is absent/cleared. This is the recoverable
         marker the addon mirrors the live ``openRun`` into as it mutates (open / roster / kill)
@@ -8492,7 +8494,7 @@ end
         record (parse_file-shaped), like ``flightpoints()`` / ``pvp_standing()``."""
         return self.char(realm, name).get("openRun")
 
-    def seed_open_run(self, slot: dict, realm: str = "Whitemane",
+    def seed_open_run(self, slot: dict, realm: str = DEFAULT_REALM,
                       name: str = "Bob") -> None:
         """Inject ``slot`` directly into the char record's ``["openRun"]`` (ADR 0136) WITHOUT
         running the addon's write-through, so a spec can stage ADVERSARIAL leftover slots — a
@@ -8675,11 +8677,11 @@ end
         d = self.g.CharacterTrackerDB
         return _to_py(d) if lupa.lua_type(d) == "table" else {}
 
-    def char(self, realm: str = "Whitemane", name: str = "Bob") -> dict:
+    def char(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict:
         """The one character's sub-table (the `{realm,name,…,dungeons,talents}` dict)."""
         return self.db().get("chars", {}).get(f"{realm}.{name}", {})
 
-    def session(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def session(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's `["session"]` array as a Python list (parse_file yields it as a
         1-indexed dict {1:…, 2:…}; flatten to a list in key order). Empty if none yet."""
         raw = self.char(realm, name).get("session")
@@ -8687,7 +8689,7 @@ end
             return []
         return [raw[k] for k in sorted(raw)]
 
-    def levelups(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def levelups(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's `["levelups"]` array as a Python list (parse_file yields it as a
         1-indexed dict {1:…, 2:…}; flatten to a list in key order). Empty if none yet.
         Mirrors `session()` (ADR 0112)."""
@@ -8696,7 +8698,7 @@ end
             return []
         return [raw[k] for k in sorted(raw)]
 
-    def spell_learns(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def spell_learns(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's `["spellLearns"]` array as a Python list (parse_file yields it as
         a 1-indexed dict {1:…, 2:…}; flatten to a list in key order). Empty if none yet.
         Mirrors `levelups()` (ADR 0113)."""
@@ -8705,7 +8707,7 @@ end
             return []
         return [raw[k] for k in sorted(raw)]
 
-    def trainer_spends(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def trainer_spends(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's `["trainerSpend"]` array as a Python list (parse_file yields it as
         a 1-indexed dict {1:…, 2:…}; flatten to a list in key order). Empty if none yet.
         Mirrors `levelups()` (ADR 0113)."""
@@ -8714,7 +8716,7 @@ end
             return []
         return [raw[k] for k in sorted(raw)]
 
-    def loot(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def loot(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's `["loot"]` ring buffer as a Python list in key order (ADR
         0070). parse_file yields the bare array as a 1-indexed dict {1:…, 2:…}; flatten
         to a list. Empty if no self loot/create line has been captured yet. Mirrors
@@ -8724,7 +8726,7 @@ end
             return []
         return [raw[k] for k in sorted(raw)]
 
-    def loot_coords(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def loot_coords(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's ``["lootCoords"]`` append-only coordinate-context stream (ADR
         0118) as a Python list in key order. parse_file yields the bare array as a
         1-indexed dict {1:…, 2:…}; flatten to a list. Empty if no self open-world loot
@@ -8735,7 +8737,7 @@ end
             return []
         return [raw[k] for k in sorted(raw)]
 
-    def loot_ledger(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def loot_ledger(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's ``["lootLedger"]`` ring (ADR 0336) as a Python list in key order,
         each row's ``items`` array flattened to a list (an empty table reads back as ``[]``).
         Empty when the section is unwritten."""
@@ -8751,7 +8753,7 @@ end
             out.append(row)
         return out
 
-    def quests_completed(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+    def quests_completed(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
         """The character's `["quests"]["completed"]` sub-table (`{queried, ts, ids}`) as a
         Python dict, or None if no completed set has been captured yet (the empty-set guard
         leaves it unwritten). `ids` reads back as `{quest_id: True}` (ADR 0096)."""
@@ -8761,7 +8763,7 @@ end
         completed = q.get("completed")
         return completed if isinstance(completed, dict) else None
 
-    def quest_turnins(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def quest_turnins(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's `["quests"]["turnins"]` append-only array as a Python list in key
         order (ADR 0096). parse_file yields the array as a 1-indexed dict {1:…, 2:…}; flatten
         to a list. Empty when no live turn-in has been captured (the state ADR 0160 narrows
@@ -8930,7 +8932,7 @@ end
     def reset_currency_calls(self) -> None:
         self.g.MOCK_CURRENCY_RESET_CALLS()
 
-    def currencies(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+    def currencies(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
         """The character's `["currencies"]` latest-wins section as `{ts, list: [entry dicts in
         written order]}`, or None when it has not been written."""
         raw = self.char(realm, name).get("currencies")
@@ -9064,7 +9066,7 @@ end
     def reset_loot_history_calls(self) -> None:
         self.g.MOCK_LOOT_HISTORY_RESET_CALLS()
 
-    def loot_rolls(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def loot_rolls(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's ``["lootRolls"]`` section (ADR 0392) as a Python list in array order,
         each entry's ``rollers`` array flattened to a list (an empty table reads back ``[]``).
         Empty when the section is unwritten or not a table. Mirror of ``loot_ledger()``."""
@@ -9149,7 +9151,7 @@ end
         exactly one repeating ticker, never stacks a second on a re-show (ADR 0291 D15)."""
         return int(self.g.ACTIVE_TICKER_COUNT())
 
-    def questlog(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+    def questlog(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
         """The character's ``["questlog"]`` latest-wins active-quest-log snapshot (ADR 0211)
         as a Python dict ``{captured, ts, quests}``, or None if no walk has ever written the
         section (never captured). ``quests`` stays keyed by int questID (a keyed map, like
@@ -9300,7 +9302,7 @@ end
         fire; leave it unstaged for a mid-BG fire."""
         self.fire("UPDATE_BATTLEFIELD_SCORE")
 
-    def pvp_kills(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def pvp_kills(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's ``["pvpKills"]`` append-only honor-kill ring as a Python list in
         key order (ADR 0124). parse_file yields the bare array as {1:…, 2:…}; flatten to a
         list. Empty if no honor kill has been captured yet. Each entry is
@@ -9310,7 +9312,7 @@ end
             return []
         return [raw[k] for k in sorted(raw)]
 
-    def pvp_standing(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+    def pvp_standing(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
         """The character's ``["pvpStanding"]`` latest-wins snapshot (ADR 0124) as a Python
         dict ``{ts, rank, rankName, rankProgress, honorThisWeek, honorLastWeek,
         honorCurrency, kills, killsToday, killsYesterday}``, or None if no snapshot has been
@@ -9318,7 +9320,7 @@ end
         raw = self.char(realm, name).get("pvpStanding")
         return raw if isinstance(raw, dict) else None
 
-    def bg_results(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def bg_results(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's ``["bgResults"]`` append-only battleground ring as a Python list
         in key order (ADR 0124). parse_file yields the bare array as {1:…, 2:…}; flatten to
         a list. Empty if no BG result has been captured yet. Each entry is
@@ -9566,7 +9568,7 @@ end
         nothing claimed the command."""
         return bool(self.g.MOCK_RUN_SLASH(cmd))
 
-    def stats(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+    def stats(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
         """The character's ``["stats"]`` latest-wins stat-sheet snapshot (ADR 0126/0300) as a
         Python dict ``{ts, str, agi, sta, int, spi, ap, rap, meleeCritPct, rangedCritPct,
         meleeHitPct, spellHitPct, defense, dodgePct, parryPct, blockPct, armor, fireRes,
@@ -9749,7 +9751,7 @@ end
         only calls for unit "pet")."""
         return int(self.g.MOCK_PET_CALLS(name))
 
-    def pets(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+    def pets(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
         """The character's `["pets"]` section as plain Python, or None while it is unwritten:
         `{activeKey (None when absent), pets: {key: record}}` where each record's `spells` is a
         list in book order, `bar` a dict keyed by int slot, `stats.res` a dict keyed by int
@@ -9870,7 +9872,7 @@ end
         a secret, so a stored one would read as an absent key)."""
         return bool(self.g.MOCK_DB_HOLDS_SECRET())
 
-    def equipment_sets(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+    def equipment_sets(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
         """The `["equipmentSets"]` section, or None when unwritten. Lua arrays are flattened:
         `sets` is a list (in written order), each set's `ignored` a list, `items` a
         `{slot: item_id}` dict (an empty table reads `{}`, an absent key stays absent)."""
@@ -9887,7 +9889,7 @@ end
                     s["ignored"] = [ig[k] for k in sorted(ig)]
         return out
 
-    def equipment_swaps(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def equipment_swaps(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The `["equipmentSwaps"]` array as a list (empty when unwritten)."""
         raw = self.char(realm, name).get("equipmentSwaps")
         if not isinstance(raw, dict):
@@ -9922,7 +9924,7 @@ end
         correctly guarded addon reads this exactly once per real ``UPDATE_FACTION``."""
         return int(self.g.MOCK_NUM_FACTIONS_CALLS())
 
-    def reputation(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+    def reputation(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
         """The character's ``["reputation"]`` latest-wins snapshot (ADR 0100) as a Python
         dict ``{ts, factions}``, with ``factions`` flattened from the Lua-array-as-dict shape
         into a Python list of ``{id, name, group, standing, min, max, cur, seq}`` dicts in
@@ -10302,12 +10304,12 @@ end
         """Alias of ``legacy_mutator_calls`` (the class path must never call a mutator either)."""
         return self.legacy_mutator_calls()
 
-    def talents(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+    def talents(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
         """The character's ``["talents"]`` section, or ``None`` when unwritten."""
         raw = self.char(realm, name).get("talents")
         return raw if isinstance(raw, dict) else None
 
-    def talent_builds(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def talent_builds(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The ``["talentBuilds"]`` build store (a MAP keyed by fingerprint, ADR 0356 D14) as a
         list of its entries ordered by fingerprint, each entry's key asserted equal to its own
         ``fingerprint``. Empty when unwritten."""
@@ -10318,7 +10320,7 @@ end
             assert key == entry.get("fingerprint"), f"talentBuilds[{key!r}] is not keyed by its fingerprint"
         return [raw[k] for k in sorted(raw)]
 
-    def respec_entries(self, realm: str = "Whitemane", name: str = "Bob") -> list[dict]:
+    def respec_entries(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The ``["respecs"]`` array as a list in key order (empty when unwritten)."""
         raw = self.char(realm, name).get("respecs")
         if not isinstance(raw, dict):
@@ -10351,7 +10353,7 @@ end
             return []
         return [raw[k] for k in sorted(raw)]
 
-    def legacy_build(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+    def legacy_build(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
         """The character's ``["legacyBuild"]`` latest-wins snapshot (ADR 0375 D4, extended by
         ADR 0380 D3) as a Python dict ``{ts, ids, config, pool, trees}``, with ``trees``
         keyed by PYTHON INT tree id (never trust lupa's own key typing) and each tree's
@@ -10393,7 +10395,7 @@ end
             out["trees"] = new_trees
         return out
 
-    def legacy_challenges(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+    def legacy_challenges(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
         """The CHARACTER's own ``chars[<realm>.<name>].legacyChallenges`` latest-wins snapshot
         (ADR 0418 D1; before it, an ACCOUNT-WIDE root section, ADR 0375 D5) as a Python dict
         ``{ts, challenges}``, each challenge ``{completed, wasEarnedByMe, month?, day?, year?,
@@ -10644,7 +10646,7 @@ end
             return []
         return [macros[k] for k in sorted(macros, key=lambda x: int(x))]
 
-    def loadouts_set(self, product: str, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+    def loadouts_set(self, product: str, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
         """One captured character set ``LoadoutsDB.products[product].chars["realm.name"]`` with its
         ``macros`` flattened to an ordered list, or None."""
         db = self.loadouts_db() or {}
@@ -11021,14 +11023,14 @@ end
             return [v.get(i) for i in range(1, 5)]
         return v
 
-    def action_bars(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+    def action_bars(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
         """The character's ``["actionbars"]`` latest-wins contents snapshot (ADR 0260) as a
         Python dict ``{ts, bars={barName:{first,n}}, slots={slotNum:{t,id,name,...}}}``, or
         None if never written. Mirrors ``stats()``/``pvp_standing()``."""
         raw = self.char(realm, name).get("actionbars")
         return raw if isinstance(raw, dict) else None
 
-    def ui_frames(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+    def ui_frames(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
         """The character's ``["uiframes"]`` latest-wins resolved-geometry snapshot (ADR
         0260) as a Python dict ``{ts, screen={w,h,scale}, bars={barName:{shown,scale,
         rect=[l,b,w,h]}}, buttons={slotNum:[l,b,w,h]}}``, or None if never written. Each
@@ -11053,7 +11055,7 @@ end
             out["buttons"] = {slot: self._rect_to_list(rect) for slot, rect in buttons.items()}
         return out
 
-    def edit_mode(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+    def edit_mode(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
         """The character's ``["editmode"]`` latest-wins metadata snapshot (ADR 0334
         D4-D6), or None if never captured OR omitted (an absent or erroring
         ``C_EditMode`` read). Ratified emitted shape::
@@ -11091,7 +11093,7 @@ end
 
 def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
                player_class: str = "DRUID", player_level: int = 21,
-               realm: str = "Whitemane", client: str = "classic_era",
+               realm: str = DEFAULT_REALM, client: str = DEFAULT_CLIENT,
                player_race: str | None = None,
                player_surname: str | None = None,
                player_sex: int | None = None,

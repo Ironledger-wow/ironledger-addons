@@ -103,6 +103,7 @@ from pathlib import Path
 
 import lupa
 
+from tests.suite_defaults import REALM
 from tests.wow_addon_harness import Addon, _to_py, load_client_profile
 
 _ADDONS_ROOT = Path(__file__).resolve().parent.parent / "addons"
@@ -1028,7 +1029,7 @@ def _flipper_mock_lua(project_id: int) -> str:
 _FLIPPER_MOCK = _flipper_mock_lua(WOW_PROJECT_ID)
 
 
-def boot_flipper(realm: str = "Whitemane", money: int = 10_000_000,
+def boot_flipper(realm: str = REALM, money: int = 10_000_000,
                   client: str = "classic_era") -> Addon:
     """Boot the real AuctionFlipper addon (FileNotFoundError today: `addons/MarketScanner/`
     doesn't exist yet — ADR 0323 D1 moved it under the MarketScanner foundation's
@@ -1083,7 +1084,7 @@ def _v4key(item_id: int) -> str:
     return f"i{item_id}"
 
 
-def add_scan(a: Addon, *, realm: str = "Whitemane", faction: str = "Neutral",
+def add_scan(a: Addon, *, realm: str = REALM, faction: str = "Neutral",
              ts: int = 1000) -> None:
     """Append one AHDB scan-session entry to `AuctionDBSaved.ah` — CONTEXT ONLY
     (ground-truth shape 1: a real scan entry has no `items` field at all; the item
