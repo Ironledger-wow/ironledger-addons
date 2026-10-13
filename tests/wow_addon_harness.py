@@ -45,6 +45,13 @@ def addon_dir() -> Path:
     return _ADDON.parent
 
 
+def toc_entry_path(addon_folder: Path, entry: str) -> Path:
+    """The path a `.toc` file-list entry names inside `addon_folder`. An entry may use
+    backslash separators (`Libs\\LibStub\\LibStub.lua`, ADR 0381); they become path segments,
+    walked through the Libs symlink (never `.resolve()`d)."""
+    return addon_folder.joinpath(*entry.split("\\"))
+
+
 def addon_files_from_toc() -> list[Path]:
     """The CharacterTracker `.lua` files the toc lists, in toc order (ADR 0336 D10), as paths.
     Comment (`#`) and blank lines are skipped, and so is `CurrencyCatalog.lua` (the harness
@@ -56,9 +63,7 @@ def addon_files_from_toc() -> list[Path]:
             continue
         if line == "CurrencyCatalog.lua":
             continue   # ADR 0396: `currency_catalog=` stages the global
-        # ADR 0381: a toc entry may use backslash separators (`Libs\LibStub\LibStub.lua`);
-        # they become path segments, walked through the Libs symlink (never `.resolve()`d).
-        out.append(_ADDON.parent.joinpath(*line.split("\\")))
+        out.append(toc_entry_path(_ADDON.parent, line))
     return out
 
 
@@ -81,7 +86,7 @@ def capture_walk_files_from_toc() -> list[Path]:
             continue
         if line == "HostSteps.lua":
             continue
-        out.append(_CAPTUREWALK_DIR.joinpath(*line.split("\\")))
+        out.append(toc_entry_path(_CAPTUREWALK_DIR, line))
     return out
 
 _LOADOUTS_DIR = Path(__file__).resolve().parent.parent / "addons" / "Loadouts"
@@ -97,7 +102,7 @@ def loadouts_files_from_toc() -> list[Path]:
         line = line.strip()
         if not line or line.startswith("#") or not line.endswith(".lua"):
             continue
-        out.append(_LOADOUTS_DIR.joinpath(*line.split("\\")))
+        out.append(toc_entry_path(_LOADOUTS_DIR, line))
     return out
 
 
