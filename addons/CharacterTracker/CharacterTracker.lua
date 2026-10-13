@@ -109,7 +109,7 @@ end
 --
 --   ["legacyPoints"]    — ROOT (account-wide), the Legacy System's account points reading (append-only)   (ADR 0375; written by Legacy.lua, Forever only -- D1 arm: Constants.LegacyConsts + C_Traits.GetConfigIDByTreeID both exist; one row whenever the (earned, outOf, cap) triple changes, read at PLAYER_LOGIN, the filtered TRAIT_CONFIG_UPDATED and every settled challenge walk; {ts, earned, outOf, cap, currencyId, factionId, realm, name} -- realm/name is the OBSERVING character; ring capped LEGACY_POINTS_CAP, append-only)
 --   ["legacyBuild"]     — per character, the Legacy System's committed trait-tree spend (latest-wins)      (ADR 0375/0380; written by Legacy.lua; ids read fresh from Constants.LegacyConsts each capture; withheld whole (prior kept) on any missing id, a nil/disagreeing per-tree config, staged (uncommitted) changes, or a tree with no nodes; {ts, ids={professions,adventure,progression,currency,faction}, config, pool={quantity,maxQuantity,spent} (one shared pool, read once), trees={[treeId]={nodes=ns.readTraitNodes(config,treeId), states={[nodeId]={activeRank,currentRank,ranksPurchased,ranksIncreased,maxRanks,canPurchaseRank,isAvailable,meetsEdgeRequirements,isVisible,isDisplayError,isCascadeRepurchasable,cost?=[{id,amount},...]}} (ADR 0380 D3 -- EVERY node C_Traits.GetTreeNodes answers, not only taken ones; a node whose GetNodeInfo fails/is secret is omitted, an unreadable GetNodeCost omits only that node's cost), hideSingleRankNumbers?=<bool from C_Traits.GetTreeInfo> (absent on an unreadable GetTreeInfo)}}} -- a tree's own spend is DERIVED from its nodes' ranks, never stored as a second figure; wholesale overwrite)
---   ["legacyChallenges"]— ROOT (account-wide), the account's Legacy Challenge PROGRESS (latest-wins)    (ADR 0375, cut to progress by ADR 0382 D10; written by Legacy.lua; the generic, un-gated achievement API (GetCategoryList/GetAchievementInfo/GetAchievementCriteriaInfo), read under pcall per call -- an empty/nil category list is "not loaded yet", writes nothing; refreshed on RECEIVED_ACHIEVEMENT_LIST/ACHIEVEMENT_EARNED/CRITERIA_UPDATE through ONE shared debounce (LEGACY_CHALLENGE_DEBOUNCE_SEC), which also re-reads ["legacyPoints"]; {ts, challenges={[achievementId]={completed,month?,day?,year?,wasEarnedByMe,criteria={[n]={completed,quantity}}}}} -- criteria by the client's 1-based ordinal, the order CaptureWalk's definitions walk records; the definitions (name, description, icon, points, category, objective texts) are CaptureWalk's legacy_challenges walk; a duplicate achievement id across categories keeps the LATER category's row; wholesale overwrite)
+--   ["legacyChallenges"]— PER CHARACTER (chars[<realm>.<name>]; ADR 0418 moved it off the root), that character's Legacy Challenge PROGRESS (latest-wins)    (ADR 0375, cut to progress by ADR 0382 D10; written by Legacy.lua; also earnedBy? (14th GetAchievementInfo return, non-empty string only); the generic, un-gated achievement API (GetCategoryList/GetAchievementInfo/GetAchievementCriteriaInfo), read under pcall per call -- an empty/nil category list is "not loaded yet", writes nothing; refreshed on RECEIVED_ACHIEVEMENT_LIST/ACHIEVEMENT_EARNED/CRITERIA_UPDATE through ONE shared debounce (LEGACY_CHALLENGE_DEBOUNCE_SEC), which also re-reads ["legacyPoints"]; {ts, challenges={[achievementId]={completed,month?,day?,year?,wasEarnedByMe,criteria={[n]={completed,quantity}}}}} -- criteria by the client's 1-based ordinal, the order CaptureWalk's definitions walk records; the definitions (name, description, icon, points, category, objective texts) are CaptureWalk's legacy_challenges walk; a duplicate achievement id across categories keeps the LATER category's row; wholesale overwrite)
 --
 -- ["money"], ["loot"], ["session"], ["repairs"], ["trades"], ["dungeons"], ["levelups"],
 -- ["spellLearns"], ["xp_gains"], ["deaths"], ["consumables"], ["destroyed"],
@@ -180,7 +180,8 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 107  -- ADR 0419: the profile also keeps UnitRace's race id
+local SCHEMA_VERSION = 108  -- ADR 0418: Legacy challenge progress is captured per character
+-- (107) ADR 0419: the profile also keeps UnitRace's race id
 -- (106) ADR 0417: each saved Edit Mode layout also keeps its export string
 -- (105) ADR 0415: defense is read from UnitDefenseSkill (UnitDefense is absent on Forever)
 -- (104) ADR 0408 D5: a gold change may settle a run of pending collections
@@ -6133,45 +6134,16 @@ end)()
 -- What the game is at a build moved to CaptureWalk: the item tooltip walk's sections, the
 -- Legacy node text and the Legacy Challenge definitions. At every ADDON_LOADED (not gated by
 -- the version stamp, so a db already stamped current that still holds one is cleaned too) the
--- retired sections are deleted and `legacyChallenges` is cut back to the account's progress:
--- `{ ts, challenges = { [id] = { completed, wasEarnedByMe, month?, day?, year?,
--- criteria = { [n] = { completed, quantity } } } } }`. Idempotent; a non-table value where a
--- table belongs is removed.
+-- retired sections are deleted, and so is a ROOT `legacyChallenges` (ADR 0418 D1: Legacy
+-- progress is per character now, under `chars[<realm>.<name>].legacyChallenges`, which this
+-- sweep never touches). Idempotent.
 handlers.ADDON_LOADED = function()
     local db = CharacterTrackerDB
     if type(db) ~= "table" then return end
     for _, section in ipairs({ "itemTooltips", "itemTooltipSkipped", "itemTooltipStrings",
-                               "legacyTraitTooltips" }) do
+                               "legacyTraitTooltips", "legacyChallenges" }) do
         db[section] = nil
     end
-    local lc = db["legacyChallenges"]
-    if lc == nil then return end
-    if type(lc) ~= "table" then db["legacyChallenges"] = nil; return end
-    -- One challenge row cut back to its progress fields.
-    local function progressOf(row)
-        local progress = {}
-        for _, field in ipairs({ "completed", "wasEarnedByMe", "month", "day", "year" }) do
-            progress[field] = row[field]
-        end
-        if type(row["criteria"]) == "table" then
-            progress["criteria"] = {}
-            for n, crit in pairs(row["criteria"]) do
-                if type(crit) == "table" then
-                    progress["criteria"][n] = { ["completed"] = crit["completed"],
-                                                ["quantity"] = crit["quantity"] }
-                end
-            end
-        end
-        return progress
-    end
-    local kept = { ["ts"] = lc["ts"] }
-    if type(lc["challenges"]) == "table" then
-        kept["challenges"] = {}
-        for id, row in pairs(lc["challenges"]) do
-            if type(row) == "table" then kept["challenges"][id] = progressOf(row) end
-        end
-    end
-    db["legacyChallenges"] = kept
 end
 
 -- `frame` is forward-declared in the dungeon section (the run state machine registers the

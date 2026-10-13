@@ -47,10 +47,14 @@
 --     independently on its own nil/raise/secret, kept as `{}` when genuinely free -- and
 --     `hideSingleRankNumbers` (GetTreeInfo), omitted on a nil/raising/keyless/secret answer,
 --     scoped to the one tree it failed for.
---   `CharacterTrackerDB.legacyChallenges` -- ROOT, latest-wins, wholesale overwrite, the
---     account's PROGRESS only (ADR 0382 D10): { ts, challenges={[achievementId]={completed,
---     month?, day?, year?, wasEarnedByMe, criteria={[n]={completed,quantity}}}} }, criteria
---     keyed by the client's 1-based ordinal (the order CaptureWalk's definitions walk records).
+--   `CharacterTrackerDB.chars[<realm>.<name>].legacyChallenges` -- per character, latest-wins,
+--     wholesale overwrite, that character's PROGRESS only (ADR 0418 D1, which moved it off the
+--     root: the client shows Legacy progress from the logged-in character's point of view):
+--     { ts, challenges={[achievementId]={completed, month?, day?, year?, wasEarnedByMe,
+--     earnedBy?, criteria={[n]={completed,quantity}}}} }, criteria keyed by the client's
+--     1-based ordinal (the order CaptureWalk's definitions walk records); `earnedBy` is the
+--     14th GetAchievementInfo return, kept only when a non-empty string. The root section is
+--     never written (the ADR 0382 cutover sweep deletes a stale one).
 --
 -- Triggers: PLAYER_LOGIN captures points + build + challenges synchronously and ALSO arms the
 -- shared challenge debounce, as a backstop for achievement data still streaming in just after
@@ -313,13 +317,17 @@ end
 -- (GetAchievementInfo answering nil mid-walk is skipped, not fatal).
 local function readChallengeProgress(categoryId, index)
     local ok, id, _name, _points0, completed, month, day, year, _description, _flags, _icon,
-          _rewardText, _isGuild, wasEarnedByMe =
+          _rewardText, _isGuild, wasEarnedByMe, earnedBy =
         pcall(GetAchievementInfo, categoryId, index)
     if not ok or id == nil then return nil end
     completed = completed and true or false
     local row = { ["completed"] = completed, ["wasEarnedByMe"] = wasEarnedByMe and true or false }
     if completed then
         row["month"], row["day"], row["year"] = month, day, year
+    end
+    -- ADR 0418 D1: the client names the earner (first name only); only a real string is kept.
+    if type(earnedBy) == "string" and not ns.isSecret(earnedBy) and earnedBy ~= "" then
+        row["earnedBy"] = earnedBy
     end
     return id, row
 end
@@ -342,7 +350,7 @@ local function readCriteriaProgress(id)
     return out
 end
 
--- D5 x ADR 0382 D10: the account's progress through every Legacy Challenge, keyed by
+-- D5 x ADR 0418 D1: this character's progress through every Legacy Challenge, keyed by
 -- achievement id (a duplicate id across categories keeps the row from the LATER category, the
 -- natural result of overwriting in walk order). An empty/nil category list is "not loaded
 -- yet" -- writes nothing, prior kept. D1: gated by `legacyArmed()` first -- the achievement
@@ -368,8 +376,9 @@ local function captureChallenges()
         end
     end
 
-    ns.entry()   -- guarantees CharacterTrackerDB exists
-    CharacterTrackerDB["legacyChallenges"] = { ["ts"] = time(), ["challenges"] = challenges }
+    -- ADR 0418 D1: the logged-in character's own section, never the root.
+    local c = ns.entry()
+    c["legacyChallenges"] = { ["ts"] = time(), ["challenges"] = challenges }
 end
 
 -- RECEIVED_ACHIEVEMENT_LIST / ACHIEVEMENT_EARNED / CRITERIA_UPDATE share ONE shared one-shot

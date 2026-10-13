@@ -4845,7 +4845,7 @@ function GetAchievementInfo(categoryId, index)
     if not row or row.unreadable then return nil end
     return row.id, row.name, 0, row.completed or false, row.month, row.day, row.year,
            row.description or "", 0, row.icon or 0, "", false, row.wasEarnedByMe or false,
-           nil, false
+           row.earnedBy, false
 end
 function GetAchievementNumCriteria(id)
     local row = _legacyFindChallenge(id)
@@ -10066,7 +10066,10 @@ end
         completed=False, month=, day=, year=, was_earned_by_me=False, points=0 (or
         ``"error"`` to make the points read raise), criteria=[{text, completed, quantity,
         required}] (or ``"error"`` to make the criteria reads raise), unreadable=False
-        (``GetAchievementInfo`` answers nil for this index, modelling a nil mid-walk)}``."""
+        (``GetAchievementInfo`` answers nil for this index, modelling a nil mid-walk),
+        earned_by=None (ADR 0418 harness addition: ``GetAchievementInfo``'s 14th return, the
+        earner's first name; nil when omitted, any other value -- an empty string, a number --
+        is passed through unchanged so a spec can stage the non-string case)}``."""
         rows = []
         for c in challenges:
             row = {
@@ -10074,6 +10077,7 @@ end
                 "icon": c.get("icon", 0), "completed": bool(c.get("completed", False)),
                 "month": c.get("month"), "day": c.get("day"), "year": c.get("year"),
                 "wasEarnedByMe": bool(c.get("was_earned_by_me", False)),
+                "earnedBy": c.get("earned_by"),
                 "points": c.get("points", 0),
                 "unreadable": bool(c.get("unreadable", False)),
             }
@@ -10316,15 +10320,16 @@ end
             out["trees"] = new_trees
         return out
 
-    def legacy_challenges(self) -> dict | None:
-        """The ACCOUNT-WIDE ``CharacterTrackerDB.legacyChallenges`` latest-wins snapshot
-        (ADR 0375 D5) as a Python dict. Since ADR 0382 it holds PROGRESS only,
+    def legacy_challenges(self, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+        """The CHARACTER's own ``chars[<realm>.<name>].legacyChallenges`` latest-wins snapshot
+        (ADR 0418 D1; before it, an ACCOUNT-WIDE root section, ADR 0375 D5) as a Python dict
         ``{ts, challenges}``, each challenge ``{completed, wasEarnedByMe, month?, day?, year?,
-        criteria = [{completed, quantity}]}``; the definitions (names, categories, points,
-        criteria text) are CaptureWalk's ``legacy_challenges`` walk. ``challenges`` is keyed by
-        PYTHON INT achievement id with ``criteria`` flattened; an absent ``categories`` reads
-        ``[]``. ``None`` if unwritten."""
-        raw = self.db().get("legacyChallenges")
+        earnedBy?, criteria = [{completed, quantity}]}``; the definitions (names, categories,
+        points, criteria text) are CaptureWalk's ``legacy_challenges`` walk. ``challenges`` is
+        keyed by PYTHON INT achievement id with ``criteria`` flattened; an absent
+        ``categories`` reads ``[]``. ``None`` if unwritten. The root section is no longer
+        written: assert on ``a.db().get("legacyChallenges")`` for its absence."""
+        raw = self.char(realm, name).get("legacyChallenges")
         if not isinstance(raw, dict):
             return None
         out = dict(raw)
