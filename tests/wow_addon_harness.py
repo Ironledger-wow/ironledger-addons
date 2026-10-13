@@ -52,6 +52,14 @@ def toc_entry_path(addon_folder: Path, entry: str) -> Path:
     return addon_folder.joinpath(*entry.split("\\"))
 
 
+# The toc entries a build generates and git ignores (absent on a fresh clone), by addon folder:
+# CaptureWalk's walk list (ADR 0382) and CharacterTracker's currency catalog (ADR 0396).
+GENERATED_TOC_ENTRIES = {
+    "CaptureWalk": "HostSteps.lua",
+    "CharacterTracker": "CurrencyCatalog.lua",
+}
+
+
 def addon_files_from_toc() -> list[Path]:
     """The CharacterTracker `.lua` files the toc lists, in toc order (ADR 0336 D10), as paths.
     Comment (`#`) and blank lines are skipped, and so is `CurrencyCatalog.lua` (the harness
@@ -61,7 +69,7 @@ def addon_files_from_toc() -> list[Path]:
         line = line.strip()
         if not line or line.startswith("#") or not line.endswith(".lua"):
             continue
-        if line == "CurrencyCatalog.lua":
+        if line == GENERATED_TOC_ENTRIES["CharacterTracker"]:
             continue   # ADR 0396: `currency_catalog=` stages the global
         out.append(toc_entry_path(_ADDON.parent, line))
     return out
@@ -84,7 +92,7 @@ def capture_walk_files_from_toc() -> list[Path]:
         line = line.strip()
         if not line or line.startswith("#") or not line.endswith(".lua"):
             continue
-        if line == "HostSteps.lua":
+        if line == GENERATED_TOC_ENTRIES["CaptureWalk"]:
             continue
         out.append(toc_entry_path(_CAPTUREWALK_DIR, line))
     return out
