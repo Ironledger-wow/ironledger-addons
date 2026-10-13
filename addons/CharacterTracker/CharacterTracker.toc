@@ -16,9 +16,9 @@ RepairLedger.lua
 TrainerLedger.lua
 TradeLedger.lua
 VendorLedger.lua
-Hearthstone.lua
 MailSentLedger.lua
 AuctionLedger.lua
+Hearthstone.lua
 Legacy.lua
 Pets.lua
 Currencies.lua
