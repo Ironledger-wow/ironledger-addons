@@ -84,6 +84,23 @@ def capture_walk_files_from_toc() -> list[Path]:
         out.append(_CAPTUREWALK_DIR.joinpath(*line.split("\\")))
     return out
 
+_LOADOUTS_DIR = Path(__file__).resolve().parent.parent / "addons" / "Loadouts"
+_LOADOUTS_TOC = _LOADOUTS_DIR / "Loadouts.toc"
+
+
+def loadouts_files_from_toc() -> list[Path]:
+    """The Loadouts `.lua` files its toc lists, in toc order (ADR 0417), as paths. A missing
+    toc is NOT papered over (same posture as `capture_walk_files_from_toc`): reading it
+    raises, so a spec booting `loadouts=True` reds on the missing addon."""
+    out = []
+    for line in _LOADOUTS_TOC.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or not line.endswith(".lua"):
+            continue
+        out.append(_LOADOUTS_DIR.joinpath(*line.split("\\")))
+    return out
+
+
 # Single source of truth for the addon schema version. The addon's `SCHEMA_VERSION`
 # (bumped once per new facet) is the ONLY place this number lives; specs derive the
 # expected `CharacterTrackerDB["v"]` from it here, so a schema bump touches exactly one
@@ -2898,6 +2915,13 @@ function CreateFrame(kind, name, parent, template)
         GetScript       = function(self, which)
             return self._scripts[which]
         end,
+        -- ADR 0417 harness addition: HookScript records its handlers (it used to fall to the
+        -- no-op stand-in); only `MOCK_SHOW_MACRO_FRAME`/`MOCK_HIDE_MACRO_FRAME` run them.
+        _hooks = {},
+        HookScript = function(self, which, fn)
+            self._hooks[which] = self._hooks[which] or {}
+            table.insert(self._hooks[which], fn)
+        end,
         IsEventRegistered = function(self, e) return self._events[e] == true end,
         -- ADR 0377: a real Show/Hide fires OnShow/OnHide when the shown state CHANGES.
         Show   = function(self)
@@ -4066,13 +4090,97 @@ function MOCK_CLEAR_ACTION(slot) MOCK.actions[slot] = nil end
 -- Macro durable identity (D4): `GetMacroInfo(index)` -> name, icon, body, keyed by the
 -- UNSTABLE macro index — re-read at every capture, never cached.
 MOCK.macros = {}
+-- ADR 0417 harness additions: the macro LIST (GetNumMacros, the 120/30 limits, CreateMacro)
+-- beside the existing per-index GetMacroInfo. Account macros live at 1..numAccount, character
+-- macros at MAX_ACCOUNT_MACROS+1..MAX_ACCOUNT_MACROS+numCharacter, as on the real client.
+MAX_ACCOUNT_MACROS = 120
+MAX_CHARACTER_MACROS = 30
+MOCK.macroState = { numAccount = 0, numCharacter = 0, apiError = false, countReads = 0,
+                    createCalls = {}, mutationCalls = {}, failNames = {}, errorNames = {} }
 function GetMacroInfo(index)
+    if MOCK.macroState.apiError then error("macro API unavailable on this client") end
     local m = MOCK.macros[index]
     if not m then return nil end
     return m.name, m.icon, m.body
 end
+function GetNumMacros()
+    local s = MOCK.macroState
+    s.countReads = s.countReads + 1
+    if s.apiError then error("macro API unavailable on this client") end
+    return s.numAccount, s.numCharacter
+end
 function MOCK_SET_MACRO(index, name, icon, body)
     MOCK.macros[index] = { name = name, icon = icon, body = body }
+end
+-- Stage one scope's whole list: `entries` is a Lua array (holes allowed), `n` the count
+-- GetNumMacros answers for the scope.
+function MOCK_SET_MACROS(kind, entries, n)
+    local s = MOCK.macroState
+    local base, limit = 0, MAX_ACCOUNT_MACROS
+    if kind == "character" then base, limit = MAX_ACCOUNT_MACROS, MAX_CHARACTER_MACROS end
+    for i = 1, limit do MOCK.macros[base + i] = nil end
+    for i = 1, n do
+        local e = entries[i]
+        if e then MOCK.macros[base + i] = { name = e.name, icon = e.icon, body = e.body } end
+    end
+    if kind == "character" then s.numCharacter = n else s.numAccount = n end
+end
+function CreateMacro(name, icon, body, perCharacter)
+    local s = MOCK.macroState
+    s.createCalls[#s.createCalls + 1] =
+        { name = name, icon = icon, body = body, perCharacter = perCharacter and true or false }
+    if s.errorNames[name] then error("CreateMacro failed for " .. tostring(name), 2) end
+    if s.failNames[name] then return nil end
+    local base, count, limit = 0, s.numAccount, MAX_ACCOUNT_MACROS
+    if perCharacter then base, count, limit = MAX_ACCOUNT_MACROS, s.numCharacter, MAX_CHARACTER_MACROS end
+    if count >= limit then return nil end
+    count = count + 1
+    MOCK.macros[base + count] = { name = name, icon = icon, body = body }
+    if perCharacter then s.numCharacter = count else s.numAccount = count end
+    FIRE("UPDATE_MACROS")   -- the client fires it after a create
+    return base + count
+end
+function EditMacro(...) local s = MOCK.macroState; s.mutationCalls[#s.mutationCalls + 1] = { "EditMacro", ... } end
+function DeleteMacro(...) local s = MOCK.macroState; s.mutationCalls[#s.mutationCalls + 1] = { "DeleteMacro", ... } end
+
+-- ADR 0417: MenuUtil.CreateContextMenu(owner, generator) records the CreateButton rows the
+-- generator adds so a spec can read the labels and pick one (callback runs as the client would).
+MOCK.menu = { buttons = {}, opens = 0 }
+MenuUtil = {
+    CreateContextMenu = function(owner, generator, ...)
+        local root = { _buttons = {} }
+        setmetatable(root, { __index = function() return function() end end })
+        function root.CreateButton(self, text, callback, data)
+            local b = { text = text, callback = callback, data = data }
+            self._buttons[#self._buttons + 1] = b
+            return b
+        end
+        generator(owner, root, ...)
+        MOCK.menu.buttons = root._buttons
+        MOCK.menu.opens = MOCK.menu.opens + 1
+    end,
+}
+-- ADR 0417: the macro window. Load-on-demand (Blizzard_MacroUI), so MacroFrame is nil until the
+-- addon-loaded event; materialised hidden. HookScript is recorded (see CreateFrame) and run here.
+function MOCK_MATERIALIZE_MACRO_FRAME()
+    if MacroFrame == nil then
+        local f = CreateFrame("Frame", "MacroFrame", UIParent)
+        f._shown = false
+    end
+end
+function MOCK_SHOW_MACRO_FRAME()
+    local was = MacroFrame._shown
+    MacroFrame:Show()
+    if not was then
+        for _, fn in ipairs(MacroFrame._hooks.OnShow or {}) do fn(MacroFrame) end
+    end
+end
+function MOCK_HIDE_MACRO_FRAME()
+    local was = MacroFrame._shown
+    MacroFrame:Hide()
+    if was then
+        for _, fn in ipairs(MacroFrame._hooks.OnHide or {}) do fn(MacroFrame) end
+    end
 end
 
 -- C_EditMode mock (ADR 0334 D4/D7, harness addition 1). `GetLayouts()` mirrors the
@@ -4099,7 +4207,24 @@ local function _EM_GetLayouts()
     return { layouts = MOCK.editMode.layouts, activeLayout = MOCK.editMode.activeLayout }
 end
 local function _EM_IsEditModeActive() return MOCK.editMode.active end
-C_EditMode = { GetLayouts = _EM_GetLayouts, IsEditModeActive = _EM_IsEditModeActive }
+-- ADR 0417 harness addition: `C_EditMode.ConvertLayoutInfoToString(layout)`, the client's own
+-- opaque export encoding. Answers nil (no string) UNLESS a spec stages one: by layout name in
+-- `strings`, or `default` ("EXPORT:" .. layoutName); `errors[name]` raises; `returns[name]` is a
+-- `{v = <value>}` wrapper so an explicit nil/non-string answer can be scripted. `calls` logs the
+-- layoutName of every conversion.
+MOCK.editMode.convert = { calls = {}, strings = {}, errors = {}, returns = {}, default = false }
+local function _EM_Convert(layout)
+    local c = MOCK.editMode.convert
+    local name = type(layout) == "table" and layout.layoutName or nil
+    c.calls[#c.calls + 1] = name
+    if c.errors[name] then error("ConvertLayoutInfoToString failed for " .. tostring(name), 2) end
+    if c.returns[name] ~= nil then return c.returns[name].v end
+    if c.strings[name] ~= nil then return c.strings[name] end
+    if c.default then return "EXPORT:" .. tostring(name) end
+    return nil
+end
+C_EditMode = { GetLayouts = _EM_GetLayouts, IsEditModeActive = _EM_IsEditModeActive,
+               ConvertLayoutInfoToString = _EM_Convert }
 -- `layouts` is a LIST of `{layoutName=,layoutType=,systems={ {system=,systemIndex=,
 -- isInDefaultPosition=,anchorInfo=?,settings=?}, … }}` dicts (the client's own keys --
 -- `anchorInfo`/`settings` may be staged too, to prove D5 never lets them leak into the
@@ -4121,9 +4246,17 @@ function MOCK_SET_EDITMODE_API_ABSENT(b)
     if MOCK.editMode.apiAbsent then
         C_EditMode = nil
     else
-        C_EditMode = { GetLayouts = _EM_GetLayouts, IsEditModeActive = _EM_IsEditModeActive }
+        C_EditMode = { GetLayouts = _EM_GetLayouts, IsEditModeActive = _EM_IsEditModeActive,
+                       ConvertLayoutInfoToString = _EM_Convert }
     end
 end
+function MOCK_SET_EDITMODE_CONVERT_DEFAULT(b) MOCK.editMode.convert.default = b and true or false end
+function MOCK_SET_EDITMODE_CONVERT_STRINGS(t)
+    for k, v in pairs(t) do MOCK.editMode.convert.strings[k] = v end
+end
+function MOCK_SET_EDITMODE_CONVERT_ERROR(name) MOCK.editMode.convert.errors[name] = true end
+function MOCK_SET_EDITMODE_CONVERT_RETURNS(name, wrapper) MOCK.editMode.convert.returns[name] = wrapper end
+function MOCK_EDITMODE_CONVERT_CALLS() return MOCK.editMode.convert.calls end
 function MOCK_SET_EDITMODE_ERROR(b) MOCK.editMode.apiError = b and true or false end
 function MOCK_SET_EDITMODE_ACTIVE(b) MOCK.editMode.active = b and true or false end
 function MOCK_EDITMODE_READ_CALL_COUNT() return MOCK.editMode.readCallCount end
@@ -5377,8 +5510,13 @@ class Addon:
                  capture_walk: bool = False, start_walk: bool = False,
                  known_events: tuple = (), capture_walk_only: bool = False,
                  defer_addon_loaded: bool = False,
-                 currency_catalog: dict[str, "list[int] | str"] | None = None):
-        """`item_list` / `item_list_receipt` (ADR 0412 harness addition, replacing the retired
+                 currency_catalog: dict[str, "list[int] | str"] | None = None,
+                 loadouts: bool = False, loadouts_only: bool = False):
+        """`loadouts` / `loadouts_only` (ADR 0417 harness addition): boot the Loadouts toc files
+        beside CharacterTracker's (`loadouts`) or alone (`loadouts_only`), mirroring
+        `capture_walk` / `capture_walk_only`. Both default False.
+
+        `item_list` / `item_list_receipt` (ADR 0412 harness addition, replacing the retired
         `item_catalog=`): the finished Item list walk the item tooltip walk reads. `item_list` is a
         list of item ids staged as `CaptureWalkDB.walks.item_list = {build = <running
         "<version>.<build>">, shape = 1, count = n, data = {[id] = {classId = 0, subClassId = 0,
@@ -5549,6 +5687,11 @@ class Addon:
         self._start_walk_on_login = start_walk
         if addon_path is not None:
             self._addon_path = addon_path
+        elif loadouts_only:
+            self._addon_path = loadouts_files_from_toc()
+        elif loadouts:
+            self._addon_path = (_toc_addon_files() + loadouts_files_from_toc()
+                                + (capture_walk_files_from_toc() if (capture_walk or start_walk) else []))
         elif capture_walk_only:
             self._addon_path = capture_walk_files_from_toc()
         elif capture_walk or start_walk:
@@ -5625,7 +5768,11 @@ class Addon:
         run = self.lua.eval(
             "function(src, ns) local f = assert((loadstring or load)(src, '=addon')) "
             "return f('CharacterTracker', ns) end")
+        run_lo = self.lua.eval(
+            "function(src, ns) local f = assert((loadstring or load)(src, '=addon')) "
+            "return f('Loadouts', ns) end")
         self._ns = self.lua.table()
+        self._ns_loadouts = self.lua.table()   # ADR 0417: Loadouts gets its own addon table
         # ADR 0381: a /reload rebuilds the Lua state, so the LibStub registry (and the
         # library's session request set) starts empty; the vendored LibStub re-creates it.
         self.lua.globals()["LibStub"] = None
@@ -5633,7 +5780,10 @@ class Addon:
         # in _PRELUDE, so `api_universe()` and the all-absent profiles never see it
         self.lua.execute("if strmatch == nil then strmatch = string.match end")
         for p in self._addon_files():
-            run(p.read_text(), self._ns)
+            if _LOADOUTS_DIR in p.parents:
+                run_lo(p.read_text(), self._ns_loadouts)
+            else:
+                run(p.read_text(), self._ns)
 
     # ADR 0381 harness additions -------------------------------------------------
     def lib(self, major: str = "LibCaptureTooltip-1.0"):
@@ -5724,7 +5874,11 @@ class Addon:
             self.g.FIRE("ADDON_LOADED", d.name)
 
     def fire_addon_loaded(self, name: str) -> None:
-        """Deliver `ADDON_LOADED(name)` by hand (pair with `defer_addon_loaded=True`)."""
+        """Deliver `ADDON_LOADED(name)` by hand (pair with `defer_addon_loaded=True`).
+        ADR 0417: `Blizzard_MacroUI` (load-on-demand) creates `MacroFrame` first, as the client
+        does before it fires the event."""
+        if name == "Blizzard_MacroUI":
+            self.g.MOCK_MATERIALIZE_MACRO_FRAME()
         self.g.FIRE("ADDON_LOADED", name)
 
     # ADR 0353 harness additions ---------------------------------------------
@@ -5821,6 +5975,9 @@ class Addon:
         cw = self.capturewalk_db()
         if cw is not None:
             out["CaptureWalkDB"] = cw
+        lo = self.loadouts_db()
+        if lo is not None:
+            out["LoadoutsDB"] = lo
         return out
 
     # state setters ---------------------------------------------------------
@@ -10278,6 +10435,190 @@ end
         (the addon must re-read through the current index, not cache the old one)."""
         self.g.MOCK_SET_MACRO(index, name, icon, body)
 
+    # ADR 0417 harness additions: the Loadouts macro list, menu, macro window, edit-mode strings ---
+    def set_macros(self, account=None, character=None) -> None:
+        """Stage the macro LISTS ``GetNumMacros()``/``GetMacroInfo`` answer (ADR 0417): ``account``
+        at indexes 1..n, ``character`` at 121..120+n (``MAX_ACCOUNT_MACROS`` 120). Each list item
+        is a ``{"name", "icon", "body"}`` dict, or ``None`` for a HOLE (counted, but the index
+        answers nil); a dict without ``"name"`` answers no name. ``None`` for a whole scope leaves
+        it as staged; ``[]`` empties it. A scope replaces the previous one wholesale."""
+        for kind, lst in (("account", account), ("character", character)):
+            if lst is not None:
+                self.g.MOCK_SET_MACROS(kind, self._py_to_lua(list(lst)), len(lst))
+
+    def macro_info(self, index: int):
+        """``GetMacroInfo(index)`` as a ``(name, icon, body)`` tuple, or None when it answers nil."""
+        got = self.g.GetMacroInfo(index)
+        return tuple(got) if isinstance(got, tuple) else None
+
+    def macro_counts(self) -> tuple:
+        """The live ``(numAccount, numCharacter)`` without counting as an addon read."""
+        st = self.g.MOCK.macroState
+        return (int(st.numAccount), int(st.numCharacter))
+
+    def macro_list_read_count(self) -> int:
+        """How many times ``GetNumMacros()`` has been called (one capture pass reads it once)."""
+        return int(self.g.MOCK.macroState.countReads)
+
+    def set_macro_api_error(self, flag: bool = True) -> None:
+        """Make ``GetNumMacros``/``GetMacroInfo`` raise (an error is not an empty read)."""
+        self.g.MOCK.macroState.apiError = bool(flag)
+
+    def set_create_macro_fails(self, *names: str) -> None:
+        """``CreateMacro`` answers nil for these macro names (the call is still recorded)."""
+        for n in names:
+            self.g.MOCK.macroState.failNames[n] = True
+
+    def set_create_macro_errors(self, *names: str) -> None:
+        """``CreateMacro`` raises for these macro names (the call is still recorded)."""
+        for n in names:
+            self.g.MOCK.macroState.errorNames[n] = True
+
+    def create_macro_calls(self) -> list[tuple]:
+        """Every ``CreateMacro(name, icon, body, perCharacter)`` call, in order, as
+        ``(name, icon, body, per_character)`` tuples (attempts, whether or not they succeeded)."""
+        raw = _to_py(self.g.MOCK.macroState.createCalls)
+        return [(raw[k]["name"], raw[k]["icon"], raw[k]["body"], raw[k]["perCharacter"])
+                for k in sorted(raw)]
+
+    def macro_mutations(self) -> list:
+        """Every ``EditMacro``/``DeleteMacro`` call (names only), in order; the addon never makes one."""
+        raw = _to_py(self.g.MOCK.macroState.mutationCalls)
+        return [raw[k][1] for k in sorted(raw)]
+
+    def chat_lines(self) -> list[str]:
+        """Every chat line the addon ``print``ed, in order (alias of :meth:`print_calls`)."""
+        return self.print_calls()
+
+    def define_macro_frame(self, load_on_demand: bool = False) -> None:
+        """``MacroFrame`` already exists (``load_on_demand=False``: Blizzard_MacroUI was loaded
+        before the addon ran, a hidden frame), or stays nil until ``Blizzard_MacroUI``'s
+        ADDON_LOADED (``True``, the real load-on-demand order)."""
+        if not load_on_demand:
+            self.g.MOCK_MATERIALIZE_MACRO_FRAME()
+
+    def show_macro_frame(self) -> None:
+        """Show ``MacroFrame`` as opening the macro window does; if it does not exist yet,
+        deliver ``Blizzard_MacroUI``'s ADDON_LOADED first (it loads on demand). OnShow handlers
+        and hooks run when the shown state changes."""
+        if self.g.MacroFrame is None:
+            self.fire_addon_loaded("Blizzard_MacroUI")
+        self.g.MOCK_SHOW_MACRO_FRAME()
+
+    def hide_macro_frame(self) -> None:
+        self.g.MOCK_HIDE_MACRO_FRAME()
+
+    def frame_state(self, name: str) -> dict | None:
+        """A created frame's observable state, ``{"exists", "shown", "enabled", "text",
+        "parent_is_macro_frame"}``, or None when no frame of that global name exists."""
+        f = self.g.MOCK_FRAME_BY_NAME(name)
+        if f is None:
+            return None
+        is_child = self.lua.eval(
+            "function(f) return f:GetParent() ~= nil and f:GetParent() == MacroFrame end")(f)
+        return {"exists": True, "shown": bool(f.IsShown(f)), "enabled": bool(f.IsEnabled(f)),
+                "text": f.GetText(f), "parent_is_macro_frame": bool(is_child)}
+
+    def click_frame(self, name: str) -> None:
+        """Click a named button as the player does (a disabled button does nothing)."""
+        f = self.g.MOCK_FRAME_BY_NAME(name)
+        if f is not None and f.IsEnabled(f):
+            f.Click(f)
+
+    def menu_labels(self) -> list[str]:
+        """The labels of the CreateButton rows of the LAST ``MenuUtil.CreateContextMenu`` opened."""
+        raw = _to_py(self.g.MOCK.menu.buttons)
+        return [raw[k]["text"] for k in sorted(raw)]
+
+    def menu_open_count(self) -> int:
+        return int(self.g.MOCK.menu.opens)
+
+    def open_load_menu(self) -> list[str]:
+        """Click ``LoadoutsLoadButton`` (nothing if disabled) and return the menu labels it opened
+        (empty when no menu opened this click)."""
+        self.g.MOCK.menu.buttons = self.lua.table()
+        self.click_frame("LoadoutsLoadButton")
+        return self.menu_labels()
+
+    def pick_menu(self, label: str) -> None:
+        """Pick the row of the open menu with exactly ``label`` (runs its callback)."""
+        btns = self.g.MOCK.menu.buttons
+        for i in range(1, len(btns) + 1):
+            if btns[i].text == label:
+                cb = btns[i].callback
+                if cb is not None:
+                    cb(btns[i].data, None, None)
+                return
+        raise AssertionError(f"no menu row {label!r}; rows: {self.menu_labels()}")
+
+    def loadouts_db(self) -> dict | None:
+        """The ``LoadoutsDB`` SavedVariables global as plain Python, None if undefined."""
+        raw = self.g.LoadoutsDB
+        return None if raw is None else _to_py(raw)
+
+    @staticmethod
+    def _macro_list(macros) -> list[dict]:
+        if not isinstance(macros, dict):
+            return []
+        return [macros[k] for k in sorted(macros, key=lambda x: int(x))]
+
+    def loadouts_set(self, product: str, realm: str = "Whitemane", name: str = "Bob") -> dict | None:
+        """One captured character set ``LoadoutsDB.products[product].chars["realm.name"]`` with its
+        ``macros`` flattened to an ordered list, or None."""
+        db = self.loadouts_db() or {}
+        rec = ((db.get("products") or {}).get(product) or {}).get("chars", {}).get(f"{realm}.{name}")
+        if not isinstance(rec, dict):
+            return None
+        return dict(rec, macros=self._macro_list(rec.get("macros")))
+
+    def loadouts_account(self, product: str) -> dict | None:
+        """``LoadoutsDB.products[product].account`` with ``macros`` flattened, or None."""
+        db = self.loadouts_db() or {}
+        rec = ((db.get("products") or {}).get(product) or {}).get("account")
+        if not isinstance(rec, dict):
+            return None
+        return dict(rec, macros=self._macro_list(rec.get("macros")))
+
+    def loadouts_menu_entries(self) -> list[dict]:
+        """``Loadouts.menuEntries()`` as an ordered list of ``{key, product, label, count}``."""
+        raw = _to_py(self.g.Loadouts.menuEntries())
+        return [raw[k] for k in sorted(raw)] if isinstance(raw, dict) else []
+
+    def loadouts_load(self, product: str, key: str) -> tuple:
+        """``Loadouts.load(product, key)`` -> ``(created, [{"name", "reason"}, ...])``."""
+        got = self.g.Loadouts.load(product, key)
+        created, skipped = got if isinstance(got, tuple) else (got, None)
+        raw = _to_py(skipped)
+        skipped_list = [raw[k] for k in sorted(raw)] if isinstance(raw, dict) else []
+        return created, skipped_list
+
+    def set_edit_mode_export_default(self, on: bool = True) -> None:
+        """Make ``C_EditMode.ConvertLayoutInfoToString`` answer ``"EXPORT:" .. layoutName`` for every
+        layout without a staged string (off by default: it answers nil)."""
+        self.g.MOCK_SET_EDITMODE_CONVERT_DEFAULT(on)
+
+    def set_edit_mode_export_strings(self, mapping: dict) -> None:
+        """Stage the string ``ConvertLayoutInfoToString`` answers per layout name."""
+        self.g.MOCK_SET_EDITMODE_CONVERT_STRINGS(self.lua.table_from(mapping))
+
+    def set_edit_mode_export_errors(self, *names: str) -> None:
+        """``ConvertLayoutInfoToString`` raises for these layout names."""
+        for n in names:
+            self.g.MOCK_SET_EDITMODE_CONVERT_ERROR(n)
+
+    def set_edit_mode_export_returns(self, name: str, value) -> None:
+        """``ConvertLayoutInfoToString`` answers exactly ``value`` (None, a number, a table, ``""``)
+        for layout ``name``, overriding any staged string."""
+        wrapper = self.lua.table()
+        if value is not None:
+            wrapper["v"] = self._py_to_lua(value) if isinstance(value, (dict, list)) else value
+        self.g.MOCK_SET_EDITMODE_CONVERT_RETURNS(name, wrapper)
+
+    def edit_mode_convert_calls(self) -> list[str]:
+        """The layout name of every ``ConvertLayoutInfoToString`` call, in order."""
+        raw = _to_py(self.g.MOCK_EDITMODE_CONVERT_CALLS())
+        return [raw[k] for k in sorted(raw)] if isinstance(raw, dict) else []
+
     def set_item_info(self, item_id: int, name: str, link: str | None = None) -> None:
         """Register an item's ``GetItemInfo(itemID)`` name + (optionally) link — the
         fixture an occupied item slot resolves against. ``link=None`` models an item link
@@ -10682,7 +11023,9 @@ def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
                addon_path: "list[Path] | None" = None,
                capture_walk_only: bool = False,
                defer_addon_loaded: bool = False,
-               currency_catalog: dict[str, "list[int] | str"] | None = None) -> Addon:
+               currency_catalog: dict[str, "list[int] | str"] | None = None,
+               loadouts: bool = False, loadouts_only: bool = False,
+               cvars: dict | None = None) -> Addon:
     """Boot the addon with a player unit already present (the minimum every capture path
     needs: `entry()` reads realm/name/class to key the SavedVariables row). Pass
     ``client="classic_era_no_timer"`` to model a client build lacking ``C_Timer``
@@ -10702,7 +11045,8 @@ def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
               capture_walk=capture_walk, start_walk=start_walk,
               known_events=known_events, addon_path=addon_path,
               capture_walk_only=capture_walk_only, defer_addon_loaded=defer_addon_loaded,
-              currency_catalog=currency_catalog)
+              currency_catalog=currency_catalog, loadouts=loadouts,
+              loadouts_only=loadouts_only, cvars=cvars)
     a.g.MOCK_SET_REALM(realm)   # wire the advertised realm kwarg to GetRealmName()
     a.add_unit("player", player_guid, player_name, player_class, player_level, player_race,
                player_surname, sex=player_sex)

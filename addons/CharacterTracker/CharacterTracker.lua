@@ -90,7 +90,7 @@ end
 --   ["questlog"]     — active quest log snapshot (latest-wins)               (ADR 0211; DEBOUNCED — a single shared one-shot ~1s timer collapses PLAYER_LOGIN/PLAYER_ENTERING_WORLD/QUEST_ACCEPTED/QUEST_REMOVED/QUEST_LOG_UPDATE/UNIT_QUEST_LOG_CHANGED(player) bursts into one settled write; { captured=bool, ts=, quests = { [questID] = {title=, level=, frequency=, complete=bool, failed=bool, objectives = { {text=, type=, fulfilled=, required=, finished=bool}, … }}, … } }, wholesale overwrite; arm chosen by existence per capture (ADR 0350): C_QuestLog.GetNumQuestLogEntries/GetInfo/IsComplete/IsFailed/GetQuestObjectives on Forever, else the legacy GetNumQuestLogEntries/GetQuestLogTitle + C_QuestLog.GetQuestObjectives on Era; header rows set zone and are skipped; sibling of ["quests"] — the lifetime completed SET — not nested under it)
 --   ["actionbars"]   — action-bar slot contents (latest-wins)                  (ADR 0260, extended by ADR 0334 D1/D2; DEBOUNCED — shares ONE one-shot timer with ["uiframes"] (amendment A1), same `ts`; PLAYER_LOGIN/ACTIONBAR_SLOT_CHANGED/UPDATE_MACROS/UPDATE_BINDINGS; { ts=, bars = { [barName] = {first=, n=} }, slots = { [slot] = {t=, id=, name=, rank=, icon=, link=, body=, key=} } } — bars lists every WALKED bar frame (main bar + MultiBarBottomLeft/BottomRight/Right/Left/5/6/7, the main bar resolving to the FIRST of MainMenuBar/MainActionBar that exists — D1), slots carries OCCUPIED slots only over 1..120 PLUS every slot a walked button's `.action` names (D2, no second ceiling constant); bar->{first,n} DERIVED from real button frames (D3), never a hardcoded slot-range; name/rank/icon/link resolved through the shared spellInfoByID/itemInfoByID helpers, modern C_Spell/C_Item preferred over legacy — ADR 0334 D3)
 --   ["uiframes"]     — resolved action-bar/button geometry (latest-wins)       (ADR 0260; DEBOUNCED on the SAME shared timer as ["actionbars"] (amendment A1); PLAYER_LOGIN/PLAYER_LOGOUT/UI_SCALE_CHANGED/DISPLAY_SIZE_CHANGED (amendment A3, supersedes the original Edit-Mode-exit trigger); { ts=, screen={w=,h=,scale=}, bars = { [barName] = {shown=, scale=, rect={l,b,w,h}} }, buttons = { [slot] = {l,b,w,h} } } — every walked button gets a rect, occupied or not (D6/amendment A2))
---   ["editmode"]     — Edit Mode layout metadata (latest-wins)                 (ADR 0260, re-read FLAT by ADR 0334 D4-D6; independent clock — PLAYER_LOGIN + EDIT_MODE_LAYOUTS_UPDATED ONLY, never polled (D8); every C_EditMode read pcall-guarded behind an existence check; { ts=, activeLayout=, presetCount= (KEY ABSENT when the preset manager is absent/errors), activePreset={name=,type=} (ONLY when activeLayout indexes a known preset), layouts = { [i] = {name=, type=, systems = { [j] = {system=, systemIndex=(nil for a single-instance system), systemName=(reverse Enum.EditModeSystem lookup, absent if unknown), isInDefaultPosition=} } } } — `anchorInfo`/`settings` are NEVER emitted; OMITTED ENTIRELY — never partial — when C_EditMode is absent, lacks a `layouts` key, or a read errors; an explicit EMPTY `layouts` still writes the section)
+--   ["editmode"]     — Edit Mode layout metadata (latest-wins)                 (ADR 0260, re-read FLAT by ADR 0334 D4-D6; independent clock — PLAYER_LOGIN + EDIT_MODE_LAYOUTS_UPDATED ONLY, never polled (D8); every C_EditMode read pcall-guarded behind an existence check; { ts=, activeLayout=, presetCount= (KEY ABSENT when the preset manager is absent/errors), activePreset={name=,type=} (ONLY when activeLayout indexes a known preset), layouts = { [i] = {name=, type=, exportString=(ADR 0417: the client's share string from C_EditMode.ConvertLayoutInfoToString, pcall per layout, ABSENT unless a non-empty string), systems = { [j] = {system=, systemIndex=(nil for a single-instance system), systemName=(reverse Enum.EditModeSystem lookup, absent if unknown), isInDefaultPosition=} } } } — `anchorInfo`/`settings` are NEVER emitted; OMITTED ENTIRELY — never partial — when C_EditMode is absent, lacks a `layouts` key, or a read errors; an explicit EMPTY `layouts` still writes the section)
 --   ["charters"]     — guild/arena charter petition encounters (append-only)        (ADR 0312; PETITION_SHOW opens an in-memory pending record from GetPetitionInfo(), a SignPetition hooksecurefunc stamps signedTs (first stamp wins), PETITION_CLOSED/PLAYER_LOGOUT commits; identity-keyed re-show refreshes in place; {shownTs, signedTs, petitionType, title, originator, isOriginator, minSigs, maxSigs}, ring capped CHARTER_BUFFER_CAP, append-only; NO persisted scratch slot -- a hard disconnect loses the pending record, unlike ["openRun"])
 --   ["durability"]   — item durability snapshot (latest-wins)                        (ADR 0391; written by Durability.lua; GetInventoryItemDurability over the worn slots and C_Container.GetContainerItemDurability over the carried bags, read on a debounced settle after UPDATE_INVENTORY_DURABILITY/UPDATE_INVENTORY_ALERTS/PLAYER_EQUIPMENT_CHANGED/BAG_UPDATE_DELAYED; {ts, repairDisabled?, worn={[invSlot]={item,cur,max,cost?}}, carried?={{bag,slot,item,cur,max,cost?}}, alerts?={[alertIndex]=1|2}})
 --   ["durabilityLog"] — worn durability history (append-only ring, change-deduped)   (ADR 0391; {ts, worn={[invSlot]={item,cur,max}}}, one row per settled read whose worn vector differs from the last, capped ns.DURABILITY_LOG_CAP; a death carries durBefore/durAfter/durMax)
@@ -180,7 +180,8 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 105  -- ADR 0415: defense is read from UnitDefenseSkill (UnitDefense is absent on Forever)
+local SCHEMA_VERSION = 106  -- ADR 0417: each saved Edit Mode layout also keeps its export string
+-- (105) ADR 0415: defense is read from UnitDefenseSkill (UnitDefense is absent on Forever)
 -- (104) ADR 0408 D5: a gold change may settle a run of pending collections
 -- (103) ADR 0394 ruling 8: the pet bar keeps the icon and label the client draws
 -- (102) ADR 0404: a mail collection is confirmed by the bag/balance rise
@@ -4893,7 +4894,15 @@ do
                 if sysName ~= nil then sysOut["systemName"] = sysName end
                 systems[j] = sysOut
             end
-            layouts[i] = { ["name"] = l.layoutName, ["type"] = l.layoutType, ["systems"] = systems }
+            local entry = { ["name"] = l.layoutName, ["type"] = l.layoutType, ["systems"] = systems }
+            -- ADR 0417 D5: the client's own share string (the "Share" button's export), kept so
+            -- a layout can be pasted back through Edit Mode's Import. pcall per layout; only a
+            -- non-empty string is kept, anything else leaves the key absent.
+            if C_EditMode.ConvertLayoutInfoToString then
+                local okS, str = pcall(C_EditMode.ConvertLayoutInfoToString, l)
+                if okS and type(str) == "string" and str ~= "" then entry["exportString"] = str end
+            end
+            layouts[i] = entry
         end
         local out = { ["activeLayout"] = raw.activeLayout, ["layouts"] = layouts }
 
