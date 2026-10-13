@@ -5555,7 +5555,7 @@ do
         }
         local target = UnitGUID("target")
         if usable(target) and target == unitGUID then
-            local name = UnitName("target")
+            local name = unitName("target")
             if type(name) == "string" and not isSecretValue(name) and name ~= "" then
                 v.name = name
             end
