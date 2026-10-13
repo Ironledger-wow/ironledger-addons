@@ -1,0 +1,25 @@
+{
+  "_about": "In-game measurement on the Forever beta client (wow_classic_beta 1.60.1.70338), 2026-10-12, taken for issue #64 by the operator with one /run line at the auction house right after a MarketScanner scan finished. The scan's own finish line read: 'MarketScanner: scan finished. 75343 listings, 11395 items, 1 skipped, 2691 late.' The distribution below sums to 75344, which is GetNumReplicateItems(): the 75343 recorded rows plus the one skipped row.",
+  "product": "wow_classic_beta",
+  "build": "1.60.1.70338",
+  "calls": {
+    "distribution": "/run local c={} for i=1,C_AuctionHouse.GetNumReplicateItems() do local t=tostring(C_AuctionHouse.GetReplicateItemTimeLeft(i)) c[t]=(c[t] or 0)+1 end for k,v in pairs(c) do print(k,v) end"
+  },
+  "raw_time_left_distribution": {
+    "0": 1,
+    "1": 4215,
+    "2": 11107,
+    "3": 43318,
+    "4": 16703
+  },
+  "api_documentation": {
+    "source": "Blizzard_APIDocumentationGenerated/AuctionHouseDocumentation.lua:657-669 (Forever UI export, build 70338)",
+    "GetReplicateItemTimeLeft": "Returns { Name = \"timeLeft\", Type = \"number\", Nilable = false }: a plain number, not the AuctionHouseTimeLeftBand type that the browse and owned-auction structures carry (lines 1584, 1656, 1681)."
+  },
+  "findings": {
+    "no_nil": "No row answered nil. The issue's hypothesis that a stored 0 is a nil answer is wrong.",
+    "legacy_scale": "GetReplicateItemTimeLeft answers the legacy 1-4 scale (1 Short, 2 Medium, 3 Long, 4 VeryLong), the same positions AHDB's record format and GetAuctionItemTimeLeft use. It cannot be Enum.AuctionHouseTimeLeftBand (Short 0 .. VeryLong 3, forever_beta_1.60.1.70291_auction_shapes.json): it answers five distinct values, and the band reading would put one listing in 75344 under 30 minutes.",
+    "raw_zero": "One row answered 0, a value outside the legacy scale. Its meaning is unmeasured.",
+    "stored_shift": "MarketScanner's mapping (ADR 0323 D4) looks the raw value up in Enum.AuctionHouseTimeLeftBand by name, so raw 0 -> 1, 1 -> 2, 2 -> 3, 3 -> 4, and raw 4 matches no band and stores 0. The 53 Forever scans in ahdb_listing on 2026-10-13 (4,531,370 rows) hold 14 rows at 1 and 846,354 at 0, the same shape: every listing one band too long, every VeryLong listing unknown."
+  }
+}
