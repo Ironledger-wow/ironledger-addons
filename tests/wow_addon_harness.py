@@ -900,6 +900,28 @@ function MOCK_SET_ADDON_INTERFACE_VERSION(v)
     MOCK.addOnInterface = { staged = true, value = v }
 end
 
+-- ADR 0427: C_AddOns.DoesAddOnExist(name) and C_AddOns.GetAddOnMetadata(name, field), the
+-- client's own answers for whether an addon is installed and what its toc states. Backed by
+-- MOCK.addOns = { [name] = { Version = "1.0.6", ... } } (a staged addon with no Version key
+-- is installed but states none). Nothing staged: DoesAddOnExist false, GetAddOnMetadata nil.
+-- Every call is recorded in order as { fn, name, field } in MOCK.addOnCalls. Additive: the
+-- GetAddOnInterfaceVersion mock above is untouched.
+MOCK.addOns = {}
+MOCK.addOnCalls = {}
+function C_AddOns.DoesAddOnExist(name)
+    MOCK.addOnCalls[#MOCK.addOnCalls + 1] = { fn = "DoesAddOnExist", name = name }
+    return MOCK.addOns[name] ~= nil
+end
+function C_AddOns.GetAddOnMetadata(name, field)
+    MOCK.addOnCalls[#MOCK.addOnCalls + 1] = { fn = "GetAddOnMetadata", name = name, field = field }
+    local meta = MOCK.addOns[name]
+    if not meta then return nil end
+    return meta[field]
+end
+function MOCK_SET_ADDON(name, meta)
+    MOCK.addOns[name] = meta
+end
+
 -- Native chat-logging toggle (ADR 0193). The addon's PLAYER_LOGIN handler enables WoW's
 -- native chat logger — the /chatlog API — with a guarded `if LoggingChat then LoggingChat(true)
 -- end` (mirroring the sibling `if GuildRoster then GuildRoster() end`), so `WoWChatLog.txt` is
@@ -6028,6 +6050,44 @@ class Addon:
             self.g.C_AddOns = None
         else:
             raise ValueError(f"unknown level {level!r} (expected function/namespace)")
+
+    # installed-addon queries (ADR 0427) -------------------------------------
+    def set_installed_addon(self, name: str, version: str | None = None, **metadata) -> None:
+        """Stage `name` as an installed addon: `C_AddOns.DoesAddOnExist(name)` answers true
+        and `C_AddOns.GetAddOnMetadata(name, "Version")` answers `version` (``None`` = the
+        addon is installed but its toc states no Version; ``""`` answers the empty string).
+        Other toc fields come from `metadata`. An unstaged name stays not installed."""
+        fields = dict(metadata)
+        if version is not None:
+            fields["Version"] = version
+        self.g.MOCK_SET_ADDON(name, self.lua.table_from(fields))
+
+    def remove_addon_metadata_api(self, level: str) -> None:
+        """``"DoesAddOnExist"`` / ``"GetAddOnMetadata"``: nil that one `C_AddOns` function;
+        ``"namespace"``: nil the global `C_AddOns` itself (a client lacking the calls)."""
+        if level in ("DoesAddOnExist", "GetAddOnMetadata"):
+            self.g.C_AddOns[level] = None
+        elif level == "namespace":
+            self.g.C_AddOns = None
+        else:
+            raise ValueError(f"unknown level {level!r}")
+
+    def addon_calls(self) -> list[tuple]:
+        """Every `C_AddOns.DoesAddOnExist` / `GetAddOnMetadata` call so far, in call order:
+        ``("DoesAddOnExist", name)`` or ``("GetAddOnMetadata", name, field)``."""
+        raw = _to_py(self.g.MOCK.addOnCalls)
+        if not isinstance(raw, dict):
+            return []
+        out = []
+        for k in sorted(raw):
+            c = raw[k]
+            out.append((c["fn"], c["name"]) if c["fn"] == "DoesAddOnExist"
+                       else (c["fn"], c["name"], c["field"]))
+        return out
+
+    def addon_metadata_calls(self) -> list[tuple[str, str]]:
+        """Just the `(name, field)` of each `GetAddOnMetadata` call, in call order."""
+        return [(c[1], c[2]) for c in self.addon_calls() if c[0] == "GetAddOnMetadata"]
 
     def addon_interface_version_calls(self) -> list[str]:
         """Every addon name passed to `C_AddOns.GetAddOnInterfaceVersion` so far."""

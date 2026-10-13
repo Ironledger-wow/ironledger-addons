@@ -339,6 +339,44 @@ end
 -- loads, so a step run in the terminal reads as current after a /reload.
 CaptureWalk.hostSteps = {}
 
+-- A step that follows addons (ADR 0427 D4) is judged by what the client reports for each
+-- followed addon, never by the running build: Not installed, then Cannot be read, then Never
+-- run (no addon has a recorded version), then Out of date, else Current. A client without
+-- the C_AddOns calls cannot be asked, so it reads as Cannot be read.
+local function addonStepStatus(addons)
+    local api = C_AddOns
+    local exists = type(api) == "table" and api.DoesAddOnExist
+    local metadata = type(api) == "table" and api.GetAddOnMetadata
+    local installed, unreadable, recorded, differs = true, false, false, false
+    for _, addon in ipairs(addons) do
+        local ok, found = false, nil
+        if exists then ok, found = pcall(exists, addon.name) end
+        if not (ok and found) then
+            installed = false
+        else
+            local version
+            if metadata then
+                local okMeta, value = pcall(metadata, addon.name, "Version")
+                if okMeta then version = value end
+            end
+            if type(version) ~= "string" or version == "" then
+                unreadable = true
+            elseif addon.version ~= version then
+                differs = true
+            end
+        end
+        if addon.version then recorded = true end
+    end
+    if not exists then
+        return "Cannot be read", false
+    end
+    if not installed then return "Not installed", false end
+    if unreadable then return "Cannot be read", false end
+    if not recorded then return "Never run", true end
+    if differs then return "Out of date", true end
+    return "Current", false
+end
+
 function CaptureWalk.buildHostSteps()
     local catalog = CaptureWalkHostSteps
     local entry = type(catalog) == "table" and catalog[(GetBuildInfo())] or nil
@@ -355,13 +393,20 @@ function CaptureWalk.buildHostSteps()
         y = y - 30
     end
     for _, step in ipairs(entry.steps) do
-        local current = step.build == build
-        local status = current and (COLOUR_CURRENT .. "Current|r")
-            or (COLOUR_STALE .. (step.build and "Out of date" or "Never run") .. "|r")
+        local current, label, showCommand
+        if type(step.addons) == "table" and #step.addons > 0 then
+            label, showCommand = addonStepStatus(step.addons)
+            current = label == "Current"
+        else
+            current = step.build == build
+            label = current and "Current" or (step.build and "Out of date" or "Never run")
+            showCommand = not current
+        end
+        local status = (current and COLOUR_CURRENT or COLOUR_STALE) .. label .. "|r"
         local line = newText(window, 16, y, 300)
         line:SetText(step.title .. ": " .. status)
         y = y - 14
-        if not current then
+        if showCommand then
             -- A command wraps to at most two lines at this width; room for two is kept.
             local cmd = newText(window, 24, y, 292)
             cmd:SetText("|cffaaaaaa" .. step.command .. "|r")
