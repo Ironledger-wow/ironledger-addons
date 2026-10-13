@@ -163,8 +163,6 @@ end
 -- Several random-property variants of the same base item collapse to v4keys that
 -- differ only past the base id, but a link with NO link at all never reaches this at
 -- all -- the caller falls back to `"i" .. itemID`.
-local LEGACY_TIMELEFT_POSITION = { Short = 1, Medium = 2, Long = 3, VeryLong = 4 }
-
 local function itemLinkToV4Key(itemLink)
     if type(itemLink) ~= "string" then return nil end
     local short = itemLink:match("^|[^|]+|H([^|]+)|")
@@ -179,16 +177,13 @@ local function itemLinkToV4Key(itemLink)
     return short
 end
 
--- Map the modern client's `Enum.AuctionHouseTimeLeftBand` raw answer onto AHDB's own
--- legacy 1-4 encoding BY NAME -- never arithmetic on the raw value, which the client
--- is free to renumber at any time. Absent enum, or a raw value matching no named
--- band, encodes as 0 (an empty data-blob field).
+-- ADR 0421 D1: the replicate call answers the legacy 1-4 scale directly (1 = under
+-- 30 min ... 4 = over 12 h), so a raw 1, 2, 3 or 4 passes through unchanged. Anything
+-- else (nil, 0, an out-of-range or non-number answer) encodes as 0, an empty data-blob
+-- field. No `Enum.AuctionHouseTimeLeftBand` read: that enum names a different scale.
 local function replicateTimeLeftToLegacy(raw)
-    if raw == nil then return 0 end
-    local enum = Enum and Enum.AuctionHouseTimeLeftBand
-    if type(enum) ~= "table" then return 0 end
-    for name, position in pairs(LEGACY_TIMELEFT_POSITION) do
-        if enum[name] == raw then return position end
+    if type(raw) == "number" and (raw == 1 or raw == 2 or raw == 3 or raw == 4) then
+        return raw
     end
     return 0
 end
@@ -811,6 +806,7 @@ local function finishScanRead(rs)
         shortChar = charName,
         count = recordedCount,
         itemsCount = #rs.groupOrder,
+        timeLeftRule = 1,   -- ADR 0421 D2: time left is the legacy band the call answers
         dataFormatVersion = 6,
         dataFormatInfo = DATA_FORMAT_INFO,
         data = dataBlob,
