@@ -222,7 +222,7 @@ local SCHEMA_VERSION = 105  -- ADR 0415: defense is read from UnitDefenseSkill (
 -- (64) ADR 0348 D1: a recreated character (same Realm.Name, new guid)
 -- starts a fresh entry instead of inheriting the old one's sections.
 -- (63) ADR 0345: account-wide ["itemTooltips"] section (in-client captured item tooltips)
--- + the ItemCatalog.lua toc load order.
+-- (the generated item list this entry once needed is retired, ADR 0412).
 
 -- ADR 0342: a character's name is the client's FULL name (given name plus any surname),
 -- never UnitName's first return, which drops the surname. showServer=false keeps the

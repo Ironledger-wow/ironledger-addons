@@ -47,16 +47,15 @@ def addon_dir() -> Path:
 
 def addon_files_from_toc() -> list[Path]:
     """The CharacterTracker `.lua` files the toc lists, in toc order (ADR 0336 D10), as paths.
-    Comment (`#`) and blank lines are skipped, and so is `ItemCatalog.lua`: the harness stages
-    that global itself through `item_catalog=` (ADR 0345), so executing the real generated
-    file would shadow it."""
+    Comment (`#`) and blank lines are skipped, and so is `CurrencyCatalog.lua` (the harness
+    stages that global itself through `currency_catalog=`)."""
     out = []
     for line in _TOC.read_text().splitlines():
         line = line.strip()
         if not line or line.startswith("#") or not line.endswith(".lua"):
             continue
-        if line in ("ItemCatalog.lua", "CurrencyCatalog.lua"):
-            continue   # ADR 0396: `currency_catalog=` stages the global, like `item_catalog=`
+        if line == "CurrencyCatalog.lua":
+            continue   # ADR 0396: `currency_catalog=` stages the global
         # ADR 0381: a toc entry may use backslash separators (`Libs\LibStub\LibStub.lua`);
         # they become path segments, walked through the Libs symlink (never `.resolve()`d).
         out.append(_ADDON.parent.joinpath(*line.split("\\")))
@@ -71,10 +70,8 @@ _CAPTUREWALK_TOC = _CAPTUREWALK_DIR / "CaptureWalk.toc"
 
 def capture_walk_files_from_toc() -> list[Path]:
     """The CaptureWalk `.lua` files its toc lists, in toc order (ADR 0377), as paths.
-    `ItemCatalog.lua` is skipped for the same reason `addon_files_from_toc` skips it: the
-    harness stages `CharacterTrackerItemCatalog` itself (`item_catalog=`), and the real file is
-    generated and gitignored (absent on a fresh clone). `HostSteps.lua` (ADR 0382) is skipped
-    for the same reason: it is generated from the operator's database. A missing toc is NOT papered over:
+    `HostSteps.lua` (ADR 0382) is skipped: it is generated from the operator's database and
+    gitignored (absent on a fresh clone). A missing toc is NOT papered over:
     reading it raises, so a spec booting `capture_walk=True` before the addon exists reds
     on the missing file."""
     out = []
@@ -82,7 +79,7 @@ def capture_walk_files_from_toc() -> list[Path]:
         line = line.strip()
         if not line or line.startswith("#") or not line.endswith(".lua"):
             continue
-        if line in ("ItemCatalog.lua", "HostSteps.lua"):
+        if line == "HostSteps.lua":
             continue
         out.append(_CAPTUREWALK_DIR.joinpath(*line.split("\\")))
     return out
@@ -2143,6 +2140,43 @@ C_Item.GetItemInfo = function(id)
     if sp == nil then return _baseCItemGetItemInfo(id) end
     local name, link = _baseCItemGetItemInfo(id)
     return name, link, nil, nil, nil, nil, nil, nil, nil, nil, sp
+end
+
+-- ── item facts (ADR 0412 harness addition) ─────────────────────────────────────────────────
+-- `C_Item.GetItemInfo` / `GetItemInfo` answer the 12 positional returns for an id a spec staged
+-- through `set_item_facts`: name, link, rarity, itemLevel, itemMinLevel, itemType, itemSubType,
+-- itemStackCount, itemEquipLoc, itemTexture, sellPrice, classID. The slots the walk must NOT read
+-- carry decoy values (rarity 55, texture 77, classID 66) so an off-by-one read shows. A nil fact
+-- is a nil slot; an id staged through `set_item_facts_error` raises. Checked FIRST (outermost).
+MOCK.itemFacts = {}
+MOCK.itemFactsErr = {}
+function MOCK_SET_ITEM_FACTS(id, itemLevel, minLevel, stack, sellPrice)
+    MOCK.itemFacts[id] = { itemLevel = itemLevel, minLevel = minLevel, stack = stack,
+                           sellPrice = sellPrice }
+    MOCK.itemFactsErr[id] = nil
+end
+function MOCK_SET_ITEM_FACTS_ERROR(id) MOCK.itemFactsErr[id] = true end
+local function _factsRow(id)
+    if MOCK.itemFactsErr[id] then error("GetItemInfo (mock item facts error)", 0) end
+    return MOCK.itemFacts[id]
+end
+local function _factsName(id)
+    local meta = MOCK.itemMeta and MOCK.itemMeta[id]
+    return (meta and meta.name) or MOCK.itemNames[id]
+end
+local _prevGetItemInfo = GetItemInfo
+function GetItemInfo(id)
+    local f = _factsRow(id)
+    if not f then return _prevGetItemInfo(id) end
+    return _factsName(id), MOCK.itemLinks[id], 55, f.itemLevel, f.minLevel, "DecoyType",
+           "DecoySubType", f.stack, "INVTYPE_DECOY", 77, f.sellPrice, 66
+end
+local _prevCItemGetItemInfo = C_Item.GetItemInfo
+C_Item.GetItemInfo = function(id)
+    local f = _factsRow(id)
+    if not f then return _prevCItemGetItemInfo(id) end
+    return _factsName(id), MOCK.itemLinks[id], 55, f.itemLevel, f.minLevel, "DecoyType",
+           "DecoySubType", f.stack, "INVTYPE_DECOY", 77, f.sellPrice, 66
 end
 
 -- ── sent-mail ledger surface (ADR 0337 harness additions) ────────────────────────────────
@@ -5336,14 +5370,25 @@ class Addon:
     def __init__(self, client: str = "classic_era",
                  addon_path: Path | list[Path] | None = None,
                  saved_vars: dict | None = None, cvars: dict | None = None,
-                 item_catalog: dict[str, "list[int] | str"] | None = None,
+                 item_list: "list[int] | None" = None,
+                 item_list_receipt: "str | None" = "current",
                  absent_api: tuple = (), absent_events: tuple = (),
                  restricted_events: tuple = (), present_api: tuple = (),
                  capture_walk: bool = False, start_walk: bool = False,
                  known_events: tuple = (), capture_walk_only: bool = False,
                  defer_addon_loaded: bool = False,
                  currency_catalog: dict[str, "list[int] | str"] | None = None):
-        """`currency_catalog` (ADR 0396 harness addition): exactly the `item_catalog=` mechanism
+        """`item_list` / `item_list_receipt` (ADR 0412 harness addition, replacing the retired
+        `item_catalog=`): the finished Item list walk the item tooltip walk reads. `item_list` is a
+        list of item ids staged as `CaptureWalkDB.walks.item_list = {build = <running
+        "<version>.<build>">, shape = 1, count = n, data = {[id] = {classId = 0, subClassId = 0,
+        equipLoc = "", icon = 1}}}` (merged into `saved_vars`, which still wins on a clash), and
+        `item_list_receipt` names the receipt staged beside it: `"current"` (default) the
+        receipt on the running build at the item_list kind's shape, `"old_build"` the same
+        receipt for build `1.60.1.60000`, `"old_shape"` the running build at shape 0, `None`
+        no receipt at all (a half-done walk). `item_list=None` stages nothing.
+
+        `currency_catalog` (ADR 0396 harness addition): the mechanism
         for the global `CharacterTrackerCurrencyCatalog = { ["<version>"] = "<csv>" }`, staged
         before the addon chunk runs (list -> comma-joined verbatim, str -> verbatim, `{}` ->
         an empty table, `None` -> the global left entirely undefined).
@@ -5363,7 +5408,7 @@ class Addon:
 
         `capture_walk` (ADR 0377): when True and no explicit `addon_path` is given, boot
         CharacterTracker's toc files THEN CaptureWalk's toc files into the one runtime
-        (`ItemCatalog.lua` skipped in both: `item_catalog=` stands in). `start_walk` (ADR
+        (`HostSteps.lua` skipped: it is generated). `start_walk` (ADR
         0377): when True, `login()` also calls `start_walk()` right after PLAYER_LOGIN, so a
         walk spec keeps its login-then-flush shape while the walk is started the way the
         engine now requires (explicitly). Both default False: every existing caller is
@@ -5429,19 +5474,7 @@ class Addon:
         — modelling the real client, where every CVar is already resolved before any
         addon's file runs. Defaults to `None` (nothing staged, so `GetCVar` reads nil for
         anything not set), so every pre-0319 caller is byte-for-byte unaffected.
-
-        `item_catalog` (ADR 0345 D1, harness addition): a `{"<version>": <ids>}` dict
-        staged as the global `CharacterTrackerItemCatalog = { ["<version>"] = "<csv>"}`
-        AFTER `cvars` and BEFORE the addon chunk executes (`saved_vars`, by contrast, now
-        stages AFTER the chunk — see its own paragraph above) — modelling the toc's D6
-        load order (`ItemCatalog.lua` before `CharacterTracker.lua`) without a
-        second addon file. `<ids>` is either a `list[int]` (comma-joined, ascending as
-        given — no sorting/dedup done by the harness, so a spec can stage duplicates or
-        an out-of-order list deliberately) or a raw `str` (staged VERBATIM, letting a
-        spec model a malformed/hand-edited catalog string — trailing comma, non-numeric
-        token). Defaults to `None`: `CharacterTrackerItemCatalog` is left entirely
-        undefined, modelling a client with no generated catalog file at all (D1: "a
-        client with no list walks nothing")."""
+        """
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         self.lua.execute(_PRELUDE)
         profile = load_client_profile(client)
@@ -5498,14 +5531,8 @@ class Addon:
         if cvars:
             for name, value in cvars.items():
                 self.lua.globals().MOCK_SET_CVAR(name, value)
-        if item_catalog is not None:
-            entries = []
-            for version, ids in item_catalog.items():
-                csv = ids if isinstance(ids, str) else ",".join(str(i) for i in ids)
-                entries.append('["%s"] = "%s"' % (version, csv))
-            self.lua.execute(
-                "CharacterTrackerItemCatalog = {%s}" % ", ".join(entries)
-            )
+        if item_list is not None:
+            saved_vars = self._with_item_list(saved_vars, build, item_list, item_list_receipt)
         if currency_catalog is not None:
             entries = []
             for version, ids in currency_catalog.items():
@@ -5540,6 +5567,45 @@ class Addon:
                 self.lua.globals()[name] = self._py_to_lua(value)
         if not defer_addon_loaded:
             self._fire_addon_loaded()
+
+    # ADR 0412 harness addition: the finished Item list walk the tooltip walk reads ---------
+    ITEM_LIST_SHAPE = 1          # the item_list kind's shape (a receipt at another reads old)
+    ITEM_LIST_OLD_BUILD = "1.60.1.60000"
+
+    @staticmethod
+    def _item_list_record(running_build: str, ids, shape: int = 1) -> dict:
+        data = {i: {"classId": 0, "subClassId": 0, "equipLoc": "", "icon": 1} for i in ids}
+        return {"build": running_build, "shape": shape, "count": len(data), "data": data}
+
+    @staticmethod
+    def _item_list_receipt_record(build_key: str, shape: int, n: int) -> dict:
+        return {"build": build_key, "shape": shape, "total": n, "stored": n,
+                "finishedAt": 1000, "seconds": 9}
+
+    @classmethod
+    def _with_item_list(cls, saved_vars, profile_build: dict, ids, receipt) -> dict:
+        """`saved_vars` plus `CaptureWalkDB.walks.item_list` (and its receipt) for `ids`, merged
+        beneath the caller's own `CaptureWalkDB` entries (theirs win on a clash)."""
+        running = "%s.%s" % (profile_build.get("version"), profile_build.get("build"))
+        ids = list(ids)
+        walks = {"item_list": cls._item_list_record(running, ids, cls.ITEM_LIST_SHAPE)}
+        receipts = {}
+        if receipt == "current":
+            receipts["item_list"] = cls._item_list_receipt_record(
+                running, cls.ITEM_LIST_SHAPE, len(ids))
+        elif receipt == "old_build":
+            receipts["item_list"] = cls._item_list_receipt_record(
+                cls.ITEM_LIST_OLD_BUILD, cls.ITEM_LIST_SHAPE, len(ids))
+        elif receipt == "old_shape":
+            receipts["item_list"] = cls._item_list_receipt_record(running, 0, len(ids))
+        elif receipt is not None:
+            raise ValueError("item_list_receipt must be 'current', 'old_build', 'old_shape' or None")
+        merged = dict(saved_vars or {})
+        db = dict(merged.get("CaptureWalkDB") or {})
+        db["walks"] = {**walks, **(db.get("walks") or {})}
+        db["receipts"] = {**receipts, **(db.get("receipts") or {})}
+        merged["CaptureWalkDB"] = db
+        return merged
 
     def _addon_files(self) -> list[Path]:
         """`self._addon_path` normalized to a list (ADR 0323 harness addition 1): a bare
@@ -6496,37 +6562,58 @@ class Addon:
         info = self.g.GetBuildInfo()
         return info[0] if isinstance(info, tuple) else info
 
-    def _catalog_ids(self) -> list[int] | None:
-        """The ids the staged `CharacterTrackerItemCatalog[<running version>]` lists (positive
-        integers, deduplicated, in order), or None when there is no such list."""
-        cat = self.g.CharacterTrackerItemCatalog
-        if cat is None:
+    def _item_list_ids(self) -> list[int] | None:
+        """The ids the Item list walk's stored record holds (positive integer keys of
+        `CaptureWalkDB.walks.item_list.data`, ascending), or None when there is no such record."""
+        db = self.g.CaptureWalkDB
+        walks = db["walks"] if db is not None else None
+        rec = walks["item_list"] if walks is not None else None
+        data = rec["data"] if rec is not None else None
+        if data is None or lupa.lua_type(data) != "table":
             return None
-        csv = cat[self._catalog_version()]
-        if not isinstance(csv, str):
-            return None
-        out, seen = [], set()
-        for tok in csv.split(","):
-            tok = tok.strip()
-            if tok.isdigit() and int(tok) > 0 and int(tok) not in seen:
-                seen.add(int(tok))
-                out.append(int(tok))
-        return out
+        out = []
+        for k in data.keys():
+            if isinstance(k, (int, float)) and not isinstance(k, bool) \
+                    and k > 0 and k == int(k):
+                out.append(int(k))
+        return sorted(set(out))
+
+    def set_item_list(self, ids, receipt: str | None = "current") -> None:
+        """Replace the finished Item list walk (ADR 0412 D1) with `ids` as the keys of
+        `CaptureWalkDB.walks.item_list.data` (junk keys reach the list reader as given), on the
+        CURRENTLY running build (so call it again after `set_build_info`). `receipt` is as for
+        `item_list_receipt=` (`"current"`, `"old_build"`, `"old_shape"` or None for none)."""
+        info = self.g.GetBuildInfo()
+        running = "%s.%s" % (info[0], info[1])
+        ids = list(ids)
+        self.lua.execute(
+            "CaptureWalkDB = CaptureWalkDB or {}\n"
+            "CaptureWalkDB.walks = CaptureWalkDB.walks or {}\n"
+            "CaptureWalkDB.receipts = CaptureWalkDB.receipts or {}")
+        data = self.lua.table()
+        for i in ids:
+            data[i] = True
+        rec = self.lua.table_from({"build": running, "shape": self.ITEM_LIST_SHAPE,
+                                   "count": len(ids)})
+        rec["data"] = data
+        db = self.g.CaptureWalkDB
+        db["walks"]["item_list"] = rec
+        staged = self._with_item_list({}, {"version": info[0], "build": info[1]}, [], receipt)
+        r = staged["CaptureWalkDB"]["receipts"].get("item_list")
+        if r is not None:
+            r = dict(r, total=len(ids), stored=len(ids))
+        db["receipts"]["item_list"] = self.lua.table_from(r) if r is not None else None
 
     def start_walk(self, ids=None):
         """Start the item tooltip walk the way CaptureWalk's Start button does (ADR 0382 D2: the
-        walk is CaptureWalk's own; `CharacterTrackerWalkAPI` no longer exists). With `ids`, the
-        staged catalog entry for the running client version is first REPLACED by those ids
-        (comma-joined verbatim, so a junk token reaches the list parser); with `ids=None` the
-        staged catalog is walked as it stands. Returns nothing: the caller reads
-        `walk_state()` / `capturewalk_view()`."""
+        walk is CaptureWalk's own). With `ids`, the finished Item list walk is first REPLACED
+        by those ids (:meth:`set_item_list`, a current receipt); with `ids=None` the staged
+        list is walked as it stands. Returns nothing: the caller reads `walk_state()` /
+        `capturewalk_view()`."""
         cw = self.g.CaptureWalk
         assert cw is not None, "CaptureWalk is not booted (use capture_walk=True)"
         if ids is not None:
-            csv = ",".join(str(i) for i in ids)
-            self.lua.execute(
-                "CharacterTrackerItemCatalog = CharacterTrackerItemCatalog or {}\n"
-                "CharacterTrackerItemCatalog[(GetBuildInfo())] = %r" % csv)
+            self.set_item_list(ids)
         cw.startKind("item_tooltips")
 
     def pause_walk(self) -> None:
@@ -6539,8 +6626,8 @@ class Addon:
         self.g.CaptureWalk.stopKind("item_tooltips")
 
     def catalog_ids(self) -> list[int] | None:
-        """(ADR 0382 kept) The ids the staged catalog lists for the running version."""
-        return self._catalog_ids()
+        """The ids the Item list walk's record holds (ADR 0412 D1), ascending, or None."""
+        return self._item_list_ids()
 
     def walk_state(self, kind_id: str = "item_tooltips") -> dict:
         """`CaptureWalk.viewModel(kind_id)` as a Python dict: the engine counts (`state`,
@@ -10294,6 +10381,20 @@ end
         ``a.g.MOCK.SECRET_VALUE``) passes through."""
         self.g.MOCK_SET_ITEM_META(item_id, name, quality, icon)
 
+    def set_item_facts(self, item_id: int, item_level=None, min_level=None, stack=None,
+                       sell_price=None) -> None:
+        """Back ``C_Item.GetItemInfo(item_id)`` (and the legacy global) with the full 12-slot
+        answer whose 4th, 5th, 8th and 11th returns are `item_level`, `min_level`, `stack` and
+        `sell_price` (ADR 0412). ``None`` leaves that slot nil (the client did not answer it); a
+        raw value (``a.g.MOCK.SECRET_VALUE``, a string, a boolean) passes through. Every other
+        slot is a decoy (rarity 55, texture 77, classID 66) so a read of a neighbouring return
+        shows; the name slot is whatever :meth:`set_item_meta` staged."""
+        self.g.MOCK_SET_ITEM_FACTS(item_id, item_level, min_level, stack, sell_price)
+
+    def set_item_facts_error(self, item_id: int) -> None:
+        """Make ``C_Item.GetItemInfo(item_id)`` (and the legacy global) RAISE from here on."""
+        self.g.MOCK_SET_ITEM_FACTS_ERROR(item_id)
+
     def set_item_use_spell(self, item_id: int, spell_id, name: str = "Spell") -> None:
         """Register ``C_Item.GetItemSpell(item_id)`` -> ``(name, spell_id)`` (``spell_id``
         ``None`` allowed: answers ``(name, nil)``) and, for a real spell id, stage the spell
@@ -10571,7 +10672,8 @@ def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
                player_race: str | None = None,
                player_surname: str | None = None,
                player_sex: int | None = None,
-               item_catalog: dict[str, "list[int] | str"] | None = None,
+               item_list: "list[int] | None" = None,
+               item_list_receipt: "str | None" = "current",
                saved_vars: dict | None = None,
                absent_api: tuple = (), absent_events: tuple = (),
                restricted_events: tuple = (), present_api: tuple = (),
@@ -10587,13 +10689,14 @@ def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
     entirely (ADR 0211 sync-fallback case) — see ``Addon.__init__`` (ADR 0321 D6;
     replaces the retired ``c_timer=False`` flag). `player_race` (ADR 0339 harness
     addition 4) forwards to the internal `add_unit`; defaults to `None`, so every
-    existing spec keeps capturing no race at all. `item_catalog` / `saved_vars` (ADR
+    existing spec keeps capturing no race at all. `item_list` / `saved_vars` (ADR
     0345 harness addition) forward verbatim to `Addon.__init__`, both defaulting to
     `None` — every existing caller (neither kwarg given) is byte-for-byte unaffected;
     a test that needs one gets a player unit set up for free (login() otherwise fires
     unrelated captures — e.g. the periodic money ticker — that need `player` to
     resolve, independent of whatever this ADR's own facet is doing)."""
-    a = Addon(client=client, item_catalog=item_catalog, saved_vars=saved_vars,
+    a = Addon(client=client, item_list=item_list, item_list_receipt=item_list_receipt,
+              saved_vars=saved_vars,
               absent_api=absent_api, absent_events=absent_events,
               restricted_events=restricted_events, present_api=present_api,
               capture_walk=capture_walk, start_walk=start_walk,

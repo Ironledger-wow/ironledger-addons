@@ -6,10 +6,7 @@
 -- status row per kind, the Start / Pause / Stop buttons, a `/walk` slash command, a minimap
 -- button, the freshness of each kind and the terminal steps. It depends on no other addon.
 --
--- The generated `ItemCatalog.lua` (loaded before this file, and absent on a fresh clone)
--- stages `CharacterTrackerItemCatalog[<client version>] = "id,id,..."`, the item tooltip
--- walk's list; a missing catalog just makes that kind unavailable. Globals only, never the
--- vararg addon name.
+-- Globals only, never the vararg addon name.
 
 -- issue #72: the real client assigns an addon's SavedVariables globals only AFTER its
 -- files have finished executing, immediately before firing `ADDON_LOADED` -- so
@@ -38,6 +35,7 @@ local STATE_TEXT = {
     idle = "Not started", running = "Running", paused = "Paused",
     paused_combat = "Paused (combat)", stopped = "Stopped", done = "Done",
     unavailable = "Unavailable on this client",
+    no_answer = "No answer from this client",
 }
 
 local function isActive(state)
@@ -122,14 +120,18 @@ function CaptureWalk.viewModel(id)
     end
     return {
         title = kind.title, available = available, state = state,
-        stateText = (state == "unavailable" and kind.unavailableText) or STATE_TEXT[state] or "",
+        stateText = (state == "unavailable" and kind.unavailableText)
+            or (state == "running" and s.noAnswer
+                and string.format("No answer yet (id %d)", s.lastId or 0))
+            or STATE_TEXT[state] or "",
         alreadyStored = s.alreadyStored or 0,
         skipped = skipped, skipText = skipText, elapsed = elapsed, eta = eta,
         total = s.total or 0, captured = s.captured or 0, finished = finished,
         remaining = remaining,
         fresh = fresh, freshText = CaptureWalk.FRESH_TEXT[fresh] or "", native = kind.native,
         canStart = available and not otherActive
-            and (state == "idle" or state == "stopped" or state == "done"),
+            and (state == "idle" or state == "stopped" or state == "done"
+                or state == "no_answer"),
         canPause = active, canStop = active,
         pauseLabel = state == "paused" and "Resume" or "Pause",
     }

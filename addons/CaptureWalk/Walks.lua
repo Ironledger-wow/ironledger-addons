@@ -112,6 +112,11 @@ local function finish(state)
     run.state = state
     if state == "done" then
         local db = root()
+        -- ADR 0413 D4: an id-range walk replaces the held record only here, with its receipt.
+        if run.buffer then
+            db.walks[run.kind.id] = { build = run.buildKey, shape = run.kind.shape,
+                startedAt = run.startedAt, data = run.buffer.data, count = run.buffer.count }
+        end
         db.receipts[run.kind.id] = {
             build = buildKey(), shape = run.kind.shape, total = run.total,
             stored = run.captured, finishedAt = time(), seconds = run.banked,
@@ -133,7 +138,7 @@ runner:SetScript("OnUpdate", function()
     if not run.segment then run.segment = now() end
     local kind = run.kind
     local batch = kind.batch or 25
-    local walk = root().walks[kind.id]
+    local walk = run.buffer or root().walks[kind.id]
     local function store(key, record)
         if record ~= nil then
             if walk.data[key] == nil then walk.count = (walk.count or 0) + 1 end
@@ -156,6 +161,12 @@ runner:SetScript("OnUpdate", function()
                 run.lastHit = i
             end
             run.i = i + 1
+            -- ADR 0413 D1: with history and no hit, the walk stops at the bound, no receipt.
+            if run.floor > 0 and run.lastHit == 0 and i > run.floor + run.gapLimit then
+                run.total = i
+                finish("no_answer")
+                return
+            end
             local limit = math.max(run.gapLimit, run.maxGap)
             if run.gapLimit == 0 then limit = math.max(limit, run.lastHit) end
             if i > run.floor and run.lastHit > 0 and i - run.lastHit > limit then
@@ -228,7 +239,7 @@ function W.start(kind)
     if not ok or type(total) ~= "number" then return end
     local db = root()
     local prior = db.walks[kind.id]
-    if not (kind.accumulate and type(prior) == "table" and prior.build == buildKey()
+    if not kind.idRange and not (kind.accumulate and type(prior) == "table" and prior.build == buildKey()
             and type(prior.data) == "table") then
         db.walks[kind.id] = { build = buildKey(), shape = kind.shape, startedAt = time(),
             data = {}, count = 0 }
@@ -239,6 +250,8 @@ function W.start(kind)
         local floor, gap = W.history(kind, prior)
         run.idRange, run.floor, run.gapLimit = true, floor, gap
         run.lastHit, run.maxGap = 0, 0
+        run.buffer = { data = {}, count = 0 }
+        run.buildKey, run.startedAt = buildKey(), time()
         run.total = floor + gap
         runner:Show()
         return
@@ -279,25 +292,29 @@ function W.state(kind)
         remaining = math.max(run.total - (run.i - 1), 0), captured = run.captured,
         alreadyStored = run.captured, activeSeconds = active, skipped = {},
         errors = run.errors,
+        noAnswer = run.idRange and run.floor == 0 and run.lastHit == 0 or false,
+        lastId = run.i - 1,
     }
 end
 
 -- ── kind: item tooltips (ADR 0345, 0374, 0376; moved here by ADR 0382 D2) ──────
--- Walks the generated item list (`CharacterTrackerItemCatalog[<client version>]`), reading
--- each item's rendered tooltip through the embedded library's completeness engine once the
--- client has cached the item's data. Its own 0.2 s C_Timer ticker drives it: each tick
+-- Walks the finished Item list walk's ids (`CaptureWalkDB.walks.item_list.data`, ADR 0412
+-- D1), reading each item's rendered tooltip through the embedded library's completeness
+-- engine once the client has cached the item's data. Its own 0.2 s C_Timer ticker drives it: each tick
 -- re-checks the still-pending ids and requests up to BATCH_SIZE new ones. Out of combat and
 -- not operator-paused only; combat ticks and paused ticks never advance the library's clock.
 --
--- Storage: CaptureWalkDB.walks.item_tooltips = { build = "<version>.<build>", shape = 1,
--- count, data = { [itemID] = { lines, name, quality, icon } }, skipped = { [itemID] = reason },
+-- Storage: CaptureWalkDB.walks.item_tooltips = { build = "<version>.<build>", shape = 2,
+-- count, data = { [itemID] = { lines, name, quality, icon, itemLevel, reqLevel, stack,
+-- sellPrice } } (the four facts from C_Item.GetItemInfo, left out when it does not answer
+-- a number, ADR 0412 D3), skipped = { [itemID] = reason },
 -- strings = { values, missing } } (the client strings the checks compared against, written at
 -- each Start). A Start on the same build resumes: an id already stored is neither requested
 -- nor read again. A Start on a new build replaces the record. A finished whole list writes
 -- the receipt; a stopped or paused walk writes none.
 do
     local BATCH_SIZE = 10             -- ids requested per tick (0374 R6)
-    local SHAPE = 1
+    local SHAPE = 2
     local SKIP_REASONS = { "placeholder", "spell", "unstable", "no_tooltip", "not_found",
                            "not_loaded" }
     local lib = LibStub and LibStub("LibCaptureTooltip-1.0", true) or nil
@@ -340,18 +357,55 @@ do
         return buildNumber ~= nil
     end
 
-    -- The list for the running client version: its csv when it names at least one id, else
-    -- nil (no list, or nothing but junk, is unavailable: never a zero-read walk). The last
-    -- answer is kept, so a long list is parsed once, not on every repaint.
-    local lastCsv, lastHasIds = nil, false
-    local function listFor(version)
-        local catalog = CharacterTrackerItemCatalog
-        local csv = type(catalog) == "table" and catalog[version] or nil
-        if type(csv) ~= "string" then return nil end
-        if csv ~= lastCsv then
-            lastCsv, lastHasIds = csv, #CaptureWalk.parseList(csv) > 0
+    -- The item list (ADR 0412 D1): the ascending positive integer ids the Item list walk
+    -- holds, once that walk has a receipt AND a record on the running build at its shape and
+    -- the record names at least one id; otherwise nil (never a partial or another build's
+    -- list, never a zero-read walk).
+    local function itemListShape()
+        for _, kind in ipairs(kinds) do
+            if kind.id == "item_list" then return kind.shape end
         end
-        return lastHasIds and csv or nil
+        return nil
+    end
+
+    local function itemList()
+        local shape, build = itemListShape(), buildKey()
+        local db = root()
+        local receipt, walk = db.receipts.item_list, db.walks.item_list
+        if type(receipt) ~= "table" or receipt.build ~= build or receipt.shape ~= shape then
+            return nil
+        end
+        if type(walk) ~= "table" or walk.build ~= build or walk.shape ~= shape
+                or type(walk.data) ~= "table" then
+            return nil
+        end
+        local ids = {}
+        for key in pairs(walk.data) do
+            if type(key) == "number" and key > 0 and key == math.floor(key) then
+                ids[#ids + 1] = key
+            end
+        end
+        if #ids == 0 then return nil end
+        table.sort(ids)
+        return ids
+    end
+
+    -- The facts C_Item.GetItemInfo answers for an item (returns 4, 5, 8 and 11), a number
+    -- each or absent: 0 is an answer, anything else is not (ADR 0412 D3).
+    local function itemFacts(id)
+        local fn = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+        if type(fn) ~= "function" then return {} end
+        local ok, _, _, _, level, minLevel, _, _, stack, _, _, sellPrice = pcall(fn, id)
+        if not ok then return {} end
+        local out = {}
+        local function put(key, v)
+            if not isSecret(v) and type(v) == "number" then out[key] = v end
+        end
+        put("itemLevel", level)
+        put("reqLevel", minLevel)
+        put("stack", stack)
+        put("sellPrice", sellPrice)
+        return out
     end
 
     -- A fresh walk record for this walk's build, replacing whatever the walk held.
@@ -395,7 +449,10 @@ do
         if secret then return false end
         local w = record()
         if w.data[id] == nil then w.count = (tonumber(w.count) or 0) + 1 end
-        w.data[id] = { lines = mapped, name = meta.name, quality = meta.quality, icon = meta.icon }
+        local facts = itemFacts(id)
+        w.data[id] = { lines = mapped, name = meta.name, quality = meta.quality, icon = meta.icon,
+            itemLevel = facts.itemLevel, reqLevel = facts.reqLevel, stack = facts.stack,
+            sellPrice = facts.sellPrice }
         w.skipped[id] = nil   -- a stored capture supersedes a skip recorded earlier this build
         if walkIds[id] and not counted[id] then
             counted[id] = true
@@ -548,13 +605,13 @@ do
 
     CaptureWalk.register({
         id = "item_tooltips", title = "Item tooltips", shape = SHAPE, native = true,
-        skipCounts = true,
-        list = function(version)
-            if not gate() then return nil end
-            return listFor(version)
+        skipCounts = true, unavailableText = "Run the Item list walk first",
+        list = function()
+            if not gate() or itemList() == nil then return nil end
+            return "native"
         end,
         engine = {
-            start = function(ids) pcall(start, ids) end,
+            start = function() pcall(start, itemList()) end,
             pause = function()
                 if mode ~= "active" then return end
                 accrue()
