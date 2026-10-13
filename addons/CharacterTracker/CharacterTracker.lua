@@ -180,7 +180,8 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 106  -- ADR 0417: each saved Edit Mode layout also keeps its export string
+local SCHEMA_VERSION = 107  -- ADR 0419: the profile also keeps UnitRace's race id
+-- (106) ADR 0417: each saved Edit Mode layout also keeps its export string
 -- (105) ADR 0415: defense is read from UnitDefenseSkill (UnitDefense is absent on Forever)
 -- (104) ADR 0408 D5: a gold change may settle a run of pending collections
 -- (103) ADR 0394 ruling 8: the pet bar keeps the icon and label the client draws
@@ -1427,6 +1428,10 @@ local function entry()
     -- (localizedName, englishToken, raceID); keep the token, unguarded like its
     -- neighbours -- it's a core unit accessor on every client (ADR 0321's registry).
     c["race"] = select(2, UnitRace("player"))
+    -- Race id, UnitRace's 3rd return verbatim (ADR 0419 D1, amends 0339 D1): the token
+    -- cannot tell Skyborne's two variants apart (95 High Order, 96 Windshaper). Unguarded,
+    -- so a client with no third return removes a stored key (latest-wins).
+    c["race_id"] = select(3, UnitRace("player"))
     -- Sex, the client's own integer verbatim (ADR 0369 D1: 1 unknown, 2 male, 3 female),
     -- unguarded like race -- a core unit accessor on every client (ADR 0321's registry).
     -- It picks the race portrait; only 2 and 3 do.

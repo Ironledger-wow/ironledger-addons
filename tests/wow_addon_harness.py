@@ -315,11 +315,13 @@ function MOCK_LEAVE() MOCK.instance = nil end
 -- `surname` / `realm` (ADR 0342 harness addition 1) are two further trailing optional
 -- fields, stored verbatim; nil for every pre-0342 caller. They model the 70009 name split
 -- (UnitName's first value is the first name only) and the Era cross-realm shape.
+-- `race_id` (ADR 0419 harness addition) is a trailing 10th field, the client's numeric race id
+-- (UnitRace's 3rd return), nil for every pre-0419 caller.
 -- `sex` (ADR 0369 harness addition 1) is a trailing 9th field, stored VERBATIM (the
 -- client's own integer: 1 unknown, 2 male, 3 female) and nil for every pre-0369 caller.
-function MOCK_ADD_UNIT(unit, guid, name, class, level, race, surname, realm, sex)
+function MOCK_ADD_UNIT(unit, guid, name, class, level, race, surname, realm, sex, race_id)
     MOCK.units[unit] = { guid = guid, name = name, class = class, level = level, race = race,
-                         surname = surname, realm = realm, sex = sex }
+                         surname = surname, realm = realm, sex = sex, race_id = race_id }
     if unit ~= "player" then MOCK.groupNum = MOCK.groupNum + 1 end
 end
 -- Mutate an existing unit's level in place (e.g. drop the player's UnitLevel to a stale
@@ -755,10 +757,11 @@ function UnitFactionGroup(u) return MOCK.faction end
 -- client (D1), so unlike the togglable `api`-profile namespaces it is UNCONDITIONAL
 -- in `_PRELUDE`, beside its three neighbours above. Three returns, mirroring the real
 -- `UnitRace(unit) -> localizedName, englishToken, raceID`; only the 2nd (the token) is
--- ever read by the addon. Note Lua truthiness: an empty-string race is TRUTHY, so
+-- ever read by the addon -- until ADR 0419, which also reads the 3rd (`x.race_id`, nil
+-- when unset). Note Lua truthiness: an empty-string race is TRUTHY, so
 -- `x.race or nil` with `x.race == ""` evaluates to `""`, not nil -- an "answered
 -- empty" race survives distinct from a "never answered" (nil) one.
-function UnitRace(u) local x = MOCK.units[u]; return nil, (x and x.race or nil), nil end
+function UnitRace(u) local x = MOCK.units[u]; return nil, (x and x.race or nil), (x and x.race_id or nil) end
 -- `UnitSex` (ADR 0369 harness addition 2) -- a core unit accessor present on every client.
 -- `UnitSex(unit) -> 1 unknown | 2 male | 3 female`; nil here when the unit has none staged.
 function UnitSex(u) local x = MOCK.units[u]; return (x and x.sex or nil) end
@@ -6107,12 +6110,13 @@ class Addon:
 
     def add_unit(self, unit: str, guid: str, name: str, cls: str, level: int,
                  race: str | None = None, surname: str | None = None,
-                 realm: str | None = None, sex: int | None = None) -> None:
+                 realm: str | None = None, sex: int | None = None,
+                 race_id: int | None = None) -> None:
         """`sex` (ADR 0369 harness addition 3): trailing optional arg, verbatim, None by
         default. `race` (ADR 0339 harness addition 3): trailing optional arg forwarded to
         `MOCK_ADD_UNIT` verbatim (nil/None by default), so every existing 5-arg call
         site is unaffected. `surname` / `realm` (ADR 0342 harness addition 1) likewise."""
-        self.g.MOCK_ADD_UNIT(unit, guid, name, cls, level, race, surname, realm, sex)
+        self.g.MOCK_ADD_UNIT(unit, guid, name, cls, level, race, surname, realm, sex, race_id)
 
     def get_unit_name_calls(self) -> list[tuple[str, object]]:
         """Every `GetUnitName(unit, showRealm)` call so far as `(unit, showRealm)` in call
@@ -11013,6 +11017,7 @@ def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
                player_race: str | None = None,
                player_surname: str | None = None,
                player_sex: int | None = None,
+               player_race_id: int | None = None,
                item_list: "list[int] | None" = None,
                item_list_receipt: "str | None" = "current",
                saved_vars: dict | None = None,
@@ -11049,5 +11054,5 @@ def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
               loadouts_only=loadouts_only, cvars=cvars)
     a.g.MOCK_SET_REALM(realm)   # wire the advertised realm kwarg to GetRealmName()
     a.add_unit("player", player_guid, player_name, player_class, player_level, player_race,
-               player_surname, sex=player_sex)
+               player_surname, sex=player_sex, race_id=player_race_id)
     return a
