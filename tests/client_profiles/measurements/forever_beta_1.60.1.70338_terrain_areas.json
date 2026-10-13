@@ -1,0 +1,35 @@
+{
+  "_about": "Client-data measurement on the Forever beta install (wow_classic_beta 1.60.1.70338), 2026-10-12, by a throwaway read-only script over app.casc and app.wow_db2, taken for ADR 0420 before acceptance. It decodes the client's WorldMapOverlay DB2 (every row), the Map DB2 (WoWDBDefs Map.dbd, layout D43AFAC3) for each map a Zone UiMap's assignment names, each map's WDT MAID root ADT ids, and every root ADT's MCNK area id (header 0x34), grid index (0x04/0x08) and world corner (0x68). The Legacy criteria are the live database's account_legacy_criterion rows with criteria_type 43. decode_seconds includes downloading the terrain from the CDN (online=True); the ADTs were not in the local install.",
+  "product": "wow_classic_beta",
+  "build": "1.60.1.70338",
+  "maps_read": {
+    "map id -> WdtFileDataID": {
+      "0": 775971,
+      "1": 782779,
+      "2991": 7198644
+    }
+  },
+  "chunks_decoded": 459776,
+  "decode_seconds": 5569.7,
+  "findings": {
+    "corner_formula": "Every one of 459776 chunks has its world corner at X = (512 - chunk_y) * 33 1/3, Y = (512 - chunk_x) * 33 1/3, chunk_x = tile_x * 16 + IndexX, chunk_y = tile_y * 16 + IndexY (tile from the MAID entry index, row-major y then x); 0 mismatches.",
+    "criteria_resolve": "All 549 explore-area criteria of the 43 zone challenges name a WorldMapOverlay row that is present in the client's table with at least one nonzero AreaID (the map-art build currently writes areas for only 52 of them, issue #98). Example: overlay 262 (Explore Durotar, Orgrimmar) -> AreaID [1637].",
+    "terrain_coverage": "548 of 549 criteria have terrain chunks on a single map; no criterion's footprint spans two maps.",
+    "no_terrain": "Explore Tirisfal Glades (768), overlay 228, area 1497 Undercity: no terrain chunk carries the area on any map read. Undercity exists only inside its world model (WMO). No current-art overlay names area 1497 either.",
+    "mulgore_footprints": "Explore Mulgore (736), chunks per criterion overlay: 182: 727, 184: 36, 186: 60, 188: 37, 190: 194, 192: 40, 194: 27, 196: 554, 198: 39, 200: 50, 202: 160, 204: 37, 206: 130, 208: 135",
+    "world_model_area": "Undercity is held by a placed world model. WMOAreaTable (WoWDBDefs WMOAreaTable.dbd, file 1355528, layout C5A7B977, 52,623 rows) has 838 rows with AreaTableID 1497, on WMOIDs 1150 and 20736. Reading the MODF placements of map 0's obj0 ADTs for tiles x 28-35, y 26-33 (339 models, every one placed by file data id, MODF flag 0x8) and each model root's MOHD wmoID (offset 0x20), exactly one placement carries one of those WMOIDs: tile (30, 28), uniqueId 239598, root file 7675285, wmoID 20736, its MODF extents converted to world coordinates (X = 17066 2/3 - z, Y = 17066 2/3 - x) spanning X 1234 to 1882, Y 4 to 779, Z -85 to 196."
+  },
+  "raw": {
+    "criteria_overlay_missing_or_no_areas": [],
+    "criteria_without_terrain": [
+      [
+        768,
+        228,
+        [
+          1497
+        ]
+      ]
+    ],
+    "split_map_criteria": []
+  }
+}
