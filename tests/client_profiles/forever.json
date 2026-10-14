@@ -61,6 +61,7 @@
     "GetLootSlotInfo",
     "GetLootSlotLink",
     "GetLootSourceInfo",
+    "GetLootRollItemLink",
     "Constants.LegacyConsts",
     "C_Traits",
     "C_MajorFactions",

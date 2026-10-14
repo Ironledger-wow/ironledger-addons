@@ -2422,6 +2422,18 @@ function MOCK_LOOT_TEARDOWN() MOCK.loot = nil end
 function MOCK_LOOT_SECRET(field, flag) MOCK.lootSecret[field] = flag and true or nil end
 function MOCK_LOOT_ERR(name, flag) MOCK.lootErr[name] = flag and true or nil end
 
+-- ADR 0430 (rolled loot slot): GetLootRollItemLink(rollID), the roll's item link. Staged per roll
+-- id from Python (`Addon.start_loot_roll`); nil for an unstaged id. A staged value may be a
+-- string, nil, MOCK.SECRET_VALUE, or the sentinel "__error__" (the call raises). Togglable
+-- (`absent_api=("GetLootRollItemLink",)`); Forever lists it, Era does not.
+MOCK.rollLinks = {}
+function MOCK_ROLL_ITEM(rollID, link) MOCK.rollLinks[rollID] = link end
+function GetLootRollItemLink(rollID)
+    local v = MOCK.rollLinks[rollID]
+    if v == "__error__" then error("GetLootRollItemLink (mock roll error)", 0) end
+    return v
+end
+
 -- Crafting-frame reads the UNIT_SPELLCAST_SUCCEEDED craft handler queries (ADR 0121).
 -- All return nil while the corresponding frame is closed (MOCK.tradeskill / MOCK.craft
 -- nil), so a cast with no craft frame open reads no product → the handler skips. The
@@ -5335,6 +5347,8 @@ local _TOGGLABLE_API = {
     -- (forever_beta_1.60.1.69913_ledger_pass.json `loot`), unmeasured on Era (out of scope).
     "GetNumLootItems", "GetLootSlotType", "GetLootSlotInfo", "GetLootSlotLink",
     "GetLootSourceInfo",
+    -- ADR 0430: the roll's item link (the group loot frame's own read).
+    "GetLootRollItemLink",
     -- ADR 0376: the client's tooltip-data kind enum; measured PRESENT on the Forever beta,
     -- absent from every classic_era* profile.
     "Enum.TooltipDataType",
@@ -6650,6 +6664,44 @@ class Addon:
             self.clear_loot_slot(i)
         if closes:
             self.close_loot(closes)
+
+    # group loot rolls (ADR 0430) --------------------------------------------
+    @staticmethod
+    def roll_item_link(item_id: int) -> str:
+        """The measured roll item link shape (forever_beta_1.60.1.70338_loot_rolls.json)."""
+        return "|cnIQ2:|Hitem:%d::::::::6:1490:::::::::|h[Item %d]|h|r" % (item_id, item_id)
+
+    def start_loot_roll(self, roll_id, item_id=None, *, loot_handle, roll_time: int = 60000,
+                        link="__unset__") -> None:
+        """Stage `GetLootRollItemLink(roll_id)` then fire START_LOOT_ROLL(roll_id, roll_time,
+        loot_handle). The link is the measured shape for `item_id`; `link=` passes verbatim
+        (None answers nil, `"__error__"` raises, a raw value such as `a.g.MOCK.SECRET_VALUE`
+        passes through); `item_id=None` with no `link=` answers nil. `loot_handle=None` fires
+        the event with the third argument nil."""
+        if link == "__unset__":
+            link = None if item_id is None else self.roll_item_link(item_id)
+        self.g.MOCK_ROLL_ITEM(roll_id, link)
+        self.fire("START_LOOT_ROLL", roll_id, roll_time, loot_handle)
+
+    def loot_roll_won(self, item_id=None, qty=1, *, roll_type: int = 2, roll: int = 83,
+                      upgraded: bool = False, link="__unset__") -> None:
+        """Fire LOOT_ITEM_ROLL_WON(itemLink, rollQuantity, rollType, roll, upgraded) on the
+        winner's client. `link=` passes verbatim (None -> nil, a secret value passes through);
+        `qty=None` passes a nil rollQuantity."""
+        if link == "__unset__":
+            link = None if item_id is None else self.roll_item_link(item_id)
+        self.fire("LOOT_ITEM_ROLL_WON", link, qty, roll_type, roll, upgraded)
+
+    def loot_rolls_complete(self, loot_handle) -> None:
+        """Fire LOOT_ROLLS_COMPLETE(lootHandle)."""
+        self.fire("LOOT_ROLLS_COMPLETE", loot_handle)
+
+    def finish_loot_roll(self, loot_handle, *, won_item_id=None, qty=1) -> None:
+        """The measured end-of-roll dispatch: the win (only on the winner's client), then the
+        completion, with no clock move between them."""
+        if won_item_id is not None:
+            self.loot_roll_won(won_item_id, qty)
+        self.loot_rolls_complete(loot_handle)
 
     def set_loot_secret(self, field: str, flag: bool = True) -> None:
         """Make the named loot value come back as `MOCK.SECRET_VALUE` (ADR 0332 idiom). `field`
