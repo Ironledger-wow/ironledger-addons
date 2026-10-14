@@ -116,11 +116,7 @@ onLedgerEvent("QUEST_TURNED_IN", function(questID, xp, money)
     rec.seq = pendingSeq
     pending[questID] = rec
 
-    if C_Timer and C_Timer.After then
-        C_Timer.After(QUEST_TURNIN_SETTLE_SEC, function() ns.guarded(commit, rec) end)
-    else
-        commit(rec)
-    end
+    if not ns.after(QUEST_TURNIN_SETTLE_SEC, commit, rec) then commit(rec) end
 end)
 
 onLedgerEvent("QUEST_LOOT_RECEIVED", function(questID, itemLink, quantity)

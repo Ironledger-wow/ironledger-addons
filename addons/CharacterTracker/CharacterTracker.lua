@@ -6,6 +6,21 @@
 -- ns.questTitle, ns.isSecret and ns.on.
 local _, ns = ...
 
+-- The one shared timer wrapper (ADR 0439): every C_Timer call in the addon goes through
+-- these two, so a callback that errors fails alone (ns.guarded, looked up when it FIRES).
+-- `ns.after(seconds, fn, ...)` returns true when scheduled, false (running nothing) when the
+-- client has no C_Timer.After. `ns.ticker(seconds, fn)` returns the ticker handle, or nil.
+ns.after = function(seconds, fn, ...)
+    if not (C_Timer and C_Timer.After) then return false end
+    local n, args = select("#", ...), { ... }
+    C_Timer.After(seconds, function() ns.guarded(fn, unpack(args, 1, n)) end)
+    return true
+end
+ns.ticker = function(seconds, fn)
+    if not (C_Timer and C_Timer.NewTicker) then return nil end
+    return C_Timer.NewTicker(seconds, function(handle) ns.guarded(fn, handle) end)
+end
+
 -- The one shared debounce (CLAUDE.md: a missing shared helper is never a licence for another
 -- inline copy). `local arm = ns.debounce <seconds, fn>`: `arm()` schedules ONE `fn()` after
 -- `seconds` via C_Timer.After; further arms before it fires coalesce; without C_Timer.After
@@ -18,10 +33,8 @@ ns.debounce = function(seconds, fn)
     local arm = {}
     arm.pending = function() return armed end
     return setmetatable(arm, { __call = function()
-        if not (C_Timer and C_Timer.After) then ns.guarded(fn); return end
         if armed then return end
-        armed = true
-        C_Timer.After(seconds, fire)
+        if ns.after(seconds, fire) then armed = true else ns.guarded(fn) end
     end })
 end
 --
@@ -1870,9 +1883,8 @@ do
     -- info arrives, by which point links come through complete. captureGear wholesale-
     -- overwrites, so the latest (fullest) capture wins (ADR 0049/0054 link-fidelity fix).
     scheduleGearRecapture = function()
-        if not (C_Timer and C_Timer.After) then return end
-        C_Timer.After(2, captureGear)
-        C_Timer.After(6, captureGear)
+        ns.after(2, captureGear)
+        ns.after(6, captureGear)
     end
 
     -- True while any equipped slot's link still has an empty "[]" name (record not cached
@@ -2825,11 +2837,7 @@ do
             if rec.cancelled then return end
             appendXpGain(amount, restedBonus, groupBonus, "kill", "", ts)
         end
-        if C_Timer and C_Timer.After then
-            C_Timer.After(QUEST_XP_SUPPRESS_SEC, rec.settle)
-        else
-            rec.settle()
-        end
+        if not ns.after(QUEST_XP_SUPPRESS_SEC, rec.settle) then rec.settle() end
     end
 
     -- QUEST_TURNED_IN (re-registered here — ADR 0160 retired its LEDGER, not the event; the
@@ -4663,11 +4671,8 @@ do
     -- ADR 0332: the settle-time secrecy check now lives entirely INSIDE captureStats
     -- (statsSecretPending above), so this callback no longer needs its own guard against
     -- the arithmetic crash the ADR's Context measured — captureStats never reaches that
-    -- arithmetic on a secret operand any more. This callback is intentionally still NOT
-    -- routed through ADR 0331's `guarded()` dispatcher: `guarded` is defined LATER in
-    -- this file than armStatsSnapshot, so the closure below cannot close over it as an
-    -- upvalue without moving one of the two — out of scope for this change (flagged in
-    -- the green-phase report rather than reordering large blocks of the file).
+    -- arithmetic on a secret operand any more. ns.debounce runs the callback through
+    -- ns.guarded (ADR 0439), so a capture that still throws fails alone.
     armStatsSnapshot = ns.debounce(STAT_DEBOUNCE_SEC, function() captureStats() end)
 end
 
@@ -5526,12 +5531,7 @@ do
     local function arm(sig)
         signals[#signals + 1] = sig
         local gen = generation
-        local function run() guarded(settle, sig, gen) end
-        if C_Timer and C_Timer.After then
-            C_Timer.After(WINDOW, run)
-        else
-            run()
-        end
+        if not ns.after(WINDOW, settle, sig, gen) then guarded(settle, sig, gen) end
     end
 
     -- Which legs read the event arm right now? (Each facet's selected alternative.)
@@ -5726,9 +5726,8 @@ local handlers = {
         -- FRESH login, anchoring /played for free (and printing the usual "time played"
         -- line). A /reload does NOT, so request it ourselves — but only if still
         -- un-anchored a few seconds later, to avoid a duplicate chat line on normal login.
-        if C_Timer and C_Timer.After then
-            C_Timer.After(5, function() if not cachedPlayed and RequestTimePlayed then RequestTimePlayed() end end)
-        elseif RequestTimePlayed then
+        if not ns.after(5, function() if not cachedPlayed and RequestTimePlayed then RequestTimePlayed() end end)
+            and RequestTimePlayed then
             RequestTimePlayed()
         end
         guarded(captureQuestsCompleted)  -- ADR 0096: lifetime completed-quest set (synchronous; see above)
@@ -5807,7 +5806,7 @@ local handlers = {
         -- The main bank's slot contents stream in a frame or two AFTER the frame
         -- opens, so an open-time read can catch only the already-cached slots
         -- (missing most items). Re-capture shortly after so the full bank lands.
-        if C_Timer and C_Timer.After then C_Timer.After(0.3, function() guarded(captureBank) end) end
+        ns.after(0.3, captureBank)
     end,
     BANKFRAME_CLOSED = function() bankOpen = false end,
     PLAYERBANKSLOTS_CHANGED = captureBank,
@@ -5849,7 +5848,7 @@ local handlers = {
                 if CanSendAuctionQuery and not CanSendAuctionQuery() then return end
                 GetOwnerAuctionItems()  -- fires AUCTION_OWNED_LIST_UPDATE -> captureAuctions
             end
-            if C_Timer and C_Timer.After then C_Timer.After(0.5, requestOwn) else requestOwn() end
+            if not ns.after(0.5, requestOwn) then requestOwn() end
         end
         -- Bids (ADR 0175): proactively request the bidder list too, same delayed +
         -- CanSendAuctionQuery-guarded one-shot pattern, so capture never depends on the
@@ -5860,7 +5859,7 @@ local handlers = {
                 if CanSendAuctionQuery and not CanSendAuctionQuery() then return end
                 GetBidderAuctionItems()  -- fires AUCTION_BIDDER_LIST_UPDATE -> captureBids
             end
-            if C_Timer and C_Timer.After then C_Timer.After(0.5, requestBids) else requestBids() end
+            if not ns.after(0.5, requestBids) then requestBids() end
         end
     end,
     AUCTION_HOUSE_CLOSED = function() ahOpen = false end,
@@ -5886,7 +5885,7 @@ local handlers = {
         mailOpen = true
         if CheckInbox then CheckInbox() end
         guarded(captureMail)
-        if C_Timer and C_Timer.After then C_Timer.After(0.3, function() guarded(captureMail) end) end
+        ns.after(0.3, captureMail)
     end,
     -- ADR 0404: the inbox is never the confirmation. A collection commits on the bag-count
     -- rise (BAG_UPDATE_DELAYED) or the balance rise (PLAYER_MONEY); MAIL_CLOSED and
@@ -6118,9 +6117,7 @@ local handlers = {
             build = build or buildNumber
             linkSeen[s] = true
             linkPending[s] = { ["link"] = link, ["id"] = id }
-            if not linkTicker and C_Timer and C_Timer.NewTicker then
-                linkTicker = C_Timer.NewTicker(0.2, linkTick)
-            end
+            if not linkTicker then linkTicker = ns.ticker(0.2, linkTick) end
         end)
     end
 
@@ -6713,10 +6710,10 @@ end
     ns.on("PLAYER_ENTERING_WORLD", function()
         if armed then return end
         armed = true
-        if not (C_Timer and C_Timer.After) then return end   -- no clock, no readiness gate
-        C_Timer.After(GATE_SEC, function()
+        -- no clock, no readiness gate (ns.after schedules nothing)
+        ns.after(GATE_SEC, function()
             loginRead = true
-            ns.guarded(captureEquipmentSets)
+            captureEquipmentSets()
         end)
     end)
     ns.on("EQUIPMENT_SETS_CHANGED", snapshotOnEvent)
@@ -6728,10 +6725,10 @@ end)()
 -- even when unchanged, so a quiet session still leaves anchors (the net-worth series
 -- isn't a long flat gap indistinguishable from "logged off"). force=true bypasses the
 -- change-gate; the ring buffer caps the volume.
-if C_Timer and C_Timer.NewTicker then
-    C_Timer.NewTicker(MONEY_HEARTBEAT_SEC, function() appendMoney(true) end)
+do
+    ns.ticker(MONEY_HEARTBEAT_SEC, function() appendMoney(true) end)
     -- Session liveness heartbeat (ADR 0080): append the carry-forward playtime even when
     -- nothing else fired, so a quiet session still densifies the playtime series. Uses the
     -- cached /played + elapsed (no RequestTimePlayed → no recurring "time played" chat spam).
-    C_Timer.NewTicker(SESSION_HEARTBEAT_SEC, function() appendSession() end)
+    ns.ticker(SESSION_HEARTBEAT_SEC, function() appendSession() end)
 end

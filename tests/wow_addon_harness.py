@@ -3189,7 +3189,9 @@ C_Timer = {
     NewTicker = function(sec, fn)
         local entry = { fn = fn, interval = sec, cancelled = false }
         _PENDING_TICKERS[#_PENDING_TICKERS + 1] = entry
-        return { Cancel = function() entry.cancelled = true end }
+        local handle = { Cancel = function() entry.cancelled = true end }
+        entry.handle = handle   -- ADR 0439: the real client passes the ticker to its callback
+        return handle
     end,
 }
 -- Run and clear the queued C_Timer.After callbacks (the debounce fire). A callback that
@@ -3230,7 +3232,7 @@ end
 function FLUSH_TICKERS()
     for i = 1, #_PENDING_TICKERS do
         local t = _PENDING_TICKERS[i]
-        if not t.cancelled then t.fn() end
+        if not t.cancelled then t.fn(t.handle) end
     end
 end
 -- Number of tickers still running (not cancelled) -- lets a spec prove a lifecycle
