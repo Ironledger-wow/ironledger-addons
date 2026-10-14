@@ -101,10 +101,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import lupa
-
 from tests.suite_defaults import REALM
-from tests.wow_addon_harness import Addon, _to_py, load_client_profile
+from tests.wow_addon_harness import Addon, _to_py, lua_type, load_client_profile
 
 _ADDONS_ROOT = Path(__file__).resolve().parent.parent / "addons"
 # ADR 0323 D1: AuctionFlipper moves under the MarketScanner foundation's `Features/`
@@ -1255,7 +1253,7 @@ def _rows(raw) -> list:
 def flipper_state(a: Addon) -> dict:
     """The whole `_G.AuctionFlipper` table as a pure-Python dict (`{}` if absent)."""
     obj = a.g.AuctionFlipper
-    return _to_py(obj) if lupa.lua_type(obj) == "table" else {}
+    return _to_py(obj) if lua_type(obj) == "table" else {}
 
 
 def candidates(a: Addon) -> list:

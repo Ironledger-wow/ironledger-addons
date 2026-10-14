@@ -4,7 +4,7 @@ The TDD agents and coverage gate are Python/pytest-bound (ADRs 0089/0090/0105/00
 but the addon (`addons/CharacterTracker/CharacterTracker.lua`) is the project's data-
 capture frontier and shipped untested beyond a syntax check + an in-game pass. ADR 0110
 closes that: this module boots the **real, unmodified** addon inside an embedded Lua
-(`lupa`/LuaJIT, 5.1-compatible — already in the venv) under a **mock WoW API**, then lets
+(`lupa`'s LuaJIT 2.1, pinned by name: ADR 0335) under a **mock WoW API**, then lets
 a pytest drive the addon's event handlers and assert on the emitted `CharacterTrackerDB`.
 
 The key move (ADR 0110): we don't extract or expose the addon's `local` functions. The
@@ -32,8 +32,18 @@ import json
 import re
 from pathlib import Path
 
-import lupa
-from lupa import LuaRuntime
+# ADR 0335: the client's Lua, named. lupa's package-level `LuaRuntime` is "the newest Lua
+# available" (5.5 today, climbing with each release); LuaJIT 2.1 is the build whose compile
+# limits, `xpcall` argument forwarding and `bit` library match the game client. Every other
+# module under tests/ takes `LuaRuntime`, `lua_type` and `LuaError` from here and never imports
+# lupa itself (D4): lupa's objects do not cross implementations, so `lua_type` answers None
+# for another runtime's table and a partial pin reads as "no data captured". No fallback: an
+# environment without LuaJIT fails collection rather than booting a different Lua (D5).
+from lupa import luajit21 as _lua
+
+LuaRuntime = _lua.LuaRuntime
+lua_type = _lua.lua_type
+LuaError = _lua.LuaError
 
 from tests.suite_defaults import CLIENT as DEFAULT_CLIENT, REALM as DEFAULT_REALM
 
@@ -1243,7 +1253,7 @@ function GetInboxInvoiceInfo(index)
     if not m then return nil end
     local inv = m.invoice
     if inv == nil then return nil, nil, nil, 0, 0, 0, 0 end
-    return (table.unpack or unpack)(inv, 1, inv.n)
+    return unpack(inv, 1, inv.n)
 end
 
 -- ── Item tooltip capture (ADR 0345 harness addition) ─────────────────────────
@@ -1923,14 +1933,10 @@ C_Container = {
 
 -- ── bag free-space + item family (ADR 0322 harness addition 2, generic WoW API) ──
 -- `C_Container.GetContainerNumFreeSlots(bag)` -> (free, family); `C_Item.GetItemFamily`
--- and `bit.band` back the bag-space cap's family-restriction check (D4a). Measured:
--- NUM_BAG_SLOTS = 4 (forever_beta_1.60.1.69913_facet_pass.json, matching Era too).
+-- and `bit.band` back the bag-space cap's family-restriction check (D4a). `bit` is the
+-- runtime's own library (LuaJIT ships it, as the client does: ADR 0335), never a shim.
+-- Measured: NUM_BAG_SLOTS = 4 (forever_beta_1.60.1.69913_facet_pass.json, matching Era too).
 NUM_BAG_SLOTS = 4
-bit = bit or {}
-bit.band = bit.band or function(a2, b2) return a2 & b2 end   -- Lua 5.3+ native bitwise
-    -- AND; the real client's Lua 5.1 uses the separate `bit` library for the same
-    -- operation, so this shim exists only because the harness's own runtime (Lua 5.5)
-    -- has no `bit` table of its own.
 
 MOCK.containerFreeSlots = {}   -- bag -> { free = , family =  }
 C_Container.GetContainerNumFreeSlots = function(bag)
@@ -2406,7 +2412,7 @@ function GetLootSourceInfo(i)
         flat[#flat + 1] = MOCK.lootSecret.source_guid and MOCK.SECRET_VALUE or p.guid
         flat[#flat + 1] = MOCK.lootSecret.source_qty and MOCK.SECRET_VALUE or p.qty
     end
-    return (unpack or table.unpack)(flat, 1, #s.sources * 2)
+    return unpack(flat, 1, #s.sources * 2)
 end
 function MOCK_LOOT_STAGE(slots) MOCK.loot = { slots = slots, cleared = {} } end
 function MOCK_LOOT_CLEAR(i)
@@ -3392,7 +3398,7 @@ local function _pvpTally(key, d1, d2, d3)
     local o = MOCK.pvpTally[key]
     if o == nil then return d1, d2, d3 end
     if o.raise then error("MOCK_PVP_TALLY_ERROR: " .. key) end
-    return (table.unpack or unpack)(o.vals, 1, o.n)
+    return unpack(o.vals, 1, o.n)
 end
 function MOCK_SET_PVP_TALLY(key, vals, n) MOCK.pvpTally[key] = { vals = vals, n = n } end
 function MOCK_SET_PVP_TALLY_RAISES(key, b)
@@ -5504,7 +5510,7 @@ def _to_py(obj, _seen=None):
     table indexing (no Lua call needed — `__secret__` is an ordinary field, not behind
     the sentinel's metatable), so this works regardless of whether the booted client
     profile even defines `issecretvalue` at all."""
-    if lupa.lua_type(obj) != "table":
+    if lua_type(obj) != "table":
         return obj
     if _seen is None:
         _seen = {}
@@ -5514,7 +5520,7 @@ def _to_py(obj, _seen=None):
     out: dict = {}
     _seen[key] = out
     for k, v in obj.items():
-        if lupa.lua_type(v) == "table" and v["__secret__"]:
+        if lua_type(v) == "table" and v["__secret__"]:
             continue
         out[k] = _to_py(v, _seen)
     return out
@@ -5937,7 +5943,7 @@ class Addon:
                 continue
             if k.startswith(("MOCK", "FIRE", "IS_REGISTERED")) or k == "SlashCmdList":
                 continue
-            kind = lupa.lua_type(lua.globals()[k])
+            kind = lua_type(lua.globals()[k])
             if kind == "function" and k.upper() == k:
                 continue   # harness control helper (ACTIVE_TICKER_COUNT, ...), not client API
             if kind in ("function", "table"):
@@ -6010,7 +6016,7 @@ class Addon:
         boot (a new session on the same account): `CharacterTrackerDB` and/or `CaptureWalkDB`,
         whichever exist."""
         out = {}
-        if lupa.lua_type(self.g.CharacterTrackerDB) == "table":
+        if lua_type(self.g.CharacterTrackerDB) == "table":
             out["CharacterTrackerDB"] = self.db()
         cw = self.capturewalk_db()
         if cw is not None:
@@ -6143,17 +6149,17 @@ class Addon:
         """True once at least one `SetPoint` call was recorded on `frame` — a frame
         with zero anchors is never positioned on screen, however it's sized."""
         f = self._resolve_frame(frame)
-        if lupa.lua_type(f) != "table":
+        if lua_type(f) != "table":
             return False
         pts = f["_points"]
-        return lupa.lua_type(pts) == "table" and len(_to_py(pts) or {}) > 0
+        return lua_type(pts) == "table" and len(_to_py(pts) or {}) > 0
 
     def frame_size(self, frame) -> tuple | None:
         """`(width, height)` as last recorded via `SetSize`/`SetWidth`/`SetHeight` —
         `None` if `frame` doesn't resolve to a real mock frame at all (distinct from a
         resolved frame whose size is still the unset `(0, 0)` default)."""
         f = self._resolve_frame(frame)
-        if lupa.lua_type(f) != "table":
+        if lua_type(f) != "table":
             return None
         return (f["_width"], f["_height"])
 
@@ -6161,7 +6167,7 @@ class Addon:
         """True once `SetFont` or `SetFontObject` was recorded on `frame` — an
         unfonted FontString renders nothing, whatever text it holds."""
         f = self._resolve_frame(frame)
-        if lupa.lua_type(f) != "table":
+        if lua_type(f) != "table":
             return False
         return f["_font"] is not False or f["_fontObject"] is not False
 
@@ -6170,7 +6176,7 @@ class Addon:
         explicit non-zero width (wrapping is meaningless without a bound to wrap
         against)."""
         f = self._resolve_frame(frame)
-        if lupa.lua_type(f) != "table":
+        if lua_type(f) != "table":
             return False
         if f["_wordWrap"] is True:
             return True
@@ -6429,7 +6435,7 @@ class Addon:
         out = []
         for i in range(1, len(calls) + 1):
             v = calls[i]["id"]
-            out.append("secret" if lupa.lua_type(v) == "table" else v)
+            out.append("secret" if lua_type(v) == "table" else v)
         return out
 
     def set_pet(self, guid: str, name: str = "Pet") -> None:
@@ -6805,7 +6811,7 @@ class Addon:
         walks = db["walks"] if db is not None else None
         rec = walks["item_list"] if walks is not None else None
         data = rec["data"] if rec is not None else None
-        if data is None or lupa.lua_type(data) != "table":
+        if data is None or lua_type(data) != "table":
             return None
         out = []
         for k in data.keys():
@@ -8471,17 +8477,17 @@ end
         (the same bootstrap ``seed_open_run`` inlines). Used by ``seed_crafts``/
         ``seed_recipes`` to stage pre-existing SavedVariables state without going through
         the normal capture path."""
-        if lupa.lua_type(self.g.CharacterTrackerDB) != "table":
+        if lua_type(self.g.CharacterTrackerDB) != "table":
             shell = self.lua.table()
             shell["v"] = 0
             shell["chars"] = self.lua.table()
             self.g.CharacterTrackerDB = shell
         db = self.g.CharacterTrackerDB
-        if lupa.lua_type(db["chars"]) != "table":
+        if lua_type(db["chars"]) != "table":
             db["chars"] = self.lua.table()
         key = f"{realm}.{name}"
         rec = db["chars"][key]
-        if lupa.lua_type(rec) != "table":
+        if lua_type(rec) != "table":
             rec = self.lua.table()
             db["chars"][key] = rec
         return rec
@@ -8503,17 +8509,17 @@ end
         ``CharacterTrackerDB["chars"]["<realm>.<name>"]`` shell if no capture has created it
         yet (a fresh ``load_addon()`` hasn't). ``slot`` is converted py->Lua by ``_py_to_lua``
         (a ``None`` field is dropped, i.e. stored as absent)."""
-        if lupa.lua_type(self.g.CharacterTrackerDB) != "table":
+        if lua_type(self.g.CharacterTrackerDB) != "table":
             shell = self.lua.table()
             shell["v"] = 0
             shell["chars"] = self.lua.table()
             self.g.CharacterTrackerDB = shell
         db = self.g.CharacterTrackerDB
-        if lupa.lua_type(db["chars"]) != "table":
+        if lua_type(db["chars"]) != "table":
             db["chars"] = self.lua.table()
         key = f"{realm}.{name}"
         rec = db["chars"][key]
-        if lupa.lua_type(rec) != "table":
+        if lua_type(rec) != "table":
             rec = self.lua.table()
             db["chars"][key] = rec
         rec["openRun"] = self._py_to_lua(slot)
@@ -8675,7 +8681,7 @@ end
         """The whole `CharacterTrackerDB` as a Python dict (parse_file-shaped). Returns
         `{}` if the addon hasn't created it yet (no capture has called `entry()`)."""
         d = self.g.CharacterTrackerDB
-        return _to_py(d) if lupa.lua_type(d) == "table" else {}
+        return _to_py(d) if lua_type(d) == "table" else {}
 
     def char(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict:
         """The one character's sub-table (the `{realm,name,…,dungeons,talents}` dict)."""
@@ -10341,7 +10347,7 @@ end
             raise AttributeError("LibCaptureTooltip-1.0 buildTooltipLines is not published "
                                   "(ADR 0381 not yet implemented)")
         lines, secret = fn(self._py_to_lua(raw_lines if raw_lines is not None else []))
-        if lupa.lua_type(lines) == "table":
+        if lua_type(lines) == "table":
             lines = _to_py(lines)
         return lines, bool(secret)
 
@@ -10450,7 +10456,7 @@ end
         """Every ``(entryId, rank)`` pair ``C_TooltipInfo.GetTraitEntry`` was called with,
         in call order, duplicates kept (mirrors :meth:`item_load_requests`)."""
         raw = self.g.MOCK.traitEntryTooltipCalls
-        if lupa.lua_type(raw) != "table":
+        if lua_type(raw) != "table":
             return []
         out = []
         for i in range(1, len(raw) + 1):
@@ -10735,7 +10741,7 @@ end
         MAY contain duplicates (the mock is a raw spy log; a spec asserting dedup
         checks the LIST, the mock never dedups for it)."""
         raw = self.g.MOCK.itemLoadRequestCalls
-        if lupa.lua_type(raw) != "table":
+        if lua_type(raw) != "table":
             return []
         return [int(raw[i]) for i in range(1, len(raw) + 1)]
 
@@ -10835,7 +10841,7 @@ end
     def spell_load_requests(self) -> list[int]:
         """Every ``C_Spell.RequestLoadSpellData(id)`` call so far, in order, duplicates kept."""
         raw = self.g.MOCK.spellLoadRequests
-        if lupa.lua_type(raw) != "table":
+        if lua_type(raw) != "table":
             return []
         return [int(raw[i]) for i in range(1, len(raw) + 1)]
 
