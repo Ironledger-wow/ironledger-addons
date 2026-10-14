@@ -193,7 +193,8 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 110  -- ADR 0431: a Legacy objective's text is kept per faction
+local SCHEMA_VERSION = 111  -- ADR 0440: the logout capture keeps the action-bar contents
+-- (110) ADR 0431: a Legacy objective's text is kept per faction
 -- (109) ADR 0430: a rolled loot slot is booked to the roll's winner
 -- (108) ADR 0418: Legacy challenge progress is captured per character
 -- (107) ADR 0419: the profile also keeps UnitRace's race id
@@ -4821,30 +4822,38 @@ do
     -- the box it sits in), so capturing them together is the honest thing. `["actionbars"]["slots"]`
     -- carries OCCUPIED slots only (R2); `["uiframes"]["buttons"]` carries a rect for EVERY walked
     -- button, occupied or not (D6/amendment A2) — geometry coverage is independent of contents.
-    captureActionBarsAndUiFrames = function()
+    -- ADR 0440: `atLogout` walks geometry only. The client answers no action contents during
+    -- PLAYER_LOGOUT (measured), so contents are never read there; an existing ["actionbars"]
+    -- keeps its bars and slots and only takes the shared ts, and none is created when absent.
+    captureActionBarsAndUiFrames = function(atLogout)
         local bars, buttonMap = walkActionBars()
         local ts = time()
 
-        local abBars = {}
-        for name, info in pairs(bars) do
-            abBars[name] = { first = info.first, n = info.n }
-        end
-        -- ADR 0334 D2: 1..120 unconditionally, PLUS every slot a walked button's `.action`
-        -- names (the MultiBar5-7 range, 145-180, on both measured clients) — no second
-        -- ceiling constant. A slot above 120 with no owning walked button (the excluded
-        -- transient possession range, D10) is never read.
-        local slots = {}
-        for slot = 1, ACTIONBAR_MAX_SLOT do
-            local e = slotContentEntry(slot, buttonMap)
-            if e then slots[slot] = e end
-        end
-        for slot in pairs(buttonMap) do
-            if slot > ACTIONBAR_MAX_SLOT then
+        if atLogout then
+            local ab = entry()["actionbars"]
+            if ab then ab["ts"] = ts end
+        else
+            local abBars = {}
+            for name, info in pairs(bars) do
+                abBars[name] = { first = info.first, n = info.n }
+            end
+            -- ADR 0334 D2: 1..120 unconditionally, PLUS every slot a walked button's `.action`
+            -- names (the MultiBar5-7 range, 145-180, on both measured clients) — no second
+            -- ceiling constant. A slot above 120 with no owning walked button (the excluded
+            -- transient possession range, D10) is never read.
+            local slots = {}
+            for slot = 1, ACTIONBAR_MAX_SLOT do
                 local e = slotContentEntry(slot, buttonMap)
                 if e then slots[slot] = e end
             end
+            for slot in pairs(buttonMap) do
+                if slot > ACTIONBAR_MAX_SLOT then
+                    local e = slotContentEntry(slot, buttonMap)
+                    if e then slots[slot] = e end
+                end
+            end
+            entry()["actionbars"] = { ["ts"] = ts, ["bars"] = abBars, ["slots"] = slots }
         end
-        entry()["actionbars"] = { ["ts"] = ts, ["bars"] = abBars, ["slots"] = slots }
 
         local ufBars = {}
         for name, info in pairs(bars) do
@@ -5774,7 +5783,7 @@ local handlers = {
         -- ADR 0268 D3: SYNCHRONOUS at logout — armActionBarsSnapshot()'s C_Timer.After(1s)
         -- never fires before the client writes SavedVariables and exits, so the logout
         -- geometry trigger silently never ran. Every other trigger keeps the debounced arm.
-        guarded(captureActionBarsAndUiFrames)
+        guarded(captureActionBarsAndUiFrames, true)  -- ADR 0440: geometry only; contents stay as last settled
         -- ADR 0281 D2, same ADR 0268 D3 precedent: flush any still-pending unnamed-kill-XP
         -- append rather than lose it to a C_Timer.After that will never fire.
         guarded(flushPendingXpAppends)
