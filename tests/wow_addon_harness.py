@@ -3100,10 +3100,94 @@ function CreateFrame(kind, name, parent, template)
         CreateTexture    = function(self) return CreateFrame("Texture") end,
     }
     setmetatable(f, _frame_mt)
+    if kind == "EditBox" then MOCK_INIT_EDITBOX(f) end
     _MOCK_FRAMES[#_MOCK_FRAMES + 1] = f
     if _MOCK_FRAME == nil then _MOCK_FRAME = f end
     if name then _G[name] = f end
     return f
+end
+-- ADR 0441 harness addition: the EditBox widget model. A real EditBox keeps text, a focus
+-- state, a selection and fires OnEditFocusGained/Lost, OnTextChanged(self, userInput),
+-- OnMouseUp, OnKeyDown, OnEscapePressed. Only `kind == "EditBox"` frames get it; every other
+-- frame is untouched. `_autoFocus` starts true (the client default) so a missing
+-- `SetAutoFocus(false)` is observable. `_hl` is the selection: false (none) or {start, end}.
+MOCK.ctrlDown = false
+MOCK.focusedEditBox = nil
+GameFontHighlightSmall = GameFontHighlightSmall or { _fontObjectName = "GameFontHighlightSmall" }
+function IsControlKeyDown() return MOCK.ctrlDown == true end
+function MOCK_INIT_EDITBOX(f)
+    f._text = ""
+    f._focused = false
+    f._autoFocus = true
+    f._multiLine = false
+    f._hl = false
+    f._setTextCalls = 0
+    f._focusGained = 0
+    f._focusLost = 0
+    f._textChanged = {}
+    f.SetText = function(self, t)
+        self._text = t
+        self._setTextCalls = self._setTextCalls + 1
+        self._hl = false
+        if self._scripts.OnTextChanged then
+            self._textChanged[#self._textChanged + 1] = false
+            self._scripts.OnTextChanged(self, false)
+        end
+    end
+    f.GetText = function(self) return self._text end
+    f.HighlightText = function(self, s, e)
+        if s == nil and e == nil then self._hl = { 0, #self._text }
+        elseif s == e then self._hl = false
+        else self._hl = { s, e } end
+    end
+    f.SetFocus = function(self)
+        if self._focused then return end
+        local other = MOCK.focusedEditBox
+        if other and other ~= self then other:ClearFocus() end
+        self._focused = true
+        MOCK.focusedEditBox = self
+        self._focusGained = self._focusGained + 1
+        if self._scripts.OnEditFocusGained then self._scripts.OnEditFocusGained(self) end
+    end
+    f.ClearFocus = function(self)
+        if not self._focused then return end
+        self._focused = false
+        if MOCK.focusedEditBox == self then MOCK.focusedEditBox = nil end
+        self._focusLost = self._focusLost + 1
+        if self._scripts.OnEditFocusLost then self._scripts.OnEditFocusLost(self) end
+    end
+    f.HasFocus = function(self) return self._focused end
+    f.SetAutoFocus = function(self, b) self._autoFocus = b and true or false end
+    f.IsAutoFocus = function(self) return self._autoFocus end
+    f.SetMultiLine = function(self, b) self._multiLine = b and true or false end
+    f.IsMultiLine = function(self) return self._multiLine end
+end
+-- A user typing/pasting: the text changes under the widget, then OnTextChanged(box, true).
+function MOCK_EDITBOX_USER_EDIT(box, text)
+    box._text = text
+    box._textChanged[#box._textChanged + 1] = true
+    if box._scripts.OnTextChanged then box._scripts.OnTextChanged(box, true) end
+end
+-- A left click: focus, the client then places the caret (selection gone), then OnMouseUp.
+function MOCK_EDITBOX_CLICK(box)
+    box:SetFocus()
+    box._hl = false
+    if box._scripts.OnMouseUp then box._scripts.OnMouseUp(box, "LeftButton") end
+end
+function MOCK_EDITBOX_KEY(box, key, ctrl)
+    MOCK.ctrlDown = ctrl and true or false
+    local ok, err = pcall(function()
+        if box._scripts.OnKeyDown then box._scripts.OnKeyDown(box, key) end
+    end)
+    MOCK.ctrlDown = false
+    if not ok then error(err, 0) end
+end
+function MOCK_EDITBOX_ESCAPE(box)
+    if box._scripts.OnEscapePressed then box._scripts.OnEscapePressed(box) end
+end
+function MOCK_EDITBOX_SELECTION(box)
+    if not box._hl then return nil end
+    return box._hl[1], box._hl[2]
 end
 -- Drop every frame created so far. A /reload re-executes the addon in the SAME Lua
 -- runtime, so without this the pre-reload frame stays in the dispatch list and receives
@@ -7001,6 +7085,32 @@ class Addon:
     def run_script(self, frame, which: str, *args):
         """Run `frame`'s stored `which` script as the client would, `(frame, *args)`."""
         return self.g.MOCK_RUN_SCRIPT(frame, which, *args)
+
+    # ── ADR 0441 harness additions: the EditBox model ───────────────────────────────────────
+    def edit_boxes(self) -> list:
+        """Every created EditBox frame, in creation order."""
+        frames = self.g._MOCK_FRAMES
+        return [frames[i] for i in range(1, len(frames) + 1) if frames[i]._kind == "EditBox"]
+
+    def editbox_user_edit(self, box, text: str) -> None:
+        """The user types/pastes `text`: the text changes, then OnTextChanged(box, true)."""
+        self.g.MOCK_EDITBOX_USER_EDIT(box, text)
+
+    def editbox_click(self, box) -> None:
+        """A left click: focus, caret placement (selection cleared), then OnMouseUp."""
+        self.g.MOCK_EDITBOX_CLICK(box)
+
+    def editbox_key(self, box, key: str, ctrl: bool = False) -> None:
+        """OnKeyDown(box, key) with `IsControlKeyDown()` answering `ctrl`."""
+        self.g.MOCK_EDITBOX_KEY(box, key, ctrl)
+
+    def editbox_escape(self, box) -> None:
+        self.g.MOCK_EDITBOX_ESCAPE(box)
+
+    def editbox_selection(self, box):
+        """`(start, end)` of the box's selection, or None."""
+        r = self.g.MOCK_EDITBOX_SELECTION(box)
+        return tuple(r) if isinstance(r, tuple) else None
 
     def set_pointer(self, x: float, y: float) -> None:
         """`GetCursorPosition()` (the mouse pointer) answers `(x, y)` from here on."""

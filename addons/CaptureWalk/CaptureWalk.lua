@@ -377,6 +377,46 @@ local function addonStepStatus(addons)
     return "Current", false
 end
 
+-- A shown command is a read-only EditBox (ADR 0441): one click selects it whole, Ctrl+C copies
+-- it, and focus is released right after so the game takes keys again. A field on CaptureWalk,
+-- not a local, to stay clear of the main chunk's local limit.
+CaptureWalk.commandBoxes = {}
+
+function CaptureWalk.newCommandBox(x, y, command)
+    local box = CreateFrame("EditBox", nil, window)
+    box:SetMultiLine(true)
+    box:SetAutoFocus(false)
+    box:SetFontObject(GameFontHighlightSmall)
+    box:SetTextColor(0.667, 0.667, 0.667)
+    box:SetText(command)
+    box:SetPoint("TOPLEFT", window, "TOPLEFT", x, y)
+    box:SetWidth(292)
+    box:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+    box:SetScript("OnMouseUp", function(self) self:HighlightText() end)
+    box:SetScript("OnEditFocusLost", function(self) self:HighlightText(0, 0) end)
+    -- Read-only (D3): a typed change is undone; a change the addon makes is left alone.
+    box:SetScript("OnTextChanged", function(self, userInput)
+        if userInput == true then
+            self:SetText(command)
+            self:HighlightText()
+        end
+    end)
+    box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    box:SetScript("OnKeyDown", function(self, key)
+        if key == "C" and IsControlKeyDown() then
+            C_Timer.After(0, function() self:ClearFocus() end)
+        end
+    end)
+    box:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText("Click, then press Ctrl+C to copy")
+        GameTooltip:Show()
+    end)
+    box:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    CaptureWalk.commandBoxes[#CaptureWalk.commandBoxes + 1] = box
+    return box
+end
+
 function CaptureWalk.buildHostSteps()
     local catalog = CaptureWalkHostSteps
     local entry = type(catalog) == "table" and catalog[(GetBuildInfo())] or nil
@@ -389,8 +429,10 @@ function CaptureWalk.buildHostSteps()
     local y = y0 - 18
     if type(entry.all) == "string" then
         local all = newText(window, 16, y, 300)
-        all:SetText("All that are not current: |cffaaaaaa" .. entry.all .. "|r")
-        y = y - 30
+        all:SetText("All that are not current:")
+        y = y - 14
+        CaptureWalk.newCommandBox(24, y, entry.all)
+        y = y - 26
     end
     for _, step in ipairs(entry.steps) do
         local current, label, showCommand
@@ -408,8 +450,7 @@ function CaptureWalk.buildHostSteps()
         y = y - 14
         if showCommand then
             -- A command wraps to at most two lines at this width; room for two is kept.
-            local cmd = newText(window, 24, y, 292)
-            cmd:SetText("|cffaaaaaa" .. step.command .. "|r")
+            CaptureWalk.newCommandBox(24, y, step.command)
             y = y - 26
         end
         CaptureWalk.hostSteps[#CaptureWalk.hostSteps + 1] = { title = step.title, current = current }
@@ -455,7 +496,10 @@ local function createWindow()
         CaptureWalk.Refresh()
         refreshTicker = C_Timer.NewTicker(0.5, CaptureWalk.Refresh)
     end)
-    frame:SetScript("OnHide", stopRefreshTicker)
+    frame:SetScript("OnHide", function()
+        stopRefreshTicker()
+        for _, box in ipairs(CaptureWalk.commandBoxes) do box:ClearFocus() end
+    end)
     return frame
 end
 
