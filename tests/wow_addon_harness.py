@@ -4917,8 +4917,22 @@ function GetAchievementCriteriaInfo(id, k)
     -- criteriaType, completed, quantity, reqQuantity, charName, flags, assetID. ADR 0395
     -- harness addition: `type` and `asset` ride on the staged criterion (type defaults to 0,
     -- an unstaged asset is nil, so every earlier legacy spec is unchanged).
-    return c.text, c.type or 0, c.completed or false, c.quantity or 0, c.required or 0,
-           c.charName, c.flags or 0, c.asset
+    -- ADR 0431 harness addition: the client answers PER FACTION. A criterion staged with
+    -- `textByFaction` / `assetByFaction` answers the entry for MOCK.faction (falling back to
+    -- the plain `text` / `asset`); `secretText` / `secretAsset` answer the secret sentinel.
+    local text, asset = c.text, c.asset
+    if c.textByFaction then
+        local t = c.textByFaction[MOCK.faction]
+        if t ~= nil then text = t end
+    end
+    if c.assetByFaction then
+        local a = c.assetByFaction[MOCK.faction]
+        if a ~= nil then asset = a end
+    end
+    if c.secretText then text = MOCK.SECRET_VALUE end
+    if c.secretAsset then asset = MOCK.SECRET_VALUE end
+    return text, c.type or 0, c.completed or false, c.quantity or 0, c.required or 0,
+           c.charName, c.flags or 0, asset
 end
 C_Traits.GetTraitCurrencyForAchievement = function(currencyId, achievementId)
     local row = _legacyFindChallenge(achievementId)
@@ -10223,7 +10237,12 @@ end
                      "quantity": cc.get("quantity", 0), "required": cc.get("required", 0),
                      # ADR 0395: the criterion's type (2nd return, default 0) and asset id (8th
                      # return, `asset_id`; omitted = nil). A None value is dropped by _py_to_lua.
-                     "type": cc.get("type", 0), "asset": cc.get("asset_id")}
+                     "type": cc.get("type", 0), "asset": cc.get("asset_id"),
+                     # ADR 0431: per-faction answers and secret-value flags (None dropped).
+                     "textByFaction": cc.get("text_by_faction"),
+                     "assetByFaction": cc.get("asset_by_faction"),
+                     "secretText": cc.get("secret_text") or None,
+                     "secretAsset": cc.get("secret_asset") or None}
                     for cc in criteria
                 ]
             rows.append(row)

@@ -342,9 +342,19 @@ local function readCriteriaProgress(id)
     if not okN then return out end
     n = tonumber(n) or 0
     for k = 1, n do
-        local okC, _text, _ctype, completed, quantity = pcall(GetAchievementCriteriaInfo, id, k)
+        local okC, text, _ctype, completed, quantity, _reqQuantity, _charName, _flags, asset =
+            pcall(GetAchievementCriteriaInfo, id, k)
         if okC then
-            out[k] = { ["completed"] = completed and true or false, ["quantity"] = quantity }
+            local crit = { ["completed"] = completed and true or false, ["quantity"] = quantity }
+            -- ADR 0431 D1: the objective's text (varies by faction) and asset, kept only when
+            -- a real non-secret string / number.
+            if type(text) == "string" and not ns.isSecret(text) and text ~= "" then
+                crit["text"] = text
+            end
+            if type(asset) == "number" and not ns.isSecret(asset) then
+                crit["asset"] = asset
+            end
+            out[k] = crit
         end
     end
     return out
