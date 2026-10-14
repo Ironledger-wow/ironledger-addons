@@ -6,7 +6,7 @@
 --
 -- Embedded by LibStub: every addon that lists it in its toc loads this same file; the highest
 -- MINOR wins and an equal or lower one returns at the guard below. Bump MINOR on any change.
-local MINOR = 1
+local MINOR = 2
 local lib = LibStub:NewLibrary("LibCaptureTooltip-1.0", MINOR)
 if not lib then return end
 
@@ -251,9 +251,13 @@ end
 -- Request an item's data at most once per session (walk ids, products and links share
 -- the set); its age is counted in `owner` ticks.
 local function requestOnce(id, owner)
-    if id == nil or requestSet[id] then return end
-    requestSet[id] = { ["at"] = { [owner] = clocks[owner] } }
+    if id == nil or requestSet[id] then return false end
+    -- A request for an item already cached is answered from the start; one for an uncached
+    -- item stays pending until the item is seen cached (a later eviction is then a new need).
+    local okC, cached = pcall(C_Item.IsItemDataCachedByID, id)
+    requestSet[id] = { ["at"] = { [owner] = clocks[owner] }, ["answered"] = okC and cached == true }
     pcall(C_Item.RequestLoadItemDataByID, id)
+    return true
 end
 
 local function requested(id)
@@ -271,11 +275,25 @@ local function expired(id, owner)
 end
 
 -- D7: "ok" (cached), "wait" (uncached, unanswered) or the failure reason of a product.
-local function productState(pid, owner)
+local function productState(pid, owner, justRequested)
     if failedSet[pid] then return failedSet[pid] end
     local okC, cached = pcall(C_Item.IsItemDataCachedByID, pid)
-    if okC and cached then awaited[pid] = nil; return "ok" end
-    awaited[pid] = awaited[pid] or {}
+    if okC and cached then
+        awaited[pid] = nil
+        if requestSet[pid] then requestSet[pid].answered = true end
+        return "ok"
+    end
+    if not awaited[pid] then
+        -- Nobody is awaiting it: a fresh request, timed from now on this owner's clock (ADR 0376
+        -- D3/D7). A host that arrives while another awaits joins that request and its deadline.
+        awaited[pid] = {}
+        local r = requestSet[pid]
+        if not justRequested and (not r or r.answered) then
+            requestSet[pid] = { ["at"] = { [owner] = clocks[owner] }, ["answered"] = false }
+            pcall(C_Item.RequestLoadItemDataByID, pid)
+        end
+        return "wait"
+    end
     if expired(pid, owner) then failedSet[pid] = "not_loaded"; return "not_loaded" end
     return "wait"
 end
@@ -351,6 +369,7 @@ local function attempt(key, id, read, store, owner, timed, onFail, onSkip)
         end
         return false
     end
+    if requestSet[id] then requestSet[id].answered = true end
     if not st then st = { n = 0 }; tracks[key] = st end
     local okR, data = pcall(read)
     if not okR then data = nil end
@@ -365,8 +384,7 @@ local function attempt(key, id, read, store, owner, timed, onFail, onSkip)
         if secret then st.n = st.n + 1; st.done = true; return true end
         st.products = collectProducts(lines)
         for _, pid in ipairs(st.products) do
-            requestOnce(pid, owner)
-            local s = productState(pid, owner)
+            local s = productState(pid, owner, requestOnce(pid, owner))
             if s == "wait" then
                 waiting = true
                 awaited[pid][key] = { onFail = onFail, onSkip = onSkip }
