@@ -621,10 +621,8 @@ local LOOT_BUFFER_CAP = 2000       -- ring-buffer rows kept per character (~24 K
 -- session telemetry / repairs tuning (ADR 0080)
 local SESSION_BUFFER_CAP = 1000    -- ring-buffer session samples per character
 local SESSION_HEARTBEAT_SEC = 900  -- ~15-min liveness tick: append the carry-forward playtime
-local REPAIR_BUFFER_CAP = 500      -- ring-buffer repair-cost rows per character
 
 -- trade-window ledger (ADR 0107)
-local TRADE_BUFFER_CAP = 500       -- ring-buffer completed-trade rows per character
 local MAX_TRADE_SLOTS = 6          -- slots 1–6 actually transfer; slot 7 is the "will not be traded" slot
 
 -- dungeon-run capture (ADR 0108)
@@ -639,7 +637,6 @@ local LEVELUP_BUFFER_CAP = 60      -- levels 2–60 ding once each; cap holds th
 
 -- spell-learn + trainer-spend ledger (ADR 0113)
 local SPELL_LEARN_CAP = 500        -- ring-buffer spell-learn entries per character (learns are infrequent)
-local TRAINER_SPEND_CAP = 200      -- ring-buffer trainer-session spend rows per character
 
 -- XP-gain ledger (ADR 0117)
 local XP_GAIN_CAP = 3000           -- ring-buffer XP-grant rows per character (kill XP is the highest-frequency capture)
@@ -1533,12 +1530,8 @@ local seedSkillRanks
 local diffSkillRanks
 do
     local function appendSkillEvent(skill, level)
-        local c = entry()
-        local log = c["skill_events"]
-        if type(log) ~= "table" then log = {}; c["skill_events"] = log end
-        log[#log + 1] = { ["ts"] = time(), ["skill"] = skill, ["level"] = level }
+        ns.ringAppend("skill_events", { ["ts"] = time(), ["skill"] = skill, ["level"] = level }, SKILL_EVENT_CAP)
         -- FIFO ring: evict the oldest entry past the cap.
-        while #log > SKILL_EVENT_CAP do table.remove(log, 1) end
     end
 
     -- CHAT_MSG_SKILL primary path: the enUS pattern is "Your skill in X has increased
@@ -1714,16 +1707,14 @@ do
     -- unmatched PRIOR row (its last observed state), never from a fresh row.
     local function appendAuctionEndings(c, endings, ts, prevTs)
         if #endings == 0 then return end
-        local log = c["auctionEndings"]
-        if type(log) ~= "table" then log = {}; c["auctionEndings"] = log end
         for _, row in ipairs(endings) do
-            log[#log + 1] = {
+            local ringRow = {
                 ["ts"] = ts, ["prevTs"] = prevTs, ["item"] = row["item"], ["link"] = row["link"],
                 ["name"] = row["name"], ["count"] = row["count"], ["buyout"] = row["buyout"],
                 ["bid"] = row["bid"], ["timeleft"] = row["timeleft"],
             }
+            ns.ringAppendTo(c, "auctionEndings", ringRow, AUCTION_ENDING_CAP)
         end
-        while #log > AUCTION_ENDING_CAP do table.remove(log, 1) end
     end
 
     -- Only write the auctions section while the AH is open (otherwise the prior,
@@ -2199,13 +2190,10 @@ do
     -- Append the confirmed collection to the ledger and notify the D4 callbacks.
     local function commitCollection(p)
         local row = p.row
-        local c = entry()
-        local log = c["mailReceived"]
-        if type(log) ~= "table" then log = {}; c["mailReceived"] = log end
-        log[#log + 1] = { ["ts"] = row.ts, ["sender"] = row.sender, ["itemId"] = row.itemId,
+        local ringRow = { ["ts"] = row.ts, ["sender"] = row.sender, ["itemId"] = row.itemId,
                           ["name"] = row.name, ["qty"] = row.qty, ["subject"] = row.subject,
                           ["daysLeft"] = row.daysLeft, ["wasRead"] = row.wasRead }
-        while #log > MAIL_RECEIVED_CAP do table.remove(log, 1) end
+        ns.ringAppend("mailReceived", ringRow, MAIL_RECEIVED_CAP)
         for _, fn in ipairs(mailCollectedFns) do
             pcall(fn, { index = p.index, itemIndex = p.itemIndex, ts = row.ts,
                         sender = row.sender, subject = row.subject, itemId = row.itemId,
@@ -2286,13 +2274,10 @@ do
     end
 
     local function bookReceipt(r)
-        local c = entry()
-        local log = c["mailMoney"]
-        if type(log) ~= "table" then log = {}; c["mailMoney"] = log end
-        log[#log + 1] = { ["ts"] = r.ts, ["sender"] = r.sender, ["money"] = r.money,
+        local ringRow = { ["ts"] = r.ts, ["sender"] = r.sender, ["money"] = r.money,
                           ["subject"] = r.subject, ["cod"] = r.cod,
                           ["daysLeft"] = r.daysLeft, ["wasRead"] = r.wasRead }
-        while #log > MAIL_MONEY_CAP do table.remove(log, 1) end
+        ns.ringAppend("mailMoney", ringRow, MAIL_MONEY_CAP)
         for _, fn in ipairs(mailMoneyFns) do pcall(fn, r) end
     end
 
@@ -2372,9 +2357,8 @@ local function appendMoney(force, value)
     -- even when the balance is unchanged. Coalesce to <=1 row per second (PK granularity).
     if last and not force and last["copper"] == copper then return end
     if last and last["ts"] == time() then last["copper"] = copper; return end
-    log[#log + 1] = { ["ts"] = time(), ["copper"] = copper }
+    ns.ringAppend("money", { ["ts"] = time(), ["copper"] = copper }, MONEY_BUFFER_CAP)
     -- Ring buffer: drop oldest beyond the cap (ingest mirrors what's present).
-    while #log > MONEY_BUFFER_CAP do table.remove(log, 1) end
 end
 
 -- Debounce a PLAYER_MONEY burst: cache the fresh GetMoney() read FIRST, before the
@@ -2458,9 +2442,9 @@ do
         -- Dungeon attribution (ADR 0108): stamp the open party/raid run's instanceID onto the
         -- pickup, or nil outside instances. Descriptive context on the existing loot row — never
         -- a new row, so there is no loot double-count.
-        log[#log + 1] = { ["ts"] = now, ["id"] = id, ["qty"] = qty, ["src"] = src, ["m"] = method,
+        local ringRow = { ["ts"] = now, ["id"] = id, ["qty"] = qty, ["src"] = src, ["m"] = method,
                           ["instanceId"] = openRun and openRun.id or nil }
-        while #log > LOOT_BUFFER_CAP do table.remove(log, 1) end
+        ns.ringAppend("loot", ringRow, LOOT_BUFFER_CAP)
     end
 end
 
@@ -2524,8 +2508,7 @@ local function captureLootCoord(msg)
     local now = time()
     local last = log[#log]
     if last and last["ts"] == now then return end
-    log[#log + 1] = { ["ts"] = now, ["x"] = x, ["y"] = y, ["mapid"] = mapid }
-    while #log > LOOT_BUFFER_CAP do table.remove(log, 1) end
+    ns.ringAppend("lootCoords", { ["ts"] = now, ["x"] = x, ["y"] = y, ["mapid"] = mapid }, LOOT_BUFFER_CAP)
 end
 
 -- Append one session sample. No-op until /played is known (the login request fills it
@@ -2594,8 +2577,7 @@ local function appendSession()
         ["reststate"] = reststate,
     }
     if last and last["ts"] == sample["ts"] then log[#log] = sample; return end
-    log[#log + 1] = sample
-    while #log > SESSION_BUFFER_CAP do table.remove(log, 1) end
+    ns.ringAppend("session", sample, SESSION_BUFFER_CAP)
 end
 
 -- TIME_PLAYED_MSG(totalTime, levelTime): re-anchor the cache to the authoritative value
@@ -2622,10 +2604,7 @@ end
 -- ATTRIBUTION / DISPLAY only — NEVER an engine input (ADRs 0026/0034).
 local function onLevelUp(newLevel, hpDelta, manaDelta, talentPts, strDelta, agiDelta, staDelta, intDelta, spiDelta)
     local zone, subzone, x, y, mapid = currentLocation()
-    local c = entry()
-    local log = c["levelups"]
-    if type(log) ~= "table" then log = {}; c["levelups"] = log end
-    log[#log + 1] = {
+    local ringRow = {
         ["ts"]        = time(),
         ["lvl"]       = newLevel,
         ["played"]    = currentPlayed(),          -- nil in the cold-cache window (gotcha)
@@ -2636,8 +2615,8 @@ local function onLevelUp(newLevel, hpDelta, manaDelta, talentPts, strDelta, agiD
         ["intDelta"]  = intDelta, ["spiDelta"] = spiDelta,
         ["talentPts"] = talentPts or 0,           -- 0 below level 10 / absent on early builds (gotcha 3)
     }
+    ns.ringAppend("levelups", ringRow, LEVELUP_BUFFER_CAP)
     -- pure append; NEVER coalesced on equal ts (two dings in one second are two events, gotcha 1)
-    while #log > LEVELUP_BUFFER_CAP do table.remove(log, 1) end
 end
 
 -- ── shared spell/item lookup helpers (ADR 0334 D3) ───────────────────────────
@@ -2746,13 +2725,10 @@ do
         if type(spellID) ~= "number" then return end
         local name, rank = spellInfoByID(spellID)
         local source = trainerOpen and "trainer" or "unknown"
-        local c = entry()
-        local log = c["spellLearns"]
-        if type(log) ~= "table" then log = {}; c["spellLearns"] = log end
         -- PURE append — NEVER coalesced on equal ts (gotcha 2: multi-service same-second)
-        log[#log + 1] = { ["ts"] = time(), ["spellId"] = spellID,
+        local ringRow = { ["ts"] = time(), ["spellId"] = spellID,
                           ["name"] = name, ["rank"] = rank, ["source"] = source }
-        while #log > SPELL_LEARN_CAP do table.remove(log, 1) end
+        ns.ringAppend("spellLearns", ringRow, SPELL_LEARN_CAP)
     end
 
     onTrainerShow = function()
@@ -2833,15 +2809,7 @@ do
     -- (ADR 0281 D3) — `mob` is always `''` there, which can never equal a real lastKill name.
     local addLabel   -- ADR 0444: defined below (the reconciliation block needs appendXpGain first)
 
-    -- Push one row onto the bounded ["xp_gains"] ring (shared by grant rows and span rows).
-    local function pushXpRow(row)
-        local c = entry()
-        local log = c["xp_gains"]
-        if type(log) ~= "table" then log = {}; c["xp_gains"] = log end
-        log[#log + 1] = row
-        while #log > XP_GAIN_CAP do table.remove(log, 1) end
-    end
-
+    
     local function appendXpGain(amount, restedBonus, groupBonus, source, mob, ts, isBooking)
         local newEntry = {
             ["ts"]          = ts,
@@ -2863,7 +2831,7 @@ do
             local okStamp, stamp = pcall(ns.loadoutStamp)
             if okStamp and stamp then newEntry["loadout"] = stamp end
         end
-        pushXpRow(newEntry)
+        ns.ringAppend("xp_gains", newEntry, XP_GAIN_CAP)
         if not isBooking then addLabel(amount) end
         return newEntry
     end
@@ -2910,12 +2878,13 @@ do
         baseline = to
         ts = ts or time()
         if multi then
-            pushXpRow({
+            local ringRow = {
                 ["ts"] = ts, ["restedBonus"] = 0, ["groupBonus"] = 0,
                 ["source"] = "unattributed", ["mob"] = "",
                 ["fromLevel"] = from.level, ["fromXp"] = from.xp, ["fromMax"] = from.max,
                 ["toLevel"] = to.level, ["toXp"] = to.xp, ["labelled"] = labelled,
-            })
+            }
+            ns.ringAppend("xp_gains", ringRow, XP_GAIN_CAP)
             return
         end
         local remainder = moved - labelled
@@ -3940,13 +3909,10 @@ local function closeGroupSession()
                                   ["level"] = m["level"], ["self"] = m["self"] }
     end
 
-    local c = entry()
-    local log = c["groupSessions"]
-    if type(log) ~= "table" then log = {}; c["groupSessions"] = log end
-    log[#log + 1] = {
+    local ringRow = {
         ["startTs"] = g.startTs, ["endTs"] = endTs, ["zone"] = g.zone, ["members"] = members,
     }
-    while #log > GROUP_SESSION_CAP do table.remove(log, 1) end
+    ns.ringAppend("groupSessions", ringRow, GROUP_SESSION_CAP)
 end
 
 -- Drive the world-episode state machine from a GROUP_ROSTER_UPDATE fire (ADR 0128).
@@ -4072,12 +4038,9 @@ end
 
 -- Append one use to the ring (FIFO, capped). R4: a nil name omits itemName.
 function consumableUse.append(ts, cand, spellId)
-    local c = entry()
-    local log = c["consumables"]
-    if type(log) ~= "table" then log = {}; c["consumables"] = log end
-    log[#log + 1] = { ["ts"] = ts, ["itemId"] = cand.itemId,
+    local ringRow = { ["ts"] = ts, ["itemId"] = cand.itemId,
                       ["itemName"] = cand.itemName, ["spellId"] = spellId }
-    while #log > CONSUMABLE_BUFFER_CAP do table.remove(log, 1) end
+    ns.ringAppend("consumables", ringRow, CONSUMABLE_BUFFER_CAP)
 end
 
 -- ADR 0352 D4/R2/R3: runs on BAG_UPDATE_DELAYED BEFORE the cache is rebuilt. Every
@@ -4207,15 +4170,13 @@ local function commitRun()
     local kills = serializeRunKills(r.kills)
 
     local c = entry()
-    local log = c["dungeons"]
-    if type(log) ~= "table" then log = {}; c["dungeons"] = log end
-    log[#log + 1] = {
+    local ringRow = {
         ["id"] = r.id, ["name"] = r.name, ["type"] = r.type, ["difficulty"] = r.difficulty,
         ["enteredTs"] = r.enteredTs, ["leftTs"] = r.leftTs,
         ["pclass"] = r.pclass, ["pspec"] = r.pspec, ["pspecPts"] = r.pspecPts,
         ["members"] = members, ["kills"] = kills,
     }
-    while #log > DUNGEON_BUFFER_CAP do table.remove(log, 1) end
+    ns.ringAppend("dungeons", ringRow, DUNGEON_BUFFER_CAP)
     c["openRun"] = nil   -- ADR 0136: every clean close clears the write-through slot (no orphan)
 end
 
@@ -4294,16 +4255,14 @@ local function recoverOpenRun()
     -- slot. members/kills are already ARRAY-shaped (the write-through's commit-shaped
     -- mirror), so they carry straight through with no re-serialization.
     local pspec, pspecPts = dominantSpec()
-    local log = c["dungeons"]
-    if type(log) ~= "table" then log = {}; c["dungeons"] = log end
-    log[#log + 1] = {
+    local ringRow = {
         ["id"] = slot["id"], ["name"] = slot["name"], ["type"] = slot["type"],
         ["difficulty"] = slot["difficulty"], ["enteredTs"] = slot["enteredTs"],
         ["pclass"] = select(2, UnitClass("player")),
         ["pspec"] = pspec, ["pspecPts"] = pspecPts,
         ["members"] = slot["members"] or {}, ["kills"] = slot["kills"] or {},
     }
-    while #log > DUNGEON_BUFFER_CAP do table.remove(log, 1) end
+    ns.ringAppend("dungeons", ringRow, DUNGEON_BUFFER_CAP)
     c["openRun"] = nil
 end
 
@@ -4330,11 +4289,7 @@ local function closeDeathWith(rezTs)
     openDeath = nil
     d["rezTs"] = rezTs          -- nil means logged out before rezzing; otherwise alive-again time
     d["rezRule"] = 1            -- ADR 0383 R1: this row's rezTs follows the alive-again rule
-    local c = entry()
-    local log = c["deaths"]
-    if type(log) ~= "table" then log = {}; c["deaths"] = log end
-    log[#log + 1] = d
-    while #log > DEATH_BUFFER_CAP do table.remove(log, 1) end
+    ns.ringAppend("deaths", d, DEATH_BUFFER_CAP)
     -- ADR 0391 D5/R1: a real close (not the logout flush) arms the settled read that stamps durAfter
     if rezTs ~= nil and ns.durabilityAfterClose then pcall(ns.durabilityAfterClose, d) end
 end
@@ -4353,10 +4308,7 @@ end
 -- ATTRIBUTION / DISPLAY only — NEVER an engine input (ADRs 0026/0034).
 local function captureZoneVisit()
     local zone, subzone, x, y, mapid = currentLocation()
-    local c = entry()
-    local log = c["zone_visits"]
-    if type(log) ~= "table" then log = {}; c["zone_visits"] = log end
-    log[#log + 1] = {
+    local ringRow = {
         ["ts"]      = time(),
         ["zone"]    = zone,
         ["subzone"] = subzone,
@@ -4364,7 +4316,7 @@ local function captureZoneVisit()
         ["x"]       = x,
         ["y"]       = y,
     }
-    while #log > ZONE_VISIT_CAP do table.remove(log, 1) end
+    ns.ringAppend("zone_visits", ringRow, ZONE_VISIT_CAP)
 end
 
 -- ── PvP record: honor kills, rank standing, battlegrounds (ADR 0124) ─────────
@@ -4416,12 +4368,9 @@ local function onHonorGain(msg)
     local victim, rank, honor = parseHonorKillMessage(msg)
     if not victim then return end   -- not an honor-kill line (e.g. "You have gained a level!")
 
-    local c = entry()
-    local log = c["pvpKills"]
-    if type(log) ~= "table" then log = {}; c["pvpKills"] = log end
-    log[#log + 1] = { ["ts"] = time(), ["victim"] = victim, ["victimRank"] = rank,
+    local ringRow = { ["ts"] = time(), ["victim"] = victim, ["victimRank"] = rank,
                       ["honor"] = honor }
-    while #log > PVP_KILL_CAP do table.remove(log, 1) end
+    ns.ringAppend("pvpKills", ringRow, PVP_KILL_CAP)
 end
 
 -- Latest-wins standing snapshot (rank, weekly honor, honor currency, kill tallies). The
@@ -4594,10 +4543,7 @@ local function captureBgResult()
         win = (winner == 1)   -- Alliance (default assumption when the faction read fails)
     end
 
-    local c = entry()
-    local log = c["bgResults"]
-    if type(log) ~= "table" then log = {}; c["bgResults"] = log end
-    log[#log + 1] = {
+    local ringRow = {
         ["ts"]          = time(),
         ["map"]         = map,
         ["win"]         = win,
@@ -4608,7 +4554,7 @@ local function captureBgResult()
         ["healingDone"] = healingDone or 0,
         ["damageDone"]  = damageDone or 0,
     }
-    while #log > BG_RESULT_CAP do table.remove(log, 1) end
+    ns.ringAppend("bgResults", ringRow, BG_RESULT_CAP)
 end
 
 -- ── resolved stat-sheet snapshot (ADR 0126) ──────────────────────────────────
@@ -5238,12 +5184,8 @@ do
                 local d = pending
                 pending = nil
                 if not d or d.stamp == nil or d.stamp ~= frameNow() then return end
-                local c = entry()
-                local log = c["destroyed"]
-                if type(log) ~= "table" then log = {}; c["destroyed"] = log end
-                log[#log + 1] = { ["ts"] = time(), ["itemId"] = d.itemId, ["name"] = d.name, ["qty"] = d.qty }
+                ns.ringAppend("destroyed", { ["ts"] = time(), ["itemId"] = d.itemId, ["name"] = d.name, ["qty"] = d.qty }, DESTROY_BUFFER_CAP)
                 -- FIFO ring: evict the oldest entry past the cap.
-                while #log > DESTROY_BUFFER_CAP do table.remove(log, 1) end
             end)
         end
     end
@@ -5290,12 +5232,8 @@ local function onCraftSpellcastSucceeded(unit, castGUID, spellID)
 
     if not spellID then return end
 
-    local c = entry()
-    local log = c["crafts"]
-    if type(log) ~= "table" then log = {}; c["crafts"] = log end
-    log[#log + 1] = { ["ts"] = time(), ["spellId"] = spellID, ["profession"] = profession }
+    ns.ringAppend("crafts", { ["ts"] = time(), ["spellId"] = spellID, ["profession"] = profession }, CRAFT_BUFFER_CAP)
     -- FIFO ring: evict the oldest entry past the cap.
-    while #log > CRAFT_BUFFER_CAP do table.remove(log, 1) end
 end
 
 -- ── consumable-use step (ADR 0352 D1/D4/D5) ─────────────────────────────────
@@ -5379,16 +5317,13 @@ do
         if not pendingCharter then return end
         local p = pendingCharter
         pendingCharter = nil
-        local c = entry()
-        local log = c["charters"]
-        if type(log) ~= "table" then log = {}; c["charters"] = log end
-        log[#log + 1] = {
+        local ringRow = {
             ["shownTs"] = p.shownTs, ["signedTs"] = p.signedTs,
             ["petitionType"] = p.petitionType, ["title"] = p.title,
             ["originator"] = p.originator, ["isOriginator"] = p.isOriginator,
             ["minSigs"] = p.minSigs, ["maxSigs"] = p.maxSigs,
         }
-        while #log > CHARTER_BUFFER_CAP do table.remove(log, 1) end
+        ns.ringAppend("charters", ringRow, CHARTER_BUFFER_CAP)
     end
 
     onPetitionShow = function()
