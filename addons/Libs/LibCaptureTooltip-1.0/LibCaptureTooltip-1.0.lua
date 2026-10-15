@@ -6,7 +6,7 @@
 --
 -- Embedded by LibStub: every addon that lists it in its toc loads this same file; the highest
 -- MINOR wins and an equal or lower one returns at the guard below. Bump MINOR on any change.
-local MINOR = 2
+local MINOR = 3
 local lib = LibStub:NewLibrary("LibCaptureTooltip-1.0", MINOR)
 if not lib then return end
 
@@ -17,8 +17,12 @@ lib.awaited = lib.awaited or {}           -- product itemID -> { [host key] = { 
 lib.clocks = lib.clocks or { walk = 0, link = 0 }
 lib.tracks = lib.tracks or {}             -- key -> { n = attempts, prev = lines, done = bool, products = }
 lib.spellRequested = lib.spellRequested or {}
+lib.notLoaded = lib.notLoaded or {}       -- itemID -> { [key] = onSkip } ended under its not_loaded (0447 D1)
+lib.answerLog = lib.answerLog or {}       -- owner -> { owner clock of each answer } (0447 D3)
+lib.flight = lib.flight or {}             -- owner -> { [itemID] = true } candidates for inFlight (0447 D3)
 
 local requestSet, failedSet, awaited = lib.requestSet, lib.failedSet, lib.awaited
+local notLoaded, answerLog, flight = lib.notLoaded, lib.answerLog, lib.flight
 local clocks, tracks, spellRequested = lib.clocks, lib.tracks, lib.spellRequested
 
 lib.MAX_TOOLTIP_ATTEMPTS = 25   -- reads per key before it is skipped (ADR 0374 D5)
@@ -248,6 +252,14 @@ local function tick(owner)
     clocks[owner] = (clocks[owner] or 0) + 1
 end
 
+-- ADR 0447 D3: remember that `id` has a request timed on `owner`'s clock, so inFlight walks
+-- only the requests that can still be in flight and not every id requested this session.
+local function trackFlight(owner, id)
+    local set = flight[owner]
+    if not set then set = {}; flight[owner] = set end
+    set[id] = true
+end
+
 -- Request an item's data at most once per session (walk ids, products and links share
 -- the set); its age is counted in `owner` ticks.
 local function requestOnce(id, owner)
@@ -256,8 +268,58 @@ local function requestOnce(id, owner)
     -- item stays pending until the item is seen cached (a later eviction is then a new need).
     local okC, cached = pcall(C_Item.IsItemDataCachedByID, id)
     requestSet[id] = { ["at"] = { [owner] = clocks[owner] }, ["answered"] = okC and cached == true }
+    if not requestSet[id].answered then trackFlight(owner, id) end
     pcall(C_Item.RequestLoadItemDataByID, id)
     return true
+end
+
+-- ADR 0447 D3: a request in flight is answered by being seen cached or by a refusal. Each is
+-- logged once per request at the owner's clock, but only while the request is younger than
+-- NOT_LOADED_TICKS on that clock; an expiry is not an answer.
+local function answer(id, flag)
+    local r = requestSet[id]
+    if not r then return end
+    local fresh = not (r.answered or r.refused)
+    r[flag] = true
+    if not fresh then return end
+    for owner, at in pairs(r.at) do
+        local c = clocks[owner] or 0
+        if c - at < NOT_LOADED_TICKS then
+            local log = answerLog[owner]
+            if not log then log = {}; answerLog[owner] = log end
+            log[#log + 1] = c
+        end
+    end
+end
+
+-- ADR 0447 D3: requests timed on `owner`'s clock that are unanswered, not failed and younger
+-- than NOT_LOADED_TICKS there (age, not an evaluated expiry, so an orphaned product ages out).
+local function inFlight(owner)
+    local set = flight[owner]
+    if not set then return 0 end
+    local c, n = clocks[owner] or 0, 0
+    for id in pairs(set) do
+        local r = requestSet[id]
+        local at = r and r.at[owner]
+        if at and not r.answered and not r.refused and not failedSet[id] and c - at < NOT_LOADED_TICKS then
+            n = n + 1
+        else
+            set[id] = nil   -- answered, refused, failed or aged out: none of these comes back
+        end
+    end
+    return n
+end
+
+-- ADR 0447 D3: the answers `owner` has seen in the last NOT_LOADED_TICKS of its clock.
+local function answers(owner)
+    local log, c = answerLog[owner], clocks[owner] or 0
+    if not log then return 0 end
+    local kept = 0
+    for i = 1, #log do
+        if c - log[i] < NOT_LOADED_TICKS then kept = kept + 1; log[kept] = log[i] end
+    end
+    for i = #log, kept + 1, -1 do log[i] = nil end
+    return kept
 end
 
 local function requested(id)
@@ -270,7 +332,7 @@ local function expired(id, owner)
     local r = requestSet[id]
     if not r then return false end
     local at = r.at[owner]
-    if not at then r.at[owner] = clocks[owner]; return false end
+    if not at then r.at[owner] = clocks[owner]; trackFlight(owner, id); return false end
     return clocks[owner] - at >= NOT_LOADED_TICKS
 end
 
@@ -280,7 +342,7 @@ local function productState(pid, owner, justRequested)
     local okC, cached = pcall(C_Item.IsItemDataCachedByID, pid)
     if okC and cached then
         awaited[pid] = nil
-        if requestSet[pid] then requestSet[pid].answered = true end
+        answer(pid, "answered")
         return "ok"
     end
     if not awaited[pid] then
@@ -290,6 +352,7 @@ local function productState(pid, owner, justRequested)
         local r = requestSet[pid]
         if not justRequested and (not r or r.answered) then
             requestSet[pid] = { ["at"] = { [owner] = clocks[owner] }, ["answered"] = false }
+            trackFlight(owner, pid)
             pcall(C_Item.RequestLoadItemDataByID, pid)
         end
         return "wait"
@@ -302,11 +365,18 @@ local function failedReason(id)
     return failedSet[id]
 end
 
--- Finish `key` for the session under `reason`, reporting it once through `onSkip`.
-local function fail(key, reason, onSkip)
+-- Finish `key` for the session under `reason`, reporting it once through `onSkip`. `id` is the
+-- item whose failure this is; a not_loaded key is remembered under it, by key, so a later
+-- refusal of that item can correct the report (ADR 0447 D1).
+local function fail(key, reason, onSkip, id)
     local st = tracks[key]
     if not st then st = { n = 0 }; tracks[key] = st end
     st.done = true
+    if reason == "not_loaded" and id ~= nil and onSkip then
+        local m = notLoaded[id]
+        if not m then m = {}; notLoaded[id] = m end
+        m[key] = onSkip
+    end
     if onSkip then onSkip(key, reason) end
 end
 
@@ -314,7 +384,19 @@ end
 -- end every host awaiting it as a product, each through its own onSkip and onFail. A refusal
 -- nobody is waiting on is ignored unless the caller says its own walk id was pending
 -- (`ownPending`). Returns false when the item had already failed or nothing cared.
+-- ADR 0447 D1: a refusal that arrives after the item was given up as not_loaded flips it to
+-- not_found and re-reports each remembered key once, through its own onSkip (never onFail).
 local function refuse(itemID, ownPending)
+    if type(itemID) ~= "number" or itemID <= 0 or itemID ~= math.floor(itemID) then return false end
+    answer(itemID, "refused")
+    if failedSet[itemID] == "not_loaded" then
+        failedSet[itemID] = "not_found"
+        awaited[itemID] = nil
+        local mem = notLoaded[itemID]
+        notLoaded[itemID] = nil
+        for key, onSkip in pairs(mem or {}) do pcall(onSkip, key, "not_found") end
+        return true
+    end
     if failedSet[itemID] then return false end
     local hosts = awaited[itemID]
     if not (ownPending or hosts) then return false end
@@ -358,18 +440,20 @@ local function attempt(key, id, read, store, owner, timed, onFail, onSkip)
     if st and st.products then
         for _, pid in ipairs(st.products) do
             local s = productState(pid, owner)
-            if s ~= "ok" and s ~= "wait" then fail(key, s, onSkip); return true end
+            if s ~= "ok" and s ~= "wait" then fail(key, s, onSkip, pid); return true end
         end
     end
     if not C_Item.IsItemDataCachedByID(id) then
         if timed and expired(id, owner) then
-            failedSet[id] = "not_loaded"
-            fail(key, "not_loaded", onSkip)
+            -- an item the client already refused keeps that reason (ADR 0447 D1)
+            local why = failedSet[id] or "not_loaded"
+            failedSet[id] = why
+            fail(key, why, onSkip, id)
             return true
         end
         return false
     end
-    if requestSet[id] then requestSet[id].answered = true end
+    answer(id, "answered")
     if not st then st = { n = 0 }; tracks[key] = st end
     local okR, data = pcall(read)
     if not okR then data = nil end
@@ -389,7 +473,7 @@ local function attempt(key, id, read, store, owner, timed, onFail, onSkip)
                 waiting = true
                 awaited[pid][key] = { onFail = onFail, onSkip = onSkip }
             elseif s ~= "ok" then
-                fail(key, s, onSkip)
+                fail(key, s, onSkip, pid)
                 return true
             end
         end
@@ -428,4 +512,5 @@ lib.filterAppearance, lib.linesEqual, lib.hasPlaceholder = filterAppearance, lin
 lib.spellComplete, lib.readMeta = spellComplete, readMeta
 lib.tick, lib.requestOnce, lib.requested, lib.expired = tick, requestOnce, requested, expired
 lib.productState, lib.failedReason = productState, failedReason
+lib.inFlight, lib.answers = inFlight, answers
 lib.attempt, lib.fail, lib.refuse, lib.isDone, lib.forget = attempt, fail, refuse, isDone, forget

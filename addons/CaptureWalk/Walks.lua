@@ -432,9 +432,14 @@ do
     end
 
     -- A walk id that ended without a capture: count it once under its reason.
+    -- ADR 0447 D1: a skipped key is counted under ONE reason; a later report under another
+    -- (a late refusal) moves it. `counted[key]` holds the reason, or true for a capture.
     local function countSkip(key, reason)
-        if not (walkIds[key] and not counted[key] and skipCount[reason] ~= nil) then return end
-        counted[key] = true
+        if not (walkIds[key] and skipCount[reason] ~= nil) then return end
+        local prior = counted[key]
+        if prior == reason or prior == true then return end
+        if prior then skipCount[prior] = skipCount[prior] - 1 end
+        counted[key] = reason
         skipCount[reason] = skipCount[reason] + 1
     end
 
@@ -467,7 +472,7 @@ do
 
     -- A walk id the client refused or never answered: record why and stop walking it.
     local function failWalkId(id, reason)
-        lib.fail(id, reason, onSkip)
+        lib.fail(id, reason, onSkip, id)
         finishId(id)
     end
 
@@ -484,7 +489,7 @@ do
             function(mapped) return storeItem(id, mapped) end, "walk", true,
             function() finishId(id) end, onSkip)
         if done then
-            countSkip(id, "no_tooltip")   -- finished with neither a capture nor a reason (secret)
+            if not counted[id] then countSkip(id, "no_tooltip") end   -- finished with neither a capture nor a reason (secret)
             finishId(id)
         end
     end
@@ -517,7 +522,10 @@ do
         lib.tick("walk")
         for id in pairs(pending) do pcall(tryCapture, id) end
         local requested = 0
-        while cursor <= #catalogIds and requested < BATCH_SIZE do
+        -- ADR 0447 D3: a request goes out only while fewer than max(a batch, the answers of the
+        -- last NOT_LOADED_TICKS ticks) are in flight, re-judged before each one.
+        while cursor <= #catalogIds and requested < BATCH_SIZE
+              and lib.inFlight("walk") < math.max(BATCH_SIZE, lib.answers("walk")) do
             local id = catalogIds[cursor]
             cursor = cursor + 1
             if not finished[id] then
