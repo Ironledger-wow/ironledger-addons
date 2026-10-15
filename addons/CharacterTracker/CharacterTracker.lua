@@ -78,7 +78,8 @@ end
 --   ["levelups"]— level-up ding ledger                  (ADR 0112; PLAYER_LEVEL_UP; ts/lvl/played/location/stat-deltas/talentPts, append-only)
 --   ["spellLearns"]— spell/ability learn ledger          (ADR 0113; LEARNED_SPELL_IN_SKILL_LINE; ts/spellId/name/rank/source, append-only)
 --   ["trainerSpend"]— RETIRED, no longer written         (ADR 0158: Journalator's TrainingCosts is the canonical training-spend source. The TRAINER_SHOW/TRAINER_CLOSED bracket survives only to stamp ["spellLearns"] source="trainer"; rows written before 0158 may still sit in older saved files)
---   ["xp_gains"]  — XP-grant event ledger                (ADR 0117; CHAT_MSG_COMBAT_XP_GAIN; ts/amount/restedBonus/source/mob, append-only; ADR 0281 D1/D2/D3 adds the unnamed party-kill shape, deferred behind a QUEST_TURNED_IN suppression window, source='kill'/mob='')
+--   ["xp_gains"]  — XP-grant event ledger                (ADR 0117; CHAT_MSG_COMBAT_XP_GAIN; ts/amount/restedBonus/source/mob, append-only; ADR 0281 D1/D2/D3 adds the unnamed party-kill shape, deferred behind a QUEST_TURNED_IN suppression window, source='kill'/mob=''; ADR 0444 books the bar-ledger remainder the chat never labelled as source='unattributed' (negative: 'overcount'), and a multi-level movement as an amount-less span row carrying fromLevel/fromXp/fromMax/toLevel/toXp/labelled)
+--   ["xpBar"]     — last valid XP-bar reading (latest-wins)            (ADR 0444; { level, xp, max } from UnitLevel/UnitXP/UnitXPMax at PLAYER_LOGIN + every PLAYER_XP_UPDATE; the baseline the next session reconciles against; never written for an invalid read (max 0/nil))
 --   ["deaths"]    — death-event ledger                   (ADR 0114; PLAYER_DEAD open + PLAYER_ALIVE/PLAYER_UNGHOST close at the first event with the character alive again (ADR 0383: rezTs, plus releaseTs when released, rezRule = 1) + PLAYER_LOGOUT flush; always-on self-damage ring, or on a client with no combat log the death recap's first entry by GUID (ADR 0355); ts/level/zone/subzone/x/y/mapid/killerGuid/killerName/spellId/spellName/releaseTs/rezTs/rezRule, append-only)
 --   ["equipmentSets"]  — saved equipment sets (latest-wins)      (ADR 0359; C_EquipmentSet read 6 s after the session's first PLAYER_ENTERING_WORLD, then EQUIPMENT_SETS_CHANGED + EQUIPMENT_SWAP_FINISHED + PLAYER_EQUIPMENT_CHANGED; {ts, canUse, equipped={set, since}, lastSwap={set, since}, sets={{set, since, name, icon, assignedSpec, numLost, present, equipped, items, ignored}}}, every generation kept, a set is identified by its id plus `since`)
 --   ["equipmentSwaps"] — equipment-set swap ledger               (ADR 0359; EQUIPMENT_SWAP_FINISHED; ts/set/since/ok/build, append-only, uncapped)
@@ -195,7 +196,8 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 113  -- ADR 0429: an auction expiry is a mail that cannot be replied to
+local SCHEMA_VERSION = 114  -- ADR 0444: the XP bar is the XP ledger; the chat only labels it
+-- (113) ADR 0429: an auction expiry is a mail that cannot be replied to
 -- (112) ADR 0443: a profession keeps every recipe it has shown
 -- (111) ADR 0440: the logout capture keeps the action-bar contents
 -- (110) ADR 0431: a Legacy objective's text is kept per faction
@@ -2778,17 +2780,22 @@ do
 end
 
 -- ── XP-gain ledger (ADR 0117) ────────────────────────────────────────────────
--- Append-only kill / exploration / rested-bonus XP-grant ledger. Each entry records
--- one CHAT_MSG_COMBAT_XP_GAIN event: { ts, amount, restedBonus, source, mob }.
+-- Append-only XP-grant ledger. A chat row records one CHAT_MSG_COMBAT_XP_GAIN event:
+-- { ts, amount, restedBonus, groupBonus, source, mob }.
 --   source = "kill"        — mob-kill XP (COMBATLOG_XPGAIN_FIRSTPERSON format)
 --   source = "exploration" — zone/area discovery (distinct prefix format)
+--   source = "unattributed"/"overcount" — a bar-ledger booking (ADR 0444, below), mob = ""
 --   restedBonus            — the "of which was rested" figure (0 when absent)
---   mob                    — creature name for kills, "" for exploration
+--   mob                    — creature name for kills, "" otherwise
 -- `amount` is the TOTAL grant including the rested portion; `restedBonus` is the
 -- fraction that was rested (so the consumer can show "rested as % of kill XP").
 --
--- PLAYER_XP_UPDATE maintains an in-memory running total ONLY — no SavedVariables row —
--- so ingest can detect gaps without doubling table volume.
+-- ADR 0444: the client's XP bar is the XP ledger and the chat only labels it. Every valid
+-- PLAYER_XP_UPDATE reading is differenced against the previous one; the rows above (and a
+-- QUEST_TURNED_IN xpReward) are the labels; the unlabelled remainder is booked once XP events
+-- go quiet as source = "unattributed" (a negative remainder as "overcount"). A movement across
+-- more than one level is an amount-less span row the ingest closes (fromLevel/fromXp/fromMax/
+-- toLevel/toXp/labelled). The last valid reading persists at c["xpBar"].
 --
 -- enUS Classic Era message patterns matched:
 --   Kill (no rested):  "<Mob> dies, you gain <N> experience."
@@ -2798,7 +2805,6 @@ end
 -- The rested wording is matched flexibly to cover both the Blizzard global string
 -- format ("(%s exp %s bonus)") and the ADR prose variant ("(rested bonus: N)").
 -- Never an engine input (ADR 0026/0034) — pure capture.
-local lastXpTotal = nil   -- in-memory running total for gap detection (no SV write)
 -- ADR 0143: short-lived kill context for mob-level stamping. Stashed on PARTY_KILL
 -- (player/pet source, target GUID matches); consumed by the next matching kill XP line
 -- within the 5-second recency window. In-memory only — never written to SavedVariables.
@@ -2806,12 +2812,12 @@ local lastXpTotal = nil   -- in-memory running total for gap detection (no SV wr
 -- Kept a top-level local (not scoped below): onCombatLogEvent, far below, writes it too.
 local lastKill = nil      -- { name=, level=, t= } or nil
 
--- `onQuestTurnedInForXp`/`flushPendingXpAppends`/`captureXpGain`/`captureExplorationXp`/
+-- `onQuestTurnedInForXp`/`settleXpAtLogout`/`captureXpGain`/`captureExplorationXp`/
 -- `onPlayerXpUpdate` are the handler exports; the append helper and the D2 suppression
 -- state are private to this ledger (ADR 0331: a `do...end` block costs no upvalues, so
 -- its locals stop counting once `end` is reached).
 local onQuestTurnedInForXp
-local flushPendingXpAppends
+local settleXpAtLogout
 local captureXpGain
 local captureExplorationXp
 local onPlayerXpUpdate
@@ -2825,10 +2831,18 @@ do
     -- (≤5 s) AND the mob name matches AND the captured level is a number (nil = unreadable
     -- at the kill instant). Exploration rows never carry one; nor do unnamed kill rows
     -- (ADR 0281 D3) — `mob` is always `''` there, which can never equal a real lastKill name.
-    local function appendXpGain(amount, restedBonus, groupBonus, source, mob, ts)
+    local addLabel   -- ADR 0444: defined below (the reconciliation block needs appendXpGain first)
+
+    -- Push one row onto the bounded ["xp_gains"] ring (shared by grant rows and span rows).
+    local function pushXpRow(row)
         local c = entry()
         local log = c["xp_gains"]
         if type(log) ~= "table" then log = {}; c["xp_gains"] = log end
+        log[#log + 1] = row
+        while #log > XP_GAIN_CAP do table.remove(log, 1) end
+    end
+
+    local function appendXpGain(amount, restedBonus, groupBonus, source, mob, ts, isBooking)
         local newEntry = {
             ["ts"]          = ts,
             ["amount"]      = amount,
@@ -2849,9 +2863,67 @@ do
             local okStamp, stamp = pcall(ns.loadoutStamp)
             if okStamp and stamp then newEntry["loadout"] = stamp end
         end
-        log[#log + 1] = newEntry
-        while #log > XP_GAIN_CAP do table.remove(log, 1) end
+        pushXpRow(newEntry)
+        if not isBooking then addLabel(amount) end
         return newEntry
+    end
+
+    -- ── ADR 0444: the XP bar reconciliation ────────────────────────────────────────────
+    -- Window model: `baseline` is the reading at the last reconciliation; `windowMoved` the
+    -- bar movement and `windowLabelled` the labelled XP since then; `multiLevel` is set when
+    -- one update crossed more than one level (the span is closed at ingest); `lastBarTs` is the
+    -- time of the last valid bar update in the window. `lastReading` is the previous valid
+    -- reading (nil until the first, which loads the saved c["xpBar"]).
+    local baseline, lastReading = nil, nil
+    local windowMoved, windowLabelled, multiLevel, lastBarTs = 0, 0, false, nil
+    local reconcileGen = 0
+    local pendingXpAppends = {}
+    local xpSuppressUntil = nil
+    local reconcileXpWindow
+
+    -- (Re)start the one settle timer. A superseded timer is a no-op; if a 0281 append is
+    -- still unsettled when it fires it re-arms rather than reconciling. Without C_Timer the
+    -- window reconciles at once.
+    local armReconcile
+    armReconcile = function()
+        reconcileGen = reconcileGen + 1
+        local mine = reconcileGen
+        local function fire()
+            if mine ~= reconcileGen then return end
+            if #pendingXpAppends > 0 then armReconcile(); return end
+            reconcileXpWindow()
+        end
+        if not ns.after(QUEST_XP_SUPPRESS_SEC, fire) then reconcileXpWindow() end
+    end
+
+    -- A label counted at the moment its row is appended (or a turn-in's xpReward arrives).
+    addLabel = function(amount)
+        windowLabelled = windowLabelled + (tonumber(amount) or 0)
+        armReconcile()
+    end
+
+    reconcileXpWindow = function()
+        local moved, labelled, multi, ts = windowMoved, windowLabelled, multiLevel, lastBarTs
+        local from, to = baseline, lastReading
+        windowMoved, windowLabelled, multiLevel, lastBarTs = 0, 0, false, nil
+        if not (from and to) then return end   -- no valid reading yet: nothing to reconcile
+        baseline = to
+        ts = ts or time()
+        if multi then
+            pushXpRow({
+                ["ts"] = ts, ["restedBonus"] = 0, ["groupBonus"] = 0,
+                ["source"] = "unattributed", ["mob"] = "",
+                ["fromLevel"] = from.level, ["fromXp"] = from.xp, ["fromMax"] = from.max,
+                ["toLevel"] = to.level, ["toXp"] = to.xp, ["labelled"] = labelled,
+            })
+            return
+        end
+        local remainder = moved - labelled
+        if remainder > 0 then
+            appendXpGain(remainder, 0, 0, "unattributed", "", ts, true)
+        elseif remainder < 0 then
+            appendXpGain(remainder, 0, 0, "overcount", "", ts, true)
+        end
     end
 
     -- ── ADR 0281 D2: unnamed party-kill XP is deferred behind a quest-turn-in suppression
@@ -2869,10 +2941,8 @@ do
     --     cannot reach — see the ADR's 2026-08-14 amendment).
     -- Cancellation is never retroactive: `rec.done` guards a record whose timer already fired
     -- (the row is already written) against a later turn-in undoing it.
-    local pendingXpAppends = {}
-    local xpSuppressUntil = nil
-
     local function scheduleUnnamedXpGain(ts, amount, restedBonus, groupBonus)
+        armReconcile()   -- ADR 0444: an unnamed-line arrival restarts the reconcile timer, kept or dropped
         if xpSuppressUntil and ts <= xpSuppressUntil then
             return   -- turn-in-first half of D2: dropped outright, never deferred
         end
@@ -2894,20 +2964,25 @@ do
     -- dated live turn-in row itself stays canonical in Journalator's journal_quest). Both
     -- halves of D2, order-agnostic: cancel whatever's currently pending, then arm the marker
     -- that catches an unnamed line still to arrive.
-    onQuestTurnedInForXp = function()
+    onQuestTurnedInForXp = function(_, xpReward)
         for _, r in ipairs(pendingXpAppends) do r.cancelled = true end
         pendingXpAppends = {}
         xpSuppressUntil = time() + QUEST_XP_SUPPRESS_SEC
+        addLabel(xpReward)   -- ADR 0444 D1: the turn-in's own xpReward labels the bar (no xp_gains row)
     end
 
-    -- PLAYER_LOGOUT flush (ADR 0268 D3 precedent): a still-queued `C_Timer.After` closure
+    -- PLAYER_LOGOUT settle (ADR 0268 D3 precedent): a still-queued `C_Timer.After` closure
     -- never fires once the client is writing SavedVariables and exiting, so settle whatever
-    -- remains pending right now — `rec.settle` re-applies the cancel check itself, so a
-    -- record already cancelled by an in-window turn-in stays dropped.
-    flushPendingXpAppends = function()
+    -- unnamed-kill appends remain pending right now (`rec.settle` re-applies the cancel check
+    -- itself, so a record already cancelled by an in-window turn-in stays dropped), then
+    -- reconcile the open bar window.
+    settleXpAtLogout = function()
         local snapshot = {}
         for i, r in ipairs(pendingXpAppends) do snapshot[i] = r end
         for _, r in ipairs(snapshot) do r.settle() end
+        -- ADR 0444 D3: reconcile from the last valid reading (never a teardown read: the bar
+        -- is not read here at all).
+        reconcileXpWindow()
     end
 
     -- Rested/group bonus suffix, shared by both captureXpGain branches below (named and
@@ -2979,11 +3054,46 @@ do
         appendXpGain(amount, 0, 0, "exploration", "", time())
     end
 
-    -- PLAYER_XP_UPDATE: maintain the in-memory running total for gap detection only.
-    -- The total XP at this moment is UnitXP("player") + (level-based cumulative XP),
-    -- but gap detection only needs the raw UnitXP delta per level — store just UnitXP.
-    onPlayerXpUpdate = function()
-        lastXpTotal = UnitXP("player") or 0
+    -- PLAYER_XP_UPDATE (and the login reading, ADR 0444 D4): difference the bar against the
+    -- previous valid reading. An invalid reading (a level with no bar, teardown) is skipped
+    -- whole; a LOWER reading re-baselines and books nothing.
+    onPlayerXpUpdate = function(unit)
+        if unit ~= "player" then return end
+        local level, xp, mx = UnitLevel("player"), UnitXP("player"), UnitXPMax("player")
+        if not (type(level) == "number" and type(xp) == "number"
+                and type(mx) == "number" and mx > 0) then return end
+        local c = entry()
+        local cur = { level = level, xp = xp, max = mx }
+        local function persist() c["xpBar"] = { ["level"] = level, ["xp"] = xp, ["max"] = mx } end
+        if not lastReading then
+            local saved = c["xpBar"]
+            if type(saved) == "table" and type(saved["level"]) == "number"
+               and type(saved["xp"]) == "number" and type(saved["max"]) == "number" then
+                lastReading = { level = saved["level"], xp = saved["xp"], max = saved["max"] }
+                baseline = lastReading
+            else
+                baseline, lastReading = cur, cur   -- no saved reading: only sets the baseline
+                persist()
+                return
+            end
+        end
+        local prev = lastReading
+        if level < prev.level or (level == prev.level and xp < prev.xp) then
+            baseline, lastReading = cur, cur
+            persist()
+            return
+        end
+        if level == prev.level then
+            windowMoved = windowMoved + (xp - prev.xp)
+        elseif level == prev.level + 1 then
+            windowMoved = windowMoved + (prev.max - prev.xp) + xp
+        else
+            multiLevel = true
+        end
+        lastReading = cur
+        lastBarTs = time()
+        persist()
+        armReconcile()
     end
 end
 
@@ -5788,6 +5898,7 @@ local handlers = {
             and RequestTimePlayed then
             RequestTimePlayed()
         end
+        guarded(onPlayerXpUpdate, "player")  -- ADR 0444 D4: the session's first XP-bar reading
         guarded(captureQuestsCompleted)  -- ADR 0096: lifetime completed-quest set (synchronous; see above)
         guarded(captureReputation)       -- ADR 0100: faction standings (always readable)
         guarded(captureTalents)          -- ADR 0108: talent allocation (always readable; empty-guarded)
@@ -5833,9 +5944,10 @@ local handlers = {
         -- never fires before the client writes SavedVariables and exits, so the logout
         -- geometry trigger silently never ran. Every other trigger keeps the debounced arm.
         guarded(captureActionBarsAndUiFrames, true)  -- ADR 0440: geometry only; contents stay as last settled
-        -- ADR 0281 D2, same ADR 0268 D3 precedent: flush any still-pending unnamed-kill-XP
-        -- append rather than lose it to a C_Timer.After that will never fire.
-        guarded(flushPendingXpAppends)
+        -- ADR 0281 D2, same ADR 0268 D3 precedent: settle any still-pending unnamed-kill-XP
+        -- append rather than lose it to a C_Timer.After that will never fire; ADR 0444 D3 then
+        -- reconciles the XP bar window.
+        guarded(settleXpAtLogout)
     end,
     TIME_PLAYED_MSG = onTimePlayed,                       -- /played anchor (ADR 0080)
     PLAYER_MONEY = function() guarded(captureMoneyDebounced); guarded(ns.mailCashOnPlayerMoney) end,
@@ -5961,7 +6073,7 @@ local handlers = {
     UNIT_DIED  = ns.onUnitDied,
     -- ADR 0117's exploration leg lives on CHAT_MSG_SYSTEM, not on the kill event above.
     CHAT_MSG_SYSTEM = captureExplorationXp,
-    PLAYER_XP_UPDATE = onPlayerXpUpdate,
+    PLAYER_XP_UPDATE = onPlayerXpUpdate,   -- ADR 0444: also the login reading, from PLAYER_LOGIN
     -- ADR 0281 D2: re-registered — ADR 0160 retired QUEST_TURNED_IN's own LEDGER (the
     -- dated turn-in row is canonical in Journalator journal_quest), not the event itself.
     -- Here it drives the unnamed-kill-XP suppression window, nothing else.
