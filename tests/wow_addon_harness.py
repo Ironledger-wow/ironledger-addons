@@ -2608,7 +2608,28 @@ local function _nonRecipeProfessionInfo()
         skillModifier = 0, skillLevel = 0,
     }
 end
+-- ADR 0443 D1: the window-kind accessors. Each answers the staged tuple verbatim (default a
+-- single `false`; `IsTradeSkillLinked` is the one the client gives a second value, staged
+-- explicitly by a spec that cares). Existence-gated through `_TOGGLABLE_API` + the profile.
+MOCK.tsWindow = {
+    linked = { n = 2, false, nil }, guild = { n = 1, false }, npc = { n = 1, false },
+}
+function MOCK_SET_TS_WINDOW_KIND(kind, ...)
+    MOCK.tsWindow[kind] = { n = select("#", ...), ... }
+end
 C_TradeSkillUI = {
+    IsTradeSkillLinked = function()
+        local t = MOCK.tsWindow.linked
+        return unpack(t, 1, t.n)
+    end,
+    IsTradeSkillGuild = function()
+        local t = MOCK.tsWindow.guild
+        return unpack(t, 1, t.n)
+    end,
+    IsNPCCrafting = function()
+        local t = MOCK.tsWindow.npc
+        return unpack(t, 1, t.n)
+    end,
     GetProfessionInfoByRecipeID = function(recipeID)
         MOCK.recipeProfessionCalls[#MOCK.recipeProfessionCalls + 1] = { id = recipeID }
         if recipeID ~= nil and MOCK.recipeProfessionErrors[recipeID] then
@@ -5384,6 +5405,10 @@ local _TOGGLABLE_API = {
     -- list in forever_beta_1.60.1.69913.json), unmeasured on Era — the harness-derived
     -- Era profiles simply don't list it, so it's absent there by construction.
     "C_TradeSkillUI.IsRecipeInSkillLine",
+    -- ADR 0443 D1: measured PRESENT on Forever (forever_beta_1.60.1.69913.json's
+    -- `C_TradeSkillUI` namespace list), absent on every Era-family profile.
+    "C_TradeSkillUI.IsTradeSkillLinked", "C_TradeSkillUI.IsTradeSkillGuild",
+    "C_TradeSkillUI.IsNPCCrafting",
     -- ADR 0332 D1/D4: measured PRESENT on the Forever beta (ADR 0332 Context); the
     -- Classic Era client has no secret-value system at all, so every classic_era*
     -- profile simply omits it, leaving it nil there by construction (D1's own rule:
@@ -7334,6 +7359,21 @@ class Addon:
         rec = self._char_shell(realm, name)
         rec["recipes"] = self._py_to_lua(recipes)
 
+    def seed_recipe_section(self, profession: str, ts: int, known: list[dict], *,
+                            profession_id: int | None = None,
+                            realm: str = DEFAULT_REALM, name: str = "Bob") -> None:
+        """Write ONE ``["recipes"][profession]`` section verbatim (ADR 0443), leaving the
+        char's other sections alone: ``{ts, known=[{spell,item,name}, ...]}`` plus a
+        ``professionID`` key ONLY when ``profession_id`` is given. Callable after load and
+        before the event under test (a pre-v112 section is one seeded without an id)."""
+        rec = self._char_shell(realm, name)
+        if lua_type(rec["recipes"]) != "table":
+            rec["recipes"] = self.lua.table()
+        section = {"ts": ts, "known": known}
+        if profession_id is not None:
+            section["professionID"] = profession_id
+        rec["recipes"][profession] = self._py_to_lua(section)
+
     def seed_character_shell(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> None:
         """Ensure a bare character record exists for ``(realm, name)`` with NO facet data
         at all — models an account character already present in the SavedVariables file
@@ -7390,6 +7430,15 @@ class Addon:
         """Close the modern ``C_TradeSkillUI`` frame (``GetTradeSkillLine()`` -> nil
         profession afterward)."""
         self.g.MOCK_CLOSE_TRADESKILLUI()
+
+    def set_trade_skill_window_kind(self, *, linked=False, guild=False, npc=False) -> None:
+        """Stage what ``C_TradeSkillUI.IsTradeSkillLinked`` / ``IsTradeSkillGuild`` /
+        ``IsNPCCrafting`` answer (ADR 0443 D1). A value is one return, or a tuple staging
+        several returns verbatim (``(False, "Someone")``, ``(True, None)``). Absence of an
+        accessor is modelled with ``drop_api``."""
+        for kind, value in (("linked", linked), ("guild", guild), ("npc", npc)):
+            vals = value if isinstance(value, tuple) else (value,)
+            self.g.MOCK_SET_TS_WINDOW_KIND(kind, *vals)
 
     def trade_skill_show(self) -> None:
         """Fire TRADE_SKILL_SHOW — the ADR 0038 recipe-capture trigger for the TradeSkill

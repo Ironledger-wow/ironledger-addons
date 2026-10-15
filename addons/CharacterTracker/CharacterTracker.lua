@@ -54,7 +54,9 @@ end
 --   ["bank"]    — bank, numbered per client (ADR 0333: Era -1/5–11, Forever 6–14): qty
 --                 by itemID + per-(bag,slot) layout (ADRs 0036/0099; only while the bank
 --                 frame is open)
---   ["recipes"] — learned recipes per profession  (ADR 0038; only while a profession window is open)
+--   ["recipes"] — learned recipes per profession  (ADR 0038; only while a profession window is open;
+--                 ADR 0443: each read is MERGED by name into the stored list, a window that is not
+--                 the character's own writes nothing, and a profession dropped from ["skills"] is cleared)
 --   ["money"]   — liquid gold (copper) over time   (ADR 0046; login/logout + debounced change + heartbeat)
 --   ["auctions"]— my own open auctions             (ADR 0048; only while the AH owner list is loaded)
 --   ["bids"]    — auctions I have an active BID on   (ADR 0175; only while the AH bidder list is loaded)
@@ -193,7 +195,8 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 111  -- ADR 0440: the logout capture keeps the action-bar contents
+local SCHEMA_VERSION = 112  -- ADR 0443: a profession keeps every recipe it has shown
+-- (111) ADR 0440: the logout capture keeps the action-bar contents
 -- (110) ADR 0431: a Legacy objective's text is kept per faction
 -- (109) ADR 0430: a rolled loot slot is booked to the roll's winner
 -- (108) ADR 0418: Legacy challenge progress is captured per character
@@ -991,6 +994,13 @@ do
             profName = baseInfo.professionName
         end
         if unknownProfession(profName) then return nil end
+        -- ADR 0443 D1: a linked, guild or NPC crafting window shows recipes that are not
+        -- this character's own; write nothing. Each accessor is presence-checked, and an
+        -- absent one counts as "own window". Only the FIRST return is read.
+        for _, kind in ipairs({ "IsTradeSkillLinked", "IsTradeSkillGuild", "IsNPCCrafting" }) do
+            local fn = C_TradeSkillUI[kind]
+            if fn and fn() then return nil end
+        end
         -- ADR 0331 D3 amendment: measured on Forever that TRADE_SKILL_SHOW can name the
         -- NEW profession (above) while GetAllRecipeIDs still serves the PREVIOUS one's
         -- stale list -- opening Cooking right after Fishing answered Cooking/185 with
@@ -1021,7 +1031,11 @@ do
                 end
             end
         end
-        return profName, known
+        -- ADR 0443 D2: the base profession id stamps the section (0, the client's empty
+        -- answer, counts as none).
+        local sectionID = baseProfessionID
+        if sectionID == 0 then sectionID = nil end
+        return profName, known, sectionID
     end
 
     -- Legacy TradeSkill frame (GetNumTradeSkills / GetTradeSkillInfo / *Link).
@@ -1074,8 +1088,8 @@ do
     -- to a single value, which would discard each snapshot's second return (the
     -- `known` list). Branch explicitly so both return values survive.
     function snapshotOpenProfession()
-        local prof, known = snapshotTradeSkillUI()
-        if prof then return prof, known end
+        local prof, known, professionID = snapshotTradeSkillUI()
+        if prof then return prof, known, professionID end
         prof, known = snapshotLegacyTradeSkill()
         if prof then return prof, known end
         return snapshotLegacyCraft()
@@ -1479,6 +1493,21 @@ local function captureSkills()
     local c = entry()
     c["skills"] = skills
     c["weapon_skills"] = weaponSkills   -- ADR 0169: same event, same latest-wins overwrite
+    -- ADR 0443 D4: a profession that left the snapshot has its recipe section cleared.
+    -- Only id-bearing rows count; a snapshot with none proves nothing.
+    local ids, any = {}, false
+    for _, row in pairs(skills) do
+        if row["id"] then ids[row["id"]] = true; any = true end
+    end
+    if any and c["recipes"] then
+        for _, section in pairs(c["recipes"]) do
+            local pid = section["professionID"]
+            if pid and not ids[pid] and section["known"] and #section["known"] > 0 then
+                section["known"] = {}
+                section["ts"] = time()
+            end
+        end
+    end
 end
 
 -- ── skill-up event stream (ADR 0116) ────────────────────────────────────────
@@ -1567,7 +1596,7 @@ end
 -- Replace only the open profession's sub-entry; other professions' last-known
 -- lists are left untouched until their own windows are opened (ADR 0038).
 local function captureRecipes()
-    local profName, known = snapshotOpenProfession()
+    local profName, known, professionID = snapshotOpenProfession()
     -- Skip an empty/not-ready capture: TRADE_SKILL_SHOW can fire before the recipe
     -- list is populated, and every openable profession knows at least its starter
     -- recipes — so an empty list means "not ready", not "knows nothing". The
@@ -1575,7 +1604,25 @@ local function captureRecipes()
     if not profName or not known or #known == 0 then return end
     local c = entry()
     c["recipes"] = c["recipes"] or {}
-    c["recipes"][profName] = { ["ts"] = time(), ["known"] = known }
+    -- ADR 0443 D3: merge the read into the stored list by recipe name (a read entry
+    -- replaces the stored entry of that name, stored-only names are kept, a repeated
+    -- name keeps its last entry, a nameless entry is dropped).
+    local section = c["recipes"][profName]
+    local merged, index = {}, {}
+    local function put(r)
+        local name = r["name"]
+        if name == nil or name == "" then return end
+        local at = index[name]
+        if at then merged[at] = r else merged[#merged + 1] = r; index[name] = #merged end
+    end
+    if section and section["known"] then
+        for _, r in ipairs(section["known"]) do put(r) end
+    end
+    for _, r in ipairs(known) do put(r) end
+    local out = { ["ts"] = time(), ["known"] = merged }
+    -- ADR 0443 D2: stamp the profession id; a pre-v112 section without one gets it now.
+    out["professionID"] = professionID or (section and section["professionID"])
+    c["recipes"][profName] = out
 end
 
 -- ── auction endings ledger (ADR 0288) ────────────────────────────────────────
