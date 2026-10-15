@@ -680,11 +680,14 @@ function MOCK_CLEAR_INBOX() MOCK.inbox = {} end
 -- default (0 money, 0 COD when a spec stages neither) is applied Python-side by key presence,
 -- so a spec can stage a genuine nil money or COD (an unreadable header field). wasReturned is
 -- the header's 10th return; the key absent serves nil.
-function MOCK_ADD_INBOX_MAIL(sender, money, subject, cod, daysLeft, wasRead, wasReturned)
+--
+-- canReply (ADR 0429 harness addition): the header's 12th return, the same literal passthrough
+-- (no `or`). The default (false, an auction house mail) is applied Python-side by key presence.
+function MOCK_ADD_INBOX_MAIL(sender, money, subject, cod, daysLeft, wasRead, wasReturned, canReply)
     MOCK.inbox[#MOCK.inbox + 1] = { sender = sender, money = money,
                                     subject = subject, cod = cod,
                                     daysLeft = daysLeft, wasRead = wasRead,
-                                    wasReturned = wasReturned, items = {} }
+                                    wasReturned = wasReturned, canReply = canReply, items = {} }
     return #MOCK.inbox
 end
 function MOCK_ADD_INBOX_ITEM(mailIndex, itemId, name, qty, link)
@@ -1871,8 +1874,9 @@ function GetInboxHeaderInfo(index)
     -- packageIcon, stationeryIcon, sender, subject, money, cod, daysLeft, itemCount, wasRead,
     -- wasReturned (ADR 0398: the 10th return; money/cod passed through literally, their
     -- default applied by key presence in Addon.set_inbox)
+    -- textCreated (11th, nil), canReply (12th, ADR 0429: literal passthrough), isGM (13th, false)
     return nil, nil, m.sender, m.subject or "Subject", m.money, m.cod,
-           m.daysLeft, MOCK_INBOX_ITEM_COUNT(m), m.wasRead, m.wasReturned
+           m.daysLeft, MOCK_INBOX_ITEM_COUNT(m), m.wasRead, m.wasReturned, nil, m.canReply, false
 end
 -- Classic GetInboxItem(index, itemIndex) -> name, itemID, itemTexture, count, quality, canUse.
 -- Returns nil for a money-only mail slot (no attachment) — the gotcha-1 gate input.
@@ -6896,7 +6900,12 @@ class Addon:
         with ``None`` stages a genuine nil (an unreadable header field). ``money`` ``"secret"``
         stages the secret sentinel (ADR 0389). ``was_returned`` is the
         header's 10th return (``wasReturned``), new like ``was_read``: absent or ``None`` serves
-        nil, ``True`` / ``False`` stage a returned / not-returned mail."""
+        nil, ``True`` / ``False`` stage a returned / not-returned mail.
+
+        ``can_reply`` (ADR 0429): the header's 12th return (``canReply``), by KEY PRESENCE like
+        ``can_reply``: absent serves ``False`` (an auction house mail, which cannot be replied to;
+        every expiry spec models one), present ``True`` a player mail, present ``None`` a genuine
+        nil, any other value (``0``, ``""``) passes through untouched."""
         self.g.MOCK_CLEAR_INBOX()
         for m in mails:
             days_left = m["days_left"] if "days_left" in m else 30.0
@@ -6904,9 +6913,12 @@ class Addon:
             # ADR 0389: money "secret" stages the secret sentinel (an unreadable header money).
             money = self._taxi_val(m["money"]) if "money" in m else 0
             cod = m["cod"] if "cod" in m else 0
+            # ADR 0429: can_reply by KEY PRESENCE; absent -> False (an auction house mail)
+            can_reply = m["can_reply"] if "can_reply" in m else False
             idx = self.g.MOCK_ADD_INBOX_MAIL(m.get("sender"), money,
                                              m.get("subject"), cod,
-                                             days_left, was_read, m.get("was_returned"))
+                                             days_left, was_read, m.get("was_returned"),
+                                             can_reply)
             for it in m.get("items", []) or []:
                 item_id = it.get("item_id")
                 name = it.get("name", "Item")

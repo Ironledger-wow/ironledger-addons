@@ -195,7 +195,8 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 112  -- ADR 0443: a profession keeps every recipe it has shown
+local SCHEMA_VERSION = 113  -- ADR 0429: an auction expiry is a mail that cannot be replied to
+-- (112) ADR 0443: a profession keeps every recipe it has shown
 -- (111) ADR 0440: the logout capture keeps the action-bar contents
 -- (110) ADR 0431: a Legacy objective's text is kept per faction
 -- (109) ADR 0430: a rolled loot slot is booked to the roll's winner
@@ -2158,8 +2159,8 @@ do
 
     local function armMailReceived(index, itemIndex, ts)
         local name, itemID, _, count = GetInboxItem(index, itemIndex)
-        local _, _, sender, subject, money, cod, daysLeft, itemCount, wasRead, wasReturned =
-            GetInboxHeaderInfo(index)
+        local _, _, sender, subject, money, cod, daysLeft, itemCount, wasRead, wasReturned, _,
+            canReply = GetInboxHeaderInfo(index)
         local link = GetInboxItemLink and GetInboxItemLink(index, itemIndex)
         local itemId = itemID or itemIdFromLink(link)
         if itemId == nil then return end  -- money-only slot: no attachment to record (gotcha 1)
@@ -2168,6 +2169,7 @@ do
         local p = {
             index = index, itemIndex = itemIndex, seq = armSeq,
             money = money, cod = cod, itemCount = itemCount, wasReturned = wasReturned,
+            canReply = canReply,
             invoice = invoice, invoiceRead = invoiceRead,
             row = { ["ts"] = ts or time(), ["sender"] = sender, ["itemId"] = itemId,
                     ["name"] = name, ["qty"] = count, ["subject"] = subject,
@@ -2207,7 +2209,7 @@ do
                         sender = row.sender, subject = row.subject, itemId = row.itemId,
                         name = row.name, qty = row.qty, daysLeft = row.daysLeft,
                         wasRead = row.wasRead, money = p.money, cod = p.cod,
-                        itemCount = p.itemCount, wasReturned = p.wasReturned,
+                        itemCount = p.itemCount, wasReturned = p.wasReturned, canReply = p.canReply,
                         invoice = p.invoice, invoiceRead = p.invoiceRead })
         end
     end

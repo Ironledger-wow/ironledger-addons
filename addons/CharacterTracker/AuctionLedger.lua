@@ -200,10 +200,11 @@ end)
 onLedgerEvent("PLAYER_LOGOUT", function() actions = {}; awaiting = {} end)
 
 -- An expiry candidate (ADR 0398): an invoice-less, money 0, COD 0, not-returned, one-attachment
--- mail with a stated countdown.
+-- mail with a stated countdown that also cannot be replied to (ADR 0429: a player's mail can be).
 local function recordExpiry(record)
     if record.invoiceRead ~= true or record.invoice ~= nil or record.money ~= 0
-        or record.cod ~= 0 or record.itemCount ~= 1 or record.wasReturned ~= false then
+        or record.cod ~= 0 or record.itemCount ~= 1 or record.wasReturned ~= false
+        or record.canReply ~= false then
         return
     end
     local itemId, qty = wholeCount(record.itemId), wholeCount(record.qty)
