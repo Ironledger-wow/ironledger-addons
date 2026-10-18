@@ -196,7 +196,7 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 114  -- ADR 0444: the XP bar is the XP ledger; the chat only labels it
+local SCHEMA_VERSION = 115  -- ADR 0449: a run/group member carries race, race id and assigned role
 -- (113) ADR 0429: an auction expiry is a mail that cannot be replied to
 -- (112) ADR 0443: a profession keeps every recipe it has shown
 -- (111) ADR 0440: the logout capture keeps the action-bar contents
@@ -478,7 +478,7 @@ do
         -- ADR 0355 D1: the combat log first (Option E), the kill and death events second.
         ["xp_gains.mobLevel"] = { alts = { clog, killAlt("UnitLevel") } },
         ["world_kills"]       = { alts = { clog, killAlt("UnitName") } },
-        ["dungeons.kills"]    = { alts = { clog } },   -- ADR 0364 owns its second alternative
+        ["dungeons.kills"]    = { alts = { clog } },   -- ADR 0449: no second alternative on Forever
         ["deaths.killer"]     = { alts = { clog,
                                            { "C_DeathRecap.GetRecapEvents", "C_Spell.GetSpellName" } } },
         -- ADR 0359 D1: the saved equipment sets, their swap ledger and the two stamp fields.
@@ -3752,18 +3752,59 @@ local function currentPartyRaidInstance()
              ["difficulty"] = difficultyName }
 end
 
+-- ADR 0332 D1: the ONE answer to "is this value secret", shared by every capture that
+-- reads a possibly-secret value (captureStats, the item-tooltip walk, ADR 0345).
+-- Detection is by EXISTENCE of the global `issecretvalue`: a client that lacks it
+-- (Classic Era) has no secret-value system, so this always answers false there.
+local function isSecretValue(v)
+    return type(issecretvalue) == "function" and issecretvalue(v) == true
+end
+
+-- Read one unit into a member record (ADR 0449 D3), shared by the dungeon run roster and the
+-- world group roster so both keep ONE member shape. name/class/level are last-seen wins;
+-- race (token), raceId and role are merged per field over `prev`: a read that answers
+-- overwrites, a secret/absent/invalid/erroring read keeps the earlier value, and a role
+-- answered NONE clears it. Every value passes isSecretValue (ADR 0332).
+local MEMBER_ROLES = { ["TANK"] = true, ["HEALER"] = true, ["DAMAGER"] = true }
+local function readMember(unit, isSelf, prev)
+    local m = {
+        ["name"]   = unitName(unit),
+        ["class"]  = select(2, UnitClass(unit)),   -- class token (ADR 0054)
+        ["level"]  = UnitLevel(unit),
+        ["self"]   = isSelf or nil,
+        ["race"]   = prev and prev["race"] or nil,
+        ["raceId"] = prev and prev["raceId"] or nil,
+        ["role"]   = prev and prev["role"] or nil,
+    }
+    if type(UnitRace) == "function" then
+        local ok, _, token, id = pcall(UnitRace, unit)
+        if ok then
+            if type(token) == "string" and token ~= "" and not isSecretValue(token) then
+                m["race"] = token
+            end
+            if type(id) == "number" and not isSecretValue(id) then m["raceId"] = id end
+        end
+    end
+    if type(UnitGroupRolesAssigned) == "function" then
+        local ok, role = pcall(UnitGroupRolesAssigned, unit)
+        if ok and type(role) == "string" and not isSecretValue(role) then
+            if MEMBER_ROLES[role] then
+                m["role"] = role
+            elseif role == "NONE" then
+                m["role"] = nil
+            end
+        end
+    end
+    return m
+end
+
 -- Add/refresh one unit in the open run's member set, keyed by GUID (last-seen class/level
 -- wins). A nil GUID (empty party slot) is a no-op, so we can blindly sweep party1..4 / raid1..N.
 local function addRunMember(unit, isSelf)
     if not openRun then return end
     local guid = UnitGUID and UnitGUID(unit)
     if not guid then return end
-    openRun.members[guid] = {
-        ["name"]  = unitName(unit),
-        ["class"] = select(2, UnitClass(unit)),   -- class token (ADR 0054)
-        ["level"] = UnitLevel(unit),
-        ["self"]  = isSelf or nil,
-    }
+    openRun.members[guid] = readMember(unit, isSelf, openRun.members[guid])
 end
 
 -- Visit each present group unit, calling fn(unit, isSelf) for "player" and every
@@ -3787,7 +3828,8 @@ local function serializeRunMembers(membersMap)
     local out = {}
     for guid, m in pairs(membersMap) do
         out[#out + 1] = { ["guid"] = guid, ["name"] = m["name"], ["class"] = m["class"],
-                          ["level"] = m["level"], ["self"] = m["self"] }
+                          ["level"] = m["level"], ["self"] = m["self"],
+                          ["race"] = m["race"], ["raceId"] = m["raceId"], ["role"] = m["role"] }
     end
     return out
 end
@@ -3812,7 +3854,9 @@ local function deserializeRunMembers(arr)
         for _, m in pairs(arr) do
             if type(m) == "table" and m["guid"] then
                 out[m["guid"]] = { ["name"] = m["name"], ["class"] = m["class"],
-                                   ["level"] = m["level"], ["self"] = m["self"] }
+                                   ["level"] = m["level"], ["self"] = m["self"],
+                                   ["race"] = m["race"], ["raceId"] = m["raceId"],
+                                   ["role"] = m["role"] }
             end
         end
     end
@@ -3874,12 +3918,7 @@ local function addGroupMember(unit, isSelf)
     if not openGroupSession then return end
     local guid = UnitGUID and UnitGUID(unit)
     if not guid then return end
-    openGroupSession.members[guid] = {
-        ["name"]  = unitName(unit),
-        ["class"] = select(2, UnitClass(unit)),   -- class token (ADR 0054)
-        ["level"] = UnitLevel(unit),
-        ["self"]  = isSelf or nil,
-    }
+    openGroupSession.members[guid] = readMember(unit, isSelf, openGroupSession.members[guid])
 end
 
 -- The open/close driver is the count of NON-SELF units that resolve a GUID in the
@@ -3903,11 +3942,7 @@ local function closeGroupSession()
     openGroupSession = nil
     local endTs = time()
 
-    local members = {}
-    for guid, m in pairs(g.members) do
-        members[#members + 1] = { ["guid"] = guid, ["name"] = m["name"], ["class"] = m["class"],
-                                  ["level"] = m["level"], ["self"] = m["self"] }
-    end
+    local members = serializeRunMembers(g.members)
 
     local ringRow = {
         ["startTs"] = g.startTs, ["endTs"] = endTs, ["zone"] = g.zone, ["members"] = members,
@@ -4600,13 +4635,6 @@ end
 -- stays nested inside captureStats itself instead (it costs nothing against the main
 -- chunk's budget).
 local statsSecretPending = false
--- ADR 0332 D1: the ONE answer to "is this value secret", shared by every capture that
--- reads a possibly-secret value (captureStats, the item-tooltip walk, ADR 0345).
--- Detection is by EXISTENCE of the global `issecretvalue`: a client that lacks it
--- (Classic Era) has no secret-value system, so this always answers false there.
-local function isSecretValue(v)
-    return type(issecretvalue) == "function" and issecretvalue(v) == true
-end
 -- `armStatsSnapshot` is the ONE export the handlers below call; `captureStats` (and its
 -- own debounce flag, right below it) is private to it (ADR 0331: a `do...end` block costs
 -- no upvalues, so its locals stop counting once `end` is reached). `statsSecretPending`

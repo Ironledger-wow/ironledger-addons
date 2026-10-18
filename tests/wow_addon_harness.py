@@ -344,9 +344,13 @@ function MOCK_LEAVE() MOCK.instance = nil end
 -- (UnitRace's 3rd return), nil for every pre-0419 caller.
 -- `sex` (ADR 0369 harness addition 1) is a trailing 9th field, stored VERBATIM (the
 -- client's own integer: 1 unknown, 2 male, 3 female) and nil for every pre-0369 caller.
-function MOCK_ADD_UNIT(unit, guid, name, class, level, race, surname, realm, sex, race_id)
+-- `role` (ADR 0449 harness addition) is a trailing 11th field: the group-assigned role
+-- `UnitGroupRolesAssigned` answers (stored verbatim, nil -> the stub answers "NONE"; the
+-- sentinel "__error__" makes the stub raise).
+function MOCK_ADD_UNIT(unit, guid, name, class, level, race, surname, realm, sex, race_id, role)
     MOCK.units[unit] = { guid = guid, name = name, class = class, level = level, race = race,
-                         surname = surname, realm = realm, sex = sex, race_id = race_id }
+                         surname = surname, realm = realm, sex = sex, race_id = race_id,
+                         role = role }
     if unit ~= "player" then MOCK.groupNum = MOCK.groupNum + 1 end
 end
 -- Mutate an existing unit's level in place (e.g. drop the player's UnitLevel to a stale
@@ -789,7 +793,41 @@ function UnitFactionGroup(u) return MOCK.faction end
 -- when unset). Note Lua truthiness: an empty-string race is TRUTHY, so
 -- `x.race or nil` with `x.race == ""` evaluates to `""`, not nil -- an "answered
 -- empty" race survives distinct from a "never answered" (nil) one.
-function UnitRace(u) local x = MOCK.units[u]; return nil, (x and x.race or nil), (x and x.race_id or nil) end
+-- ADR 0449 harness addition: the 2nd and 3rd returns can each answer the secret sentinel
+-- independently (`MOCK_SET_UNIT_SECRET(unit, "race" | "raceId" | "role", on)`), as the client's
+-- per-return secrecy allows. Unset flags leave the answer exactly as before.
+function UnitRace(u)
+    local x = MOCK.units[u]
+    local tok = x and x.race or nil
+    local rid = x and x.race_id or nil
+    if x and x.raceSecret then tok = MOCK.SECRET_VALUE end
+    if x and x.raceIdSecret then rid = MOCK.SECRET_VALUE end
+    return nil, tok, rid
+end
+-- `UnitGroupRolesAssigned(unit) -> "TANK" | "HEALER" | "DAMAGER" | "NONE"` (ADR 0449 harness
+-- addition): the staged `role`, "NONE" when none is staged, the secret sentinel when the unit's
+-- role is flagged secret, and a raised error when the staged role is the sentinel "__error__".
+function UnitGroupRolesAssigned(u)
+    local x = MOCK.units[u]
+    if x and x.roleSecret then return MOCK.SECRET_VALUE end
+    if x and x.role == "__error__" then error("UnitGroupRolesAssigned: staged failure") end
+    if x and x.role ~= nil then return x.role end
+    return "NONE"
+end
+function MOCK_SET_UNIT_ROLE(unit, role)
+    if not MOCK.units[unit] then MOCK.units[unit] = {} end
+    MOCK.units[unit].role = role
+end
+function MOCK_SET_UNIT_RACE(unit, race, race_id)
+    if not MOCK.units[unit] then MOCK.units[unit] = {} end
+    MOCK.units[unit].race = race
+    MOCK.units[unit].race_id = race_id
+end
+function MOCK_SET_UNIT_SECRET(unit, field, on)
+    if not MOCK.units[unit] then MOCK.units[unit] = {} end
+    local key = ({ race = "raceSecret", raceId = "raceIdSecret", role = "roleSecret" })[field]
+    MOCK.units[unit][key] = on and true or nil
+end
 -- `UnitSex` (ADR 0369 harness addition 2) -- a core unit accessor present on every client.
 -- `UnitSex(unit) -> 1 unknown | 2 male | 3 female`; nil here when the unit has none staged.
 function UnitSex(u) local x = MOCK.units[u]; return (x and x.sex or nil) end
@@ -6335,12 +6373,35 @@ class Addon:
     def add_unit(self, unit: str, guid: str, name: str, cls: str, level: int,
                  race: str | None = None, surname: str | None = None,
                  realm: str | None = None, sex: int | None = None,
-                 race_id: int | None = None) -> None:
-        """`sex` (ADR 0369 harness addition 3): trailing optional arg, verbatim, None by
+                 race_id: int | None = None, role: str | None = None) -> None:
+        """`role` (ADR 0449 harness addition): trailing optional arg, the group-assigned role
+        `UnitGroupRolesAssigned` answers (None -> the stub answers "NONE").
+        `sex` (ADR 0369 harness addition 3): trailing optional arg, verbatim, None by
         default. `race` (ADR 0339 harness addition 3): trailing optional arg forwarded to
         `MOCK_ADD_UNIT` verbatim (nil/None by default), so every existing 5-arg call
         site is unaffected. `surname` / `realm` (ADR 0342 harness addition 1) likewise."""
-        self.g.MOCK_ADD_UNIT(unit, guid, name, cls, level, race, surname, realm, sex, race_id)
+        self.g.MOCK_ADD_UNIT(unit, guid, name, cls, level, race, surname, realm, sex, race_id,
+                             role)
+
+    def set_unit_role(self, unit: str, role) -> None:
+        """Re-stage what `UnitGroupRolesAssigned(unit)` answers (ADR 0449 harness addition):
+        "TANK" / "HEALER" / "DAMAGER" / "NONE", any junk value verbatim, None for the default
+        "NONE", or "__error__" to make the accessor raise."""
+        self.g.MOCK_SET_UNIT_ROLE(unit, role)
+
+    def set_unit_race(self, unit: str, race, race_id=None) -> None:
+        """Re-stage a unit's race token and race id in place (ADR 0449 harness addition):
+        `UnitRace` answers them verbatim from here on (None -> nil), without re-adding the unit
+        (which would count it into the group again)."""
+        self.g.MOCK_SET_UNIT_RACE(unit, race, race_id)
+
+    def set_unit_secret(self, unit: str, field: str, on: bool = True) -> None:
+        """Make one return of a unit's roster read answer the secret sentinel (ADR 0449
+        harness addition). `field` is "race" (UnitRace's token), "raceId" (its id) or "role"
+        (UnitGroupRolesAssigned); each is independent. `on=False` clears it."""
+        if field not in ("race", "raceId", "role"):
+            raise ValueError(f"unknown secret field {field!r}")
+        self.g.MOCK_SET_UNIT_SECRET(unit, field, on)
 
     def get_unit_name_calls(self) -> list[tuple[str, object]]:
         """Every `GetUnitName(unit, showRealm)` call so far as `(unit, showRealm)` in call
