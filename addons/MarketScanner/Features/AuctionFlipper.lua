@@ -648,16 +648,20 @@ local HEADER_Y = -74
 -- Window width grows from 360 to 400; the left margin (16) stays even with a
 -- matching 16px right margin, so the row frame itself grows to 368
 -- (400 - 16 - 16) and lands its own right edge exactly on PROFIT_EDGE below.
-local WINDOW_WIDTH_MODERN = 400
+-- ADR 0452 R3 adds a fifth 64px column, Total profit, right of Profit each: the window
+-- widens a further 72px (400 -> 472), the row frame grows to 440 (472 - 16 - 16) and
+-- lands its own right edge on TOTAL_EDGE instead; the other three edges are unchanged.
+local WINDOW_WIDTH_MODERN = 472
 local WINDOW_WIDTH_ERA = 360
 local GRID_LEFT_MARGIN = 16
 local ITEM_COLUMN_WIDTH = 190
 local COUNT_EDGE = 250
 local PRICE_EDGE = 320
 local PROFIT_EDGE = 384
+local TOTAL_EDGE = 456
 
-local window, rowName, rowInfo, rowCount, rowPrice, rowProfit, rowTint, rowButton, emptyText =
-    nil, {}, {}, {}, {}, {}, {}, {}, nil
+local window, rowName, rowInfo, rowCount, rowPrice, rowProfit, rowTotal, rowTint, rowButton, emptyText =
+    nil, {}, {}, {}, {}, {}, {}, {}, {}, nil
 
 -- ADR 0291 D15 -- the one-second repaint ticker for the scan-age indicator, started
 -- (idempotently) by ShowWindow() and cancelled by HideWindow().
@@ -801,8 +805,9 @@ local function buildWindow()
         local row = CreateFrame("Button", "AuctionFlipperRow" .. i, window)
         row:SetPoint("TOPLEFT", window, "TOPLEFT", GRID_LEFT_MARGIN, ROW_START_Y - (i - 1) * 22)
         -- ADR 0323 R13 -- grown from 328 to 368 on the modern arm (400 - 16 - 16),
-        -- so the row frame's own right edge lands exactly on PROFIT_EDGE below and
-        -- the margins either side of the whole grid stay even. Era's 328 (360 - 32)
+        -- ADR 0452 R3 to 440 (472 - 16 - 16), so the row frame's own right edge lands
+        -- exactly on TOTAL_EDGE below and the margins either side of the whole grid
+        -- stay even. Era's 328 (360 - 32)
         -- is unchanged.
         local rowWidth = C_AuctionHouse and (WINDOW_WIDTH_MODERN - 2 * GRID_LEFT_MARGIN)
             or (WINDOW_WIDTH_ERA - 2 * GRID_LEFT_MARGIN)
@@ -861,10 +866,10 @@ local function buildWindow()
             -- TOPRIGHT off the ROW ITSELF (never a hand-computed TOPLEFT+width),
             -- so its absolute right edge always lands on the fixed grid constant
             -- above regardless of the row's own width: the row's own right edge is
-            -- PROFIT_EDGE by construction (see rowWidth above), so each offset
-            -- below is simply `columnEdge - PROFIT_EDGE`.
+            -- TOTAL_EDGE by construction (see rowWidth above), so each offset
+            -- below is simply `columnEdge - TOTAL_EDGE`.
             local count = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-            count:SetPoint("TOPRIGHT", row, "TOPRIGHT", COUNT_EDGE - PROFIT_EDGE, 0)
+            count:SetPoint("TOPRIGHT", row, "TOPRIGHT", COUNT_EDGE - TOTAL_EDGE, 0)
             count:SetWidth(40)
             count:SetJustifyH("RIGHT")
             rowCount[i] = count
@@ -873,18 +878,27 @@ local function buildWindow()
             -- ADR 0323 R13 -- "Price and profit are separate texts", retiring
             -- R12's own design pin that kept them combined in `row.infoText`.
             local price = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-            price:SetPoint("TOPRIGHT", row, "TOPRIGHT", PRICE_EDGE - PROFIT_EDGE, 0)
+            price:SetPoint("TOPRIGHT", row, "TOPRIGHT", PRICE_EDGE - TOTAL_EDGE, 0)
             price:SetWidth(56)
             price:SetJustifyH("RIGHT")
             rowPrice[i] = price
             row.priceText = price
 
             local profit = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-            profit:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
+            profit:SetPoint("TOPRIGHT", row, "TOPRIGHT", PROFIT_EDGE - TOTAL_EDGE, 0)
             profit:SetWidth(56)
             profit:SetJustifyH("RIGHT")
             rowProfit[i] = profit
             row.profitText = profit
+
+            -- ADR 0452 R1 -- the fifth column, Total profit, right-aligned on the
+            -- row's own right edge (TOTAL_EDGE).
+            local total = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+            total:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
+            total:SetWidth(64)
+            total:SetJustifyH("RIGHT")
+            rowTotal[i] = total
+            row.totalProfitText = total
         else
             -- Era, unchanged: the combined price+margin field.
             local info = row:CreateFontString(nil, "ARTWORK",
@@ -943,7 +957,7 @@ local function buildWindow()
         -- original -22 landed only 2px past that boundary, too shallow to count as
         -- clear of it. -32 keeps the SAME established 8px of clearance below that
         -- y=-24 boundary this file already reasons from elsewhere. Wide enough to
-        -- wrap within the window (368px, matching a row's own width, ADR 0323 R13)
+        -- wrap within the window (440px since ADR 0452, matching a row's own width, ADR 0323 R13)
         -- rather than run under the rows that start at ROW_START_Y below -- the
         -- longest message this line ever prints (the 30s-timeout sentence) wraps
         -- to at most three lines at this face/width, comfortably inside the 42px
@@ -990,6 +1004,13 @@ local function buildWindow()
         window.headerProfit:SetWidth(56)
         window.headerProfit:SetJustifyH("RIGHT")
         window.headerProfit:SetText("Profit each")
+
+        -- ADR 0452 R1/R3 -- Total profit, right edge TOTAL_EDGE like its rows.
+        window.headerTotalProfit = window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+        window.headerTotalProfit:SetPoint("TOPRIGHT", window, "TOPRIGHT", TOTAL_EDGE - windowWidth, HEADER_Y)
+        window.headerTotalProfit:SetWidth(64)
+        window.headerTotalProfit:SetJustifyH("RIGHT")
+        window.headerTotalProfit:SetText("Total profit")
     end
 
     return window
@@ -1144,6 +1165,12 @@ local function refreshWindow()
                     rowProfit[i]:SetTextColor(TINT_COLOR_GREEN[1], TINT_COLOR_GREEN[2],
                                                TINT_COLOR_GREEN[3])
                 end
+                -- ADR 0452 R1 -- the row's total profit, the same green "+" money text.
+                if rowTotal[i] then
+                    rowTotal[i]:SetText("+" .. moneyString(c.totalMargin or 0))
+                    rowTotal[i]:SetTextColor(TINT_COLOR_GREEN[1], TINT_COLOR_GREEN[2],
+                                              TINT_COLOR_GREEN[3])
+                end
             else
                 rowName[i]:SetText((marked and "> " or "   ") .. (c.name or "")
                                     .. (c.quantity > 1 and (" x" .. c.quantity) or ""))
@@ -1197,6 +1224,7 @@ local function refreshWindow()
             rowName[i]:SetText("")
             if rowCount[i] then rowCount[i]:SetText("") end
             if rowPrice[i] then rowPrice[i]:SetText("") end
+            if rowTotal[i] then rowTotal[i]:SetText("") end
             if rowProfit[i] then rowProfit[i]:SetText("") end
             if rowInfo[i] then rowInfo[i]:SetText("") end
             if rowTint[i] then rowTint[i]:Hide() end
@@ -1477,23 +1505,68 @@ end
 -- a separate `totalMargin` field -- read only by Stage()'s own sort below, never
 -- rendered (R7: "rows sort by the item's total margin ... descending", a distinct
 -- quantity from any one listing's own margin).
-local function groupItemRowsForModernBoard(rows)
-    local cheapest, totalMargin, totalUnits = rows[1], 0, 0
-    for _, r in ipairs(rows) do
-        totalMargin = totalMargin + r.listingMargin
-        totalUnits = totalUnits + (r.quantity or 0)
-        if r.buyoutPerUnit < cheapest.buyoutPerUnit then cheapest = r end
+--
+-- ADR 0452 R2 -- the row KEEPS its qualifying listings (`listings`, in scan order, each
+-- with its staged units, margin and per-unit figures and the units it still holds), so
+-- a landed purchase can take units off the cheapest first and the row's Count, Price
+-- each, Profit each and Total profit always describe the same remaining units.
+local refreshModernRow
+
+-- The listing a modern row still holds with the lowest per-unit buyout (first in scan
+-- order on a tie), or nil when none has units left.
+local function cheapestHeldListing(row)
+    local cheapest
+    for _, l in ipairs(row.listings) do
+        if l.remaining > 0 and (not cheapest or l.buyoutPerUnit < cheapest.buyoutPerUnit) then
+            cheapest = l
+        end
     end
-    return {
-        itemId = cheapest.itemId,
-        name = cheapest.name,
-        link = cheapest.link,
-        quantity = totalUnits,
-        buyoutTotal = cheapest.buyoutPerUnit,
-        vendorPrice = cheapest.vendorPrice,
-        listingMargin = cheapest.unitMargin,
-        totalMargin = totalMargin,
+    return cheapest
+end
+
+local function groupItemRowsForModernBoard(rows)
+    local listings = {}
+    for _, r in ipairs(rows) do
+        local units = r.quantity or 0
+        listings[#listings + 1] = {
+            stagedUnits = units,
+            remaining = units,
+            stagedMargin = r.listingMargin,
+            buyoutPerUnit = r.buyoutPerUnit,
+            unitMargin = r.unitMargin,
+        }
+    end
+    local row = {
+        itemId = rows[1].itemId,
+        name = rows[1].name,
+        link = rows[1].link,
+        vendorPrice = rows[1].vendorPrice,
+        listings = listings,
     }
+    refreshModernRow(row)
+    return row
+end
+
+-- ADR 0452 R2/I1/I3 -- recompute a modern row's displayed figures from the listings it
+-- still holds: Count is the remaining units, the total is the sum of each listing's
+-- margin (a partly bought listing at floor(stagedMargin * remaining / stagedUnits),
+-- always from the staged figures), and Price each / Profit each follow the cheapest
+-- listing still held (first in scan order on a tie).
+refreshModernRow = function(row)
+    local units, total = 0, 0
+    for _, l in ipairs(row.listings) do
+        if l.remaining > 0 then
+            units = units + l.remaining
+            total = total + math.floor(l.stagedMargin * l.remaining / l.stagedUnits)
+        end
+    end
+    row.quantity = units
+    row.totalMargin = total
+    local cheapest = cheapestHeldListing(row)
+    if cheapest then
+        row.buyoutTotal = cheapest.buyoutPerUnit
+        row.listingMargin = cheapest.unitMargin
+    end
 end
 
 -- Does the CURRENT live "list" browse still hold `candidate` at its staged
@@ -1701,7 +1774,14 @@ local function retireModernRow(itemId, unitsBought)
         local row = rows[idx]
         if row and row.itemId == itemId then
             if type(row.quantity) == "number" and row.quantity - bought > 0 then
-                row.quantity = row.quantity - bought
+                -- ADR 0452 R2/I2 -- units come off the cheapest listing first
+                -- (ties in scan order), then the row's figures are recomputed.
+                for _ = 1, bought do
+                    local pick = cheapestHeldListing(row)
+                    if not pick then break end
+                    pick.remaining = pick.remaining - 1
+                end
+                refreshModernRow(row)
             else
                 table.remove(rows, idx)
             end
@@ -1728,6 +1808,7 @@ local function ensureModernItemRow(itemId, best)
     local itemLink = MarketScanner.GetItemLink(itemId)
     local vendorPrice = MarketScanner.GetLiveVendorPrice(itemId)
         or MarketScanner.GetVendorPrice(itemId) or 0
+    local margin = vendorPrice - best.buyoutAmount
     rows[#rows + 1] = {
         itemId = itemId,
         name = itemNameFromLink(itemLink) or "",
@@ -1735,7 +1816,16 @@ local function ensureModernItemRow(itemId, best)
         quantity = 1,
         buyoutTotal = best.buyoutAmount,
         vendorPrice = vendorPrice,
-        listingMargin = vendorPrice - best.buyoutAmount,
+        listingMargin = margin,
+        -- ADR 0452 R2 -- the put-back row holds the one auction it was put back for.
+        totalMargin = margin,
+        listings = {{
+            stagedUnits = 1,
+            remaining = 1,
+            stagedMargin = margin,
+            buyoutPerUnit = best.buyoutAmount,
+            unitMargin = margin,
+        }},
     }
 end
 

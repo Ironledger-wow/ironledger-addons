@@ -547,8 +547,8 @@ function CreateFrame(kind, name, parent, template)
     return f
 end
 
--- The window's own `_width` (ADR 0323 R13: the modern-arm window widens to
--- 400px; Era's own stays 360). `nil` when the window doesn't exist yet.
+-- The window's own `_width` (ADR 0323 R13 widened the modern-arm window to 400px,
+-- ADR 0452 R3 to 472px; Era's own stays 360). `nil` when the window doesn't exist yet.
 function MOCK_FLIPPER_WINDOW_WIDTH()
     local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
     if not w then return nil end
@@ -596,6 +596,36 @@ function MOCK_FLIPPER_ROW_PROFIT_TEXT(i)
     local fs = f.profitText
     if _mockIsNoop(fs) then return nil end
     return fs:GetText()
+end
+
+-- ADR 0452 R1: the Total profit column. `window.headerTotalProfit` (the header) and
+-- `row.totalProfitText` (each row's FontString), same lookup/discriminator idiom as
+-- the other header/row accessors. `nil` when absent (today, RED) or the `_noop` stand-in.
+function MOCK_FLIPPER_HEADER_TOTAL_PROFIT_TEXT()
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    local fs = w.headerTotalProfit
+    if _mockIsNoop(fs) then return nil end
+    return fs:GetText()
+end
+
+function MOCK_FLIPPER_ROW_TOTAL_PROFIT_TEXT(i)
+    local f = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. i)
+    if not f then return nil end
+    local fs = f.totalProfitText
+    if _mockIsNoop(fs) then return nil end
+    return fs:GetText()
+end
+
+-- Row `i`'s `<field>` FontString colour as an `{r, g, b}` array, or `nil` when the
+-- field is absent or `SetTextColor` was never called on it.
+function MOCK_FLIPPER_ROW_FIELD_COLOR(i, field)
+    local f = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. i)
+    if not f then return nil end
+    local fs = f[field]
+    if _mockIsNoop(fs) then return nil end
+    if type(fs._color) ~= "table" then return nil end
+    return { fs._color[1], fs._color[2], fs._color[3] }
 end
 
 -- The TEMPLATE row `i`'s `<field>` FontString was created with (ADR 0323 R13:
@@ -1766,8 +1796,8 @@ def stage_item_family(a: Addon, item_id: int, family: int) -> None:
 # ── ADR 0323 R13 -- the fixed column grid and the selection tint ─────────────────
 
 def window_width(a: Addon) -> float | None:
-    """`window._width` (ADR 0323 R13: the modern-arm window widens to 400px; Era's
-    own stays 360), or `None` when the window doesn't exist yet."""
+    """`window._width` (ADR 0323 R13 widened the modern-arm window to 400px, ADR 0452
+    R3 to 472px; Era's own stays 360), or `None` when the window doesn't exist yet."""
     val = a.g.MOCK_FLIPPER_WINDOW_WIDTH()
     return float(val) if isinstance(val, (int, float)) else None
 
@@ -1830,3 +1860,24 @@ def row_tint(a: Addon, visual_row: int) -> tuple[float, float, float, float] | N
     if not isinstance(raw, dict):
         return None
     return tuple(raw[k] for k in sorted(raw))
+
+
+# ── ADR 0452 -- the Total profit column ──────────────────────────────────────────
+
+def header_total_profit_text(a: Addon) -> str | None:
+    """`window.headerTotalProfit`'s text (ADR 0452 R1), or `None` when absent."""
+    text = a.g.MOCK_FLIPPER_HEADER_TOTAL_PROFIT_TEXT()
+    return text if isinstance(text, str) else None
+
+
+def row_total_profit_text(a: Addon, visual_row: int) -> str | None:
+    """Row `visual_row`'s `row.totalProfitText` text (ADR 0452 R1), or `None` when the
+    row/field doesn't exist; `""` on an empty slot."""
+    text = a.g.MOCK_FLIPPER_ROW_TOTAL_PROFIT_TEXT(visual_row)
+    return text if isinstance(text, str) else None
+
+
+def row_field_color(a: Addon, visual_row: int, field: str) -> tuple[float, float, float] | None:
+    """Row `visual_row`'s `<field>` FontString colour `(r, g, b)`, or `None` when the
+    field is absent or never coloured."""
+    return _color3(_to_py(a.g.MOCK_FLIPPER_ROW_FIELD_COLOR(visual_row, field)))
