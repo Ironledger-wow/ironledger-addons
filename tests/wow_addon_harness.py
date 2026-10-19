@@ -1278,6 +1278,18 @@ C_AuctionHouse.GetOwnedAuctions = function()
     MOCK.auctionReads = MOCK.auctionReads + 1
     return _mockBaseGetOwnedAuctions()
 end
+-- ADR 0451 harness addition: the item search-result readers the purchase hook walks count their
+-- reads too, so the "inert means no reads" spec proves a Journalator-gated PlaceBid reads none.
+local _mockBaseGetNumItemSearchResults = C_AuctionHouse.GetNumItemSearchResults
+C_AuctionHouse.GetNumItemSearchResults = function(itemKey)
+    MOCK.auctionReads = MOCK.auctionReads + 1
+    return _mockBaseGetNumItemSearchResults(itemKey)
+end
+local _mockBaseGetItemSearchResultInfo = C_AuctionHouse.GetItemSearchResultInfo
+C_AuctionHouse.GetItemSearchResultInfo = function(itemKey, index)
+    MOCK.auctionReads = MOCK.auctionReads + 1
+    return _mockBaseGetItemSearchResultInfo(itemKey, index)
+end
 -- GetInboxInvoiceInfo(index): the staged mail's positional returns VERBATIM (a spec stages
 -- the measured tuple: a buyer item invoice reads `"buyer", name, seller, 600, 600, 0, 0, 0,
 -- 0, 0, 1, false`; the client's own reader names them `invoiceType, itemName, playerName,
@@ -5609,6 +5621,11 @@ local _TOGGLABLE_API = {
     -- (`C_AuctionHouse.GetOwnedAuctions`) stays governed by the namespace entry, as 0322 left it.
     "C_AuctionHouse.PostItem", "C_AuctionHouse.PostCommodity", "C_AuctionHouse.CancelAuction",
     "C_Item.GetItemID", "GetInboxInvoiceInfo",
+    -- ADR 0451 (auction purchases): the buyout / commodity purchase calls the ledger post-hooks and
+    -- the two item search-result readers, measured in the Forever UI source (build 1.60.1.70338).
+    "C_AuctionHouse.PlaceBid", "C_AuctionHouse.StartCommoditiesPurchase",
+    "C_AuctionHouse.ConfirmCommoditiesPurchase", "C_AuctionHouse.CancelCommoditiesPurchase",
+    "C_AuctionHouse.GetItemSearchResultInfo", "C_AuctionHouse.GetNumItemSearchResults",
     -- ADR 0394 (pets): the pet identity, spellbook, action-bar and stat-sheet accessors, measured
     -- PRESENT on the Forever beta (forever_beta_1.60.1.70338_warlock_pets.json), unmeasured on Era
     -- (out of scope). UnitArmor / UnitAttackPower / UnitResistance / UnitHealthMax / UnitPowerMax
@@ -8516,6 +8533,91 @@ end
                 t[i] = self._taxi_val(v)
         t["n"] = len(returns)
         self.g.MOCK_SET_INBOX_INVOICE(index, t)
+
+    # auction purchases (ADR 0451) ---------------------------------------------
+    def _secret_lua(self, obj):
+        """Deep-convert a Python structure to Lua like ``_py_to_lua``, but the leaf string
+        ``"secret"`` becomes the secret sentinel (a ``None`` dict value is absent)."""
+        if obj == "secret" and isinstance(obj, str):
+            return self.g.MOCK.SECRET_VALUE
+        if isinstance(obj, dict):
+            t = self.lua.table()
+            for k, v in obj.items():
+                if v is not None:
+                    t[k] = self._secret_lua(v)
+            return t
+        if isinstance(obj, (list, tuple)):
+            t = self.lua.table()
+            for i, v in enumerate(obj, start=1):
+                if v is not None:
+                    t[i] = self._secret_lua(v)
+            return t
+        return obj
+
+    def set_item_search_results(self, item_id: int, rows) -> None:
+        """What ``GetNumItemSearchResults`` / ``GetItemSearchResultInfo`` answer for an item key
+        whose ``itemID`` is `item_id`: a list of ``ItemSearchResultInfo``-shaped dicts
+        (``{"auctionID", "itemKey": {...}, "quantity", "buyoutAmount", "owners": [..]}``), nested
+        tables converted, a leaf ``"secret"`` the secret sentinel, a ``None`` field absent. A row
+        may itself be a non-dict (``"junk"``), served verbatim."""
+        self.g.MOCK_SET_ITEM_SEARCH_RESULTS(item_id, self._secret_lua(list(rows or [])))
+
+    def item_search_results_updated(self, item_key) -> None:
+        """Fire ``ITEM_SEARCH_RESULTS_UPDATED(itemKey)``: `item_key` is an ItemKey dict (a leaf
+        ``"secret"`` is the sentinel), ``None`` (nil) or ``"secret"``."""
+        self.fire("ITEM_SEARCH_RESULTS_UPDATED", self._secret_lua(item_key))
+
+    def place_bid(self, auction_id, amount) -> None:
+        """Call ``C_AuctionHouse.PlaceBid(auctionID, bidAmount)`` directly (the post-hook fires;
+        no money moves, no event). Any argument may be ``None`` or ``"secret"``."""
+        v = self._taxi_val
+        self.g.C_AuctionHouse.PlaceBid(v(auction_id), v(amount))
+
+    def start_commodities_purchase(self, item_id, quantity) -> None:
+        """Call ``C_AuctionHouse.StartCommoditiesPurchase(itemID, quantity)`` directly."""
+        v = self._taxi_val
+        self.g.C_AuctionHouse.StartCommoditiesPurchase(v(item_id), v(quantity))
+
+    def confirm_commodities_purchase(self, item_id, quantity) -> None:
+        """Call ``C_AuctionHouse.ConfirmCommoditiesPurchase(itemID, quantity)`` directly."""
+        v = self._taxi_val
+        self.g.C_AuctionHouse.ConfirmCommoditiesPurchase(v(item_id), v(quantity))
+
+    def cancel_commodities_purchase(self) -> None:
+        """Call ``C_AuctionHouse.CancelCommoditiesPurchase()`` directly."""
+        self.g.C_AuctionHouse.CancelCommoditiesPurchase()
+
+    def purchase_completed(self, auction_id) -> None:
+        """Fire ``AUCTION_HOUSE_PURCHASE_COMPLETED(auctionID)`` (``None`` / ``"secret"`` allowed)."""
+        self.fire("AUCTION_HOUSE_PURCHASE_COMPLETED", self._taxi_val(auction_id))
+
+    def commodity_price_updated(self, unit_price, total_price) -> None:
+        """Fire ``COMMODITY_PRICE_UPDATED(updatedUnitPrice, updatedTotalPrice)`` (either may be
+        ``None`` or ``"secret"``)."""
+        v = self._taxi_val
+        self.fire("COMMODITY_PRICE_UPDATED", v(unit_price), v(total_price))
+
+    def commodity_purchase_succeeded(self) -> None:
+        """Fire ``COMMODITY_PURCHASE_SUCCEEDED`` (measured: no arguments)."""
+        self.fire("COMMODITY_PURCHASE_SUCCEEDED")
+
+    def commodity_purchase_failed(self) -> None:
+        """Fire ``COMMODITY_PURCHASE_FAILED``."""
+        self.fire("COMMODITY_PURCHASE_FAILED")
+
+    def auction_house_closed(self) -> None:
+        """Fire ``AUCTION_HOUSE_CLOSED``."""
+        self.fire("AUCTION_HOUSE_CLOSED")
+
+    def purchase_base_calls(self) -> dict:
+        """How many times each BASE purchase call ran (proves the ledger hooks are post-hooks)."""
+        m = self.g.MOCK
+        return {"place_bid": len(m.aucPlaceBidCalls), "start": len(m.aucStartCalls),
+                "confirm": len(m.aucConfirmCalls), "cancel": int(m.aucCancelCalls)}
+
+    def purchase_search_queries_sent(self) -> int:
+        """How many ``SendSearchQuery`` calls the addon made (a purchase hook sends none)."""
+        return len(self.g.MOCK_AUC_SEARCH_CALLS())
 
     def auction_base_calls(self) -> dict:
         """How many times each BASE auction call ran (proves the ledger hooks are post-hooks)."""
