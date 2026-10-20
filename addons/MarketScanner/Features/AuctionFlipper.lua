@@ -248,6 +248,13 @@ local modern = {
     quoteState = "none", quoteItemId = nil, quoteQty = nil,
     quoteUnitPrice = nil, quoteTotal = nil, priceChangedNotice = false,
     queuedItemId = nil,
+    quoteScanTs = nil,  -- ADR 0456 R4 -- the staged scan a quote was started under
+    -- ADR 0456 D1 -- a REPORT flag of the priceChangedNotice kind: {name, qty, total}
+    -- of the quote that landed no longer profitable and whose row was removed.
+    removedNotice = nil,
+    -- ADR 0456 R3 -- item buyouts sent with PlaceBid and not yet confirmed, in call
+    -- order: { auctionID, itemId, scanTs }.
+    pending = {},
 }
 
 -- ADR 0322 R10 item 4 -- a row's KNOWN kind, keyed by item id: `true` (commodity),
@@ -419,15 +426,17 @@ local function computeModernStateLine()
     if modern.priceChangedNotice then
         return "The vendor price for this item changed. Click the row again."
     end
+    -- ADR 0456 D1 -- an unprofitable quote was cancelled and its row removed.
+    if modern.removedNotice then
+        local n = modern.removedNotice
+        return n.name .. ": quote " .. n.qty .. " for " .. moneyString(n.total)
+            .. ", no longer profitable. Removed."
+    end
+    -- ADR 0456 R1 -- a quote is held only when it landed profitable (D1), so the
+    -- quoted state has one form.
     if modern.quoteState == "quoted" then
-        local vendorPrice = MarketScanner.GetVendorPrice(modern.quoteItemId) or 0
-        local profitable = modern.quoteTotal < vendorPrice * modern.quoteQty
-        if profitable then
-            return "Quote: " .. modern.quoteQty .. " for " .. moneyString(modern.quoteTotal)
-                .. ". Press again to buy."
-        end
         return "Quote: " .. modern.quoteQty .. " for " .. moneyString(modern.quoteTotal)
-            .. ", no longer profitable. Press to cancel."
+            .. ". Press again to buy."
     end
     if modern.quoteState == "awaiting" or modern.quoteState == "confirmed" then
         return "Waiting for the quote."
@@ -465,28 +474,24 @@ end
 -- computeModernStateLine() above (the single source of truth for which of these
 -- states the window is in), but answering `enabled, label` for the button rather
 -- than a sentence for the state line -- the two are deliberately NOT derived from
--- each other, since the state line's quoted-but-unprofitable branch is still one
--- sentence while the button's own text for that SAME state ("Cancel quote") differs
--- from its "quoted and profitable" text ("Buy"), a distinction the state line does
--- not need to make.
+-- each other.
 --   disabled "Buy"       -- an empty board, a just-refused click, a quote awaited/
 --                           already confirmed, a search in flight, or nothing armed
 --                           (no kind yet, or an answer that armed nothing)
 --   "Get quote" (enabled) -- a commodity sized to a positive quantity, no quote yet
---   "Buy" (enabled)       -- a quote that is still profitable, or an armed item
---   "Cancel quote" (enabled) -- a quote that is no longer profitable
+--   "Buy" (enabled)       -- a held quote (always profitable, ADR 0456 R1), or an
+--                           armed item
 local function computeModernBuyButton()
     local rows = AuctionFlipper.candidates or {}
     if #rows == 0 then return false, "Buy" end
     if modern.queuedItemId ~= nil then return false, "Buy" end
     if modern.notReady then return false, "Buy" end
+    -- ADR 0456 R2 -- after D1 removes a row nothing is armed until the next click.
+    if modern.removedNotice then return false, "Buy" end
+    -- ADR 0456 R1 -- a held quote is always a profitable one (the "Cancel quote"
+    -- state of 0322 R5 is retired).
     if modern.quoteState == "quoted" then
-        local vendorPrice = MarketScanner.GetVendorPrice(modern.quoteItemId) or 0
-        local profitable = modern.quoteTotal < vendorPrice * modern.quoteQty
-        if profitable then
-            return true, "Buy"
-        end
-        return true, "Cancel quote"
+        return true, "Buy"
     end
     if modern.quoteState == "awaiting" or modern.quoteState == "confirmed" then
         return false, "Buy"
@@ -531,9 +536,8 @@ local function computeRowTintColor(itemId)
     if modern.itemId ~= itemId then return nil end
 
     if modern.quoteState == "quoted" then
-        local vendorPrice = MarketScanner.GetVendorPrice(modern.quoteItemId) or 0
-        local profitable = modern.quoteTotal < vendorPrice * modern.quoteQty
-        return profitable and TINT_COLOR_GREEN or TINT_COLOR_RED
+        -- ADR 0456 R1 -- a held quote is always profitable.
+        return TINT_COLOR_GREEN
     end
     if modern.quoteState == "awaiting" or modern.quoteState == "confirmed" then
         return TINT_COLOR_GOLD
@@ -1756,6 +1760,72 @@ local function removeModernRow(itemId)
     end
 end
 
+-- Take `units` off a modern row's cheapest listings first (ties in scan order) and
+-- recompute its figures. ADR 0452 R2/I2; shared by retireModernRow below (a landed
+-- purchase) and Stage() (a remembered purchase, ADR 0456 D3), so the two decrement
+-- identically.
+local function takeUnitsOffRow(row, units)
+    for _ = 1, units do
+        local pick = cheapestHeldListing(row)
+        if not pick then break end
+        pick.remaining = pick.remaining - 1
+    end
+    refreshModernRow(row)
+end
+
+-- ── ADR 0456 D3/D4/R5 -- the remembered verdicts ─────────────────────────────────
+-- One record per account in the feature-owned SavedVariables global, written in place
+-- as each verdict lands and read only at Stage() (never at file load: a SavedVariable
+-- is not yet set when the file runs). It is working state, never ingested.
+local function currentRealmFaction()
+    local faction = UnitFactionGroup and UnitFactionGroup("player") or nil
+    return GetRealmName and GetRealmName() or nil, faction
+end
+
+-- Is `rec` a record for this realm, faction and scan? Anything else is no record.
+local function recordMatches(rec, realm, faction, ts)
+    return type(rec) == "table" and realm ~= nil and faction ~= nil and ts ~= nil
+        and rec.realm == realm and rec.faction == faction and rec.ts == ts
+end
+
+-- The record for the scan `ts`, created (replacing any other) when absent. `ts` nil
+-- (nothing staged from an ok scan) yields nil: there is nothing to remember against.
+local function ensureRecord(ts)
+    local realm, faction = currentRealmFaction()
+    if ts == nil or realm == nil or faction == nil then return nil end
+    if type(AuctionFlipperDB) ~= "table" then AuctionFlipperDB = {} end
+    local rec = AuctionFlipperDB.record
+    if not recordMatches(rec, realm, faction, ts) then
+        rec = { realm = realm, faction = faction, ts = ts, bought = {}, gone = {} }
+        AuctionFlipperDB.record = rec
+    end
+    if type(rec.bought) ~= "table" then rec.bought = {} end
+    if type(rec.gone) ~= "table" then rec.gone = {} end
+    return rec
+end
+
+-- D2/D3: `units` of `itemId` were bought (server-confirmed) under scan `ts`.
+local function recordBought(itemId, units, ts)
+    local rec = ensureRecord(ts)
+    if not rec then return end
+    local prior = rec.bought[itemId]
+    if type(prior) ~= "number" or prior < 0 or prior ~= math.floor(prior) then prior = 0 end
+    rec.bought[itemId] = prior + units
+end
+
+-- D3: a live answer found nothing profitable for `itemId` under the staged scan.
+local function recordGone(itemId)
+    local rec = ensureRecord(AuctionFlipper.stagedScanTs)
+    if rec then rec.gone[itemId] = true end
+end
+
+-- R6: a put-back clears only the item's gone mark, never its bought units. Never
+-- creates a record.
+local function clearGone(itemId)
+    local rec = type(AuctionFlipperDB) == "table" and AuctionFlipperDB.record or nil
+    if type(rec) == "table" and type(rec.gone) == "table" then rec.gone[itemId] = nil end
+end
+
 -- Retire a LANDED purchase off `itemId`'s row, found BY IDENTITY (never by a
 -- remembered index, which the live browse's own churn could have shifted) -- the
 -- same "retire by identity" discipline as the legacy arm's own
@@ -1773,14 +1843,7 @@ local function retireModernRow(itemId, unitsBought)
         local row = rows[idx]
         if row and row.itemId == itemId then
             if type(row.quantity) == "number" and row.quantity - bought > 0 then
-                -- ADR 0452 R2/I2 -- units come off the cheapest listing first
-                -- (ties in scan order), then the row's figures are recomputed.
-                for _ = 1, bought do
-                    local pick = cheapestHeldListing(row)
-                    if not pick then break end
-                    pick.remaining = pick.remaining - 1
-                end
-                refreshModernRow(row)
+                takeUnitsOffRow(row, bought)
             else
                 table.remove(rows, idx)
             end
@@ -1801,6 +1864,8 @@ end
 local function ensureModernItemRow(itemId, best)
     local rows = AuctionFlipper.candidates
     if type(rows) ~= "table" or not best then return end
+    -- ADR 0456 R6 -- a profitable live answer overrules the item's remembered "gone".
+    clearGone(itemId)
     for idx = 1, #rows do
         if rows[idx] and rows[idx].itemId == itemId then return end
     end
@@ -1860,6 +1925,7 @@ end
 local function startModernSearch(itemId)
     modern.notReady = false
     modern.priceChangedNotice = false
+    modern.removedNotice = nil
     modern.itemId = itemId
     modern.kind = nil
     modern.tiers = nil
@@ -1890,6 +1956,7 @@ local function onRowClickModern(i, button)
         modern.searchInFlight = false
         modern.notReady = false
         modern.priceChangedNotice = false
+        modern.removedNotice = nil
         modern.queuedItemId = nil
         refreshWindow()
         return
@@ -1933,6 +2000,7 @@ local function onRowClickModern(i, button)
     if itemKind[c.itemId] == true then
         modern.notReady = false
         modern.priceChangedNotice = false
+        modern.removedNotice = nil
         modern.queuedItemId = nil
         modern.itemId = c.itemId
         modern.kind = "commodity"
@@ -2024,6 +2092,9 @@ local function onCommoditySearchResultsUpdated(itemID)
     local _, _, reason = computeCommodityPlan(itemID, tiers)
     if reason == "no profit" then
         removeModernRow(itemID)
+        recordGone(itemID)
+    else
+        clearGone(itemID)
     end
     refreshWindow()
 end
@@ -2096,6 +2167,7 @@ local function onItemSearchResultsUpdated(itemKey)
     -- by bag space or gold alone leaves the row in place with its existing reason.
     if not best and reason ~= "bag space" and reason ~= "unaffordable" then
         removeModernRow(itemID)
+        recordGone(itemID)
     else
         -- ADR 0322 R10 -- a profitable live result puts the row back if an earlier
         -- click on this same (still current) item already retired it.
@@ -2107,10 +2179,38 @@ end
 -- D4b -- the quote event carries NO item/quantity identity at all (measured): it is
 -- read only while a quote is genuinely `awaiting`, and a repeat (or one landing
 -- after a cancel already cleared the state) is ignored outright.
+--
+-- ADR 0456 D1 -- the landing judges the quote on the item's LIVE vendor price (0323
+-- R9.2): not below price times quantity (equality is unprofitable) cancels it and
+-- removes the row with no press; an unanswered live price cancels it and leaves the row,
+-- since the market said nothing.
 local function onCommodityPriceUpdated(unitPrice, totalPrice)
     if modern.quoteState ~= "awaiting" then return end
-    modern.quoteTotal = totalPrice
-    modern.quoteState = "quoted"
+    local itemId, qty = modern.quoteItemId, modern.quoteQty
+    local live = MarketScanner.GetLiveVendorPrice(itemId)
+    if live == nil then
+        C_AuctionHouse.CancelCommoditiesPurchase()
+        clearQuoteFields()
+        modern.priceChangedNotice = true
+        refreshWindow()
+        return
+    end
+    if totalPrice < live * qty then
+        modern.quoteTotal = totalPrice
+        modern.quoteState = "quoted"
+        refreshWindow()
+        return
+    end
+    C_AuctionHouse.CancelCommoditiesPurchase()
+    clearQuoteFields()
+    removeModernRow(itemId)
+    recordGone(itemId)
+    modern.removedNotice = {
+        name = itemNameFromLink(MarketScanner.GetItemLink(itemId)) or "",
+        qty = qty, total = totalPrice }
+    modern.itemId = nil
+    modern.kind = nil
+    modern.tiers = nil
     refreshWindow()
 end
 
@@ -2120,12 +2220,43 @@ local function onCommodityPurchaseSucceeded()
     if modern.quoteState ~= "confirmed" then return end
     AuctionFlipper.lastAction = { ok = true, itemId = modern.quoteItemId,
                                   quantity = modern.quoteQty, totalPrice = modern.quoteTotal }
-    retireModernRow(modern.quoteItemId, modern.quoteQty)
+    -- ADR 0456 D3/R4 -- the confirmed units come off the board and into the record
+    -- only under the scan the buy was sent under; a restage from another scan is
+    -- ground truth and already reflects them.
+    if modern.quoteScanTs == AuctionFlipper.stagedScanTs then
+        retireModernRow(modern.quoteItemId, modern.quoteQty)
+        recordBought(modern.quoteItemId, modern.quoteQty, modern.quoteScanTs)
+    end
     clearQuoteFields()
     modern.itemId = nil
     modern.kind = nil
     modern.tiers = nil
     refreshWindow()
+end
+
+-- ADR 0456 D2/R3 -- the server confirmed the buyout PlaceBid was sent for. R8: an item
+-- buy removes ONE auction's units -- an item search result's own `quantity` is the
+-- GROUP's total across several identical auctions (D4d above) -- so the board
+-- decrements by 1. A completion with no pending entry for its id, or a repeat, retires
+-- nothing.
+local function onItemPurchaseCompleted(auctionID)
+    for i, p in ipairs(modern.pending) do
+        if p.auctionID == auctionID then
+            table.remove(modern.pending, i)
+            if p.scanTs == AuctionFlipper.stagedScanTs then
+                retireModernRow(p.itemId, 1)
+                recordBought(p.itemId, 1, p.scanTs)
+            end
+            refreshWindow()
+            return
+        end
+    end
+end
+
+-- ADR 0456 D2/R3 -- the server refused a buyout (the event names no auction): the
+-- oldest pending one is dropped with nothing retired.
+local function onItemPurchaseError()
+    table.remove(modern.pending, 1)
 end
 
 -- Execute()'s own modern-arm body (ADR 0322 D4/D4a/D4b/D4c/D4d) -- branches on
@@ -2174,13 +2305,11 @@ executeModern = function()
         AuctionFlipper.lastAction = { ok = true, itemId = modern.itemId,
                                       quantity = modern.itemArmed.quantity,
                                       totalPrice = modern.itemArmed.buyoutAmount }
-        -- R8: an item buy removes ONE auction's units -- and an item search result's
-        -- own `quantity` is the GROUP's total across several identical one-unit
-        -- auctions, never one auction's own unit count (D4d above: margin is judged
-        -- on a single unit precisely because a stacking item's per-auction unit
-        -- count is unmeasured) -- so the board decrements by 1, not by
-        -- `modern.itemArmed.quantity`.
-        retireModernRow(modern.itemId, 1)
+        -- ADR 0456 D2/R3 -- the unit leaves the board when the server CONFIRMS the
+        -- buyout (AUCTION_HOUSE_PURCHASE_COMPLETED, onItemPurchaseCompleted below),
+        -- not at this call; the pending buyout is kept by auction id.
+        modern.pending[#modern.pending + 1] = { auctionID = modern.itemArmed.auctionID,
+            itemId = modern.itemId, scanTs = AuctionFlipper.stagedScanTs }
         modern.kind = nil
         modern.itemArmed = nil
         modern.itemReason = nil
@@ -2210,6 +2339,7 @@ executeModern = function()
             modern.quoteQty = q
             modern.quoteUnitPrice = unitPrice
             modern.quoteTotal = nil
+            modern.quoteScanTs = AuctionFlipper.stagedScanTs
             refreshWindow()
             return
         elseif modern.quoteState == "awaiting" then
@@ -2449,6 +2579,7 @@ function AuctionFlipper.Stage(quiet)
     modern.itemArmed = nil
     modern.itemReason = nil
     modern.priceChangedNotice = false
+    modern.removedNotice = nil
 
     -- D5's scan state covers both the "AHDB/its accessor is missing entirely" and the
     -- "no scan has landed yet" cases alike (the foundation's own D2/D6 fail-loud rail)
@@ -2481,8 +2612,35 @@ function AuctionFlipper.Stage(quiet)
     local budget = {}
     for k, v in pairs(consumed) do budget[k] = v end
 
+    -- ADR 0456 D3/R5 -- the modern arm's remembered verdicts about THIS scan. A
+    -- record for any other scan, realm or faction is discarded before staging (a
+    -- newer scan already reflects what was bought and taken); one that is not the
+    -- expected shape is no record.
+    local rememberedBought, rememberedGone = {}, {}
+    if C_AuctionHouse and scanState.state == "ok" and type(AuctionFlipperDB) == "table" then
+        local realm, faction = currentRealmFaction()
+        local rec = AuctionFlipperDB.record
+        if recordMatches(rec, realm, faction, scanState.ts) then
+            if type(rec.bought) == "table" then
+                for itemId, units in pairs(rec.bought) do
+                    if type(units) == "number" and units > 0 and units == math.floor(units) then
+                        rememberedBought[itemId] = units
+                    end
+                end
+            end
+            if type(rec.gone) == "table" then
+                for itemId, flag in pairs(rec.gone) do
+                    if flag == true then rememberedGone[itemId] = true end
+                end
+            end
+        else
+            AuctionFlipperDB.record = nil
+        end
+    end
+
     local money = GetMoney and GetMoney() or 0
     local staged = {}
+    local sortMargin = {}
     -- ADR 0323 R6 -- the summary line's raw counts, tallied in this SAME pass (never a
     -- second walk over the catalog): every listing the latest scan actually holds for
     -- an item, and how many distinct items hold at least one.
@@ -2529,7 +2687,23 @@ function AuctionFlipper.Stage(quiet)
                         -- (never one per listing, the exact incident R7 names);
                         -- Era keeps its existing per-listing rows unchanged.
                         if C_AuctionHouse then
-                            staged[#staged + 1] = groupItemRowsForModernBoard(itemRows)
+                            local row = groupItemRowsForModernBoard(itemRows)
+                            local bought = rememberedBought[itemId]
+                            if rememberedGone[itemId] then
+                                row = nil
+                            elseif bought then
+                                -- Bought units beyond what the scan holds remove the
+                                -- row and nothing else (R5).
+                                if bought >= row.quantity then
+                                    row = nil
+                                else
+                                    -- The row keeps its scan-staged place in the
+                                    -- order (0452 R2/R7: a purchase never reorders).
+                                    sortMargin[row] = row.totalMargin
+                                    takeUnitsOffRow(row, bought)
+                                end
+                            end
+                            if row then staged[#staged + 1] = row end
                         else
                             for _, row in ipairs(itemRows) do staged[#staged + 1] = row end
                         end
@@ -2550,7 +2724,8 @@ function AuctionFlipper.Stage(quiet)
     -- `totalMargin` at all, so it falls back to its own `listingMargin`, exactly
     -- the pre-R7 order.
     table.sort(staged, function(x, y)
-        return (x.totalMargin or x.listingMargin) > (y.totalMargin or y.listingMargin)
+        return (sortMargin[x] or x.totalMargin or x.listingMargin)
+            > (sortMargin[y] or y.totalMargin or y.listingMargin)
     end)
     AuctionFlipper.candidates = staged
 
@@ -2788,6 +2963,10 @@ else
     button:RegisterEvent("ITEM_SEARCH_RESULTS_UPDATED")
     button:RegisterEvent("COMMODITY_PRICE_UPDATED")
     button:RegisterEvent("COMMODITY_PURCHASE_SUCCEEDED")
+    -- ADR 0456 D2 -- the two events the client's own buyout dialog waits on
+    -- (Blizzard_AuctionHouseFrame.lua:31).
+    button:RegisterEvent("AUCTION_HOUSE_PURCHASE_COMPLETED")
+    button:RegisterEvent("AUCTION_HOUSE_SHOW_ERROR")
     -- ADR 0322 R8 -- flushes a click queued while the throttle was not ready.
     button:RegisterEvent("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
     -- ADR 0322 R10 item 4 -- fills in a row's kind once its item info, absent at
@@ -2811,6 +2990,8 @@ button:SetScript("OnEvent", function(self, event, ...)
         -- ADR 0322 R8 -- a click queued against the throttle cannot survive the
         -- auction house closing either; nothing is left to send it to.
         modern.queuedItemId = nil
+        -- ADR 0456 R3 -- a buyout still unconfirmed at the close is forgotten.
+        modern.pending = {}
         -- ADR 0323 R6 -- closing the auction house abandons an outstanding scan
         -- request the same way the 30s timeout does, except the label reverts to
         -- the PREVIOUS landed scan's age rather than "No answer" (voluntarily
@@ -2835,6 +3016,10 @@ button:SetScript("OnEvent", function(self, event, ...)
         onCommodityPriceUpdated(...)
     elseif event == "COMMODITY_PURCHASE_SUCCEEDED" then
         onCommodityPurchaseSucceeded()
+    elseif event == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
+        onItemPurchaseCompleted(...)
+    elseif event == "AUCTION_HOUSE_SHOW_ERROR" then
+        onItemPurchaseError()
     elseif event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" then
         onThrottleReady()
     elseif event == "ITEM_KEY_ITEM_INFO_RECEIVED" then
