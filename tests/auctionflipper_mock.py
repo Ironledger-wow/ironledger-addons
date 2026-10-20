@@ -555,6 +555,98 @@ function MOCK_FLIPPER_WINDOW_WIDTH()
     return w._width
 end
 
+-- ADR 0453: window height and the state line's justification, plus a GENERAL resolver
+-- for any widget's window-local rect. `window.stateText._justifyH` is recorded by the
+-- harness's SetJustifyH (false when never set, returned here as nil).
+function MOCK_FLIPPER_WINDOW_HEIGHT()
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    return w._height
+end
+
+function MOCK_FLIPPER_STATE_JUSTIFY_H()
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    local fs = w.stateText
+    if _mockIsNoop(fs) then return nil end
+    if not fs._justifyH then return nil end
+    return fs._justifyH
+end
+
+-- Anchor name -> (horizontal kind, vertical kind): L/C/R and T/M/B.
+local _ANCHOR_KINDS = {
+    TOPLEFT = { "L", "T" }, TOP = { "C", "T" }, TOPRIGHT = { "R", "T" },
+    LEFT = { "L", "M" }, CENTER = { "C", "M" }, RIGHT = { "R", "M" },
+    BOTTOMLEFT = { "L", "B" }, BOTTOM = { "C", "B" }, BOTTOMRIGHT = { "R", "B" },
+}
+
+-- One axis from its constraints: `cons` is a list of {kind, value}, kind in
+-- lo/mid/hi ("L"|"T" -> lo is the left/TOP edge, "C"|"M" mid, "R"|"B" hi), `size` the
+-- frame's own extent on that axis. Returns (lo, hi) or nil. Two distinct edges fix both
+-- (width derived); one edge uses `size`.
+local function _solveAxis(cons, size, loK, midK, hiK, flip)
+    local lo, mid, hi
+    for _, c in ipairs(cons) do
+        if c[1] == loK and lo == nil then lo = c[2]
+        elseif c[1] == midK and mid == nil then mid = c[2]
+        elseif c[1] == hiK and hi == nil then hi = c[2] end
+    end
+    -- `flip`: the vertical axis grows DOWNWARD from its top edge (offset convention).
+    local sgn = flip and -1 or 1
+    if lo ~= nil and hi ~= nil then return lo, hi end
+    if lo ~= nil then return lo, lo + sgn * size end
+    if hi ~= nil then return hi - sgn * size, hi end
+    if mid ~= nil then return mid - sgn * size / 2, mid + sgn * size / 2 end
+    return nil
+end
+
+local function _resolveRect(fs, window)
+    if _mockIsNoop(fs) then return nil end
+    if fs == window then
+        return { l = 0, r = fs._width, t = 0, b = -fs._height }
+    end
+    local pts = fs._points
+    if type(pts) ~= "table" or #pts == 0 then return nil end
+    local hc, vc = {}, {}
+    for _, p in ipairs(pts) do
+        local rel = p.relativeTo
+        if rel == nil then rel = window end
+        local rr = _resolveRect(rel, window)
+        if rr == nil then return nil end
+        local mine = _ANCHOR_KINDS[p.point]
+        local theirs = _ANCHOR_KINDS[p.relativePoint or p.point]
+        if not mine or not theirs then return nil end
+        local function pick(kind, lo, mid, hi, loK, hiK)
+            if kind == loK then return lo elseif kind == hiK then return hi end
+            return mid
+        end
+        local bx = pick(theirs[1], rr.l, (rr.l + rr.r) / 2, rr.r, "L", "R")
+        local by = pick(theirs[2], rr.t, (rr.t + rr.b) / 2, rr.b, "T", "B")
+        hc[#hc + 1] = { mine[1], bx + (p.x or 0) }
+        vc[#vc + 1] = { mine[2], by + (p.y or 0) }
+    end
+    local l, r = _solveAxis(hc, fs._width or 0, "L", "C", "R", false)
+    local t, b = _solveAxis(vc, fs._height or 0, "T", "M", "B", true)
+    if l == nil or t == nil then return nil end
+    return { l = l, r = r, t = t, b = b }
+end
+
+-- `target`: a window field name ("buyButton", "scanButton", "stateText", "emptyText",
+-- "headerItem", ...) or "row:<i>" (frame AuctionFlipperRow<i>). Window-local rect:
+-- origin the window's top-left, y in WoW offset convention (0 at the top, negative
+-- downward). `nil` when the widget is missing/_noop/unresolvable.
+function MOCK_FLIPPER_WIDGET_RECT(target)
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    local fs
+    local idx = type(target) == "string" and target:match("^row:(%d+)$")
+    if idx then fs = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. idx) else fs = w[target] end
+    local r = _resolveRect(fs, w)
+    if r == nil then return nil end
+    return { left = r.l, right = r.r, top = r.t, bottom = r.b,
+             centerX = (r.l + r.r) / 2, centerY = (r.t + r.b) / 2 }
+end
+
 -- `window.<field>`'s own ABSOLUTE (left, right) X edges, via the resolver above.
 -- `field` names one of `headerItem`/`headerCount`/`headerPrice`/`headerProfit`.
 -- `nil` when the window/field doesn't exist or the chain cannot be resolved.
@@ -1881,3 +1973,27 @@ def row_field_color(a: Addon, visual_row: int, field: str) -> tuple[float, float
     """Row `visual_row`'s `<field>` FontString colour `(r, g, b)`, or `None` when the
     field is absent or never coloured."""
     return _color3(_to_py(a.g.MOCK_FLIPPER_ROW_FIELD_COLOR(visual_row, field)))
+
+
+# ── ADR 0453 -- the button strip geometry ────────────────────────────────────────
+
+def widget_rect(a: Addon, target: str) -> dict | None:
+    """`target`'s resolved window-local rect `{left, right, top, bottom, centerX,
+    centerY}` (origin the window's top-left; y in WoW offset convention: 0 at the window
+    top, negative downward), or `None` when the widget is missing or unresolvable.
+    `target` is a window field name (`"buyButton"`, `"scanButton"`, `"stateText"`,
+    `"emptyText"`, `"headerItem"`, ...) or `"row:<i>"`."""
+    raw = _to_py(a.g.MOCK_FLIPPER_WIDGET_RECT(target))
+    return raw if isinstance(raw, dict) else None
+
+
+def window_height(a: Addon) -> float | None:
+    """`window._height`, or `None` when the window doesn't exist yet."""
+    val = a.g.MOCK_FLIPPER_WINDOW_HEIGHT()
+    return float(val) if isinstance(val, (int, float)) else None
+
+
+def state_justify_h(a: Addon) -> str | None:
+    """`window.stateText`'s recorded `SetJustifyH` value, or `None` when never set."""
+    val = a.g.MOCK_FLIPPER_STATE_JUSTIFY_H()
+    return val if isinstance(val, str) else None

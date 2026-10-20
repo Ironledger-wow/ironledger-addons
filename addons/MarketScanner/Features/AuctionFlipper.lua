@@ -628,18 +628,19 @@ end
 -- cannot succeed.
 
 local WINDOW_ROWS = 14
--- ADR 0323 R6 -- rows start 30px lower than ADR 0306's original -34, making room
--- above them for the new summary line without touching WINDOW_ROWS. ADR 0323 R7
--- pushes a further 10px (-64 -> -74), the SAME 10px the summary line's own anchor
--- moves below by (-22 -> -32, see buildWindow() below) -- preserving the exact gap
--- between the two the R6 layout already established. ADR 0323 R12 pushes a further
--- 20px (-74 -> -94) to make room for the new header row, which takes over the
--- vacated -74 slot -- see HEADER_Y below.
-local ROW_START_Y = -94
--- ADR 0323 R12 -- the header row's own anchor: the slot ROW_START_Y just vacated,
--- leaving a 20px-tall band between it and the new ROW_START_Y for the header's own
--- text, comfortably inside a single small-face FontString line.
-local HEADER_Y = -74
+-- ADR 0453 -- the Buy/Scan/state-line strip sits between the summary line and the
+-- grid (y -74 to -98), so the header row takes -106 (8px under the strip) and the
+-- first row -126 (the header's own 20px band below it). Rows then pitch 22px.
+local ROW_START_Y = -126
+local HEADER_Y = -106
+local ROW_PITCH = 22
+local ROW_HEIGHT = 20
+-- ADR 0453 -- the strip's own geometry: top edge, button height, and the gap kept
+-- between the state line and each button.
+local STRIP_Y = -74
+local BUTTON_HEIGHT = 24
+local STRIP_GAP = 8
+local WINDOW_BOTTOM_MARGIN = 16
 
 -- ADR 0323 R13 -- the fixed column grid, modern arm only: ONE right edge per
 -- column, shared by its header and every row, rather than each row/header anchor
@@ -735,23 +736,12 @@ local function buildWindow()
 
     window = CreateFrame("Frame", "AuctionFlipperWindow", UIParent,
                          "BasicFrameTemplateWithInset")
-    -- ADR 0306 D6 -- grown by 24px (390 -> 414) to make room for the new state line
-    -- above the Buy button WITHOUT taking a row slot away from WINDOW_ROWS (14 stays
-    -- 14; see test_window_rows_boundary_stays_fourteen). ADR 0323 R6 grows it a
-    -- further 30px (414 -> 444) for the new summary line under the title: the rows
-    -- below shift down by the SAME 30px (`ROW_START_Y`), so every other anchor's own
-    -- offset from the window's edges (the state line/Buy/Scan buttons, all anchored
-    -- from BOTTOM) keeps the exact gap it always had. ADR 0323 R7 grows it a further
-    -- 10px (444 -> 454), matching the summary line's own 10px move further below the
-    -- title bar (-22 -> -32) and ROW_START_Y's matching shift, so the rows keep the
-    -- exact same clearance below the summary line they always had. ADR 0323 R12
-    -- grows it a further 20px (454 -> 474), matching ROW_START_Y's own 20px shift
-    -- for the new header row, so the bottom-anchored controls (state line/Buy/Scan)
-    -- keep the exact same clearance below the last row they always had. ADR 0323
-    -- R13 widens it a further 40px (360 -> 400) on the modern arm ONLY, for the
-    -- fixed column grid below; Era stays 360, untouched.
+    -- ADR 0453 -- the height follows the grid: the last row's bottom plus a 16px
+    -- margin (448), so nothing below the rows needs room for the old bottom strip.
+    -- The width is the modern arm's fixed column grid (ADR 0323 R13); Era stays 360.
     local windowWidth = C_AuctionHouse and WINDOW_WIDTH_MODERN or WINDOW_WIDTH_ERA
-    window:SetSize(windowWidth, 474)
+    window:SetSize(windowWidth, -ROW_START_Y + (WINDOW_ROWS - 1) * ROW_PITCH
+                              + ROW_HEIGHT + WINDOW_BOTTOM_MARGIN)
     window:SetPoint("CENTER", UIParent, "CENTER", 300, 0)
     window:SetFrameStrata("HIGH")
     window:SetMovable(true)
@@ -772,7 +762,7 @@ local function buildWindow()
     window.scanAgeText:SetPoint("TOPRIGHT", window, "TOPRIGHT", -34, -6)
 
     emptyText = window:CreateFontString(nil, "ARTWORK", "GameFontDisableLarge")
-    emptyText:SetPoint("CENTER", window, "CENTER", 0, 10)
+    emptyText:SetPoint("CENTER", window, "CENTER", 0, 0)
     emptyText:SetText(NO_FLIP_MESSAGE)
     -- ADR 0306 D6 amendment -- an ADDITIONAL field reference onto this SAME
     -- FontString, exactly like window.scanAgeText/window.stateText: the private
@@ -781,13 +771,10 @@ local function buildWindow()
     -- test anywhere before this ADR).
     window.emptyText = emptyText
 
-    -- ADR 0306 D6 -- the state-line FontString, anchored ABOVE the Buy button (which
-    -- sits at BOTTOM,0,14 with a 24px height, so its top edge is at y=38): 44 leaves a
-    -- clear gap between the two rather than crowding the button's own label. Centred
-    -- to match the button it sits above, small face since it is a status line, not the
-    -- window's primary content.
+    -- ADR 0306 D6 -- the state-line FontString, small face since it is a status line,
+    -- not the window's primary content. ADR 0453 anchors it between the Buy and Scan
+    -- buttons once those exist (below).
     window.stateText = window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-    window.stateText:SetPoint("BOTTOM", window, "BOTTOM", 0, 44)
     window.stateText:SetJustifyH("CENTER")
 
     for i = 1, WINDOW_ROWS do
@@ -803,7 +790,7 @@ local function buildWindow()
         -- OnClick already satisfies PlaceAuctionBid's hardware-event gate two beats
         -- later in Execute().
         local row = CreateFrame("Button", "AuctionFlipperRow" .. i, window)
-        row:SetPoint("TOPLEFT", window, "TOPLEFT", GRID_LEFT_MARGIN, ROW_START_Y - (i - 1) * 22)
+        row:SetPoint("TOPLEFT", window, "TOPLEFT", GRID_LEFT_MARGIN, ROW_START_Y - (i - 1) * ROW_PITCH)
         -- ADR 0323 R13 -- grown from 328 to 368 on the modern arm (400 - 16 - 16),
         -- ADR 0452 R3 to 440 (472 - 16 - 16), so the row frame's own right edge lands
         -- exactly on TOTAL_EDGE below and the margins either side of the whole grid
@@ -915,8 +902,10 @@ local function buildWindow()
 
     local buy = CreateFrame("Button", "AuctionFlipperBuyButton", window,
                             "UIPanelButtonTemplate")
-    buy:SetSize(160, 24)
-    buy:SetPoint("BOTTOM", window, "BOTTOM", 0, 14)
+    buy:SetSize(160, BUTTON_HEIGHT)
+    -- ADR 0453 -- the strip: Buy at the grid's left margin, between the summary line
+    -- and the header row.
+    buy:SetPoint("TOPLEFT", window, "TOPLEFT", GRID_LEFT_MARGIN, STRIP_Y)
     -- ADR 0306 D7/Ruling 4 -- "Buy top listing" stopped being true at 0305 D2 (a press
     -- buys the best LIVE-matching row, not necessarily the top one) and is now doubly
     -- untrue: a press may instead act on a clicked selection. "Buy marked listing" is
@@ -929,15 +918,14 @@ local function buildWindow()
     -- ADR 0323 R4 -- the modern arm's on-screen Scan button, calling the SAME
     -- `MarketScanner.RequestScan()` the (now-removed) binding used to reach. Absent
     -- entirely on Era: that client's own scan is AHDB's, not something this window's
-    -- button can trigger. Anchored BOTTOMRIGHT at the same y as the Buy button (14)
-    -- but well clear of its centered 160px width (which spans x in [100, 260] of this
-    -- 360-wide window) and clear of the state line sitting above both (y 44) -- so
-    -- neither overlaps.
+    -- button can trigger. ADR 0453 puts it on the Buy button's strip row, its right
+    -- edge on the grid's right margin.
+    local scan
     if C_AuctionHouse then
-        local scan = CreateFrame("Button", "AuctionFlipperScanButton", window,
-                                 "UIPanelButtonTemplate")
-        scan:SetSize(80, 24)
-        scan:SetPoint("BOTTOMRIGHT", window, "BOTTOMRIGHT", -16, 14)
+        scan = CreateFrame("Button", "AuctionFlipperScanButton", window,
+                           "UIPanelButtonTemplate")
+        scan:SetSize(80, BUTTON_HEIGHT)
+        scan:SetPoint("TOPRIGHT", window, "TOPRIGHT", -GRID_LEFT_MARGIN, STRIP_Y)
         scan:SetText("Scan")
         scan:SetScript("OnClick", function()
             MarketScanner.RequestScan()
@@ -1011,6 +999,17 @@ local function buildWindow()
         window.headerTotalProfit:SetWidth(64)
         window.headerTotalProfit:SetJustifyH("RIGHT")
         window.headerTotalProfit:SetText("Total profit")
+    end
+
+    -- ADR 0453 -- the state line fills the strip between the two buttons: Buy's right
+    -- edge + 8 to Scan's left edge - 8 (or the grid's right margin when Era has no Scan
+    -- button), centre-justified and vertically centred on them.
+    window.stateText:SetPoint("LEFT", buy, "RIGHT", STRIP_GAP, 0)
+    if scan then
+        window.stateText:SetPoint("RIGHT", scan, "LEFT", -STRIP_GAP, 0)
+    else
+        window.stateText:SetPoint("RIGHT", window, "TOPRIGHT", -GRID_LEFT_MARGIN,
+                                  STRIP_Y - BUTTON_HEIGHT / 2)
     end
 
     return window
