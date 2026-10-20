@@ -121,7 +121,7 @@ end
 --   ["mailSentLedger"] — sent-mail ledger (append-only)                 (ADR 0337 D8; written by MailSentLedger.lua, ONLY while the global `Journalator` is nil; a SendMail post-hook reads the recipient, subject, money, COD, price and the GetSendMailItem slots 1..ATTACHMENTS_MAX_SEND into ONE pending send (a later hook replaces it) and MAIL_SEND_SUCCESS within MAIL_SENT_COMMIT_WINDOW_SEC books it, MAIL_FAILED / PLAYER_LOGOUT drop it: {ts, recipient, subject?, money, cod, postage, items?={{itemId, qty}}}, postage is price less money, the sender is the owning character, ring capped MAIL_SENT_LEDGER_CAP)
 --   ["auctionLedger"] — auction ledger (append-only)                  (ADR 0337; written by AuctionLedger.lua, ONLY while the global `Journalator` is nil; C_AuctionHouse.PostItem / PostCommodity / CancelAuction post-hooks queue pending actions in call order, AUCTION_HOUSE_AUCTION_CREATED books the oldest pending post, AUCTION_CANCELED the oldest pending cancel (within AUCTION_WINDOW_SEC), AUCTION_HOUSE_SHOW_ERROR drops the oldest action, PLAYER_LOGOUT empties them; a PLAYER_MONEY fall within the window, with exactly one written post awaiting, sets that row's deposit; a purchase is recorded when bought (ADR 0451: a C_AuctionHouse.PlaceBid at the auction's buyout, booked by AUCTION_HOUSE_PURCHASE_COMPLETED with the same auction id; or Start/ConfirmCommoditiesPurchase priced by COMMODITY_PRICE_UPDATED and written at COMMODITY_PURCHASE_SUCCEEDED) and a buyer-invoice mail writes nothing; an invoice-less, money 0, COD 0, not-returned, one-attachment one is an expiry candidate (ADR 0398; matched to its posting at ingest); AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION type 4 is a sale notification, and a seller-invoice cash receipt confirmed through ns.RegisterMailMoneyCollected (ADR 0404, ADR 0389; paired with its notification at ingest): {kind = "post", ts, auctionId, itemId, name?, qty, buyout, duration, deposit?, link?} | {kind = "cancel", ts, auctionId, itemId, name?, qty} | {kind = "purchase", ts, itemId, name?, qty, paid, counterparty?, link?} | {kind = "expired", ts, daysLeft, itemId, name?, qty} | {kind = "sold", ts, auctionId} | {kind = "seller", ts, daysLeft, name?, qty, total, deposit, cut, counterparty?}, ring capped AUCTION_LEDGER_CAP)
 --   ["lootLedger"]   — loot ledger (append-only)                         (ADR 0336; written by LootLedger.lua, ONLY while the global `Journalator` is nil; a window runs LOOT_OPENED..first LOOT_CLOSED, slots snapshotted at open and marked taken by LOOT_SLOT_CLEARED; one row per source GUID with a taken item or coin; a slot a running group roll claims (START_LOOT_ROLL, matched by item id) is left out of its window and held until LOOT_ROLLS_COMPLETE, booked as its own row only when the LOOT_ITEM_ROLL_WON kept before that completion is for its item (ADR 0430; a won roll with no claimed slot books a sourceless row): {ts, sourceType = "npc"|"world"|"item" | ABSENT, npcId?, objectId?, mapId?, money?, items={{itemId?, qty}}}, ring capped LOOT_LEDGER_CAP, never a sourceName)
---   ["pets"]        — a Warlock's demons (latest-wins)                  (ADR 0394; written by Pets.lua; {activeKey?, pets = { ["family:<id>"] = {kind, key, familyName, creatureId?, name, level, hpMax, powerMax, powerType, firstSeen, lastSeen, spells = {{spellId, actionId, name, subName, passive}}, bar = { [1..10] = {} | {name, isToken?, spellId?, autoCastAllowed, autoCastEnabled} }, stats = {armor, apBase, apPos, apNeg, dmgMin, dmgMax, dmgSpeed, spellPower, meleeHit, spellHit, meleeHaste, spellHaste, res = { [2..6] = n }, degraded}} }}; debounced read on UNIT_PET/PET_BAR_UPDATE/SPELLS_CHANGED and friends, Warlock only; pet crit is never captured, the client's pet sheet shows the player's)
+--   ["pets"]        — a Warlock's demons and a Hunter's pets (latest-wins)  (ADR 0394, ADR 0397; written by Pets.lua; {activeKey?, stableSlots? (Hunter: GetNumStableSlots), pets = { ["family:<id>"] (Warlock) | ["petNumber:<n>"] (Hunter, the slot 1 PetInfo.petNumber) = {kind, key, familyName, creatureId?, name, level, hpMax, powerMax, powerType, firstSeen, lastSeen, spells = {{spellId, actionId, name, subName, passive}} (a stabled pet's: {spellId} from petAbilities), bar = { [1..10] = {} | {name, isToken?, spellId?, autoCastAllowed, autoCastEnabled} }, stats = {armor, apBase, apPos, apNeg, dmgMin, dmgMax, dmgSpeed, spellPower, meleeHit, spellHit, meleeHaste, spellHaste, res = { [2..6] = n }, degraded}, Hunter only: stableSlot (1..3, the slot a walk answered), hunter = {loyaltyName?, loyaltyLevel, happiness, damagePct, loyaltyRate, xp, xpNeeded, trainingTotal, trainingUsed, diet = {food types}} (a stabled pet's: loyaltyLevel, happiness, xp, xpNeeded only)} }}; one debounced read on UNIT_PET/PET_BAR_UPDATE/SPELLS_CHANGED and friends, plus UNIT_PET_EXPERIENCE/PET_STABLE_SHOW/PET_STABLE_UPDATE for a Hunter, which also walks C_StableInfo.GetStablePetInfo(1..3); pet crit is never captured, the client's pet sheet shows the player's)
 --
 --   ["legacyPoints"]    — ROOT (account-wide), the Legacy System's account points reading (append-only)   (ADR 0375; written by Legacy.lua, Forever only -- D1 arm: Constants.LegacyConsts + C_Traits.GetConfigIDByTreeID both exist; one row whenever the (earned, outOf, cap) triple changes, read at PLAYER_LOGIN, the filtered TRAIT_CONFIG_UPDATED and every settled challenge walk; {ts, earned, outOf, cap, currencyId, factionId, realm, name} -- realm/name is the OBSERVING character; ring capped LEGACY_POINTS_CAP, append-only)
 --   ["legacyBuild"]     — per character, the Legacy System's committed trait-tree spend (latest-wins)      (ADR 0375/0380; written by Legacy.lua; ids read fresh from Constants.LegacyConsts each capture; withheld whole (prior kept) on any missing id, a nil/disagreeing per-tree config, staged (uncommitted) changes, or a tree with no nodes; {ts, ids={professions,adventure,progression,currency,faction}, config, pool={quantity,maxQuantity,spent} (one shared pool, read once), trees={[treeId]={nodes=ns.readTraitNodes(config,treeId), states={[nodeId]={activeRank,currentRank,ranksPurchased,ranksIncreased,maxRanks,canPurchaseRank,isAvailable,meetsEdgeRequirements,isVisible,isDisplayError,isCascadeRepurchasable,cost?=[{id,amount},...]}} (ADR 0380 D3 -- EVERY node C_Traits.GetTreeNodes answers, not only taken ones; a node whose GetNodeInfo fails/is secret is omitted, an unreadable GetNodeCost omits only that node's cost), hideSingleRankNumbers?=<bool from C_Traits.GetTreeInfo> (absent on an unreadable GetTreeInfo)}}} -- a tree's own spend is DERIVED from its nodes' ranks, never stored as a second figure; wholesale overwrite)
@@ -196,7 +196,8 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 117  -- ADR 0448 D7: an auction post and an item buyout carry the link they were made from
+local SCHEMA_VERSION = 118  -- ADR 0397: a Hunter's pets are captured in ["pets"] (kind petNumber) with the stable
+-- (117) ADR 0448 D7: an auction post and an item buyout carry the link they were made from
 -- (116) ADR 0451: an auction purchase is recorded when it is bought (kind purchase), not read from the mail
 -- (115) ADR 0449: a run/group member carries race, race id and assigned role
 -- (113) ADR 0429: an auction expiry is a mail that cannot be replied to
@@ -298,6 +299,16 @@ do
         return ok and not ns.isSecret(classId) and classId == WARLOCK_CLASS_ID
     end
     ns.playerIsWarlock = playerIsWarlock
+    -- ADR 0397 R1: a Hunter (classID 3) has pets too; the pet read and its requirements widen to
+    -- Warlock-or-Hunter, while the Hunter-only facets (pets.hunter, petStable) gate on this alone.
+    local HUNTER_CLASS_ID = 3
+    local function playerIsHunter()
+        if type(UnitClass) ~= "function" then return false end
+        local ok, _, _, classId = pcall(UnitClass, "player")
+        return ok and not ns.isSecret(classId) and classId == HUNTER_CLASS_ID
+    end
+    ns.playerIsHunter = playerIsHunter
+    local function playerHasPets() return playerIsWarlock() or playerIsHunter() end
     -- ADR 0396 D5: the currency catalog entry for the RUNNING client version (the first return
     -- of GetBuildInfo, "1.60.1"). The generated CurrencyCatalog.lua is a requirement of the
     -- currencies facet, named `CharacterTrackerCurrencyCatalog[<version>]` in the report. An
@@ -453,14 +464,24 @@ do
         -- ADR 0394 D8: a Warlock's demons (Pets.lua). `gate`: only a character the facet applies
         -- to is reported. HasPetUI is the read's own gate; the stat accessors are their own entry
         -- so a client missing one still records the pet book and bar, naming the gap per field.
-        ["pets"] = { gate = playerIsWarlock, alts = {
+        ["pets"] = { gate = playerHasPets, alts = {
             { "UnitCreatureFamily", "C_SpellBook.HasPetSpells", "C_SpellBook.GetSpellBookItemInfo",
               "GetPetActionInfo", "HasPetUI", "event:UNIT_PET" },
         } },
-        ["pets.stats"] = { gate = playerIsWarlock, alts = {
+        ["pets.stats"] = { gate = playerHasPets, alts = {
             { "UnitArmor", "UnitAttackPower", "UnitDamage", "UnitAttackSpeed", "GetPetSpellBonusDamage",
               "GetPetHitChanceModifier", "GetPetSpellHitChanceModifier", "GetPetMeleeHaste",
               "UnitSpellHaste", "UnitResistance" },
+        } },
+        -- ADR 0397 D7: a Hunter's pet state and stable (Pets.lua). Hunter only. A missing pets.hunter
+        -- accessor drops the `hunter` sub-table, not the pet (R3); a missing GetStablePetInfo leaves
+        -- no pet identifiable, so nothing is written.
+        ["pets.hunter"] = { gate = playerIsHunter, alts = {
+            { "C_PetInfo.GetPetLoyalty", "C_PetInfo.GetPetHappiness", "C_PetInfo.GetPetTrainingPoints",
+              "C_PetInfo.GetPetFoodTypes", "GetPetExperience" },
+        } },
+        ["petStable"] = { gate = playerIsHunter, alts = {
+            { "C_StableInfo.GetStablePetInfo", "C_StableInfo.GetNumStableSlots", "event:PET_STABLE_SHOW" },
         } },
         -- ADR 0393 D5: the hearthstone cooldown. GetBindLocation and HEARTHSTONE_BOUND lower to an
         -- absent `bind` and are not requirements.

@@ -4168,6 +4168,61 @@ function MOCK_SET_PET_BOOK(entries, n, count)
 end
 function MOCK_PET_BOOK_CALLS() return MOCK.petBookCalls end
 
+-- ── Hunter pet facets (ADR 0397 harness additions; additive) ──────────────────────────────────
+-- The five field accessors (GetPetExperience, C_PetInfo.GetPetLoyalty / GetPetHappiness /
+-- GetPetTrainingPoints / GetPetFoodTypes) answer whatever `MOCK_SET_HUNTER_RET` staged (a packed
+-- multi-return; nothing staged answers nothing). The stable (C_StableInfo.GetStablePetInfo(i),
+-- GetNumStableSlots) answers `MOCK_SET_STABLE`'s slots. GetActivePetList / GetStabledPetList are
+-- answered too but only COUNTED: the addon must never call them (ADR 0397 D2). Constants.PetConsts
+-- carries the Forever values (PetConstantsDocumentation.lua PetConsts_Camelot).
+MOCK.hunterRet = {}
+MOCK.hunterCalls = {}
+MOCK.stable = { slots = {}, numSlots = nil, calls = {}, numCalls = 0, listCalls = {} }
+local function _hunterAnswer(name)
+    MOCK.hunterCalls[name] = (MOCK.hunterCalls[name] or 0) + 1
+    local r = MOCK.hunterRet[name]
+    if not r then return end
+    return unpack(r, 1, r.n)
+end
+function MOCK_SET_HUNTER_RET(name, packed) MOCK.hunterRet[name] = packed end
+function MOCK_HUNTER_CALLS(name) return MOCK.hunterCalls[name] or 0 end
+function GetPetExperience() return _hunterAnswer("GetPetExperience") end
+C_PetInfo = C_PetInfo or {}
+function C_PetInfo.GetPetLoyalty() return _hunterAnswer("GetPetLoyalty") end
+function C_PetInfo.GetPetHappiness() return _hunterAnswer("GetPetHappiness") end
+function C_PetInfo.GetPetTrainingPoints() return _hunterAnswer("GetPetTrainingPoints") end
+function C_PetInfo.GetPetFoodTypes() return _hunterAnswer("GetPetFoodTypes") end
+Constants = Constants or {}
+Constants.PetConsts = { NUM_PET_SLOTS_HUNTER = 3, MAX_STABLE_SLOTS = 2, MAX_SUMMONABLE_HUNTER_PETS = 1 }
+C_StableInfo = C_StableInfo or {}
+function MOCK_SET_STABLE(slots, numSlots)
+    MOCK.stable.slots = slots or {}
+    MOCK.stable.numSlots = numSlots
+end
+function MOCK_STABLE_CALLS() return MOCK.stable.calls end
+function MOCK_STABLE_NUM_CALLS() return MOCK.stable.numCalls end
+function MOCK_STABLE_LIST_CALLS(name) return MOCK.stable.listCalls[name] or 0 end
+function C_StableInfo.GetStablePetInfo(i)
+    MOCK.stable.calls[#MOCK.stable.calls + 1] = i
+    local s = MOCK.stable.slots[i]
+    if not s then return nil end
+    local out = {}
+    for k, v in pairs(s) do out[k] = v end
+    return out
+end
+function C_StableInfo.GetNumStableSlots()
+    MOCK.stable.numCalls = MOCK.stable.numCalls + 1
+    return MOCK.stable.numSlots
+end
+function C_StableInfo.GetActivePetList()
+    MOCK.stable.listCalls.GetActivePetList = (MOCK.stable.listCalls.GetActivePetList or 0) + 1
+    return {}
+end
+function C_StableInfo.GetStabledPetList()
+    MOCK.stable.listCalls.GetStabledPetList = (MOCK.stable.listCalls.GetStabledPetList or 0) + 1
+    return {}
+end
+
 -- ── Life-state accessors (ADR 0383 R4) ───────────────────────────────────────
 -- `UnitIsDeadOrGhost` / `UnitIsGhost` / `UnitIsDead` / `UnitHealth` are long-standing unit-state
 -- functions, so they are defined on EVERY profile (NOT in _TOGGLABLE_API); `forever.json` lists
@@ -5646,6 +5701,12 @@ local _TOGGLABLE_API = {
     "UnitSpellHaste", "GetPetSpellBonusDamage", "GetPetHitChanceModifier",
     "GetPetSpellHitChanceModifier", "GetPetMeleeHaste", "C_SpellBook",
     "C_SpellBook.HasPetSpells", "C_SpellBook.GetSpellBookItemInfo",
+    -- ADR 0397 (Hunter pet facets): the pet XP / loyalty / happiness / training / diet accessors
+    -- and the stable read, measured PRESENT on the Forever beta (ADR 0397 Measured), absent on Era.
+    "GetPetExperience", "C_PetInfo", "C_PetInfo.GetPetLoyalty", "C_PetInfo.GetPetHappiness",
+    "C_PetInfo.GetPetTrainingPoints", "C_PetInfo.GetPetFoodTypes", "C_StableInfo",
+    "C_StableInfo.GetStablePetInfo", "C_StableInfo.GetNumStableSlots",
+    "C_StableInfo.GetActivePetList", "C_StableInfo.GetStabledPetList",
     -- ADR 0396 (currencies): the by-id currency read, measured PRESENT on the Forever beta
     -- (forever_beta_1.60.1.70338_currencies.json), unmeasured on Era (out of scope).
     "C_CurrencyInfo", "C_CurrencyInfo.GetCurrencyInfo",
@@ -10181,6 +10242,73 @@ end
         only calls for unit "pet")."""
         return int(self.g.MOCK_PET_CALLS(name))
 
+    # ── ADR 0397 harness additions: Hunter pet accessors and the stable ────────────────────
+    _HUNTER_FIELDS = (("experience", "GetPetExperience"), ("loyalty", "GetPetLoyalty"),
+                      ("happiness", "GetPetHappiness"), ("training", "GetPetTrainingPoints"),
+                      ("food", "GetPetFoodTypes"))
+
+    def set_hunter_pet_info(self, experience=(0, 1900), loyalty="Rebellious", happiness=(3, 125, 20),
+                            training=(0, 0), food=("Meat",)) -> None:
+        """Stage the five Hunter pet accessors with the values measured on the Forever beta:
+        `GetPetExperience()` -> `experience` (xp, xpNeeded), `C_PetInfo.GetPetLoyalty()` ->
+        `loyalty` (a string), `GetPetHappiness()` -> `happiness` (happiness, damagePct, loyaltyRate),
+        `GetPetTrainingPoints()` -> `training` (total, used), `GetPetFoodTypes()` -> a 1-indexed
+        table of `food`. `None` makes that accessor answer nothing; `self.SECRET` answers the
+        secret sentinel (for a tuple field, a tuple containing it). Replaces prior staging; fires
+        no event."""
+        staged = {"experience": experience, "loyalty": loyalty, "happiness": happiness,
+                  "training": training, "food": food}
+        for key, fn in self._HUNTER_FIELDS:
+            val = staged[key]
+            if val is None:
+                self.g.MOCK_SET_HUNTER_RET(fn, None)
+                continue
+            if key == "food":
+                rets = [self._py_to_lua(list(val)) if isinstance(val, (list, tuple)) else val]
+            elif isinstance(val, tuple):
+                rets = list(val)
+            else:
+                rets = [val]
+            packed = self.lua.table()
+            for i, v in enumerate(rets, start=1):
+                packed[i] = v
+            packed["n"] = len(rets)
+            self.g.MOCK_SET_HUNTER_RET(fn, packed)
+
+    def hunter_pet_calls(self, name: str) -> int:
+        """How many times the Hunter accessor `name` ('GetPetExperience', 'GetPetLoyalty', ...)
+        was called."""
+        return int(self.g.MOCK_HUNTER_CALLS(name))
+
+    def set_stable_pets(self, slots: dict, num_slots=2) -> None:
+        """Stage `C_StableInfo.GetStablePetInfo(i)` -> the PetInfo dict for `slots[i]` (nothing
+        for a missing slot or None) and `GetNumStableSlots()` -> `num_slots` (None answers
+        nothing). PetInfo keys follow StableInfoDocumentation.lua: petNumber, creatureID, name,
+        familyName, level, loyaltyLevel, loyaltyName, happinessLevel, experience,
+        experienceNeeded, petAbilities (a list of spell ids). A field value may be `self.SECRET`.
+        Replaces the whole stable; fires no event."""
+        t = self.lua.table()
+        for i, info in (slots or {}).items():
+            if info is not None:
+                t[int(i)] = self._py_to_lua(info)
+        self.g.MOCK_SET_STABLE(t, num_slots)
+
+    def stable_calls(self) -> list[int]:
+        """Every index passed to `C_StableInfo.GetStablePetInfo`, in call order."""
+        raw = _to_py(self.g.MOCK_STABLE_CALLS())
+        if not isinstance(raw, dict):
+            return []
+        return [int(raw[k]) for k in sorted(raw)]
+
+    def stable_num_slots_calls(self) -> int:
+        """How many times `C_StableInfo.GetNumStableSlots` was called."""
+        return int(self.g.MOCK_STABLE_NUM_CALLS())
+
+    def stable_list_calls(self, name: str) -> int:
+        """How many times `C_StableInfo.GetActivePetList` / `GetStabledPetList` was called
+        (the addon must never call either, ADR 0397 D2)."""
+        return int(self.g.MOCK_STABLE_LIST_CALLS(name))
+
     def pets(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
         """The character's `["pets"]` section as plain Python, or None while it is unwritten:
         `{activeKey (None when absent), pets: {key: record}}` where each record's `spells` is a
@@ -10204,6 +10332,12 @@ end
                     bar = rec.get("bar")
                     if isinstance(bar, dict):
                         rec["bar"] = {int(k): v for k, v in bar.items()}
+                    hunter = rec.get("hunter")
+                    if isinstance(hunter, dict):
+                        hunter = dict(hunter)
+                        if isinstance(hunter.get("diet"), dict):
+                            hunter["diet"] = [hunter["diet"][k] for k in sorted(hunter["diet"])]
+                        rec["hunter"] = hunter
                     st = rec.get("stats")
                     if isinstance(st, dict):
                         st = dict(st)
