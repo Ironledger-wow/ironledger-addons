@@ -56,12 +56,14 @@
 -- There is no sales queue here any more. The time is paired at ingest (D4, D5).
 --
 -- Section entries (a nil field is omitted; name is the client's item name at that moment, R1):
---   post:   { kind = "post", ts, auctionId, itemId, name?, qty, buyout, duration, deposit? }
+--   post:   { kind = "post", ts, auctionId, itemId, name?, qty, buyout, duration, deposit?, link? }
 --           buyout is the listed buyout TOTAL (a commodity's unit price times the quantity);
---           duration is the call's raw argument.
+--           duration is the call's raw argument; link (ADR 0448 D7) is the posted item's hyperlink,
+--           verbatim, read in the post-hook (a non-empty, non-secret string, else omitted).
 --   cancel: { kind = "cancel", ts, auctionId, itemId, name?, qty }
---   purchase: { kind = "purchase", ts, itemId, name?, qty, paid, counterparty? }
---           ts is the completion event's; paid is the total; a commodity has no counterparty.
+--   purchase: { kind = "purchase", ts, itemId, name?, qty, paid, counterparty?, link? }
+--           ts is the completion event's; paid is the total; a commodity has no counterparty;
+--           link is an item buyout's search result itemLink (a commodity has no variant, none).
 --   expired: { kind = "expired", ts, daysLeft, itemId, name?, qty }
 --           ts is the collection's; qty is the attachment's count.
 --   sold:   { kind = "sold", ts, auctionId }
@@ -135,8 +137,13 @@ local function armPost(itemLocation, duration, quantity, total)
     if not itemId or not qty or not total or not duration or duration ~= math.floor(duration) then
         return
     end
+    -- ADR 0448 D7: the posted item's hyperlink, read here (the item leaves the slot once the
+    -- post is confirmed). C_Item.GetItemLink is outside the availability set: absent or
+    -- raising it loses only the link.
+    local okLink, link = pcall(C_Item.GetItemLink, itemLocation)
     actions[#actions + 1] = { kind = "post", ts = time(), itemId = itemId, name = itemName(itemId),
                               qty = qty, buyout = total, duration = duration,
+                              link = okLink and cleanText(link) or nil,
                               balance = readBalance() }
 end
 
@@ -175,7 +182,7 @@ onLedgerEvent("AUCTION_HOUSE_AUCTION_CREATED", function(auctionId)
     if not p or not auctionId then return end
     local row = { ["kind"] = "post", ["ts"] = p.ts, ["auctionId"] = auctionId,
                   ["itemId"] = p.itemId, ["name"] = p.name, ["qty"] = p.qty,
-                  ["buyout"] = p.buyout, ["duration"] = p.duration }
+                  ["buyout"] = p.buyout, ["duration"] = p.duration, ["link"] = p.link }
     ns.ringAppend("auctionLedger", row, AUCTION_LEDGER_CAP)
     if p.balance then awaiting[#awaiting + 1] = { ts = now, balance = p.balance, row = row } end
 end)
@@ -243,6 +250,7 @@ onLedgerHook("C_AuctionHouse.PlaceBid", function(auctionId, amount)
     -- auctions (0322 R6), so it is never read.
     actions[#actions + 1] = { kind = "buyout", ts = time(), auctionId = auctionId,
                               itemId = itemId, name = itemName(itemId), qty = 1, paid = amount,
+                              link = cleanText(r.itemLink),
                               counterparty = type(r.owners) == "table" and cleanText(r.owners[1])
                                   or nil }
 end)
@@ -256,7 +264,7 @@ onLedgerEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", function(auctionId)
             table.remove(actions, i)
             ns.ringAppend("auctionLedger", { ["kind"] = "purchase", ["ts"] = time(),
                 ["itemId"] = a.itemId, ["name"] = a.name, ["qty"] = a.qty, ["paid"] = a.paid,
-                ["counterparty"] = a.counterparty }, AUCTION_LEDGER_CAP)
+                ["counterparty"] = a.counterparty, ["link"] = a.link }, AUCTION_LEDGER_CAP)
             return
         end
     end

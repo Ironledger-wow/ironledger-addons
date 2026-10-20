@@ -110,6 +110,7 @@
     "C_AuctionHouse.GetItemSearchResultInfo",
     "C_AuctionHouse.GetNumItemSearchResults",
     "C_Item.GetItemID",
+    "C_Item.GetItemLink",
     "GetInboxInvoiceInfo",
     "TakeInboxMoney",
     "AutoLootMailItem",

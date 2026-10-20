@@ -1257,11 +1257,23 @@ MOCK.auctionReads = 0
 MOCK.aucPostItemCalls = 0
 MOCK.aucPostCommodityCalls = 0
 MOCK.aucCancelAuctionCalls = 0
-function MOCK_MAKE_ITEM_LOCATION(itemID) return { _mockItemLocation = true, _itemID = itemID } end
+function MOCK_MAKE_ITEM_LOCATION(itemID, link) return { _mockItemLocation = true, _itemID = itemID, _link = link } end
 C_Item.GetItemID = function(itemLocation)
     MOCK.auctionReads = MOCK.auctionReads + 1
     if type(itemLocation) ~= "table" then return nil end
     return itemLocation._itemID
+end
+-- ADR 0448 D7: `C_Item.GetItemLink(itemLocation)` answers the location's staged hyperlink (nil
+-- when it has none, as an emptied slot does) and counts as an auction-ledger read. A location is
+-- link-less unless a spec stages one, so every pre-0448 spec keeps writing link-less rows.
+-- MOCK.itemLinkError makes it raise.
+MOCK.itemLinkError = false
+function MOCK_SET_ITEM_LINK_ERROR(b) MOCK.itemLinkError = b and true or false end
+C_Item.GetItemLink = function(itemLocation)
+    MOCK.auctionReads = MOCK.auctionReads + 1
+    if MOCK.itemLinkError then error("GetItemLink unavailable") end
+    if type(itemLocation) ~= "table" then return nil end
+    return itemLocation._link
 end
 C_AuctionHouse.PostItem = function(itemLocation, duration, quantity, bid, buyout)
     MOCK.aucPostItemCalls = MOCK.aucPostItemCalls + 1
@@ -5620,7 +5632,7 @@ local _TOGGLABLE_API = {
     -- beta (69913 ledger_pass `auction`), unmeasured on Era (out of scope). The owner list
     -- (`C_AuctionHouse.GetOwnedAuctions`) stays governed by the namespace entry, as 0322 left it.
     "C_AuctionHouse.PostItem", "C_AuctionHouse.PostCommodity", "C_AuctionHouse.CancelAuction",
-    "C_Item.GetItemID", "GetInboxInvoiceInfo",
+    "C_Item.GetItemID", "C_Item.GetItemLink", "GetInboxInvoiceInfo",
     -- ADR 0451 (auction purchases): the buyout / commodity purchase calls the ledger post-hooks and
     -- the two item search-result readers, measured in the Forever UI source (build 1.60.1.70338).
     "C_AuctionHouse.PlaceBid", "C_AuctionHouse.StartCommoditiesPurchase",
@@ -8459,10 +8471,20 @@ end
         return out
 
     # auction ledger (ADR 0337) ------------------------------------------------
-    def make_item_location(self, item_id):
+    def make_item_location(self, item_id, link=None):
         """An opaque ItemLocation stand-in whose ``C_Item.GetItemID`` answers `item_id`
-        (``None`` -> nil, ``"secret"`` -> the secret sentinel, any other value verbatim)."""
-        return self.g.MOCK_MAKE_ITEM_LOCATION(self._taxi_val(item_id))
+        (``None`` -> nil, ``"secret"`` -> the secret sentinel, any other value verbatim) and
+        whose ``C_Item.GetItemLink`` answers `link` (same encoding; the default is no link)."""
+        return self.g.MOCK_MAKE_ITEM_LOCATION(self._taxi_val(item_id), self._taxi_val(link))
+
+    def set_item_location_link(self, location, link) -> None:
+        """Change the link a staged location answers (``None`` clears it), modelling the item
+        leaving the slot between the PostItem hook and AUCTION_HOUSE_AUCTION_CREATED."""
+        location["_link"] = self._taxi_val(link)
+
+    def set_item_link_error(self, flag: bool = True) -> None:
+        """Make ``C_Item.GetItemLink`` raise (``False`` restores it)."""
+        self.g.MOCK_SET_ITEM_LINK_ERROR(bool(flag))
 
     def post_item(self, location, duration, quantity, bid, buyout) -> None:
         """Call ``C_AuctionHouse.PostItem(itemLocation, duration, quantity, bid, buyout)``
@@ -8627,7 +8649,7 @@ end
                 "cancel": int(m.aucCancelAuctionCalls)}
 
     def auction_api_reads(self) -> int:
-        """Reads so far of ``C_Item.GetItemID``, ``C_AuctionHouse.GetOwnedAuctions`` and
+        """Reads so far of ``C_Item.GetItemID``, ``C_Item.GetItemLink``, ``C_AuctionHouse.GetOwnedAuctions`` and
         ``GetInboxInvoiceInfo`` (the "inert means no reads" spec diffs it)."""
         return int(self.g.MOCK.auctionReads)
 
