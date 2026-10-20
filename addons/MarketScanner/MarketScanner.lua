@@ -993,17 +993,24 @@ end
 -- file-backed value (or is genuinely absent on a first-ever login).
 foundationFrame:RegisterEvent("ADDON_LOADED")
 
--- ADR 0323 R1: AUCTION_HOUSE_SHOW only tracks whether the AH is open (so RequestScan's
--- guard and Era's AHDB wrap keep working) -- it never requests a snapshot itself, and
--- no ticker of any kind is ever started.
+-- ADR 0323 R1: AUCTION_HOUSE_SHOW tracks whether the AH is open (so RequestScan's
+-- guard and Era's AHDB wrap keep working). On the modern arm it also starts the 1s
+-- schedule ticker (ADR 0388 D1) and may send the automatic attempt, but only when the
+-- interval allows it (ADR 0455 D1, below).
 foundationFrame:SetScript("OnEvent", function(self, event, ...)
     if event == "AUCTION_HOUSE_SHOW" then
         if isModern then
             ahOpen = true
             readAnchor()   -- pin a future-dated stored anchor to this moment (ADR 0388 R3)
             startSchedule()
-            -- ADR 0388 D1: a quiet automatic attempt on open (no-op if outstanding).
-            sendRequest(true)
+            -- ADR 0455 D1 (amending 0388 D1): the quiet automatic attempt on open is
+            -- sent only when the realm has no valid anchor or the interval has run out;
+            -- inside the interval the ticker alone sends it, when the anchor allows.
+            -- computeNextDue() is the one due computation (nil = no anchor, send).
+            local due = computeNextDue()
+            if due == nil or (GetServerTime and GetServerTime() >= due) then
+                sendRequest(true)
+            end
         else
             installAHendOfScanWrap()
         end
