@@ -334,7 +334,7 @@ end
 
 -- ── Terminal steps (ADR 0382) ─────────────────────────────────────────────────
 -- Per-build work that cannot run in game. The generated HostSteps.lua (app.host_steps)
--- names each step, its command and the build it last ran at, keyed by client version; the
+-- names each step, its command and the build it last ran at, keyed by product code; the
 -- window lists them under the walks and says which to run. The file is read when the addon
 -- loads, so a step run in the terminal reads as current after a /reload.
 CaptureWalk.hostSteps = {}
@@ -419,7 +419,14 @@ end
 
 function CaptureWalk.buildHostSteps()
     local catalog = CaptureWalkHostSteps
-    local entry = type(catalog) == "table" and catalog[(GetBuildInfo())] or nil
+    -- The client's own product code (agentUID) names its entry; a client that cannot
+    -- answer, or has no entry, shows nothing.
+    local product
+    if type(GetCVar) == "function" then
+        local okCvar, value = pcall(GetCVar, "agentUID")
+        if okCvar and type(value) == "string" and value ~= "" then product = value end
+    end
+    local entry = type(catalog) == "table" and product and catalog[product] or nil
     if type(entry) ~= "table" or type(entry.steps) ~= "table" then return end
     local build = currentBuild()
     local y0 = nextRowY
