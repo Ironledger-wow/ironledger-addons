@@ -2308,6 +2308,22 @@ C_Item.GetItemInfo = function(id)
            "DecoySubType", f.stack, "INVTYPE_DECOY", 77, f.sellPrice, 66
 end
 
+-- ── C_Item.GetItemInfo call log (ADR 0462 harness addition) ───────────────────────────────
+-- The OUTERMOST layer over every item-info arm above: records the FIRST argument (an item id or
+-- a link string; `n` counts calls so a nil argument still takes a slot) of every
+-- `C_Item.GetItemInfo` call the addon makes, in call order, BEFORE delegating (so a call that
+-- raises is logged too). A spec reads it through `WowAddon.item_info_calls()` to prove which
+-- key (link or id) a read used.
+MOCK.itemInfoCalls = { n = 0 }
+local _loggedCItemGetItemInfo = C_Item.GetItemInfo
+C_Item.GetItemInfo = function(id, ...)
+    local log = MOCK.itemInfoCalls
+    log.n = log.n + 1
+    log[log.n] = id
+    return _loggedCItemGetItemInfo(id, ...)
+end
+function MOCK_RESET_ITEM_INFO_CALLS() MOCK.itemInfoCalls = { n = 0 } end
+
 -- ── sent-mail ledger surface (ADR 0337 harness additions) ────────────────────────────────
 -- Measured on the Forever beta (forever_beta_1.60.1.69913_ledger_pass.json `mail_sent`):
 -- SendMail(recipient, subject, body[, replyID]) is a post-hooked global; GetSendMailMoney(),
@@ -8185,11 +8201,29 @@ class Addon:
         """Empty one bag slot (``GetContainerItemInfo`` -> nil)."""
         self.g.MOCK_CLEAR_BAG_ITEM(bag, slot)
 
-    def set_item_sell_price(self, item_id: int, copper) -> None:
-        """The 11th return of ``C_Item.GetItemInfo`` AND ``GetItemInfo`` for `item_id` (the first
-        two returns are unchanged). ``None`` -> uncached (nil), ``"secret"`` -> the secret
-        sentinel, any other value verbatim."""
-        self.g.MOCK_SET_SELL_PRICE(item_id, self._taxi_val(copper))
+    def set_item_sell_price(self, key, copper) -> None:
+        """The 11th return of ``C_Item.GetItemInfo`` AND ``GetItemInfo`` for `key` (the first
+        two returns are unchanged). `key` is an item id OR a link string, looked up verbatim by
+        whatever argument the addon passes (ADR 0462 H-2: stage the link and the bare id to
+        DIFFERENT prices to see which one a read used). ``None`` -> uncached (nil), ``"secret"``
+        -> the secret sentinel, any other value (a string, 12.5, 0, -5, True) verbatim."""
+        self.g.MOCK_SET_SELL_PRICE(key, self._taxi_val(copper))
+
+    def item_info_calls(self) -> list:
+        """The first argument of every ``C_Item.GetItemInfo`` call the addon has made so far, in
+        call order (ADR 0462 H-1): an item id (int), a link string, or ``None`` for a nil
+        argument. May hold name reads as well as price reads: assert on membership, not on the
+        whole list, unless a spec stages the rest."""
+        log = self.g.MOCK.itemInfoCalls
+        out = []
+        for i in range(1, int(log.n) + 1):
+            v = log[i]
+            out.append(int(v) if isinstance(v, float) and v.is_integer() else v)
+        return out
+
+    def reset_item_info_calls(self) -> None:
+        """Forget the ``C_Item.GetItemInfo`` call log (ADR 0462 H-1)."""
+        self.g.MOCK_RESET_ITEM_INFO_CALLS()
 
     def use_container_item(self, bag: int, slot: int) -> None:
         """Call ``C_Container.UseContainerItem(bag, slot)`` directly. As measured it does NOT

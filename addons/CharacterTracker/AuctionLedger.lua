@@ -61,9 +61,12 @@
 --           duration is the call's raw argument; link (ADR 0448 D7) is the posted item's hyperlink,
 --           verbatim, read in the post-hook (a non-empty, non-secret string, else omitted).
 --   cancel: { kind = "cancel", ts, auctionId, itemId, name?, qty }
---   purchase: { kind = "purchase", ts, itemId, name?, qty, paid, counterparty?, link? }
+--   purchase: { kind = "purchase", ts, itemId, name?, qty, paid, counterparty?, link?, vendorPrice? }
 --           ts is the completion event's; paid is the total; a commodity has no counterparty;
 --           link is an item buyout's search result itemLink (a commodity has no variant, none).
+--           vendorPrice (ADR 0462 D7) is the vendor's per-unit price read at the arming hook (C_Item.GetItemInfo's
+--           sellPrice, 11th return; on the link where the result has one, else the id), carried to
+--           completion; omitted unless a whole positive answer.
 --   expired: { kind = "expired", ts, daysLeft, itemId, name?, qty }
 --           ts is the collection's; qty is the attachment's count.
 --   sold:   { kind = "sold", ts, auctionId }
@@ -101,6 +104,16 @@ end
 local function cleanText(v)
     if type(v) ~= "string" or v == "" or ns.isSecret(v) then return nil end
     return v
+end
+
+-- ADR 0462 D7: the vendor's per-unit price for `key` (an item link or an item id), read from
+-- C_Item.GetItemInfo's eleventh return, sellPrice. A whole, positive, non-secret answer, else
+-- nil (absent is never 0); a client without the call, or one that raises, answers nil.
+local function vendorPriceOf(key)
+    if key == nil or not C_Item or not C_Item.GetItemInfo then return nil end
+    local ok, _, _, _, _, _, _, _, _, _, _, sell = pcall(C_Item.GetItemInfo, key)
+    if not ok then return nil end
+    return wholeCount(sell)
 end
 
 local function itemName(itemId)
@@ -248,9 +261,12 @@ onLedgerHook("C_AuctionHouse.PlaceBid", function(auctionId, amount)
     if not itemId then return end
     -- ADR 0451 I8: a buyout is one unit; a result's `quantity` counts a group of one-unit
     -- auctions (0322 R6), so it is never read.
+    -- ADR 0462 D7: the vendor's price now, on the result's link when it has one (no second
+    -- read by id when the link goes unanswered), else on the id.
+    local link = cleanText(r.itemLink)
     actions[#actions + 1] = { kind = "buyout", ts = time(), auctionId = auctionId,
                               itemId = itemId, name = itemName(itemId), qty = 1, paid = amount,
-                              link = cleanText(r.itemLink),
+                              link = link, vendorPrice = vendorPriceOf(link or itemId),
                               counterparty = type(r.owners) == "table" and cleanText(r.owners[1])
                                   or nil }
 end)
@@ -264,7 +280,8 @@ onLedgerEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", function(auctionId)
             table.remove(actions, i)
             ns.ringAppend("auctionLedger", { ["kind"] = "purchase", ["ts"] = time(),
                 ["itemId"] = a.itemId, ["name"] = a.name, ["qty"] = a.qty, ["paid"] = a.paid,
-                ["counterparty"] = a.counterparty, ["link"] = a.link }, AUCTION_LEDGER_CAP)
+                ["counterparty"] = a.counterparty, ["link"] = a.link,
+                ["vendorPrice"] = a.vendorPrice }, AUCTION_LEDGER_CAP)
             return
         end
     end
@@ -273,7 +290,9 @@ end)
 onLedgerHook("C_AuctionHouse.StartCommoditiesPurchase", function(itemId, quantity)
     commodity = nil
     itemId, quantity = wholeCount(itemId), wholeCount(quantity)
-    if itemId and quantity then commodity = { itemId = itemId, qty = quantity } end
+    if itemId and quantity then
+        commodity = { itemId = itemId, qty = quantity, vendorPrice = vendorPriceOf(itemId) }
+    end
 end)
 
 onLedgerEvent("COMMODITY_PRICE_UPDATED", function(_, totalPrice)
@@ -301,7 +320,7 @@ onLedgerEvent("COMMODITY_PURCHASE_SUCCEEDED", function()
     if not c or not c.ts or now - c.ts > AUCTION_WINDOW_SEC then return end
     ns.ringAppend("auctionLedger", { ["kind"] = "purchase", ["ts"] = now,
         ["itemId"] = c.itemId, ["name"] = itemName(c.itemId), ["qty"] = c.qty,
-        ["paid"] = c.total }, AUCTION_LEDGER_CAP)
+        ["paid"] = c.total, ["vendorPrice"] = c.vendorPrice }, AUCTION_LEDGER_CAP)
 end)
 
 onLedgerEvent("AUCTION_HOUSE_CLOSED", function() itemKeys = {}; commodity = nil end)
