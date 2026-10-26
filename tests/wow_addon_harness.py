@@ -3738,12 +3738,37 @@ C_TooltipInfo.GetBagItem = function(bag, slot)
 end
 function GetInventoryAlertStatus(index) return MOCK.invAlert[index] or 0 end
 Enum.GameRule = { RepairArmorDisabled = 17 }
+-- ADR 0465: the Forever client has C_GameRules.IsHardcoreActive and answers a non-nilable
+-- bool; the faithful default is false (a Normal/PvP/RP realm). MOCK_SET_HARDCORE bends it.
+MOCK.hardcore = false
+MOCK.hardcoreMode = "answer"
+MOCK.hardcoreCalls = 0
 MOCK.gameRules = {
     IsGameRuleActive = function(rule)
         return rule == Enum.GameRule.RepairArmorDisabled and MOCK.repairDisabled
     end,
+    IsHardcoreActive = function()
+        MOCK.hardcoreCalls = MOCK.hardcoreCalls + 1
+        local m = MOCK.hardcoreMode
+        if m == "raises" then error("IsHardcoreActive raised") end
+        if m == "secret" then return MOCK.SECRET_VALUE end
+        if m == "string" then return "yes" end
+        if m == "number" then return 1 end
+        if m == "nil" then return nil end
+        return MOCK.hardcore
+    end,
 }
 C_GameRules = MOCK.gameRules
+function MOCK_SET_HARDCORE(mode, value)
+    if mode == "no_namespace" then C_GameRules = nil; return end
+    C_GameRules = MOCK.gameRules
+    if mode == "no_function" then
+        C_GameRules = { IsGameRuleActive = MOCK.gameRules.IsGameRuleActive }
+        return
+    end
+    MOCK.hardcoreMode = mode
+    if mode == "answer" then MOCK.hardcore = value end
+end
 function GetInventoryItemID(unit, slot)
     local link = MOCK.equippedLinks[slot]
     if type(link) ~= "string" then return nil end
@@ -7844,6 +7869,25 @@ class Addon:
         """``C_GameRules.IsGameRuleActive(Enum.GameRule.RepairArmorDisabled)`` answers `flag`;
         ``None`` removes ``C_GameRules`` entirely (a client without the game-rule system)."""
         self.g.MOCK_SET_REPAIR_DISABLED(flag)
+
+    def set_hardcore_active(self, value) -> None:
+        """ADR 0465: stage ``C_GameRules.IsHardcoreActive()``. ``True``/``False`` answer that
+        bool (and restore ``C_GameRules`` with the function present); ``"no_namespace"`` removes
+        ``C_GameRules``; ``"no_function"`` keeps ``C_GameRules`` without the function;
+        ``"raises"`` / ``"secret"`` / ``"string"`` / ``"number"`` model those bad answers;
+        ``None`` answers nil. Callable between logins."""
+        if value is True or value is False:
+            self.g.MOCK_SET_HARDCORE("answer", value)
+        elif value is None:
+            self.g.MOCK_SET_HARDCORE("nil")
+        elif value in ("no_namespace", "no_function", "raises", "secret", "string", "number"):
+            self.g.MOCK_SET_HARDCORE(value)
+        else:
+            raise ValueError(f"set_hardcore_active: unknown mode {value!r}")
+
+    def hardcore_calls(self) -> int:
+        """How many times ``C_GameRules.IsHardcoreActive`` has been invoked since boot."""
+        return int(self.g.MOCK.hardcoreCalls)
 
     def set_durability_loaded(self, flag: bool) -> None:
         """``False`` models the login window: every ``GetInventoryItemDurability`` answers nil

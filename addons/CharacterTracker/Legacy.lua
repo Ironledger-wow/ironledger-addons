@@ -29,11 +29,13 @@
 --
 -- Sections (ADR 0375 D3/D4/D5/D8):
 --   `CharacterTrackerDB.legacyPoints` -- ROOT, append-only array, one row per CHANGED account
---     reading: { ts, earned, outOf, cap, currencyId, factionId, realm, name }. Read on every
+--     reading: { ts, earned, outOf, cap, currencyId, factionId, realm, name, hardcore? }. Read on every
 --     capture pass (login, the filtered TRAIT_CONFIG_UPDATED, and each settled challenge
---     walk); appended only when the (earned, outOf, cap) triple differs from the last row.
+--     walk); appended only when the (earned, outOf, cap) triple differs from the newest row
+--     of the same pool. ADR 0465 D1/D2: `hardcore` is `C_GameRules.IsHardcoreActive()`, the
+--     pool the reading was taken in, omitted when the client gave no boolean answer.
 --   `CharacterTrackerDB.chars[<realm>.<name>].legacyBuild` -- per character, latest-wins,
---     wholesale overwrite: { ts, ids={professions,adventure,progression,currency,faction},
+--     wholesale overwrite: { ts, hardcore?, ids={professions,adventure,progression,currency,faction},
 --     config, pool={quantity,maxQuantity,spent},
 --     trees={[treeId]={nodes=..., states={[nodeId]={activeRank,currentRank,ranksPurchased,
 --     ranksIncreased,maxRanks,canPurchaseRank,isAvailable,meetsEdgeRequirements,isVisible,
@@ -50,7 +52,7 @@
 --   `CharacterTrackerDB.chars[<realm>.<name>].legacyChallenges` -- per character, latest-wins,
 --     wholesale overwrite, that character's PROGRESS only (ADR 0418 D1, which moved it off the
 --     root: the client shows Legacy progress from the logged-in character's point of view):
---     { ts, challenges={[achievementId]={completed, month?, day?, year?, wasEarnedByMe,
+--     { ts, hardcore?, challenges={[achievementId]={completed, month?, day?, year?, wasEarnedByMe,
 --     earnedBy?, criteria={[n]={completed,quantity}}}} }, criteria keyed by the client's
 --     1-based ordinal (the order CaptureWalk's definitions walk records); `earnedBy` is the
 --     14th GetAchievementInfo return, kept only when a non-empty string. The root section is
@@ -118,8 +120,22 @@ local function readAccountTriple(ids)
     return earned, outOf, cap
 end
 
+-- ADR 0465 D1: the Legacy pool the client says this reading was taken in --
+-- `C_GameRules.IsHardcoreActive()`, kept only as a real non-secret boolean; nil (the field
+-- is then omitted, "not recorded") when the namespace or function is missing, the call
+-- raises, or the answer is anything else.
+local function readHardcore()
+    if type(C_GameRules) ~= "table" or type(C_GameRules.IsHardcoreActive) ~= "function" then
+        return nil
+    end
+    local ok, v = pcall(C_GameRules.IsHardcoreActive)
+    if not ok or type(v) ~= "boolean" or ns.isSecret(v) then return nil end
+    return v
+end
+
 -- Append the account points row at the ROOT (D8: an account fact, outside any one
--- character's record) iff the triple changed from the last stored row.
+-- character's record) iff the triple changed from the newest row of the SAME pool (ADR 0465
+-- D2: a missing `hardcore` compares equal only to a missing one).
 local function capturePoints()
     local ids = readIds()
     if not ids then return end
@@ -128,15 +144,27 @@ local function capturePoints()
 
     local c = ns.entry()   -- guarantees CharacterTrackerDB exists; c.realm/c.name = observer
     local log = CharacterTrackerDB["legacyPoints"]
-    local last = type(log) == "table" and log[#log] or nil
+    local hardcore = readHardcore()
+    local last = nil
+    if type(log) == "table" then
+        for i = #log, 1, -1 do
+            local row = log[i]
+            if type(row) == "table" and row["hardcore"] == hardcore then
+                last = row
+                break
+            end
+        end
+    end
     if last and last["earned"] == earned and last["outOf"] == outOf and last["cap"] == cap then
         return
     end
-    ns.ringAppendTo(CharacterTrackerDB, "legacyPoints", {
+    local reading = {
         ["ts"] = time(), ["earned"] = earned, ["outOf"] = outOf, ["cap"] = cap,
         ["currencyId"] = ids.currency, ["factionId"] = ids.faction,
         ["realm"] = c["realm"], ["name"] = c["name"],
-    }, LEGACY_POINTS_CAP)
+    }
+    if hardcore ~= nil then reading["hardcore"] = hardcore end
+    ns.ringAppendTo(CharacterTrackerDB, "legacyPoints", reading, LEGACY_POINTS_CAP)
 end
 
 -- D4: the ONE config shared by all three trees, or nil on any nil/raising read or any
@@ -301,6 +329,7 @@ local function captureBuild()
         trees[treeId] = tree
     end
 
+    local hardcore = readHardcore()
     local c = ns.entry()
     c["legacyBuild"] = {
         ["ts"] = time(),
@@ -311,6 +340,7 @@ local function captureBuild()
         ["pool"] = { ["quantity"] = quantity, ["maxQuantity"] = maxQuantity, ["spent"] = spent },
         ["trees"] = trees,
     }
+    if hardcore ~= nil then c["legacyBuild"]["hardcore"] = hardcore end
 end
 
 -- D5 x ADR 0382 D10: one challenge's progress, or nil for an unreadable index
@@ -387,8 +417,10 @@ local function captureChallenges()
     end
 
     -- ADR 0418 D1: the logged-in character's own section, never the root.
+    local hardcore = readHardcore()
     local c = ns.entry()
     c["legacyChallenges"] = { ["ts"] = time(), ["challenges"] = challenges }
+    if hardcore ~= nil then c["legacyChallenges"]["hardcore"] = hardcore end
 end
 
 -- RECEIVED_ACHIEVEMENT_LIST / ACHIEVEMENT_EARNED / CRITERIA_UPDATE share ONE shared one-shot

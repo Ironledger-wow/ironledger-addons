@@ -196,8 +196,9 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 119  -- ADR 0397: a Hunter's pets are captured in ["pets"] (kind petNumber) with the stable
+local SCHEMA_VERSION = 120  -- ADR 0465: each Legacy reading records the pool it was read in (hardcore)
 -- (119) ADR 0462 D7: an auction purchase records the vendor's price at the moment of the buy (vendorPrice)
+-- (118) ADR 0397: a Hunter's pets are captured in ["pets"] (kind petNumber) with the stable
 -- (117) ADR 0448 D7: an auction post and an item buyout carry the link they were made from
 -- (116) ADR 0451: an auction purchase is recorded when it is bought (kind purchase), not read from the mail
 -- (115) ADR 0449: a run/group member carries race, race id and assigned role
