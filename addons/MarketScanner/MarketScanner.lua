@@ -792,7 +792,9 @@ local function finishScanRead(rs)
 
     local realm = GetRealmName and GetRealmName() or nil
     local faction = UnitFactionGroup and UnitFactionGroup("player") or nil
-    local charName = UnitName and UnitName("player") or nil
+    -- ADR 0471: the scanner is named by the client's full name (surname included),
+    -- not UnitName's first return, which drops the surname on build 70009+.
+    local charName = GetUnitName and GetUnitName("player", false) or nil
     -- ADR 0323 R11: a skipped row never lands in the record at all, so the listing
     -- count reported (and recorded) is the total MINUS whatever was skipped -- every
     -- other row ends up recorded, late or not.
