@@ -665,8 +665,28 @@ local PRICE_EDGE = 320
 local PROFIT_EDGE = 384
 local TOTAL_EDGE = 456
 
+-- ADR 0472 R5 -- the "Can't afford" section's own geometry, modern arm only. It sits under
+-- the flips list's fourteenth row slot whatever the list holds: heading, then a header
+-- row, then rows at the flips list's own pitch. Gold short is taken from the Item
+-- column's right end (right-aligned on UNAFF_GOLD_SHORT_EDGE), so item names here end
+-- where it begins. The window's base height is the flips list alone; with the section
+-- shown it is always RECOMPUTED from that base, never grown by `+=`.
+local WINDOW_BASE_HEIGHT = -ROW_START_Y + (WINDOW_ROWS - 1) * ROW_PITCH
+    + ROW_HEIGHT + WINDOW_BOTTOM_MARGIN
+local UNAFF_GAP = 8
+local UNAFF_HEADING_HEIGHT = 14
+local UNAFF_HEADING_Y = ROW_START_Y - (WINDOW_ROWS - 1) * ROW_PITCH - ROW_HEIGHT - UNAFF_GAP
+local UNAFF_HEADER_Y = UNAFF_HEADING_Y - UNAFF_HEADING_HEIGHT - UNAFF_GAP
+local UNAFF_ROW_START_Y = UNAFF_HEADER_Y - 20
+local UNAFF_GOLD_SHORT_WIDTH = 56
+local UNAFF_GOLD_SHORT_EDGE = GRID_LEFT_MARGIN + ITEM_COLUMN_WIDTH
+local UNAFF_NAME_WIDTH = UNAFF_GOLD_SHORT_EDGE - UNAFF_GOLD_SHORT_WIDTH - GRID_LEFT_MARGIN
+local UNAFF_RED = { 1, 0.1, 0.1 }
+
 local window, rowName, rowInfo, rowCount, rowPrice, rowProfit, rowTotal, rowTint, rowButton, emptyText =
     nil, {}, {}, {}, {}, {}, {}, {}, {}, nil
+-- ADR 0472 -- the "Can't afford" section's row frames, one per flips-list slot.
+local unaffRows = {}
 
 -- ADR 0291 D15 -- the one-second repaint ticker for the scan-age indicator, started
 -- (idempotently) by ShowWindow() and cancelled by HideWindow().
@@ -744,8 +764,7 @@ local function buildWindow()
     -- margin (448), so nothing below the rows needs room for the old bottom strip.
     -- The width is the modern arm's fixed column grid (ADR 0323 R13); Era stays 360.
     local windowWidth = C_AuctionHouse and WINDOW_WIDTH_MODERN or WINDOW_WIDTH_ERA
-    window:SetSize(windowWidth, -ROW_START_Y + (WINDOW_ROWS - 1) * ROW_PITCH
-                              + ROW_HEIGHT + WINDOW_BOTTOM_MARGIN)
+    window:SetSize(windowWidth, WINDOW_BASE_HEIGHT)
     window:SetPoint("CENTER", UIParent, "CENTER", 300, 0)
     window:SetFrameStrata("HIGH")
     window:SetMovable(true)
@@ -766,7 +785,13 @@ local function buildWindow()
     window.scanAgeText:SetPoint("TOPRIGHT", window, "TOPRIGHT", -34, -6)
 
     emptyText = window:CreateFontString(nil, "ARTWORK", "GameFontDisableLarge")
-    emptyText:SetPoint("CENTER", window, "CENTER", 0, 0)
+    if C_AuctionHouse then
+        -- ADR 0472 D3 -- centred in the flips list's area (the base height), not the
+        -- window, which grows downward when the "Can't afford" section is shown.
+        emptyText:SetPoint("CENTER", window, "TOP", 0, -WINDOW_BASE_HEIGHT / 2)
+    else
+        emptyText:SetPoint("CENTER", window, "CENTER", 0, 0)
+    end
     emptyText:SetText(NO_FLIP_MESSAGE)
     -- ADR 0306 D6 amendment -- an ADDITIONAL field reference onto this SAME
     -- FontString, exactly like window.scanAgeText/window.stateText: the private
@@ -1003,6 +1028,70 @@ local function buildWindow()
         window.headerTotalProfit:SetWidth(64)
         window.headerTotalProfit:SetJustifyH("RIGHT")
         window.headerTotalProfit:SetText("Total profit")
+
+        -- ADR 0472 D3/D4/R5 -- the "Can't afford" section: a heading, a header row
+        -- sharing the flips list's column edges (Gold short in space taken from the
+        -- Item column) and WINDOW_ROWS read-only row frames. Plain Frames, never Buttons:
+        -- no click, no selection, no tint. Hidden until refreshWindow() has rows for it.
+        window.unaffordableHeading =
+            window:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+        window.unaffordableHeading:SetPoint("TOPLEFT", window, "TOPLEFT",
+                                            GRID_LEFT_MARGIN, UNAFF_HEADING_Y)
+        window.unaffordableHeading:SetHeight(UNAFF_HEADING_HEIGHT)
+        window.unaffordableHeading:SetJustifyH("LEFT")
+        window.unaffordableHeading:SetText("Can't afford")
+        window.unaffordableHeading:Hide()
+
+        local function uHeader(field, text, edge, width)
+            local fs = window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+            if edge then
+                fs:SetPoint("TOPRIGHT", window, "TOPRIGHT", edge - windowWidth, UNAFF_HEADER_Y)
+            else
+                fs:SetPoint("TOPLEFT", window, "TOPLEFT", GRID_LEFT_MARGIN, UNAFF_HEADER_Y)
+            end
+            fs:SetWidth(width)
+            fs:SetJustifyH(edge and "RIGHT" or "LEFT")
+            fs:SetText(text)
+            fs:Hide()
+            window[field] = fs
+        end
+        uHeader("unaffordableHeaderItem", "Item", nil, UNAFF_NAME_WIDTH)
+        uHeader("unaffordableHeaderGoldShort", "Gold short", UNAFF_GOLD_SHORT_EDGE,
+                UNAFF_GOLD_SHORT_WIDTH)
+        uHeader("unaffordableHeaderCount", "Count", COUNT_EDGE, 40)
+        uHeader("unaffordableHeaderPrice", "Price each", PRICE_EDGE, 56)
+        uHeader("unaffordableHeaderProfit", "Profit each", PROFIT_EDGE, 56)
+        uHeader("unaffordableHeaderTotalProfit", "Total profit", TOTAL_EDGE, 64)
+
+        window.unaffordableRows = unaffRows
+        for i = 1, WINDOW_ROWS do
+            local urow = CreateFrame("Frame", "AuctionFlipperUnaffordableRow" .. i, window)
+            urow:SetPoint("TOPLEFT", window, "TOPLEFT", GRID_LEFT_MARGIN,
+                          UNAFF_ROW_START_Y - (i - 1) * ROW_PITCH)
+            urow:SetSize(WINDOW_WIDTH_MODERN - 2 * GRID_LEFT_MARGIN, ROW_HEIGHT)
+            urow:Hide()
+            local function uField(field, edge, width)
+                local fs = urow:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+                if edge then
+                    fs:SetPoint("TOPRIGHT", urow, "TOPRIGHT", edge - TOTAL_EDGE, 0)
+                    fs:SetJustifyH("RIGHT")
+                else
+                    fs:SetPoint("TOPLEFT", urow, "TOPLEFT", 0, 0)
+                    fs:SetJustifyH("LEFT")
+                end
+                fs:SetWidth(width)
+                urow[field] = fs
+                return fs
+            end
+            uField("nameText", nil, UNAFF_NAME_WIDTH)
+            uField("goldShortText", UNAFF_GOLD_SHORT_EDGE, UNAFF_GOLD_SHORT_WIDTH)
+                :SetTextColor(UNAFF_RED[1], UNAFF_RED[2], UNAFF_RED[3])
+            uField("countText", COUNT_EDGE, 40)
+            uField("priceText", PRICE_EDGE, 56)
+            uField("profitText", PROFIT_EDGE, 56)
+            uField("totalProfitText", TOTAL_EDGE, 64)
+            unaffRows[i] = urow
+        end
     end
 
     -- ADR 0453 -- the state line fills the strip between the two buttons: Buy's right
@@ -1109,6 +1198,48 @@ local function computeStateLine()
     return STATE_LINE_NO_MATCH, STATE_LINE_COLOR_GREY
 end
 
+-- ADR 0472 D2/D4 -- paint the "Can't afford" section from AuctionFlipper.unaffordable
+-- (the first WINDOW_ROWS rows) and size the window from its base height: no rows hides the
+-- whole section at exactly the base height. Modern arm only (the widgets exist only there).
+local function refreshUnaffordableSection()
+    if not window or not C_AuctionHouse or not window.unaffordableHeading then return end
+    local rows = AuctionFlipper.unaffordable or {}
+    local shown = math.min(#rows, WINDOW_ROWS)
+    for i = 1, WINDOW_ROWS do
+        local urow, c = unaffRows[i], rows[i]
+        if c then
+            urow.nameText:SetText(c.name or "")
+            urow.goldShortText:SetText(moneyString(c.goldShort))
+            urow.countText:SetText(tostring(c.quantity or 0))
+            urow.priceText:SetText(moneyString(c.buyoutTotal))
+            urow.profitText:SetText("+" .. moneyString(c.listingMargin))
+            urow.totalProfitText:SetText("+" .. moneyString(c.totalMargin or 0))
+            urow:Show()
+        else
+            urow.nameText:SetText("")
+            urow.goldShortText:SetText("")
+            urow.countText:SetText("")
+            urow.priceText:SetText("")
+            urow.profitText:SetText("")
+            urow.totalProfitText:SetText("")
+            urow:Hide()
+        end
+    end
+    local headers = { "unaffordableHeading", "unaffordableHeaderItem",
+        "unaffordableHeaderGoldShort", "unaffordableHeaderCount",
+        "unaffordableHeaderPrice", "unaffordableHeaderProfit",
+        "unaffordableHeaderTotalProfit" }
+    for _, field in ipairs(headers) do
+        if shown > 0 then window[field]:Show() else window[field]:Hide() end
+    end
+    if shown > 0 then
+        window:SetHeight(-UNAFF_ROW_START_Y + (shown - 1) * ROW_PITCH + ROW_HEIGHT
+                         + WINDOW_BOTTOM_MARGIN)
+    else
+        window:SetHeight(WINDOW_BASE_HEIGHT)
+    end
+end
+
 -- Repaint from AuctionFlipper.candidates. Called at the end of every Stage() and
 -- AUCTION_ITEM_LIST_UPDATE, so the panel always shows what a press would actually buy
 -- right now.
@@ -1121,6 +1252,7 @@ end
 -- "any candidates at all" test could not express.
 local function refreshWindow()
     if not window then return end
+    refreshUnaffordableSection()
     local rows = AuctionFlipper.candidates or {}
     local buyableIndex = AuctionFlipper.buyableIndex
     -- ADR 0306 D4/D6 -- read ONCE and shared by the row-marker loop below and the Buy
@@ -1446,6 +1578,9 @@ local function evaluateItemListings(itemId, itemLink, vendorPrice, money, budget
     if type(listings) ~= "table" then return nil, nil end
 
     local rows, reason, reasonRank = {}, nil, 0
+    -- ADR 0472 D1 -- the margin-passing listings the character cannot afford, kept in the
+    -- same per-listing shape as `rows` so an item rejected as "unaffordable" can be rowed.
+    local short = {}
     for _, listing in ipairs(listings) do
         local itemCount = listing.quantity
         local buyoutPrice = listing.buyoutTotal
@@ -1466,10 +1601,6 @@ local function evaluateItemListings(itemId, itemLink, vendorPrice, money, budget
                     if REASON_RANK["below margin"] > reasonRank then
                         reason, reasonRank = "below margin", REASON_RANK["below margin"]
                     end
-                elseif (money or 0) < buyoutPrice then
-                    if REASON_RANK["unaffordable"] > reasonRank then
-                        reason, reasonRank = "unaffordable", REASON_RANK["unaffordable"]
-                    end
                 else
                     local unitMargin = math.floor(totalMargin / itemCount)
                     -- The LISTING's margin is the exact integer, not the
@@ -1477,7 +1608,12 @@ local function evaluateItemListings(itemId, itemLink, vendorPrice, money, budget
                     -- the remainder, so a 67c stack of 2 displayed as 66c and
                     -- sorted a copper light.
                     local listingMargin = totalMargin
-                    rows[#rows + 1] = {
+                    local affordable = (money or 0) >= buyoutPrice
+                    if not affordable and REASON_RANK["unaffordable"] > reasonRank then
+                        reason, reasonRank = "unaffordable", REASON_RANK["unaffordable"]
+                    end
+                    local target = affordable and rows or short
+                    target[#target + 1] = {
                             itemId = itemId,
                             name = itemNameFromLink(itemLink) or "",
                             link = itemLink,
@@ -1494,7 +1630,8 @@ local function evaluateItemListings(itemId, itemLink, vendorPrice, money, budget
     end
 
     if #rows > 0 then return rows, nil end
-    return nil, reason
+    -- A third return, only for "unaffordable" (ADR 0472): the margin-passing listings.
+    return nil, reason, (#short > 0) and short or nil
 end
 
 -- ADR 0323 R7, counted in UNITS by R8 -- group one item's qualifying listings
@@ -1534,6 +1671,7 @@ local function groupItemRowsForModernBoard(rows)
         listings[#listings + 1] = {
             stagedUnits = units,
             remaining = units,
+            buyoutTotal = r.buyoutTotal,
             stagedMargin = r.listingMargin,
             buyoutPerUnit = r.buyoutPerUnit,
             unitMargin = r.unitMargin,
@@ -1771,6 +1909,25 @@ local function takeUnitsOffRow(row, units)
         pick.remaining = pick.remaining - 1
     end
     refreshModernRow(row)
+end
+
+-- Apply the remembered verdicts to one item's freshly built modern row (ADR 0456 D3; ADR
+-- 0472 R2 for the "Can't afford" rows): a gone item, or a bought count covering the whole
+-- row, removes it (nil); a partly bought row has the units taken off. The row's pre-take
+-- total margin is stored in `sortKeys[row]` so a purchase never reorders it (0452 R2/R7).
+local function applyRememberedVerdicts(row, itemId, rememberedGone, rememberedBought, sortKeys)
+    local bought = rememberedBought[itemId]
+    if rememberedGone[itemId] then
+        return nil
+    elseif bought then
+        -- Bought units beyond what the scan holds remove the row and nothing else (R5).
+        if bought >= row.quantity then
+            return nil
+        end
+        sortKeys[row] = row.totalMargin
+        takeUnitsOffRow(row, bought)
+    end
+    return row
 end
 
 -- ── ADR 0456 D3/D4/R5 -- the remembered verdicts ─────────────────────────────────
@@ -2555,6 +2712,8 @@ end
 function AuctionFlipper.Stage(quiet)
     AuctionFlipper.candidates = {}
     AuctionFlipper.rejected = {}
+    -- ADR 0472 R4 -- rebuilt by every Stage(), never accumulated.
+    AuctionFlipper.unaffordable = {}
     AuctionFlipper.buyableIndex = nil
     AuctionFlipper.ready = false
     -- ADR 0306 Ruling 2 -- EVERY Stage() clears the selection, including a restage
@@ -2601,6 +2760,7 @@ function AuctionFlipper.Stage(quiet)
             addMessage("AuctionFlipper: no AHDB scan available to stage from.")
         end
         setScanSummaryText("")
+        refreshUnaffordableSection()
         return
     end
 
@@ -2641,6 +2801,9 @@ function AuctionFlipper.Stage(quiet)
     local money = GetMoney and GetMoney() or 0
     local staged = {}
     local sortMargin = {}
+    -- ADR 0472 -- the "Can't afford" rows, their sort keys and first-seen catalog order
+    -- (R3: equal totals keep scan order), all from this same pass and the same `money`.
+    local unaffordable, unaffordSort, unaffordSeq = {}, {}, {}
     -- ADR 0323 R6 -- the summary line's raw counts, tallied in this SAME pass (never a
     -- second walk over the catalog): every listing the latest scan actually holds for
     -- an item, and how many distinct items hold at least one.
@@ -2680,29 +2843,16 @@ function AuctionFlipper.Stage(quiet)
                     AuctionFlipper.rejected[#AuctionFlipper.rejected + 1] =
                         { itemId = itemId, reason = "no vendor price" }
                 else
-                    local itemRows, reason =
+                    local itemRows, reason, shortRows =
                         evaluateItemListings(itemId, itemLink, vendorPrice, money, budget)
                     if itemRows then
                         -- ADR 0323 R7 -- the modern arm boards ONE row per item
                         -- (never one per listing, the exact incident R7 names);
                         -- Era keeps its existing per-listing rows unchanged.
                         if C_AuctionHouse then
-                            local row = groupItemRowsForModernBoard(itemRows)
-                            local bought = rememberedBought[itemId]
-                            if rememberedGone[itemId] then
-                                row = nil
-                            elseif bought then
-                                -- Bought units beyond what the scan holds remove the
-                                -- row and nothing else (R5).
-                                if bought >= row.quantity then
-                                    row = nil
-                                else
-                                    -- The row keeps its scan-staged place in the
-                                    -- order (0452 R2/R7: a purchase never reorders).
-                                    sortMargin[row] = row.totalMargin
-                                    takeUnitsOffRow(row, bought)
-                                end
-                            end
+                            local row = applyRememberedVerdicts(
+                                groupItemRowsForModernBoard(itemRows), itemId,
+                                rememberedGone, rememberedBought, sortMargin)
                             if row then staged[#staged + 1] = row end
                         else
                             for _, row in ipairs(itemRows) do staged[#staged + 1] = row end
@@ -2712,6 +2862,18 @@ function AuctionFlipper.Stage(quiet)
                             { itemId = itemId, reason = reason }
                         if reason == "unaffordable" then
                             unaffordableCount = unaffordableCount + 1
+                            if C_AuctionHouse and shortRows then
+                                -- ADR 0472 D1/R1/R2 -- built as a flips row is, with the
+                                -- same remembered verdicts applied.
+                                local row = applyRememberedVerdicts(
+                                    groupItemRowsForModernBoard(shortRows), itemId,
+                                    rememberedGone, rememberedBought, unaffordSort)
+                                if row then
+                                    row.goldShort = cheapestHeldListing(row).buyoutTotal - money
+                                    unaffordable[#unaffordable + 1] = row
+                                    unaffordSeq[row] = #unaffordable
+                                end
+                            end
                         end
                     end
                 end
@@ -2728,6 +2890,15 @@ function AuctionFlipper.Stage(quiet)
             > (sortMargin[y] or y.totalMargin or y.listingMargin)
     end)
     AuctionFlipper.candidates = staged
+    table.sort(unaffordable, function(x, y)
+        local kx = unaffordSort[x] or x.totalMargin
+        local ky = unaffordSort[y] or y.totalMargin
+        if kx ~= ky then
+            return kx > ky
+        end
+        return unaffordSeq[x] < unaffordSeq[y]
+    end)
+    AuctionFlipper.unaffordable = unaffordable
 
     -- ADR 0322 R10 item 4 -- after each restage, resolve every board row's kind
     -- (commodity or item) so a click on it can skip the search when the kind is

@@ -640,7 +640,10 @@ function MOCK_FLIPPER_WIDGET_RECT(target)
     if not w then return nil end
     local fs
     local idx = type(target) == "string" and target:match("^row:(%d+)$")
-    if idx then fs = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. idx) else fs = w[target] end
+    local uidx = type(target) == "string" and target:match("^urow:(%d+)$")
+    if idx then fs = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. idx)
+    elseif uidx then fs = MOCK_FRAME_BY_NAME("AuctionFlipperUnaffordableRow" .. uidx)
+    else fs = w[target] end
     local r = _resolveRect(fs, w)
     if r == nil then return nil end
     return { left = r.l, right = r.r, top = r.t, bottom = r.b,
@@ -748,6 +751,116 @@ function MOCK_FLIPPER_ROW_TINT(i)
     local c = tex._colorTexture or tex._vertexColor
     if type(c) ~= "table" or c[4] == nil then return nil end
     return { c[1], c[2], c[3], c[4] }
+end
+
+-- ADR 0472: the "Can't afford" section. Row frames `AuctionFlipperUnaffordableRow<i>`,
+-- section widgets are window fields (`unaffordableHeading`, `unaffordableHeader*`).
+local function _urow(i) return MOCK_FRAME_BY_NAME("AuctionFlipperUnaffordableRow" .. i) end
+
+-- text of row `i`'s `<field>` FontString: nil when the frame/field is absent, "" when empty.
+function MOCK_FLIPPER_UROW_TEXT(i, field)
+    local f = _urow(i)
+    if not f then return nil end
+    local fs = rawget(f, field)
+    if _mockIsNoop(fs) then return nil end
+    return fs:GetText() or ""
+end
+
+function MOCK_FLIPPER_UROW_COLOR(i, field)
+    local f = _urow(i)
+    if not f then return nil end
+    local fs = rawget(f, field)
+    if _mockIsNoop(fs) then return nil end
+    if type(fs._color) ~= "table" then return nil end
+    return { fs._color[1], fs._color[2], fs._color[3] }
+end
+
+function MOCK_FLIPPER_UROW_FONT(i, field)
+    local f = _urow(i)
+    if not f then return nil end
+    local fs = rawget(f, field)
+    if _mockIsNoop(fs) then return nil end
+    return fs._fontTemplate
+end
+
+function MOCK_FLIPPER_UROW_EDGES(i, field)
+    local f = _urow(i)
+    if not f then return nil end
+    local target = f
+    if field ~= "frame" then target = rawget(f, field) end
+    local left, right = _resolveLeftRight(target)
+    if left == nil then return nil end
+    return { left = left, right = right }
+end
+
+function MOCK_FLIPPER_UROW_SHOWN(i)
+    local f = _urow(i)
+    if not f then return nil end
+    return f:IsShown() and true or false
+end
+
+function MOCK_FLIPPER_UROW_HAS_CLICK_SCRIPT(i)
+    local f = _urow(i)
+    if not f then return false end
+    if rawget(f, "_onclick") then return true end
+    local sc = f._scripts or {}
+    return (sc.OnClick or sc.OnMouseUp or sc.OnMouseDown) and true or false
+end
+
+function MOCK_FLIPPER_UROW_HAS_FIELD(i, name)
+    local f = _urow(i)
+    if not f then return false end
+    return not _mockIsNoop(rawget(f, name))
+end
+
+function MOCK_FLIPPER_CLICK_UROW(i)
+    local f = _urow(i)
+    if not f then return false end
+    local sc = f._scripts or {}
+    if rawget(f, "_onclick") then f._onclick(f, "LeftButton"); return true end
+    if sc.OnClick then sc.OnClick(f, "LeftButton"); return true end
+    if sc.OnMouseUp then sc.OnMouseUp(f, "LeftButton"); return true end
+    if sc.OnMouseDown then sc.OnMouseDown(f, "LeftButton"); return true end
+    return false
+end
+
+-- A window-level FontString by field name: text (nil absent), font, shown, edges.
+function MOCK_FLIPPER_WFIELD_TEXT(field)
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    local fs = rawget(w, field)
+    if _mockIsNoop(fs) then return nil end
+    return fs:GetText() or ""
+end
+
+function MOCK_FLIPPER_WFIELD_FONT(field)
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    local fs = rawget(w, field)
+    if _mockIsNoop(fs) then return nil end
+    return fs._fontTemplate
+end
+
+function MOCK_FLIPPER_WFIELD_EDGES(field)
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    local left, right = _resolveLeftRight(rawget(w, field))
+    if left == nil then return nil end
+    return { left = left, right = right }
+end
+
+-- IsShown of "urow:<i>" or a window field; nil when absent.
+function MOCK_FLIPPER_WIDGET_SHOWN(target)
+    local w = MOCK_FRAME_BY_NAME("AuctionFlipperWindow")
+    if not w then return nil end
+    local idx = type(target) == "string" and target:match("^urow:(%d+)$")
+    local idx2 = type(target) == "string" and target:match("^row:(%d+)$")
+    local fs
+    if idx then fs = _urow(idx)
+    elseif idx2 then fs = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. idx2)
+    else fs = rawget(w, target) end
+    if _mockIsNoop(fs) then return nil end
+    return fs:IsShown() and true or false
 end
 
 """
@@ -1997,3 +2110,81 @@ def state_justify_h(a: Addon) -> str | None:
     """`window.stateText`'s recorded `SetJustifyH` value, or `None` when never set."""
     val = a.g.MOCK_FLIPPER_STATE_JUSTIFY_H()
     return val if isinstance(val, str) else None
+
+
+# ── ADR 0472 -- the "Can't afford" section ───────────────────────────────────────
+
+def unaffordable_rows(a: Addon) -> list:
+    """`AuctionFlipper.unaffordable` (every listed row, in order) as plain dicts; `[]`
+    when absent (today, RED)."""
+    return _rows(flipper_state(a).get("unaffordable"))
+
+
+def unaffordable_ids(a: Addon) -> list:
+    return [r.get("itemId") for r in unaffordable_rows(a)]
+
+
+def urow_text(a: Addon, i: int, field: str) -> str | None:
+    """Section row `i`'s `<field>` text; `None` when the frame/field is absent, `""` empty."""
+    text = a.g.MOCK_FLIPPER_UROW_TEXT(i, field)
+    return text if isinstance(text, str) else None
+
+
+def urow_color(a: Addon, i: int, field: str):
+    return _color3(_to_py(a.g.MOCK_FLIPPER_UROW_COLOR(i, field)))
+
+
+def urow_font(a: Addon, i: int, field: str) -> str | None:
+    text = a.g.MOCK_FLIPPER_UROW_FONT(i, field)
+    return text if isinstance(text, str) else None
+
+
+def urow_edges(a: Addon, i: int, field: str) -> tuple[float, float] | None:
+    """(left, right) of section row `i`'s `<field>` (or `"frame"`)."""
+    raw = _to_py(a.g.MOCK_FLIPPER_UROW_EDGES(i, field))
+    if not isinstance(raw, dict):
+        return None
+    return (raw["left"], raw["right"])
+
+
+def urow_shown(a: Addon, i: int) -> bool | None:
+    val = a.g.MOCK_FLIPPER_UROW_SHOWN(i)
+    return bool(val) if isinstance(val, bool) else None
+
+
+def urow_has_click_script(a: Addon, i: int) -> bool:
+    return bool(a.g.MOCK_FLIPPER_UROW_HAS_CLICK_SCRIPT(i))
+
+
+def urow_has_field(a: Addon, i: int, name: str) -> bool:
+    return bool(a.g.MOCK_FLIPPER_UROW_HAS_FIELD(i, name))
+
+
+def click_urow(a: Addon, i: int) -> bool:
+    """Run a registered click script on section row `i`; `False` if there is none."""
+    return bool(a.g.MOCK_FLIPPER_CLICK_UROW(i))
+
+
+def uheader_text(a: Addon, field: str) -> str | None:
+    """A window-level FontString's text by field name (`unaffordableHeading`,
+    `unaffordableHeaderItem`, ...); `None` when absent."""
+    text = a.g.MOCK_FLIPPER_WFIELD_TEXT(field)
+    return text if isinstance(text, str) else None
+
+
+def uheader_font(a: Addon, field: str) -> str | None:
+    text = a.g.MOCK_FLIPPER_WFIELD_FONT(field)
+    return text if isinstance(text, str) else None
+
+
+def uheader_edges(a: Addon, field: str) -> tuple[float, float] | None:
+    raw = _to_py(a.g.MOCK_FLIPPER_WFIELD_EDGES(field))
+    if not isinstance(raw, dict):
+        return None
+    return (raw["left"], raw["right"])
+
+
+def widget_shown(a: Addon, target: str) -> bool | None:
+    """IsShown of a window field, `"row:<i>"` or `"urow:<i>"`; `None` when absent."""
+    val = a.g.MOCK_FLIPPER_WIDGET_SHOWN(target)
+    return bool(val) if isinstance(val, bool) else None
