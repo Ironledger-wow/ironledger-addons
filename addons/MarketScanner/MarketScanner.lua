@@ -43,7 +43,7 @@ local requestOutstanding = false  -- modern arm only (ADR 0323 R2/R10): set by
                                    -- the Vendor Flips window's "Scanning, Ns" label keeps
                                    -- counting up while a large answer is still being
                                    -- read, and only drops once the scan truly finishes
-                                   -- (or is abandoned by the 30s timeout/AH close). An
+                                   -- (or is abandoned by the 60s answer timeout/AH close). An
                                    -- answer that lands with nothing outstanding --
                                    -- another addon's own request -- is never read.
 local requestStartedAt = nil      -- modern arm only (ADR 0323 R6): GetServerTime() when
@@ -60,24 +60,20 @@ local readState = nil             -- modern arm only (ADR 0323 R10/R11): the act
                                    -- acting, so an abandoned read's stale closures are
                                    -- harmless no-ops.
 
--- ADR 0323 R6 (operator ruling, 2026-10-08): about five times the one measured 5.7s
--- answer. How long the Vendor Flips window waits for an answer before reporting "No
--- answer" and abandoning the request, so a later answer is never recorded (R2).
-local REQUEST_TIMEOUT_SECONDS = 30
+-- ADR 0475 D1 (amending 0323 R6/R10): how long the Vendor Flips window waits for an
+-- ANSWER before reporting "No answer" and abandoning the request, so a later answer is
+-- never recorded (R2). Once the answer arrives the read is on no clock.
+local REQUEST_TIMEOUT_SECONDS = 60
 
 -- ADR 0388 D2 (measured 2026-10-11): the server accepts one ReplicateItems call per
 -- 900 seconds. The operator stood at the auction house pressing Scan about once a
 -- minute after a scan landed at 04:22:26; every press was refused until the one at
 -- 04:37:28, 902 seconds later, which landed. Auctionator assumes 15 minutes as well.
 local SCAN_INTERVAL_SECONDS = 900
--- ADR 0388 D2: an attempt abandoned unanswered is retried this long after the
--- abandonment (its deadline), never earlier than the interval from a fresh anchor (R1).
-local RETRY_AFTER_ABANDON_SECONDS = 60
+-- ADR 0475 D2: the anchor is the last SEND, answered or not; there is no minute retry.
 
 local requestAutomatic = false    -- modern arm only (ADR 0388): the outstanding request
                                    -- was sent by the schedule, not by a press.
-local retryAt = nil               -- modern arm only (ADR 0388 R1): the abandonment time
-                                   -- of the last unanswered attempt + the retry delay.
 local scheduleTicker = nil        -- modern arm only: the one 1s ticker, open to close.
 
 -- ADR 0323 R10 (operator ruling, 2026-10-09): a requested scan's answer is read this
@@ -491,8 +487,16 @@ local function sendRequest(automatic)
     requestReplicateScan()
     requestOutstanding = true
     requestAutomatic = automatic
-    retryAt = nil
     requestStartedAt = GetServerTime and GetServerTime() or nil
+    -- ADR 0475 D2/R6: the anchor moves at every actual send, answered or not, so the
+    -- 15 minutes hold through a reopen, /reload and a relog. A non-table scanAnchor
+    -- is replaced; MarketScannerDB itself may not exist yet.
+    local realm = GetRealmName and GetRealmName() or nil
+    if requestStartedAt and realm then
+        if type(MarketScannerDB) ~= "table" then MarketScannerDB = {} end
+        if type(MarketScannerDB.scanAnchor) ~= "table" then MarketScannerDB.scanAnchor = {} end
+        MarketScannerDB.scanAnchor[realm] = requestStartedAt
+    end
     return true
 end
 
@@ -525,22 +529,17 @@ function MarketScanner.RequestScan()
     end
 end
 
--- ADR 0323 R6: abandon an outstanding request once it has run past
--- `REQUEST_TIMEOUT_SECONDS` with no answer -- the SAME flag `handleReplicateUpdate`
--- gates on, so a late answer after this fires is never recorded (R2).
+-- ADR 0323 R6 / ADR 0475 D1: abandon an outstanding request once it has run past
+-- `REQUEST_TIMEOUT_SECONDS` with no answer, never one whose answer is being read. It
+-- clears the SAME flag `handleReplicateUpdate` gates on, so a late answer after this
+-- fires is never recorded (R2).
 local function abandonTimedOutRequest()
-    if requestOutstanding and requestStartedAt then
+    if requestOutstanding and requestStartedAt and readState == nil then
         local now = GetServerTime and GetServerTime() or requestStartedAt
         if now - requestStartedAt >= REQUEST_TIMEOUT_SECONDS then
-            -- ADR 0388 R1: the abandonment time is the deadline, not when it was seen.
-            retryAt = requestStartedAt + REQUEST_TIMEOUT_SECONDS + RETRY_AFTER_ABANDON_SECONDS
             requestOutstanding = false
             requestStartedAt = nil
             requestAutomatic = false
-            -- ADR 0323 R10: the clock covers reading too -- a batched read still
-            -- mid-flight past the timeout is abandoned the same way, so its stale
-            -- scheduled batches/grace timer become no-ops (checked by identity).
-            readState = nil
         end
     end
 end
@@ -562,7 +561,7 @@ function MarketScanner.GetRequestState()
     }
 end
 
--- ADR 0388 R3: this realm's anchor (server time the last accepted request was sent),
+-- ADR 0388 R3 / 0475 D2: this realm's anchor (server time the last request was sent),
 -- read defensively: not a positive number -> absent; later than now -> now.
 local futureAnchor = nil
 local function readAnchor()
@@ -591,7 +590,6 @@ local function computeNextDue()
     if not ahOpen or requestOutstanding then return nil end
     local anchor = readAnchor()
     local due = anchor and (anchor + SCAN_INTERVAL_SECONDS) or nil
-    if retryAt and (due == nil or retryAt > due) then due = retryAt end
     return due
 end
 
@@ -768,11 +766,9 @@ end
 local function finishScanRead(rs)
     if readState ~= rs then return end
     readState = nil
-    local sentAt = requestStartedAt
     requestOutstanding = false
     requestStartedAt = nil
     requestAutomatic = false
-    retryAt = nil
 
     local tokens = {}
     for i = 1, #rs.groupOrder do
@@ -814,12 +810,6 @@ local function finishScanRead(rs)
         data = dataBlob,
     }
     ah[#ah + 1] = record
-
-    -- ADR 0388 D2: an accepted request moves this realm's anchor to its SEND time.
-    if sentAt and realm then
-        MarketScannerDB.scanAnchor = MarketScannerDB.scanAnchor or {}
-        MarketScannerDB.scanAnchor[realm] = sentAt
-    end
 
     latestScan = {
         ts = record.ts,
@@ -928,6 +918,10 @@ end
 local function handleReplicateUpdate()
     if readState ~= nil then return end
     if not requestOutstanding then return end
+    -- ADR 0475 R2: the deadline is inclusive and applies here too, so an answer past
+    -- it is never read, whether or not a tick ran in between.
+    abandonTimedOutRequest()
+    if not requestOutstanding then return end
 
     local n = C_AuctionHouse.GetNumReplicateItems and C_AuctionHouse.GetNumReplicateItems() or 0
     local rs = {
@@ -1020,15 +1014,15 @@ foundationFrame:SetScript("OnEvent", function(self, event, ...)
         if isModern then
             ahOpen = false
             -- ADR 0323 R6: closing the auction house abandons an outstanding
-            -- request the same way the 30s timeout does, so a late answer after
+            -- request the same way the answer timeout does, so a late answer after
             -- the close is never recorded either (R2).
             requestOutstanding = false
             requestStartedAt = nil
             requestAutomatic = false
-            retryAt = nil
             stopSchedule()
-            -- ADR 0323 R10: a batched read still mid-flight when the AH closes is
-            -- abandoned the same way (see abandonTimedOutRequest's own comment).
+            -- ADR 0323 R10 / 0475 R4: a batched read still mid-flight when the AH
+            -- closes is abandoned; its stale scheduled batches and grace timer
+            -- become no-ops (checked by identity against readState).
             readState = nil
         end
     elseif event == "REPLICATE_ITEM_LIST_UPDATE" then

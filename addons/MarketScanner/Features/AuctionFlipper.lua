@@ -56,7 +56,7 @@ local MIN_UNIT_MARGIN = 0
 local NO_FLIP_MESSAGE = "Nothing to flip."
 
 -- ADR 0323 R6: the summary line's own wording once a requested scan has run past
--- the foundation's 30s timeout with no answer.
+-- the foundation's 60s timeout with no answer.
 local NO_ANSWER_SUMMARY = "The auction house did not answer. It refuses scans sent "
     .. "too soon after the last one; try again in a few minutes."
 
@@ -1447,7 +1447,7 @@ end
 --
 -- R6: while the foundation reports a request outstanding, this label and the Scan
 -- button both answer to IT alone (`MarketScanner.GetRequestState()`), never to the
--- staged age -- that state is lazily self-abandoning past the foundation's own 30s
+-- staged age -- that state is lazily self-abandoning past the foundation's own 60s
 -- timeout (ADR 0323 R6's `REQUEST_TIMEOUT_SECONDS`), so this read can never show
 -- "Scanning" past the deadline. Once it reports not-outstanding, this function makes
 -- the ONE judgment the foundation cannot: did the request this file was waiting on
