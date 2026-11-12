@@ -210,17 +210,16 @@ AuctionFlipper = {
 --   kind            -- "commodity" | "item" | nil, set by whichever answer landed
 --   tiers           -- commodity: the answer's own price tiers (cheapest first),
 --                      re-walked LIVE at every state-line render and at every press
---                      (D4a: money/bag space can move between the answer and a press)
+--                      (D4a: money can move between the answer and a press)
 --   itemKey         -- the MakeItemKey(itemId) table the in-flight search was sent
 --                      with, reused to read the item arm's own results back
 --   itemArmed       -- item: {auctionID, buyoutAmount, quantity} of the best live
 --                      buyable result, or nil ("no profitable listing is up now")
 --   itemReason      -- ADR 0322 R6 -- which rail refused EVERY live result when
---                      itemArmed is nil ("no buyout" | "below margin" | "unaffordable"
---                      | "bag space", ranked the same way REASON_RANK already ranks
+--                      itemArmed is nil ("no buyout" | "below margin" | "unaffordable"),
+--                      ranked the same way REASON_RANK already ranks
 --                      the legacy per-listing rejection -- the reason closest to a
---                      buy wins). Only "bag space" gets its own state-line wording
---                      (LIMIT_LINES); only "bag space"/"unaffordable" get their own
+--                      buy wins). Only "unaffordable" gets its own
 --                      named `lastAction.reason` at Execute() -- "no buyout"/"below
 --                      margin" keep the existing generic "nothing armed" there, so
 --                      the pre-existing margin-failure spec (which already pins
@@ -228,7 +227,7 @@ AuctionFlipper = {
 --   quoteState      -- "none" | "awaiting" | "quoted" | "confirmed" (D4b's two-press
 --                      state machine)
 --   quoteItemId/quoteQty/quoteUnitPrice -- frozen at the Start() that opened the
---                      quote, so a later click/money/bag change can never retarget it
+--                      quote, so a later click/money change can never retarget it
 --   quoteTotal      -- COMMODITY_PRICE_UPDATED's own total, once quoted
 --   priceChangedNotice -- ADR 0323 R9.2 -- a REPORT flag, same discipline as
 --                      notReady: the LAST press refused because the live vendor
@@ -282,55 +281,24 @@ local function addMessage(msg)
 end
 
 -- ── the modern arm's PURE sizing helpers (ADR 0322 D4a) ──────────────────────────
--- Read live client/bag state but assert nothing and issue no query -- shared by the
+-- Read live client state but assert nothing and issue no query -- shared by the
 -- state line (a render-time preview) and Execute() (a press-time, possibly
--- different, final count): D4a requires the PRESS to recompute from money/bags as
+-- different, final count): D4a requires the PRESS to recompute from money as
 -- they stand AT THE PRESS, not whatever was true when the answer landed.
-
--- Bag room for `itemId`, in UNITS the item can still take: every bag whose own
--- family is 0 (unrestricted) or shares a bit with the item's family contributes its
--- free-slot count times the item's max stack size, PLUS the remaining room in every
--- partial stack of that SAME item already held (bit.band -- no native bitwise
--- operator in Lua 5.1, which is what the real client ships).
-local function computeBagCap(itemId)
-    local maxStack = select(8, C_Item.GetItemInfo(itemId)) or 0
-    local itemFamily = (C_Item.GetItemFamily and C_Item.GetItemFamily(itemId)) or 0
-    local lastBag = NUM_BAG_SLOTS or 0
-    local cap = 0
-    for bag = 0, lastBag do
-        local free, bagFamily = C_Container.GetContainerNumFreeSlots(bag)
-        bagFamily = bagFamily or 0
-        if bagFamily == 0 or bit.band(bagFamily, itemFamily) ~= 0 then
-            cap = cap + (free or 0) * maxStack
-        end
-    end
-    for bag = 0, lastBag do
-        local numSlots = C_Container.GetContainerNumSlots(bag) or 0
-        for slot = 1, numSlots do
-            local info = C_Container.GetContainerItemInfo(bag, slot)
-            if info and info.itemID == itemId then
-                cap = cap + (maxStack - (info.stackCount or 0))
-            end
-        end
-    end
-    return cap
-end
 
 -- The state line a zero-quantity commodity plan names, one per limiting cap.
 local LIMIT_LINES = {
     ["no profit"] = "No profitable units are listed now.",
     ["money"] = "Not enough money for one unit.",
-    ["bag space"] = "No bag space for this item.",
 }
 
 -- D4a's whole quantity rule, LIVE over the answer's own stored tiers (cheapest
 -- first, measured): the profitable run (unitPrice < vendor, stopping at the first
 -- tier that is not), the largest count money affords filling cheapest-tier-first
--- across every staged tier, and the bag cap above -- `q` is the smallest of the
--- three. Returns `q, marginalUnitPrice, reason` -- `reason` is set ONLY when
--- `q == 0`, naming whichever of the three bound it (checked in that same order:
--- no profitable units at all beats an affordability/bag-space limit that would
--- otherwise never be reached).
+-- across every staged tier -- `q` is the smaller of the two (ADR 0476: no bag
+-- cap). Returns `q, marginalUnitPrice, reason` -- `reason` is set ONLY when
+-- `q == 0`, naming whichever bound it (no profitable units at all beats an
+-- affordability limit that would otherwise never be reached).
 local function computeCommodityPlan(itemId, tiers)
     tiers = tiers or {}
     local vendorPrice = MarketScanner.GetVendorPrice(itemId)
@@ -363,19 +331,15 @@ local function computeCommodityPlan(itemId, tiers)
         end
     end
 
-    local bagCap = computeBagCap(itemId)
-
-    local q = math.min(profitableUnits, moneyCap, bagCap)
+    local q = math.min(profitableUnits, moneyCap)
     if q < 0 then q = 0 end
 
     if q == 0 then
         local reason
         if profitableUnits == 0 then
             reason = "no profit"
-        elseif moneyCap == 0 then
-            reason = "money"
         else
-            reason = "bag space"
+            reason = "money"
         end
         return 0, nil, reason
     end
@@ -455,13 +419,6 @@ local function computeModernStateLine()
     if modern.kind == "item" then
         if modern.itemArmed then
             return "Press to buy for " .. moneyString(modern.itemArmed.buyoutAmount) .. "."
-        end
-        -- ADR 0322 R6 -- bag space is the one item-branch refusal with its own
-        -- wording (reusing the SAME "No bag space for this item." copy the
-        -- commodity branch's LIMIT_LINES already prints); every other refusal keeps
-        -- the existing generic line.
-        if modern.itemReason == "bag space" then
-            return LIMIT_LINES["bag space"]
         end
         return "No profitable listing is up now."
     end
@@ -550,9 +507,9 @@ local function computeRowTintColor(itemId)
         -- ADR 0322 R6/R5 -- the only item-branch reasons that leave a row ON THE
         -- BOARD at all (every other reason retires it outright, ADR 0323 R8's
         -- removeModernRow -- a retired row is never rendered, so it needs no
-        -- colour here): bag space/unaffordable from a live search answer, or a
+        -- colour here): unaffordable from a live search answer, or a
         -- vendor-price-changed refusal from the press itself.
-        if modern.itemReason == "bag space" or modern.itemReason == "unaffordable"
+        if modern.itemReason == "unaffordable"
                 or modern.itemReason == "vendor price changed" then
             return TINT_COLOR_RED
         end
@@ -1559,10 +1516,8 @@ end
 -- Rank of each pinned rejected reason by how close it is to a buy -- higher
 -- ranks a listing CLOSER to qualifying (R5: "unaffordable" over "below margin"
 -- over "no buyout"), so the item's reported reason is its MOST PROMISING
--- listing's failure, never just the first listing to fail. "bag space" (ADR 0322
--- R6, the modern item-search branch only) ranks above all three: it is the one
--- rail a result can fail only after margin AND affordability already passed.
-local REASON_RANK = { ["bag space"] = 4, ["unaffordable"] = 3, ["below margin"] = 2,
+-- listing's failure, never just the first listing to fail.
+local REASON_RANK = { ["unaffordable"] = 3, ["below margin"] = 2,
                        ["no buyout"] = 1 }
 
 -- Evaluate every listing `MarketScanner.GetListings(itemId)` (D5) answers against the
@@ -2243,9 +2198,9 @@ local function onCommoditySearchResultsUpdated(itemID)
     modern.tiers = tiers
 
     -- ADR 0323 R8 -- a live answer with no profitable tier at all (bought out, or
-    -- priced up since the scan) retires the row outright; capped-to-zero by bag
-    -- space or gold alone (computeCommodityPlan's other two reasons) leaves the row
-    -- in place with its existing limit line.
+    -- priced up since the scan) retires the row outright; capped-to-zero by
+    -- gold alone (computeCommodityPlan's "money" reason) leaves the row in place with
+    -- its existing limit line.
     local _, _, reason = computeCommodityPlan(itemID, tiers)
     if reason == "no profit" then
         removeModernRow(itemID)
@@ -2259,16 +2214,12 @@ end
 -- D4d, corrected by ADR 0322 R6 (measured: an item search result is a GROUP of
 -- identical one-auction listings -- `buyoutAmount` is ONE auction's buyout,
 -- `quantity` counts units across the whole group, never one auction's own units).
--- So the margin and bag checks below are judged on ONE auction, never scaled by the
--- group's `quantity`:
---   * margin: a non-stacking item's auction is one unit, and a stacking item's own
---     per-auction unit count is unmeasured, so EVERY item's margin is judged on a
---     single unit -- `buyout < vendorPrice` -- the cautious formula for either case.
---   * bag room: a non-stacking item needs room for 1 unit; a stacking item's
---     per-auction unit count being unmeasured means the cautious upper bound is a
---     FULL STACK (the item's own stack size) -- which collapses to the SAME
---     `computeBagCap(itemID) >= maxStack` check either way, since a non-stacking
---     item's own stack size is 1.
+-- So the margin check below is judged on ONE auction, never scaled by the
+-- group's `quantity`: a non-stacking item's auction is one unit, and a stacking
+-- item's own per-auction unit count is unmeasured, so EVERY item's margin is judged
+-- on a single unit -- `buyout < vendorPrice` -- the cautious formula for either case.
+-- The window never checks the bags (ADR 0476): the client refuses a buy that does
+-- not fit.
 -- Pick the live result with the greatest one-auction margin that clears every
 -- rail; `nil` when none qualifies, with `itemReason` naming the closest-to-a-buy
 -- rail any result hit (R5's existing ranked-reason discipline, reused).
@@ -2279,9 +2230,6 @@ local function onItemSearchResultsUpdated(itemKey)
 
     local vendorPrice = MarketScanner.GetVendorPrice(itemID)
     local money = GetMoney and GetMoney() or 0
-    local maxStack = select(8, C_Item.GetItemInfo(itemID)) or 1
-    if type(maxStack) ~= "number" or maxStack < 1 then maxStack = 1 end
-    local bagCap = computeBagCap(itemID)
     local n = C_AuctionHouse.GetNumItemSearchResults(modern.itemKey)
     local best, bestMargin, reason, reasonRank = nil, nil, nil, 0
     for i = 1, n do
@@ -2303,10 +2251,6 @@ local function onItemSearchResultsUpdated(itemKey)
                 if REASON_RANK["unaffordable"] > reasonRank then
                     reason, reasonRank = "unaffordable", REASON_RANK["unaffordable"]
                 end
-            elseif bagCap < maxStack then
-                if REASON_RANK["bag space"] > reasonRank then
-                    reason, reasonRank = "bag space", REASON_RANK["bag space"]
-                end
             else
                 local margin = vendorPrice - buyout
                 if not bestMargin or margin > bestMargin then
@@ -2320,9 +2264,9 @@ local function onItemSearchResultsUpdated(itemKey)
     modern.itemArmed = best
     modern.itemReason = best and nil or reason
     -- ADR 0323 R8 -- no profitable result at all (bought out, priced up, or every
-    -- listing failed on margin/no-buyout) retires the row outright; capped-to-zero
-    -- by bag space or gold alone leaves the row in place with its existing reason.
-    if not best and reason ~= "bag space" and reason ~= "unaffordable" then
+    -- listing failed on margin/no-buyout) retires the row outright; an answer whose
+    -- only failure is gold ("unaffordable") leaves the row in place with its reason.
+    if not best and reason ~= "unaffordable" then
         removeModernRow(itemID)
         recordGone(itemID)
     else
@@ -2428,12 +2372,12 @@ executeModern = function()
 
     if modern.kind == "item" then
         if not modern.itemArmed then
-            -- ADR 0322 R6 -- only "bag space"/"unaffordable" get a granular,
+            -- ADR 0322 R6 -- only "unaffordable" gets a granular,
             -- itemId-bearing reason (reusing this file's own REASON_RANK
             -- vocabulary); every other cause ("below margin", "no buyout", or no
             -- live results at all) keeps the existing generic "nothing armed",
             -- unchanged from before R6.
-            if modern.itemReason == "bag space" or modern.itemReason == "unaffordable" then
+            if modern.itemReason == "unaffordable" then
                 AuctionFlipper.lastAction = { ok = false, reason = modern.itemReason,
                                               itemId = modern.itemId }
             else
@@ -2481,8 +2425,8 @@ executeModern = function()
 
     if modern.kind == "commodity" then
         if modern.quoteState == "none" then
-            -- D4a: recomputed LIVE, not the count the answer landed with -- money and
-            -- bag space may have moved since.
+            -- D4a: recomputed LIVE, not the count the answer landed with -- money may
+            -- have moved since.
             local q, unitPrice, reason = computeCommodityPlan(modern.itemId, modern.tiers)
             if not q or q == 0 then
                 AuctionFlipper.lastAction = { ok = false, reason = reason or "no profit",
