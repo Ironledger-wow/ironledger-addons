@@ -723,6 +723,16 @@ function MOCK_FLIPPER_ROW_FIELD_COLOR(i, field)
     return { fs._color[1], fs._color[2], fs._color[3] }
 end
 
+-- ADR 0478: nil if row/field absent, else whether the FontString had SetWordWrap(false)
+-- called explicitly (the client's default wraps, so "never called" is NOT off).
+function MOCK_FLIPPER_ROW_WORD_WRAP_OFF(i, field)
+    local f = MOCK_FRAME_BY_NAME("AuctionFlipperRow" .. i)
+    if not f then return nil end
+    local fs = f[field]
+    if _mockIsNoop(fs) then return nil end
+    return fs._wordWrapSet == true and fs._wordWrap == false
+end
+
 -- The TEMPLATE row `i`'s `<field>` FontString was created with (ADR 0323 R13:
 -- "every row uses one font, the small row font"), via the `_fontTemplate` capture
 -- the `CreateFrame` wrap above attaches. `field` names one of `nameText`/
@@ -781,6 +791,14 @@ function MOCK_FLIPPER_UROW_FONT(i, field)
     local fs = rawget(f, field)
     if _mockIsNoop(fs) then return nil end
     return fs._fontTemplate
+end
+
+function MOCK_FLIPPER_UROW_WORD_WRAP_OFF(i, field)
+    local f = _urow(i)
+    if not f then return nil end
+    local fs = rawget(f, field)
+    if _mockIsNoop(fs) then return nil end
+    return fs._wordWrapSet == true and fs._wordWrap == false
 end
 
 function MOCK_FLIPPER_UROW_EDGES(i, field)
@@ -2053,6 +2071,18 @@ def row_font(a: Addon, visual_row: int, field: str) -> str | None:
     at all."""
     text = a.g.MOCK_FLIPPER_ROW_FONT(visual_row, field)
     return text if isinstance(text, str) else None
+
+
+def row_word_wrap_off(a: Addon, visual_row: int, field: str) -> bool | None:
+    """ADR 0478: `None` when row/field absent, else whether `SetWordWrap(false)` was
+    explicitly called on that FontString."""
+    v = a.g.MOCK_FLIPPER_ROW_WORD_WRAP_OFF(visual_row, field)
+    return v if isinstance(v, bool) else None
+
+
+def urow_word_wrap_off(a: Addon, i: int, field: str) -> bool | None:
+    v = a.g.MOCK_FLIPPER_UROW_WORD_WRAP_OFF(i, field)
+    return v if isinstance(v, bool) else None
 
 
 def row_tint(a: Addon, visual_row: int) -> tuple[float, float, float, float] | None:

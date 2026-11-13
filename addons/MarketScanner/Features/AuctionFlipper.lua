@@ -831,6 +831,8 @@ local function buildWindow()
         -- array stays the addon's own handle for the repaint loop below, this is only
         -- what makes a row's rendered text/colour reachable from outside the file.
         row.nameText = name
+        -- ADR 0478 -- an item name stays on one line; the column's width clips it.
+        name:SetWordWrap(false)
 
         if C_AuctionHouse then
             -- ADR 0323 R12/R13 -- the row's own Count/Price each/Profit each
@@ -1041,6 +1043,8 @@ local function buildWindow()
                 return fs
             end
             uField("nameText", nil, UNAFF_NAME_WIDTH)
+            -- ADR 0478 -- an item name stays on one line; the column's width clips it.
+            urow.nameText:SetWordWrap(false)
             uField("goldShortText", UNAFF_GOLD_SHORT_EDGE, UNAFF_GOLD_SHORT_WIDTH)
                 :SetTextColor(UNAFF_RED[1], UNAFF_RED[2], UNAFF_RED[3])
             uField("countText", COUNT_EDGE, 40)

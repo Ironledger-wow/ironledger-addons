@@ -3152,6 +3152,7 @@ function CreateFrame(kind, name, parent, template)
         _fontObject = false,
         _justifyH = false,
         _wordWrap = false,
+        _wordWrapSet = false,
         SetPoint = function(self, point, relativeTo, relativePoint, x, y)
             self._points[#self._points + 1] =
                 { point = point, relativeTo = relativeTo, relativePoint = relativePoint, x = x, y = y }
@@ -3179,7 +3180,7 @@ function CreateFrame(kind, name, parent, template)
         GetFontObject = function(self) return self._fontObject end,
         SetJustifyH = function(self, j) self._justifyH = j end,
         GetJustifyH = function(self) return self._justifyH end,
-        SetWordWrap = function(self, wrap) self._wordWrap = wrap and true or false end,
+        SetWordWrap = function(self, wrap) self._wordWrap = wrap and true or false; self._wordWrapSet = true end,
         GetWordWrap = function(self) return self._wordWrap end,
         GetName = function(self) return self._name end,
         -- ADR 0318 -- button-aware, matching the REAL client's `OnClick(self, button,
