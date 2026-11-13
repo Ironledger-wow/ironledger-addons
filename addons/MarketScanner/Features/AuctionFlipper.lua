@@ -234,6 +234,15 @@ AuctionFlipper = {
 --                      price (never the catalog's) was absent or no longer cleared
 --                      margin. Read by the state line with top priority, cleared by
 --                      the next click (onRowClickModern) or restage (Stage()).
+--   searchSeq       -- ADR 0477 -- a counter bumped by every search start, right-click
+--                      and AUCTION_HOUSE_CLOSED; the 10 second no-answer timer captures
+--                      the value it was armed under and drops the search only if it
+--                      still matches, so a later click's search is never dropped by an
+--                      earlier click's timer.
+--   searchTimedOut  -- ADR 0477 -- a REPORT flag of the notReady kind: the in-flight
+--                      search got no answer in 10 seconds and was dropped. Read by the
+--                      state line, cleared by the next click, a restage, a right-click
+--                      or AUCTION_HOUSE_CLOSED.
 --   queuedItemId    -- ADR 0322 R8 -- a click's item id while the throttle was not
 --                      ready, waiting to be searched on the next
 --                      AUCTION_HOUSE_THROTTLED_SYSTEM_READY. Only the LATEST click
@@ -243,6 +252,7 @@ AuctionFlipper = {
 --                      refusal, which stays immediate and unqueued).
 local modern = {
     itemId = nil, searchInFlight = false, notReady = false,
+    searchSeq = 0, searchTimedOut = false,
     kind = nil, tiers = nil, itemKey = nil, itemArmed = nil, itemReason = nil,
     quoteState = "none", quoteItemId = nil, quoteQty = nil,
     quoteUnitPrice = nil, quoteTotal = nil, priceChangedNotice = false,
@@ -383,6 +393,11 @@ local function computeModernStateLine()
     end
     if modern.notReady then
         return "The auction house is not ready. Click the row again."
+    end
+    -- ADR 0477 -- the in-flight search got no answer and was dropped; same
+    -- "report flag, not board state" discipline as notReady.
+    if modern.searchTimedOut then
+        return "No answer from the auction house. Click the row again."
     end
     -- ADR 0323 R9.2 -- the last press refused because the vendor price (read live,
     -- never the catalog's) moved out from under it; wins over every state below,
@@ -2040,6 +2055,7 @@ end
 -- the argument can never differ by kind.
 local function startModernSearch(itemId)
     modern.notReady = false
+    modern.searchTimedOut = false
     modern.priceChangedNotice = false
     modern.removedNotice = nil
     modern.itemId = itemId
@@ -2050,6 +2066,23 @@ local function startModernSearch(itemId)
     modern.itemKey = C_AuctionHouse.MakeItemKey(itemId)
     modern.searchInFlight = true
     C_AuctionHouse.SendSearchQuery(modern.itemKey, {}, false)
+    -- ADR 0477 -- a search with no answer in 10 seconds is dropped, so the row can
+    -- be clicked again. The timer drops only the search it was armed for.
+    modern.searchSeq = modern.searchSeq + 1
+    local seq = modern.searchSeq
+    C_Timer.After(10, function()
+        if not modern.searchInFlight or modern.searchSeq ~= seq then return end
+        modern.searchInFlight = false
+        modern.itemId = nil
+        modern.itemKey = nil
+        modern.kind = nil
+        modern.tiers = nil
+        modern.itemArmed = nil
+        modern.itemReason = nil
+        modern.notReady = false  -- a refused second click's report yields to the timeout's
+        modern.searchTimedOut = true
+        refreshWindow()
+    end)
 end
 
 -- R10 -- "the row is the button: click, buy, click, buy". A row's FIRST click
@@ -2070,6 +2103,8 @@ local function onRowClickModern(i, button)
         modern.itemReason = nil
         modern.itemKey = nil
         modern.searchInFlight = false
+        modern.searchSeq = modern.searchSeq + 1
+        modern.searchTimedOut = false
         modern.notReady = false
         modern.priceChangedNotice = false
         modern.removedNotice = nil
@@ -2686,6 +2721,7 @@ function AuctionFlipper.Stage(quiet)
     modern.itemArmed = nil
     modern.itemReason = nil
     modern.priceChangedNotice = false
+    modern.searchTimedOut = false
     modern.removedNotice = nil
 
     -- D5's scan state covers both the "AHDB/its accessor is missing entirely" and the
@@ -3109,10 +3145,22 @@ button:SetScript("OnEvent", function(self, event, ...)
         -- ADR 0322 R8 -- a click queued against the throttle cannot survive the
         -- auction house closing either; nothing is left to send it to.
         modern.queuedItemId = nil
+        -- ADR 0477 -- a search still in flight cannot be answered once the auction
+        -- house is closed: drop it silently and make its timer stale.
+        modern.searchInFlight = false
+        modern.itemId = nil
+        modern.itemKey = nil
+        modern.kind = nil
+        modern.tiers = nil
+        modern.itemArmed = nil
+        modern.itemReason = nil
+        modern.notReady = false
+        modern.searchTimedOut = false
+        modern.searchSeq = modern.searchSeq + 1
         -- ADR 0456 R3 -- a buyout still unconfirmed at the close is forgotten.
         modern.pending = {}
         -- ADR 0323 R6 -- closing the auction house abandons an outstanding scan
-        -- request the same way the 30s timeout does, except the label reverts to
+        -- request the same way the 60s timeout does, except the label reverts to
         -- the PREVIOUS landed scan's age rather than "No answer" (voluntarily
         -- abandoned, never refused), and the clock stops (HideWindow() above
         -- already cancelled the repaint ticker). Never leave this file believing a
