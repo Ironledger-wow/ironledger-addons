@@ -11770,7 +11770,7 @@ end
         return out
 
 
-def load_addon(player_guid: str = "Player-4395-0000A", player_name: str = "Bob",
+def load_addon(player_guid: str = "Player-4620-0000A", player_name: str = "Bob",
                player_class: str = "DRUID", player_level: int = 21,
                realm: str = DEFAULT_REALM, client: str = DEFAULT_CLIENT,
                player_race: str | None = None,
