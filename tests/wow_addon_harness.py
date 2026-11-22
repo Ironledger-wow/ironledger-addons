@@ -731,6 +731,23 @@ function MOCK_ADVANCE_FRAME(dt) MOCK.gt = (MOCK.gt or MOCK.now) + dt end
 -- (`GetServerTime() - ts`) is drivable by `Addon.set_time` with no new Python setter.
 function GetServerTime() return MOCK.now end
 function GetRealmName() return MOCK.realm end
+-- ADR 0481 harness addition: the three other realm calls. Their defaults are WRONG on purpose
+-- (a non-empty normalized name, a non-zero id, regional names off), so a spec proves the addons
+-- ignore them and read the realm id from the player GUID alone. The measured 71037 answers
+-- (`""`, `0`, `true`) are staged with `Addon.stage_realm_71037`.
+MOCK.realmApi = { normalized = "WrongNormalizedRealm", id = 999999, regional = false }
+function GetNormalizedRealmName() return MOCK.realmApi.normalized end
+function GetRealmID() return MOCK.realmApi.id end
+function RegionalUniqueNamesEnabled() return MOCK.realmApi.regional end
+function MOCK_SET_REALM_ID_API(normalized, id, regional)
+    MOCK.realmApi = { normalized = normalized, id = id, regional = regional }
+end
+-- Re-stage the player's GUID in place (nil -> UnitGUID("player") answers nil), leaving name,
+-- class and level alone: a realm switch or an unavailable GUID between two events.
+function MOCK_SET_PLAYER_GUID(guid)
+    if not MOCK.units["player"] then MOCK.units["player"] = {} end
+    MOCK.units["player"].guid = guid
+end
 -- GetCurrentRegion (ADR 0323 harness addition 5): measured 90 on the Forever beta --
 -- an id, not a name. Unconditional (every client answers it), defaulting to the
 -- measured value so a spec that never calls MOCK_SET_REGION models the common case.
@@ -6786,6 +6803,20 @@ class Addon:
     def player_guid(self) -> str | None:
         """The current `UnitGUID("player")`."""
         return self.g.UnitGUID("player")
+
+    def set_player_guid(self, guid: str | None) -> None:
+        """Re-stage `UnitGUID("player")` in place (ADR 0481 harness addition); `None` makes it
+        answer nil. Name, class and level are untouched, so a spec can switch the realm id
+        mid-session or model an unavailable GUID."""
+        self.g.MOCK_SET_PLAYER_GUID(guid)
+
+    def stage_realm_71037(self) -> None:
+        """The measured Forever build 1.60.1.71037 realm answers (ADR 0481; filed as
+        `tests/client_profiles/measurements/forever_1.60.1.71037_realm_probe.json`):
+        `GetRealmName()` and `GetNormalizedRealmName()` answer `""`, `GetRealmID()` answers 0,
+        `RegionalUniqueNamesEnabled()` answers true. The player's GUID is left as staged."""
+        self.g.MOCK_SET_REALM("")
+        self.g.MOCK_SET_REALM_ID_API("", 0, True)
 
     # native chat-logging toggle (ADR 0193) ---------------------------------
     def chat_logging_enabled(self) -> bool | None:

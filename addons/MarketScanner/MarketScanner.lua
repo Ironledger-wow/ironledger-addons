@@ -476,6 +476,20 @@ local function formatAgeSeconds(age)
     return math.floor(age / 86400) .. "d"
 end
 
+-- ADR 0481 D1: the one realm helper for MarketScanner and its AuctionFlipper feature.
+-- Answers (realm id from the player's GUID or nil, the realm name verbatim: blank on
+-- Forever 71037, nil when the client has no such call). `0` is a valid id.
+local function realmIdentity()
+    local id
+    local guid = UnitGUID and UnitGUID("player")
+    if type(guid) == "string" then
+        local m = guid:match("^Player%-(%d+)%-")
+        if m then id = tonumber(m) end
+    end
+    return id, GetRealmName and GetRealmName() or nil
+end
+MarketScanner.RealmIdentity = realmIdentity
+
 -- ADR 0388: the one request path. Both a press (RequestScan) and the schedule land
 -- here; returns true only when ReplicateItems was actually called. ADR 0323 R2: this
 -- is the ONLY place that sets `requestOutstanding`, so `handleReplicateUpdate` can tell
@@ -491,11 +505,11 @@ local function sendRequest(automatic)
     -- ADR 0475 D2/R6: the anchor moves at every actual send, answered or not, so the
     -- 15 minutes hold through a reopen, /reload and a relog. A non-table scanAnchor
     -- is replaced; MarketScannerDB itself may not exist yet.
-    local realm = GetRealmName and GetRealmName() or nil
-    if requestStartedAt and realm then
+    local realmId = realmIdentity()
+    if requestStartedAt and realmId then
         if type(MarketScannerDB) ~= "table" then MarketScannerDB = {} end
         if type(MarketScannerDB.scanAnchor) ~= "table" then MarketScannerDB.scanAnchor = {} end
-        MarketScannerDB.scanAnchor[realm] = requestStartedAt
+        MarketScannerDB.scanAnchor[realmId] = requestStartedAt
     end
     return true
 end
@@ -565,19 +579,19 @@ end
 -- read defensively: not a positive number -> absent; later than now -> now.
 local futureAnchor = nil
 local function readAnchor()
-    local realm = GetRealmName and GetRealmName() or nil
-    if not (realm and type(MarketScannerDB) == "table"
+    local realmId = realmIdentity()
+    if not (realmId and type(MarketScannerDB) == "table"
             and type(MarketScannerDB.scanAnchor) == "table") then
         return nil
     end
-    local v = MarketScannerDB.scanAnchor[realm]
+    local v = MarketScannerDB.scanAnchor[realmId]
     if type(v) ~= "number" or v <= 0 then return nil end
     local now = GetServerTime and GetServerTime() or v
     if v > now then
         -- Read as the server time it was first seen at, and held there (not rewritten
         -- in the saved table, and not drifting with the clock).
-        if not (futureAnchor and futureAnchor.realm == realm and futureAnchor.raw == v) then
-            futureAnchor = { realm = realm, raw = v, value = now }
+        if not (futureAnchor and futureAnchor.realmId == realmId and futureAnchor.raw == v) then
+            futureAnchor = { realmId = realmId, raw = v, value = now }
         end
         return futureAnchor.value
     end
@@ -638,7 +652,8 @@ local function eraScanState()
     if not scan then
         return { state = "no_scan", ts = nil }
     end
-    if scan.realm ~= nil and GetRealmName and scan.realm ~= GetRealmName() then
+    local _, realmName = realmIdentity()
+    if scan.realm ~= nil and realmName ~= nil and scan.realm ~= realmName then
         return { state = "other_realm", ts = nil }
     end
     return { state = "ok", ts = scan.ts }
@@ -647,8 +662,7 @@ end
 function MarketScanner.GetScanState()
     if isModern then
         if not latestScan then return { state = "no_scan", ts = nil } end
-        if latestScan.realm ~= nil and GetRealmName
-                and latestScan.realm ~= GetRealmName() then
+        if latestScan.realmId ~= (realmIdentity()) then
             return { state = "other_realm", ts = nil }
         end
         return { state = "ok", ts = latestScan.ts }
@@ -786,7 +800,7 @@ local function finishScanRead(rs)
         updateItemDBEntry(v4key, rs.groupLink[v4key])
     end
 
-    local realm = GetRealmName and GetRealmName() or nil
+    local realmId, realm = realmIdentity()
     local faction = UnitFactionGroup and UnitFactionGroup("player") or nil
     -- ADR 0471: the scanner is named by the client's full name (surname included),
     -- not UnitName's first return, which drops the surname on build 70009+.
@@ -798,6 +812,7 @@ local function finishScanRead(rs)
     local record = {
         ts = GetServerTime and GetServerTime() or 0,
         realm = realm,
+        realmId = realmId,
         faction = faction,
         region = tostring(GetCurrentRegion and GetCurrentRegion() or ""),
         char = (charName and realm) and (charName .. "-" .. realm) or charName,
@@ -814,6 +829,7 @@ local function finishScanRead(rs)
     latestScan = {
         ts = record.ts,
         realm = record.realm,
+        realmId = record.realmId,
         listingsByItemId = rs.listingsByItemId,
     }
 
@@ -970,6 +986,7 @@ local function restoreLatestScanFromSavedVariables()
         latestScan = {
             ts = last.ts,
             realm = last.realm,
+            realmId = last.realmId,
             listingsByItemId = decodeDataBlobToListings(last.data),
         }
         runScanCallbacks()

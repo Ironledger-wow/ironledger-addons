@@ -1910,24 +1910,25 @@ end
 -- is not yet set when the file runs). It is working state, never ingested.
 local function currentRealmFaction()
     local faction = UnitFactionGroup and UnitFactionGroup("player") or nil
-    return GetRealmName and GetRealmName() or nil, faction
+    local realmId, realm = MarketScanner.RealmIdentity()
+    return realmId, faction, realm
 end
 
 -- Is `rec` a record for this realm, faction and scan? Anything else is no record.
-local function recordMatches(rec, realm, faction, ts)
-    return type(rec) == "table" and realm ~= nil and faction ~= nil and ts ~= nil
-        and rec.realm == realm and rec.faction == faction and rec.ts == ts
+local function recordMatches(rec, realmId, faction, ts)
+    return type(rec) == "table" and realmId ~= nil and faction ~= nil and ts ~= nil
+        and rec.realmId == realmId and rec.faction == faction and rec.ts == ts
 end
 
 -- The record for the scan `ts`, created (replacing any other) when absent. `ts` nil
 -- (nothing staged from an ok scan) yields nil: there is nothing to remember against.
 local function ensureRecord(ts)
-    local realm, faction = currentRealmFaction()
-    if ts == nil or realm == nil or faction == nil then return nil end
+    local realmId, faction, realm = currentRealmFaction()
+    if ts == nil or realmId == nil or faction == nil then return nil end
     if type(AuctionFlipperDB) ~= "table" then AuctionFlipperDB = {} end
     local rec = AuctionFlipperDB.record
-    if not recordMatches(rec, realm, faction, ts) then
-        rec = { realm = realm, faction = faction, ts = ts, bought = {}, gone = {} }
+    if not recordMatches(rec, realmId, faction, ts) then
+        rec = { realm = realm, realmId = realmId, faction = faction, ts = ts, bought = {}, gone = {} }
         AuctionFlipperDB.record = rec
     end
     if type(rec.bought) ~= "table" then rec.bought = {} end
@@ -2762,9 +2763,9 @@ function AuctionFlipper.Stage(quiet)
     -- expected shape is no record.
     local rememberedBought, rememberedGone = {}, {}
     if C_AuctionHouse and scanState.state == "ok" and type(AuctionFlipperDB) == "table" then
-        local realm, faction = currentRealmFaction()
+        local realmId, faction = currentRealmFaction()
         local rec = AuctionFlipperDB.record
-        if recordMatches(rec, realm, faction, scanState.ts) then
+        if recordMatches(rec, realmId, faction, scanState.ts) then
             if type(rec.bought) == "table" then
                 for itemId, units in pairs(rec.bought) do
                     if type(units) == "number" and units > 0 and units == math.floor(units) then

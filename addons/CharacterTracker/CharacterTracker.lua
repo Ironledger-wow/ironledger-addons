@@ -196,7 +196,8 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 120  -- ADR 0465: each Legacy reading records the pool it was read in (hardcore)
+local SCHEMA_VERSION = 121  -- ADR 0481: each capture carries the realm id (a blank realm name is still written)
+-- (120) ADR 0465: each Legacy reading records the pool it was read in (hardcore)
 -- (119) ADR 0462 D7: an auction purchase records the vendor's price at the moment of the buy (vendorPrice)
 -- (118) ADR 0397: a Hunter's pets are captured in ["pets"] (kind petNumber) with the stable
 -- (117) ADR 0448 D7: an auction post and an item buyout carry the link they were made from
@@ -1432,15 +1433,18 @@ local function clientStamp()
     }
 end
 
--- The realm id embedded in the player's own GUID (ADR 0182's `Player-<realmId>-
--- <serial>` shape, parsed here for the first time). `0` is a valid id and must not
--- be treated as absent; only a missing/unmatched GUID yields nil, and never errors.
-local function realmIdFromGUID()
+-- ADR 0481 D1: the one realm helper. Answers (realm id, realm name verbatim). The id is
+-- the one embedded in the player's own GUID (ADR 0182's `Player-<realmId>-<serial>`
+-- shape); `0` is a valid id and must not be treated as absent, and only a missing or
+-- unmatched GUID yields nil, never an error. A nil name stays nil here; callers key it as "".
+local function realmIdentity()
+    local id
     local guid = UnitGUID("player")
-    if not guid then return nil end
-    local id = guid:match("^Player%-(%d+)%-")
-    if not id then return nil end
-    return tonumber(id)
+    if guid then
+        local m = guid:match("^Player%-(%d+)%-")
+        if m then id = tonumber(m) end
+    end
+    return id, GetRealmName()
 end
 
 -- ── SavedVariables write ─────────────────────────────────────────────────────
@@ -1455,7 +1459,8 @@ local function entry()
     CharacterTrackerDB["v"] = SCHEMA_VERSION
     CharacterTrackerDB["chars"] = CharacterTrackerDB["chars"] or {}
 
-    local realm = GetRealmName()
+    local realmId, realm = realmIdentity()
+    realm = realm or ""
     local name = unitName("player")
     local key = realm .. "." .. name
 
@@ -1504,7 +1509,7 @@ local function entry()
     -- Facets this client cannot capture (ADR 0353 D3): replaced wholesale on every refresh, in
     -- the same pass as the stamp, so it always describes the client the stamp names.
     c["unavailable"] = capture.report()
-    c["realmId"] = realmIdFromGUID()
+    c["realmId"] = realmId
     c["ts"] = time()
     CharacterTrackerDB["chars"][key] = c
     return c
@@ -5831,8 +5836,9 @@ local handlers = {
     PLAYER_LOGIN = function()
         -- Self-heal a stale "UNKNOWN" recipes entry written by an earlier build
         -- before the not-ready guard existed (harmless one-time cleanup).
+        local _, healRealm = realmIdentity()
         local c = CharacterTrackerDB and CharacterTrackerDB["chars"]
-            and CharacterTrackerDB["chars"][GetRealmName() .. "." .. unitName("player")]
+            and CharacterTrackerDB["chars"][(healRealm or "") .. "." .. unitName("player")]
         if c and c["recipes"] then c["recipes"]["UNKNOWN"] = nil end
 
         -- v50 self-heal (ADR 0268): prune poisoned ["crafts"] entries — an old-shape

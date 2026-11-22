@@ -43,10 +43,23 @@ local function currentProduct()
     return uid
 end
 
+-- ADR 0481 D1: the one realm helper. Answers (realm id from the player's GUID or nil,
+-- the realm name verbatim: blank on Forever 71037, nil if the client answers nil).
+local function realmIdentity()
+    local id
+    local guid = UnitGUID and UnitGUID("player")
+    if type(guid) == "string" then
+        local m = guid:match("^Player%-(%d+)%-")
+        if m then id = tonumber(m) end
+    end
+    return id, GetRealmName()
+end
+
 local function currentIdentity()
     -- the client's full name (ADR 0342), the same key CharacterTracker files the character under
     local name = GetUnitName and GetUnitName("player", false) or UnitName("player")
-    return GetRealmName(), name
+    local realmId, realm = realmIdentity()
+    return realm or "", name, realmId
 end
 
 -- ── Reading the live macro list ─────────────────────────────────────────────
@@ -79,13 +92,13 @@ function Loadouts.capture()
     if not product then return end            -- an unstamped set could never be ingested
     local ok, account, character = pcall(readMacros)
     if not ok then return end                 -- an error is not an empty read: prior set stands
-    local realm, name = currentIdentity()
-    if type(realm) ~= "string" or type(name) ~= "string" then return end
+    local realm, name, realmId = currentIdentity()
+    if type(name) ~= "string" then return end
     local now = time()
     local b = bucketFor(product)
     b.account = { ["ts"] = now, ["macros"] = account }
     b.chars[realm .. "." .. name] = { ["realm"] = realm, ["name"] = name, ["ts"] = now,
-                                     ["macros"] = character }
+                                     ["realmId"] = realmId, ["macros"] = character }
 end
 
 local capturePending = false

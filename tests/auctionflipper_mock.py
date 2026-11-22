@@ -101,7 +101,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from tests.suite_defaults import REALM
+from tests.suite_defaults import REALM, REALM_ID
 from tests.wow_addon_harness import Addon, _to_py, lua_type, load_client_profile
 
 _ADDONS_ROOT = Path(__file__).resolve().parent.parent / "addons"
@@ -1281,7 +1281,7 @@ _FLIPPER_MOCK = _flipper_mock_lua(WOW_PROJECT_ID)
 
 
 def boot_flipper(realm: str = REALM, money: int = 10_000_000,
-                  client: str = "classic_era") -> Addon:
+                  client: str = "classic_era", realm_id: int | None = REALM_ID) -> Addon:
     """Boot the real AuctionFlipper addon (FileNotFoundError today: `addons/MarketScanner/`
     doesn't exist yet — ADR 0323 D1 moved it under the MarketScanner foundation's
     `Features/` directory) with the AHDB + live-list + PlaceAuctionBid mock injected.
@@ -1301,6 +1301,9 @@ def boot_flipper(realm: str = REALM, money: int = 10_000_000,
     a = Addon(client=client, addon_path=[FOUNDATION_ADDON, FLIPPER_ADDON])
     a.lua.execute(_flipper_mock_lua(load_client_profile(client)["project_id"]))
     a.g.MOCK_SET_REALM(realm)
+    if realm_id is not None:
+        # ADR 0481: the realm id is read from the player GUID (`None` leaves it nil).
+        a.add_unit("player", f"Player-{realm_id}-00000001", "Bob", "MAGE", 60)
     a.g.MOCK_SET_MONEY(money)
     return a
 
