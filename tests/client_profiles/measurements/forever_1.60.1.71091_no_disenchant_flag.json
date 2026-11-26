@@ -1,0 +1,27 @@
+{
+  "_about": "ItemSparse read from the Forever client (product wowf, build 1.60.1.71091) on 2026-11-25 for ADR 0484, decoded with the project's own extractor (app.casc CDN fetch, app.wow_db2.read_wdc5_sparse, hotfix cache overlaid), read-only. Flags[0] bit 0x8000 is the client's ITEM_FLAG_NO_DISENCHANT.",
+  "product": "wowf",
+  "build": "1.60.1.71091",
+  "bit": "Flags[0] & 0x8000",
+  "counts": {
+    "itemsparse_rows": 24738,
+    "rows_with_bit": 2405,
+    "equippable_uncommon_or_rare": 8995,
+    "equippable_uncommon_or_rare_with_bit": 1083
+  },
+  "flagged_examples": [
+    {"item_id": 11287, "name": "Lesser Magic Wand", "quality": 2},
+    {"item_id": 11288, "name": "Greater Magic Wand", "quality": 2},
+    {"item_id": 11289, "name": "Lesser Mystic Wand", "quality": 2},
+    {"item_id": 4614, "name": "Pendant of Myzrael", "quality": 2},
+    {"item_id": 12185, "name": "Bloodsail Admiral's Hat", "quality": 3},
+    {"item_id": 16315, "name": "Sergeant Major's Cape", "quality": 3},
+    {"item_id": 16367, "name": "Knight-Captain's Silk Sash", "quality": 3}
+  ],
+  "unflagged_examples": [
+    {"item_id": 4246, "name": "Fine Leather Belt", "quality": 2, "flags0": "0x00000000"},
+    {"item_id": 7048, "name": "Azure Silk Hood", "quality": 2, "flags0": "0x00000000"},
+    {"item_id": 4251, "name": "Hillman's Shoulders", "quality": 2, "flags0": "0x00000000"},
+    {"item_id": 6787, "name": "White Woolen Dress", "quality": 2, "flags0": "0x00000000"}
+  ]
+}
