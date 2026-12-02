@@ -1,0 +1,22 @@
+{
+  "_about": "ADR 0487's disenchant probe, recorded by CharacterTracker's temporary DisenchantProbe module (no typed command) on Forever (product wowf, build 1.60.1.71139) on 2026-12-02: Kuuter Tooter disenchanted a Conjurer's Cloak of Agility; the operator reloaded and the entry was read from CharacterTrackerDB.probes.disenchant.",
+  "product": "wowf",
+  "build": "1.60.1.71139",
+  "entry": {
+    "ts": 1796232023,
+    "spell_id": 13262,
+    "spell_name": "Disenchant",
+    "from_item": false,
+    "auto_loot": true,
+    "source_guid": "Item-6923-0-400000009D346D7D",
+    "link_by_guid": "|cnIQ2:|Hitem:9847::::::::34:1490:::1:12728::::::|h[Conjurer's Cloak of Agility]|h|r",
+    "item_id_by_guid": 9847
+  },
+  "findings": {
+    "disenchant_spell_id": 13262,
+    "loot_opened_isFromItem_for_a_disenchant": false,
+    "loot_source_is_the_item_guid": true,
+    "item_resolves_by_guid_at_loot_opened": true,
+    "an_earlier_disenchant_recorded_nothing_because_the_first_recorder_kept_only_isFromItem_true": true
+  }
+}
