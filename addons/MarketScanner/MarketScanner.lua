@@ -113,6 +113,8 @@ local function itemIdFromLink(link)
     local id = link:match("|Hitem:(%d+)")
     return id and tonumber(id) or nil
 end
+-- Published for the feature modules, which call it instead of keeping a copy.
+MarketScanner.ItemIdFromLink = itemIdFromLink
 
 -- GetListings' row shape (D5), built identically by all three producers below: the
 -- legacy arm's eraListingsForItem, the modern arm's handleReplicateUpdate, and the

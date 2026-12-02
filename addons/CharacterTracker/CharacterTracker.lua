@@ -907,6 +907,23 @@ local function bankContainers()
     return set
 end
 
+-- ADR 0332 D1: the ONE answer to "is this value secret", shared by every capture that
+-- reads a possibly-secret value (captureStats, the item-tooltip walk, ADR 0345).
+-- Detection is by EXISTENCE of the global `issecretvalue`: a client that lacks it
+-- (Classic Era) has no secret-value system, so this always answers false there.
+local function isSecretValue(v)
+    return type(issecretvalue) == "function" and issecretvalue(v) == true
+end
+
+-- The ONE item-id-from-hyperlink parser (published as `ns.itemIdFromLink` for the ledger
+-- files): the id of the first `|Hitem:<id>` in `link` (a bare link or a chat line carrying
+-- one), nil for a non-string, a secret value or a string with no item link.
+local function itemIdFromLink(link)
+    if type(link) ~= "string" or isSecretValue(link) then return nil end
+    local id = link:match("|Hitem:(%d+)")
+    return id and tonumber(id) or nil
+end
+
 local function snapshotContainers(containers)
     local items = {}
     local layout = {}
@@ -931,7 +948,7 @@ local function snapshotContainers(containers)
             if bag > 0 and C_Container.ContainerIDToInventoryID then
                 local invSlot = C_Container.ContainerIDToInventoryID(bag)
                 local link = invSlot and GetInventoryItemLink("player", invSlot)
-                local bid = link and tonumber(link:match("|Hitem:(%d+)"))
+                local bid = itemIdFromLink(link)
                 if bid then box["bagid"] = bid; box["baglink"] = link end
             end
             layout[bag] = box
@@ -963,12 +980,6 @@ end
 -- (`|Hitem:`), so this frame's `item` stays 0 too — a real product, where one exists, is
 -- resolved at query-read time via the `craft_spell` seed map, not captured here.
 
--- itemID from an item hyperlink (|Hitem:12345:...|h[..]|h); nil if not an item link.
-local function itemIdFromLink(link)
-    if not link then return nil end
-    local id = link:match("|Hitem:(%d+)")
-    return id and tonumber(id) or nil
-end
 
 -- A profession-name read is untrustworthy in three ways: the API can answer nil
 -- (no window open), the literal string "UNKNOWN" (a frame still loading/
@@ -3783,14 +3794,6 @@ local function currentPartyRaidInstance()
              ["difficulty"] = difficultyName }
 end
 
--- ADR 0332 D1: the ONE answer to "is this value secret", shared by every capture that
--- reads a possibly-secret value (captureStats, the item-tooltip walk, ADR 0345).
--- Detection is by EXISTENCE of the global `issecretvalue`: a client that lacks it
--- (Classic Era) has no secret-value system, so this always answers false there.
-local function isSecretValue(v)
-    return type(issecretvalue) == "function" and issecretvalue(v) == true
-end
-
 -- Read one unit into a member record (ADR 0449 D3), shared by the dungeon run roster and the
 -- world group roster so both keep ONE member shape. name/class/level are last-seen wins;
 -- race (token), raceId and role are merged per field over `prev`: a read that answers
@@ -6346,6 +6349,7 @@ do
     ns.guarded = guarded
     ns.snapshotReputation = snapshotReputation
     ns.isSecret = isSecretValue
+    ns.itemIdFromLink = itemIdFromLink
     ns.carriedContainers = carriedContainers   -- ADR 0391 R13: the walked bags, never the bank
     ns.captureOk = capture.ok   -- ADR 0393: a separate file asks the facet table, never names accessors
     -- ADR 0375 D4, shared with ADR 0356: the ONE trait-node read, published here so either

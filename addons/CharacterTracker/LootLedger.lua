@@ -105,7 +105,7 @@ end
 -- per-source quantity.
 local function addItem(order, bySource, slot)
     if type(slot.link) ~= "string" or ns.isSecret(slot.link) then return end
-    local itemId = tonumber(slot.link:match("Hitem:(%d+)"))
+    local itemId = ns.itemIdFromLink(slot.link)
     local pairsList = slot.pairs
     if #pairsList == 0 then pairsList = { {} } end
     for _, pair in ipairs(pairsList) do
@@ -180,11 +180,6 @@ local function rollLegOn()
     return true
 end
 
-local function itemIdOf(link)
-    if type(link) ~= "string" or ns.isSecret(link) then return nil end
-    return tonumber(link:match("Hitem:(%d+)"))
-end
-
 -- Let `roll` claim the lowest-indexed item slot of the open window that carries its item, is
 -- untaken and is not another roll's. No-op for a roll that has claimed, or has no item.
 local function claim(handle, roll)
@@ -193,7 +188,7 @@ local function claim(handle, roll)
     for i = 1, #w.slots do
         local slot = w.slots[i]
         if slot and slot.kind == "item" and not w.taken[i] and not w.rolled[i]
-           and itemIdOf(slot.link) == roll.itemId then
+           and ns.itemIdFromLink(slot.link) == roll.itemId then
             w.rolled[i] = handle
             roll.claimWin, roll.claimSlot = w, i
             return
@@ -272,7 +267,7 @@ onLedgerEvent("START_LOOT_ROLL", function(rollId, _, lootHandle)
     if not handle or rolls[handle] then return end
     local roll = {}
     local ok, link = pcall(GetLootRollItemLink, ns.cleanNumber(rollId))
-    if ok then roll.itemId = itemIdOf(link) end
+    if ok then roll.itemId = ns.itemIdFromLink(link) end
     rolls[handle] = roll
     rollOrder[#rollOrder + 1] = handle
     claim(handle, roll)
@@ -280,7 +275,7 @@ end)
 
 onLedgerEvent("LOOT_ITEM_ROLL_WON", function(itemLink, rollQuantity)
     if not rollLegOn() then return end
-    local itemId = itemIdOf(itemLink)
+    local itemId = ns.itemIdFromLink(itemLink)
     if not itemId then keptWin = { invalid = true }; return end
     keptWin = { itemId = itemId, qty = wholeQty(rollQuantity) }
 end)

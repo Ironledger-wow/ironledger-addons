@@ -76,7 +76,7 @@ local function writeDrop(encounterId, lootListKey, info, nowMs)
     local fields = {
         ["startTime"] = startTime, ["encounterId"] = encounterId, ["lootListKey"] = lootListKey,
         ["encounterName"] = encounterName(encounterId),
-        ["itemId"] = itemLink and tonumber(itemLink:match("item:(%d+)")) or nil,
+        ["itemId"] = ns.itemIdFromLink(itemLink),
         ["itemLink"] = itemLink, ["ownState"] = ns.cleanNumber(info.playerRollState),
         ["resolved"] = ns.plainTable(winner) or allPassed, ["allPassed"] = allPassed,
         ["isTied"] = info.isTied == true, ["winnerGuid"] = winnerGuid,

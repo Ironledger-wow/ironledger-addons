@@ -107,7 +107,7 @@ onLedgerHook("BuybackItem", function(index)
     if not price or not quantity then return end
     local link = GetBuybackItemLink(index)
     if type(link) ~= "string" or ns.isSecret(link) then return end
-    local itemId = wholeCount(tonumber(link:match("item:(%d+)")))
+    local itemId = wholeCount(ns.itemIdFromLink(link))
     if not itemId then return end
     arm("buy", -1, price, { { kind = "buy", itemId = itemId, name = cleanName(name),
                               count = quantity, copper = price } })

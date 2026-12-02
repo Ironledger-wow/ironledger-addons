@@ -120,14 +120,6 @@ local TINT_COLOR_GREEN = { 0.25, 1.0, 0.25 }
 local TINT_COLOR_RED = STATE_LINE_COLOR_RED
 local TINT_ALPHA = 0.3
 
--- Identity is always the item id parsed from a hyperlink -- never the display name,
--- which collides ("Trickster's Leggings of the Owl" vs "... of the Bear").
-local function itemIdFromLink(link)
-    if not link then return nil end
-    local id = link:match("|Hitem:(%d+)")
-    return id and tonumber(id) or nil
-end
-
 local function itemNameFromLink(link)
     if not link then return nil end
     return link:match("%[(.-)%]")
@@ -1700,7 +1692,7 @@ findLiveIndex = function(candidate)
     local n = GetNumAuctionItems and GetNumAuctionItems("list") or 0
     for i = 1, n do
         local liveLink = GetAuctionItemLink("list", i)
-        if itemIdFromLink(liveLink) == candidate.itemId then
+        if MarketScanner.ItemIdFromLink(liveLink) == candidate.itemId then
             local _name, _texture, count, _quality, _canUse, _level, _levelColHeader,
                   _minBid, _minIncrement, buyoutPrice = GetAuctionItemInfo("list", i)
             if count == candidate.quantity and buyoutPrice == candidate.buyoutTotal then

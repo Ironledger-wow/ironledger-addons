@@ -45,7 +45,7 @@ local function wornItemId(slot)
     if GetInventoryItemLink then
         local ok, link = pcall(GetInventoryItemLink, "player", slot)
         if ok and type(link) == "string" and not ns.isSecret(link) then
-            return tonumber(link:match("item:(%d+)"))
+            return ns.itemIdFromLink(link)
         end
     end
     return nil

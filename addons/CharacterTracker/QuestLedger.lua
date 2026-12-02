@@ -86,7 +86,7 @@ end
 local function addReward(list, itemLink, quantity)
     if type(itemLink) ~= "string" or ns.isSecret(itemLink) then return end
     list[#list + 1] = {
-        ["itemId"] = tonumber(itemLink:match("Hitem:(%d+)")),
+        ["itemId"] = ns.itemIdFromLink(itemLink),
         ["qty"]    = ns.positiveQty(quantity),
     }
 end

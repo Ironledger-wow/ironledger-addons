@@ -33,10 +33,6 @@ ns.on("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellId)
     lastCast = spellId
 end)
 
-local function itemIdOfLink(link)
-    return tonumber(link:match("Hitem:(%d+)"))
-end
-
 -- The disenchanted item's (link, itemId) from its GUID (the id accessor first, else the link's); both nil when neither resolves.
 local function resolveItem(guid)
     local link, itemId
@@ -48,7 +44,7 @@ local function resolveItem(guid)
         local ok, id = pcall(C_Item.GetItemIDByGUID, guid)
         if ok then itemId = ns.cleanNumber(id) end
     end
-    if not itemId and link then itemId = itemIdOfLink(link) end
+    if not itemId and link then itemId = ns.itemIdFromLink(link) end
     return link, itemId
 end
 
@@ -61,7 +57,7 @@ local function readMaterials()
             local _, _, quantity = GetLootSlotInfo(i)
             local link = GetLootSlotLink and GetLootSlotLink(i)
             link = ns.cleanString(link)
-            local itemId = link and itemIdOfLink(link)
+            local itemId = link and ns.itemIdFromLink(link)
             if not itemId then return nil end
             items[#items + 1] = { ["itemId"] = itemId, ["qty"] = ns.positiveQty(quantity) }
         end
