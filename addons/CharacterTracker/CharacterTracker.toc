@@ -24,4 +24,4 @@ Pets.lua
 Currencies.lua
 Exploration.lua
 LootRolls.lua
-DisenchantProbe.lua
+DisenchantLedger.lua

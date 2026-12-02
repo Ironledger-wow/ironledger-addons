@@ -196,7 +196,8 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 121  -- ADR 0481: each capture carries the realm id (a blank realm name is still written)
+local SCHEMA_VERSION = 122  -- ADR 0487: each disenchant is recorded when it happens (the "disenchants" section)
+-- (121) ADR 0481: each capture carries the realm id (a blank realm name is still written)
 -- (120) ADR 0465: each Legacy reading records the pool it was read in (hardcore)
 -- (119) ADR 0462 D7: an auction purchase records the vendor's price at the moment of the buy (vendorPrice)
 -- (118) ADR 0397: a Hunter's pets are captured in ["pets"] (kind petNumber) with the stable
