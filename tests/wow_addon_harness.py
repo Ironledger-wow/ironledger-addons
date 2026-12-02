@@ -1447,6 +1447,16 @@ end
 C_Item.GetItemIconByID = function(id)
     local m = MOCK.itemMeta[id]; return m and m.icon or nil
 end
+-- ADR 0487 probe: C_Item.GetItemLinkByGUID / GetItemIDByGUID (Blizzard_APIDocumentationGenerated/
+-- ItemDocumentation.lua), keyed by the item GUID string; nil for an unstaged GUID.
+MOCK.itemByGuid = {}                 -- guid -> { link =, id = }
+C_Item.GetItemLinkByGUID = function(guid)
+    local m = MOCK.itemByGuid[guid]; return m and m.link or nil
+end
+C_Item.GetItemIDByGUID = function(guid)
+    local m = MOCK.itemByGuid[guid]; return m and m.id or nil
+end
+function MOCK_SET_ITEM_BY_GUID(guid, link, id) MOCK.itemByGuid[guid] = { link = link, id = id } end
 function MOCK_SET_ITEM_META(id, name, quality, icon)
     MOCK.itemMeta[id] = { name = name, quality = quality, icon = icon }
 end
@@ -7070,6 +7080,11 @@ class Addon:
     def loot_api_reads(self) -> int:
         """How many loot accessor calls the addon has made so far (all five, summed)."""
         return int(self.g.MOCK.lootApiReads)
+
+    def set_item_by_guid(self, guid: str, link, item_id) -> None:
+        """Stage what `C_Item.GetItemLinkByGUID(guid)` / `GetItemIDByGUID(guid)` answer
+        (ADR 0487 probe); an unstaged GUID answers nil from both."""
+        self.g.MOCK_SET_ITEM_BY_GUID(guid, link, item_id)
 
     def cast_spell(self, spell_id: int, unit: str = "player") -> None:
         """Fire UNIT_SPELLCAST_SUCCEEDED(unit, castGUID, spellID) — the gather-method
