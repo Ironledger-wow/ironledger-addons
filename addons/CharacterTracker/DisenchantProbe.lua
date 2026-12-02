@@ -2,7 +2,7 @@
 --
 -- TEMPORARY. This module exists only while ADR 0487 is Proposed and is removed (file, .toc line
 -- and its spec) when 0487 is built. It records ONE measurement for the operator to file:
--- on each LOOT_OPENED whose isFromItem is true it appends to
+-- on EVERY LOOT_OPENED (isFromItem recorded as sent; revised 2026-12-02) it appends to
 -- `CharacterTrackerDB.probes.disenchant` (a ROOT section, the 20 newest) the time, the player's
 -- last successful cast (UNIT_SPELLCAST_SUCCEEDED, unit "player": spell id and the client's
 -- spell name), isFromItem, the first slot's loot source GUID (GetLootSourceInfo(1)) and what
@@ -31,10 +31,13 @@ ns.on("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellId)
     lastCast = { spellId = spellId, spellName = name }
 end)
 
-ns.on("LOOT_OPENED", function(_, isFromItem)
-    if isFromItem ~= true then return end
-    pcall(function()
-        local entry = { ["ts"] = time(), ["from_item"] = true }
+ns.on("LOOT_OPENED", function(autoLoot, isFromItem)
+    -- Every loot window is recorded, with isFromItem exactly as the client sends it (true, false,
+    -- or absent): the first in-game disenchant recorded nothing while this filtered on true.
+    local ok, err = pcall(function()
+        local entry = { ["ts"] = time() }
+        if type(isFromItem) == "boolean" then entry["from_item"] = isFromItem end
+        if type(autoLoot) == "boolean" then entry["auto_loot"] = autoLoot end
         if lastCast then
             entry["spell_id"] = lastCast.spellId
             entry["spell_name"] = lastCast.spellName
@@ -56,4 +59,17 @@ ns.on("LOOT_OPENED", function(_, isFromItem)
         if type(probes) ~= "table" then probes = {}; CharacterTrackerDB["probes"] = probes end
         ns.ringAppendTo(probes, "disenchant", entry, PROBE_CAP)
     end)
+    if not ok then
+        -- A failure is recorded too, so an empty probe can never hide an error again.
+        pcall(function()
+            local probes = CharacterTrackerDB and CharacterTrackerDB["probes"]
+            if type(probes) ~= "table" and CharacterTrackerDB then
+                probes = {}; CharacterTrackerDB["probes"] = probes
+            end
+            if probes then
+                ns.ringAppendTo(probes, "disenchant", { ["ts"] = time(), ["error"] = tostring(err) },
+                                PROBE_CAP)
+            end
+        end)
+    end
 end)
