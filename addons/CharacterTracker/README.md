@@ -206,7 +206,7 @@ for that character at login or reload, whatever fails. Untick it to bring the wi
 
 | Command | What it does |
 | --- | --- |
-| `/chartracker setup` (or `/ctrack setup`) | shows the setup window now, even when every check passes, and stops treating the character as a bank alt |
+| `/chartracker` or `/chartracker setup` (or `/ctrack`) | shows the setup window now, even when every check passes, and stops treating the character as a bank alt |
 | `/chartracker help` (or anything else) | lists these commands in chat |
 
 | Check | Fails when | To do line | Done line |

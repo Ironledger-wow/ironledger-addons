@@ -302,13 +302,13 @@ ns.on("PLAYER_ENTERING_WORLD", function(isInitialLogin, isReloadingUi)
     ns.after(SETTLE_SEC, function() showChecklist(false) end)
 end)
 
--- /chartracker (alias /ctrack): "setup" stops treating this character as a bank alt and shows
--- the window now, even when every check passes; anything else lists the commands.
+-- /chartracker (alias /ctrack): the bare command and "setup" stop treating this character as a
+-- bank alt and show the window now, even when every check passes; anything else lists the commands.
 SLASH_CHARTRACKER1 = "/chartracker"
 SLASH_CHARTRACKER2 = "/ctrack"
 SlashCmdList["CHARTRACKER"] = function(msg)
     local word = string.lower((tostring(msg or ""):gsub("^%s+", ""):gsub("%s+$", "")))
-    if word == "setup" then
+    if word == "" or word == "setup" then
         setMark(false)
         showChecklist(true)
     else
