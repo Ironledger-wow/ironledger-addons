@@ -4518,6 +4518,51 @@ function MOCK_SET_ACTION(slot, atype, id, subType)
 end
 function MOCK_CLEAR_ACTION(slot) MOCK.actions[slot] = nil end
 
+-- ADR 0583 harness additions: the texture the client DRAWS on a button
+-- (`C_ActionBar.GetActionTexture(slot)`, global `GetActionTexture`) and the button's label
+-- (`C_ActionBar.GetActionText(slot)`, global `GetActionText`). Each arm answers its OWN staged
+-- table so a spec can stage the two to DIFFERENT values and prove which one answered. An
+-- unstaged slot answers nil (nothing drawn). The values pass through untouched (number, 0,
+-- string, boolean) so a spec can pin what the addon accepts. Every call is logged by slot so a
+-- spec can assert "read once per occupied slot" and "never read at logout". Deliberately NOT in
+-- _TOGGLABLE_API: a spec removes an arm with `drop_api`.
+MOCK.actionTexture = { modern = {}, legacy = {} }
+MOCK.actionText = { modern = {}, legacy = {} }
+MOCK.actionApiError = { texture = false, text = false }
+MOCK.actionTextureCalls = {}
+MOCK.actionTextCalls = {}
+MOCK.macroInfoCalls = {}
+local function _actionTextureRead(arm, slot)
+    MOCK.actionTextureCalls[#MOCK.actionTextureCalls + 1] = slot
+    if MOCK.actionApiError.texture then error("MOCK_ACTION_TEXTURE_ERROR") end
+    return MOCK.actionTexture[arm][slot]
+end
+local function _actionTextRead(arm, slot)
+    MOCK.actionTextCalls[#MOCK.actionTextCalls + 1] = slot
+    if MOCK.actionApiError.text then error("MOCK_ACTION_TEXT_ERROR") end
+    return MOCK.actionText[arm][slot]
+end
+C_ActionBar = C_ActionBar or {}
+C_ActionBar.GetActionTexture = function(slot) return _actionTextureRead("modern", slot) end
+C_ActionBar.GetActionText = function(slot) return _actionTextRead("modern", slot) end
+function GetActionTexture(slot) return _actionTextureRead("legacy", slot) end
+function GetActionText(slot) return _actionTextRead("legacy", slot) end
+function MOCK_SET_ACTION_TEXTURE(slot, v, modern, legacy)
+    if modern then MOCK.actionTexture.modern[slot] = v end
+    if legacy then MOCK.actionTexture.legacy[slot] = v end
+end
+function MOCK_SET_ACTION_TEXT(slot, v, modern, legacy)
+    if modern then MOCK.actionText.modern[slot] = v end
+    if legacy then MOCK.actionText.legacy[slot] = v end
+end
+function MOCK_SET_ACTION_API_ERROR(texture, text)
+    MOCK.actionApiError.texture = texture and true or false
+    MOCK.actionApiError.text = text and true or false
+end
+function MOCK_RESET_ACTION_CALL_LOGS()
+    MOCK.actionTextureCalls = {}; MOCK.actionTextCalls = {}; MOCK.macroInfoCalls = {}
+end
+
 -- Macro durable identity (D4): `GetMacroInfo(index)` -> name, icon, body, keyed by the
 -- UNSTABLE macro index — re-read at every capture, never cached.
 MOCK.macros = {}
@@ -4528,12 +4573,19 @@ MAX_ACCOUNT_MACROS = 120
 MAX_CHARACTER_MACROS = 30
 MOCK.macroState = { numAccount = 0, numCharacter = 0, apiError = false, countReads = 0,
                     createCalls = {}, mutationCalls = {}, failNames = {}, errorNames = {} }
-function GetMacroInfo(index)
+local function _macroInfoRaw(index)
     if MOCK.macroState.apiError then error("macro API unavailable on this client") end
     local m = MOCK.macros[index]
     if not m then return nil end
     return m.name, m.icon, m.body
 end
+-- ADR 0583: every call the ADDON makes is logged by index; the Python `macro_info()` helper
+-- reads through `MOCK_PEEK_MACRO_INFO`, which bypasses the log.
+function GetMacroInfo(index)
+    MOCK.macroInfoCalls[#MOCK.macroInfoCalls + 1] = index
+    return _macroInfoRaw(index)
+end
+function MOCK_PEEK_MACRO_INFO(index) return _macroInfoRaw(index) end
 function GetNumMacros()
     local s = MOCK.macroState
     s.countReads = s.countReads + 1
@@ -11381,8 +11433,58 @@ end
 
     def macro_info(self, index: int):
         """``GetMacroInfo(index)`` as a ``(name, icon, body)`` tuple, or None when it answers nil."""
-        got = self.g.GetMacroInfo(index)
+        got = self.g.MOCK_PEEK_MACRO_INFO(index)
         return tuple(got) if isinstance(got, tuple) else None
+
+    # ADR 0583 harness additions: the button texture / label the client draws ---------------
+    def set_action_texture(self, slot: int, fdid, *, namespace: bool = True,
+                           legacy_global: bool = True) -> None:
+        """Stage what ``C_ActionBar.GetActionTexture(slot)`` (``namespace``) and/or the global
+        ``GetActionTexture(slot)`` (``legacy_global``) answer. The value passes through
+        untouched (a number, 0, a string path, a boolean); ``None`` answers nil. An unstaged
+        slot answers nil. Stage the two arms to different values with two calls."""
+        self.g.MOCK_SET_ACTION_TEXTURE(slot, fdid, namespace, legacy_global)
+
+    def set_action_text(self, slot: int, text, *, namespace: bool = True,
+                        legacy_global: bool = True) -> None:
+        """Stage what ``C_ActionBar.GetActionText(slot)`` / global ``GetActionText(slot)``
+        answer (the button's label: a macro's name). ``None`` answers nil."""
+        self.g.MOCK_SET_ACTION_TEXT(slot, text, namespace, legacy_global)
+
+    def set_action_api_error(self, texture: bool = False, text: bool = False) -> None:
+        """Make every texture arm and/or every text arm RAISE when called."""
+        self.g.MOCK_SET_ACTION_API_ERROR(texture, text)
+
+    def _call_log(self, name: str) -> list:
+        raw = self.g.MOCK[name]
+        if lua_type(raw) != "table":
+            return []
+        return [raw[i] for i in range(1, len(raw) + 1)]
+
+    def action_texture_calls(self) -> list:
+        """Every slot the ADDON asked a texture of (either arm), in call order, duplicates kept."""
+        return self._call_log("actionTextureCalls")
+
+    def action_text_calls(self) -> list:
+        """Every slot the ADDON asked a label of (either arm), in call order, duplicates kept."""
+        return self._call_log("actionTextCalls")
+
+    def macro_info_calls(self) -> list:
+        """Every index the ADDON passed to ``GetMacroInfo`` (the Python ``macro_info`` helper
+        is not counted), in call order, duplicates kept."""
+        return self._call_log("macroInfoCalls")
+
+    def macro_info_call_count(self, index=None) -> int:
+        """How many times the addon called ``GetMacroInfo`` (for ``index`` only when given)."""
+        calls = self.macro_info_calls()
+        return len(calls) if index is None else sum(1 for c in calls if c == index)
+
+    def reset_macro_info_calls(self) -> None:
+        self.reset_action_call_logs()
+
+    def reset_action_call_logs(self) -> None:
+        """Clear the texture, label and ``GetMacroInfo`` call logs."""
+        self.g.MOCK_RESET_ACTION_CALL_LOGS()
 
     def macro_counts(self) -> tuple:
         """The live ``(numAccount, numCharacter)`` without counting as an addon read."""

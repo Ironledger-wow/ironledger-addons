@@ -198,7 +198,8 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 126  -- ADR 0579: a kill's rested share is read from the rested pool (xp_gains restedRule); the XpProbe is removed
+local SCHEMA_VERSION = 127  -- ADR 0583: an action-bar slot's icon is the texture the client draws, a macro slot records its subtype and what it resolves to, an equipment-set slot its name
+-- (126) ADR 0579: a kill's rested share is read from the rested pool (xp_gains restedRule); the XpProbe is removed
 -- (125) ADR 0578: a profession trainer's recipes are recorded when its window opens (the "trainerRecipes" section)
 -- (124) ADR 0580: the logout session sample carries the live XP reading (xpBar triple + newest rest reading)
 -- (123) ADR 0557: a character can be marked a bank alt (the "bankAlt" section)
@@ -5038,19 +5039,38 @@ do
     -- above. Every read is individually pcall-guarded so a resolver hiccup degrades one field
     -- to nil rather than dropping the row (mirrors captureStats). Never fabricates an absent
     -- rank/link/key (R7) — a missing value is left nil, never a synthesized default.
+    -- ADR 0583 D1: the texture and label the client draws on a button, through one accessor
+    -- resolver each (modern C_ActionBar preferred, the legacy global otherwise), pcall-guarded
+    -- like spellInfoByID. A client lacking both answers nil.
+    local function actionAccessor(name)
+        return function(slot)
+            -- One read per slot: the namespace arm where it exists, else the legacy global.
+            local fn = (C_ActionBar and C_ActionBar[name]) or _G[name]
+            if not fn then return nil end
+            local ok, v = pcall(fn, slot)
+            if ok then return v end
+            return nil
+        end
+    end
+    local actionTextureOf = actionAccessor("GetActionTexture")
+    local actionTextOf = actionAccessor("GetActionText")
+
     local function slotContentEntry(slot, buttonMap)
         if not HasAction(slot) then return nil end
-        local okInfo, atype, aid = pcall(GetActionInfo, slot)
+        local okInfo, atype, aid, subType = pcall(GetActionInfo, slot)
         if not okInfo or not atype then return nil end
         local out = { ["t"] = atype, ["id"] = aid }
+        -- ADR 0583 D1: a slot's icon has exactly one source, the texture the client draws,
+        -- kept only when it is a positive number; nothing else is read in its place.
+        local tex = actionTextureOf(slot)
+        if type(tex) == "number" and tex > 0 then out["icon"] = tex end
         if atype == "spell" then
             -- ADR 0334 D3: the shared spellInfoByID resolver (modern C_Spell preferred,
             -- legacy fallback) — no inline copy here. A nil field is simply never assigned
             -- (Lua's own no-fabrication behavior — R7).
-            local name, rank, icon = spellInfoByID(aid)
+            local name, rank = spellInfoByID(aid)
             out["name"] = name
             out["rank"] = rank
-            out["icon"] = icon
         elseif atype == "item" then
             -- ADR 0334 D3/D2/ADR 0021: the shared itemInfoByID resolver; full item link,
             -- never a bare id; nil (uncached or absent) is never fabricated.
@@ -5058,14 +5078,31 @@ do
             out["name"] = name
             out["link"] = link
         elseif atype == "macro" then
-            -- D4: durable name+body+icon identity, re-read through the CURRENT (unstable)
-            -- macro index every capture — never cached across a renumber.
-            local okM, name, icon, body = pcall(GetMacroInfo, aid)
-            if okM then
-                out["name"] = name
-                out["icon"] = icon
-                out["body"] = body
+            if type(subType) == "string" and subType ~= "" then
+                -- ADR 0583 D2: with a subtype the id is what the macro resolves to, never a
+                -- macro index, so GetMacroInfo is not called; the name is the action text.
+                out["subType"] = subType
+                local text = actionTextOf(slot)
+                if text ~= nil and text ~= "" then out["name"] = text end
+                local resolved
+                if subType == "spell" then
+                    resolved = spellInfoByID(aid)
+                elseif subType == "item" then
+                    resolved = itemInfoByID(aid)
+                end
+                if resolved ~= nil and resolved ~= "" then out["resolvesTo"] = resolved end
+            else
+                -- D4: durable name+body identity, re-read through the CURRENT (unstable)
+                -- macro index every capture — never cached across a renumber.
+                local okM, name, _, body = pcall(GetMacroInfo, aid)
+                if okM then
+                    out["name"] = name
+                    out["body"] = body
+                end
             end
+        elseif atype == "equipmentset" then
+            -- ADR 0583 D3: the client's id for the slot is the set's name.
+            if type(aid) == "string" and aid ~= "" then out["name"] = aid end
         end
         -- D9: one GetBindingKey per button during the walk already done above. A missing
         -- binding resolves to nil (GetBindingKey's own contract), never an empty string.
