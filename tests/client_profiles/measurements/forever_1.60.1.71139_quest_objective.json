@@ -1,0 +1,20 @@
+{
+  "_about": "Client data read from the Forever launch install (product wowf, build 1.60.1.71139) on 2026-12-02 for ADR 0507's check before acceptance, read-only, with the project's own extractor (app.casc.extract_file, WDC5 header read; hotfix cache read with app.wow_hotfix.load_hotfix_cache). QuestObjective.db2 is community listfile file data id 1251960; QuestV2.db2 (1139443) read beside it for comparison. The second half is a measurement on the stored database the same day: whether CharacterTracker's quest log capture (ADR 0211) can supply the amount instead.",
+  "product": "wowf",
+  "build": "1.60.1.71139",
+  "client_table": {
+    "QuestObjective": {"file_data_id": 1251960, "bytes": 236, "layout_hash": "50E2491F", "record_count": 0, "section_count": 0, "hotfix_cache_entries": 55},
+    "QuestV2": {"file_data_id": 1139443, "bytes": 33988, "record_count": 6706, "section_count": 6},
+    "finding": "The table is shipped empty; quest objectives come from the server. A Donation of Silk (7793) has no row. The 55 hotfix rows are not a catalog. The original 0507 decision (extract the table) cannot work."
+  },
+  "quest_log_capture": {
+    "source": "character_quest_objective (game wowf), every quest currently in a character's log",
+    "quests_with_client_item_objective": 40,
+    "questie_item_objective_count_equal": 39,
+    "questie_has_no_item_objective": 1,
+    "single_item_objective_both": 34,
+    "several_item_objectives_same_count": 5,
+    "order_check": "On the 5 quests with several item objectives (1221, 2418, 3361, 96875, 97242), the n-th client item objective by obj_index names the n-th Questie item objective by ordinal for all 13 objectives (checked by name for this measurement only).",
+    "retention": "ingest_questlog replaces a character's rows wholesale, so a quest's counts are gone once it leaves every log."
+  }
+}
