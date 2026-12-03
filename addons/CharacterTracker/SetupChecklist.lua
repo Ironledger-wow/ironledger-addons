@@ -174,6 +174,7 @@ local function setMark(on)
 end
 
 local frame
+local refill   -- defined below ensureFrame; the refresh button's press calls it
 local function ensureFrame()
     if frame then return frame end
     local ok, f = pcall(CreateFrame, "Frame", "CharacterTrackerSetupFrame", UIParent,
@@ -257,6 +258,27 @@ local function ensureFrame()
     f.CloseButton:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 12)
     f.CloseButton:SetText("Close")
     f.CloseButton:SetScript("OnClick", function() f:Hide() end)
+
+    -- Refresh: the client's own circular-arrow button (RefreshButtonTemplate,
+    -- Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.xml:1332, a SquareIconButtonTemplate of
+    -- Shared/Button/IconButtonTemplate.xml, 32x32 with a 16 icon), no text. Where the template
+    -- will not build, a plain Button with the texture Blizzard_LFGVanilla_Browse.xml shows.
+    local rok, rb = pcall(CreateFrame, "Button", nil, f, "RefreshButtonTemplate")
+    if not rok or not rb then
+        rb = CreateFrame("Button", nil, f)
+        rb:SetNormalTexture("Interface\\Buttons\\UI-RefreshButton")
+    end
+    rb:SetText("")   -- an icon button: no text
+    rb:SetSize(24, 24)
+    rb:SetPoint("TOPRIGHT", f, "TOPRIGHT", -16, -28)   -- level with the To do heading
+    rb:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText("Check again")
+        GameTooltip:Show()
+    end)
+    rb:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    rb:SetScript("OnClick", function() refill() end)
+    f.RefreshButton = rb
     f:Hide()
     frame = f
     return f
@@ -275,11 +297,9 @@ local function fill(heading, text, lines)
     end
 end
 
-local function showChecklist(force)
+-- Re-run every check and redraw both lists and the height; never touches the bank-alt mark.
+refill = function()
     local failing, passing = evaluate()
-    if not force then
-        if #failing == 0 or isMarked() then return end
-    end
     local f = ensureFrame()
     fill(f.TodoHeading, f.Lines, failing)
     fill(f.DoneHeading, f.Passing, passing)
@@ -295,6 +315,14 @@ local function showChecklist(force)
     local headings = (#failing > 0 and 1 or 0) + (#passing > 0 and 1 or 0)
     f:SetHeight(70 + LINE_H * rows + 20 * headings + 40)
     f:Show()
+end
+
+local function showChecklist(force)
+    if not force then
+        local failing = evaluate()
+        if #failing == 0 or isMarked() then return end
+    end
+    refill()
 end
 
 ns.on("PLAYER_ENTERING_WORLD", function(isInitialLogin, isReloadingUi)

@@ -195,9 +195,11 @@ At every login and every `/reload` (never a zone change), 6 seconds after enteri
 CharacterTracker checks eight setup items against the client and, when at least one is missing,
 shows a **Character setup** window with one **Close** button. The window has two lists, each
 line bulleted: **To do** holds the items that fail and **Done** (in green) the ones that pass; a
-list with nothing in it is left out with its heading. The checks are read once, never stored to
-SavedVariables, and the window does not update while open: a fix shows at the next login or
-reload. A check whose game call is unavailable or gives no usable answer is in neither list.
+list with nothing in it is left out with its heading. The checks are never stored to
+SavedVariables, and the window does not update on its own while open: a fix shows at the next
+login or reload, or at once on a press of the circular-arrow refresh button in the top-right
+corner of the list pane (hover: "Check again"), which re-reads every check and leaves the bank-alt
+mark alone. A check whose game call is unavailable or gives no usable answer is in neither list.
 
 Drag the window with the left mouse button; it stays where you drop it, at every later login.
 
