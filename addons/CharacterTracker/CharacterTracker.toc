@@ -20,6 +20,7 @@ MailSentLedger.lua
 AuctionLedger.lua
 Hearthstone.lua
 Legacy.lua
+SetupChecklist.lua
 Pets.lua
 Currencies.lua
 Exploration.lua

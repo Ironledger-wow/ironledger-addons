@@ -2053,6 +2053,9 @@ function MOCK_SET_ITEM_FAMILY(id, family) MOCK.itemFamily[id] = family end
 -- BAG_SLOTS` is nil by default (Era's own measured value); `Addon.__init__` sets both
 -- from whichever profile is loaded, AFTER the API-existence pass.
 Enum = { BagIndex = {}, EditModeSystem = {},
+         -- ADR 0555 harness addition: the client's own layout-type enum (ADR 0334 D6:
+         -- Preset 0, Account 1, Character 2, Override 3), measured in EditModeManager.lua.
+         EditModeLayoutType = { Preset = 0, Account = 1, Character = 2, Override = 3 },
          -- ADR 0376: the client's tooltip-data kind enum. Only Item=0 is measured on the beta;
          -- the rest are illustrative. Existence-gated per profile via _TOGGLABLE_API below.
          TooltipDataType = { Item = 0, Spell = 1, Unit = 2 } }
@@ -5076,9 +5079,13 @@ C_Traits.GetGroupCurrencyInfo = function(config, groupIDs)
             end
         end
         -- measured: a group with nothing spent is simply ABSENT from the answer
-        if spent > 0 then
+        -- ADR 0555 harness addition: a staged `quantity` is the class pool's unspent count,
+        -- answered for EVERY requested group (the pool is shared by the class trees), so a
+        -- group with nothing spent still answers a row when a pool figure is staged.
+        local q = c and c.quantity
+        if spent > 0 or q ~= nil then
             out[#out + 1] = { traitNodeGroupID = gid,
-                              currencyInfos = { { traitCurrencyID = 3820, quantity = 0,
+                              currencyInfos = { { traitCurrencyID = 3820, quantity = q or 0,
                                                   maxQuantity = 12, spent = spent } } }
         end
     end
@@ -10975,14 +10982,18 @@ end
                                     self._py_to_lua(defs), self._py_to_lua(spells))
 
     def set_group_currency(self, config_id, spent_by_group: dict | None = None,
-                           mode: str | None = None) -> None:
+                           mode: str | None = None, quantity: int | None = None) -> None:
         """Stage ``C_Traits.GetGroupCurrencyInfo(config_id, groupIDs)``. By default it answers
         the measured shape: one ``{traitNodeGroupID, currencyInfos = {{spent}}}`` entry per
         REQUESTED group whose spent is above 0 (the sum of that config's staged node
         ``activeRank`` in the group), and an EMPTY table when nothing requested was spent.
         ``spent_by_group`` forces a group's figure (to model disagreement with the rank sum);
-        ``mode="nil"`` answers nil, ``mode="error"`` raises."""
+        ``mode="nil"`` answers nil, ``mode="error"`` raises. ``quantity`` (ADR 0555) stages the
+        class pool's unspent count: every requested group answers a row whose
+        ``currencyInfos[1].quantity`` is that figure."""
         spec = {"mode": mode}
+        if quantity is not None:
+            spec["quantity"] = quantity
         if spent_by_group:
             spec["spent"] = dict(spent_by_group)
         self.g.MOCK_TRAIT_SET_CURRENCY(config_id, self._py_to_lua(spec))

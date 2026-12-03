@@ -196,6 +196,18 @@ local function readBuildPool(config, professionsTreeId)
     return quantity, maxQuantity, spent
 end
 
+-- ADR 0555 D1 check 5: this character's unspent Legacy points, the shared pool's `quantity`,
+-- read exactly as the build capture reads it (ids, the one shared config, the pool). Exported
+-- for SetupChecklist.lua; nil on any missing or unreadable step, never a guessed 0.
+ns.legacyPoolQuantity = function()
+    if not legacyArmed() then return nil end
+    local ids = readIds()
+    if not ids then return nil end
+    local config = readBuildConfig(ids)
+    if config == nil then return nil end
+    return (readBuildPool(config, ids.professions))
+end
+
 -- ADR 0380 D3 (Stage B): a boolean GetNodeInfo field, or nil when it came back secret (the
 -- whole node's state row is dropped by the caller) -- never fabricated when merely absent.
 local function readStateBool(v)

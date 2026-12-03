@@ -3443,17 +3443,13 @@ do
         return out
     end
 
-    -- D2: one spec group's class build, or nil when any read is unready/staged/unreadable.
-    local function readClassGroup(group, legacy)
-        local config = ns.cleanNumber(try(C_SpecializationInfo.GetCombatConfigIDForSpecGroup, group))
-        if config == nil then return nil end
+    -- A config's class trait tree and its trait groups: returns tree, groups (each
+    -- { id, order, name }, ascending orderIndex then id), or nil when any read is unusable.
+    function ns.classTraitGroups(config)
         local info = try(C_Traits.GetConfigInfo, config)
         if not ns.plainTable(info) or not ns.plainTable(info.treeIDs) then return nil end
         local tree = ns.cleanNumber(info.treeIDs[1])
         if tree == nil then return nil end
-        local okStaged, staged = pcall(C_Traits.ConfigHasStagedChanges, config)
-        if not okStaged or staged then return nil end
-
         local display = try(C_Traits.GetGroupDisplayInfoByTreeID, tree)
         if not ns.plainTable(display) then return nil end
         local groups = {}
@@ -3472,6 +3468,34 @@ do
             if a.order ~= b.order then return a.order < b.order end
             return a.id < b.id
         end)
+        return tree, groups
+    end
+
+    -- The client's currency answer for trait groups: a map of trait group id to that row's
+    -- first currencyInfos table, or nil when the call fails or answers a non-table.
+    function ns.groupCurrencies(config, groupIds)
+        local currency = try(C_Traits.GetGroupCurrencyInfo, config, groupIds)
+        if not ns.plainTable(currency) then return nil end
+        local byGroup = {}
+        for _, row in ipairs(currency) do
+            if ns.plainTable(row) and ns.plainTable(row.currencyInfos) then
+                local gid = ns.cleanNumber(row.traitNodeGroupID)
+                local ci = row.currencyInfos[1]
+                if gid and ns.plainTable(ci) then byGroup[gid] = ci end
+            end
+        end
+        return byGroup
+    end
+
+    -- D2: one spec group's class build, or nil when any read is unready/staged/unreadable.
+    local function readClassGroup(group, legacy)
+        local config = ns.cleanNumber(try(C_SpecializationInfo.GetCombatConfigIDForSpecGroup, group))
+        if config == nil then return nil end
+        local okStaged, staged = pcall(C_Traits.ConfigHasStagedChanges, config)
+        if not okStaged or staged then return nil end
+
+        local tree, groups = ns.classTraitGroups(config)
+        if tree == nil then return nil end
         local tabOf, groupIds = {}, {}
         for i, g in ipairs(groups) do tabOf[g.id] = i; groupIds[i] = g.id end
 
@@ -3501,16 +3525,12 @@ do
         end
 
         -- D2 item 2: a tab's spent is the client's own figure; an empty answer is 0
-        local currency = try(C_Traits.GetGroupCurrencyInfo, config, groupIds)
-        if not ns.plainTable(currency) then return nil end
+        local currencyOf = ns.groupCurrencies(config, groupIds)
+        if currencyOf == nil then return nil end
         local spentBy = {}
-        for _, row in ipairs(currency) do
-            if ns.plainTable(row) and ns.plainTable(row.currencyInfos) then
-                local gid = ns.cleanNumber(row.traitNodeGroupID)
-                local ci = row.currencyInfos[1]
-                local spent = ns.plainTable(ci) and ns.cleanNumber(ci.spent) or nil
-                if gid and spent then spentBy[gid] = spent end
-            end
+        for gid, ci in pairs(currencyOf) do
+            local spent = ns.cleanNumber(ci.spent)
+            if spent then spentBy[gid] = spent end
         end
 
         local tabs = {}
@@ -5067,6 +5087,16 @@ do
         return nil
     end
 
+    -- The client's preset layout list (ADR 0334 D6), or nil when the manager is absent or
+    -- answers no table. Shared with SetupChecklist.lua (ADR 0555 D1 check 3).
+    ns.editModePresets = function()
+        if EditModePresetLayoutManager and EditModePresetLayoutManager.GetCopyOfPresetLayouts then
+            local presets = EditModePresetLayoutManager:GetCopyOfPresetLayouts()
+            if type(presets) == "table" then return presets end
+        end
+        return nil
+    end
+
     local function snapshotEditMode()
         local raw = C_EditMode.GetLayouts()
         if type(raw) ~= "table" or type(raw.layouts) ~= "table" then return nil end
@@ -5100,18 +5130,16 @@ do
         -- real preset even when presetCount is 0 (arithmetically 0 <= 0 but there is no
         -- preset at position 0). No presetCount key at all when the manager is absent —
         -- never a guessed 0.
-        if EditModePresetLayoutManager and EditModePresetLayoutManager.GetCopyOfPresetLayouts then
-            local presets = EditModePresetLayoutManager:GetCopyOfPresetLayouts()
-            if type(presets) == "table" then
-                local presetCount = #presets
-                out["presetCount"] = presetCount
-                if type(raw.activeLayout) == "number" and raw.activeLayout >= 1
-                   and raw.activeLayout <= presetCount then
-                    local preset = presets[raw.activeLayout]
-                    if preset then
-                        out["activePreset"] = { ["name"] = preset.layoutName,
-                                                ["type"] = preset.layoutType }
-                    end
+        local presets = ns.editModePresets()
+        if presets ~= nil then
+            local presetCount = #presets
+            out["presetCount"] = presetCount
+            if type(raw.activeLayout) == "number" and raw.activeLayout >= 1
+               and raw.activeLayout <= presetCount then
+                local preset = presets[raw.activeLayout]
+                if preset then
+                    out["activePreset"] = { ["name"] = preset.layoutName,
+                                            ["type"] = preset.layoutType }
                 end
             end
         end

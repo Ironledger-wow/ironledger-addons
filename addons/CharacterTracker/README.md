@@ -189,6 +189,26 @@ backtest/log path.
 > than erroring. Confirm each profession captures by opening its window in the live
 > client and re-ingesting.
 
+## Setup checklist
+
+At every login and every `/reload` (never a zone change), 6 seconds after entering the world,
+CharacterTracker checks eight setup items against the client and, when at least one is missing,
+shows a **Character setup** window listing only the ones that fail, with one **Close** button.
+The checks are read once, never stored to SavedVariables, and the window does not update while
+open: a fix shows at the next login or reload. A check whose game call is unavailable or gives no
+usable answer lists nothing.
+
+| Check | Fails when | Line shown |
+| --- | --- | --- |
+| Equipment set | no equipment set is saved | No equipment set saved |
+| Macro | this character has no macro of its own (account macros do not count) | No macro saved for this character |
+| Edit Mode layout | the active layout is a preset | Edit Mode is on a preset layout |
+| Class talent points | the class talent pool has points to spend | N unspent talent points |
+| Legacy points | the Legacy pool has points to spend | N unspent Legacy points |
+| Camera distance | the max camera distance is below its 2.0 maximum | Max camera distance is not all the way out |
+| Auto loot | the auto loot default is off | Auto loot is off |
+| Damage meter | the damage meter is off | Damage meter is off |
+
 ## Install (manual)
 
 Symlink (preferred — edits here go live on `/reload`) or copy this folder into the
