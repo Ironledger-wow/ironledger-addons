@@ -1,0 +1,150 @@
+{
+  "_provenance": "The launch client's own trait-group listing for each class tree (ADR 0463 D8), as CharacterTracker captured it into character_talent on game 'wowf' (build 1.60.1.71139): per class token, each tree's tab_index (1-based, the client's order), its tab name and its trait group id. Extracted 2026-12-03 from the eight classes captured so far; no Druid has been captured on the launch client, so that class is absent.",
+  "client_build": "1.60.1.71139",
+  "trees": [
+    {
+      "class": "HUNTER",
+      "tab_index": 1,
+      "tab_name": "Beast Mastery",
+      "trait_group_id": 11372
+    },
+    {
+      "class": "HUNTER",
+      "tab_index": 2,
+      "tab_name": "Marksmanship",
+      "trait_group_id": 11371
+    },
+    {
+      "class": "HUNTER",
+      "tab_index": 3,
+      "tab_name": "Survival",
+      "trait_group_id": 11370
+    },
+    {
+      "class": "MAGE",
+      "tab_index": 1,
+      "tab_name": "Arcane",
+      "trait_group_id": 11582
+    },
+    {
+      "class": "MAGE",
+      "tab_index": 2,
+      "tab_name": "Fire",
+      "trait_group_id": 11594
+    },
+    {
+      "class": "MAGE",
+      "tab_index": 3,
+      "tab_name": "Frost",
+      "trait_group_id": 11601
+    },
+    {
+      "class": "PALADIN",
+      "tab_index": 1,
+      "tab_name": "Holy",
+      "trait_group_id": 11486
+    },
+    {
+      "class": "PALADIN",
+      "tab_index": 2,
+      "tab_name": "Protection",
+      "trait_group_id": 11541
+    },
+    {
+      "class": "PALADIN",
+      "tab_index": 3,
+      "tab_name": "Retribution",
+      "trait_group_id": 11559
+    },
+    {
+      "class": "PRIEST",
+      "tab_index": 1,
+      "tab_name": "Discipline",
+      "trait_group_id": 11608
+    },
+    {
+      "class": "PRIEST",
+      "tab_index": 2,
+      "tab_name": "Holy",
+      "trait_group_id": 11615
+    },
+    {
+      "class": "PRIEST",
+      "tab_index": 3,
+      "tab_name": "Shadow Magic",
+      "trait_group_id": 11622
+    },
+    {
+      "class": "ROGUE",
+      "tab_index": 1,
+      "tab_name": "Assassination",
+      "trait_group_id": 11580
+    },
+    {
+      "class": "ROGUE",
+      "tab_index": 2,
+      "tab_name": "Combat",
+      "trait_group_id": 11573
+    },
+    {
+      "class": "ROGUE",
+      "tab_index": 3,
+      "tab_name": "Subtlety",
+      "trait_group_id": 11572
+    },
+    {
+      "class": "SHAMAN",
+      "tab_index": 1,
+      "tab_name": "Elemental Combat",
+      "trait_group_id": 11326
+    },
+    {
+      "class": "SHAMAN",
+      "tab_index": 2,
+      "tab_name": "Enhancement",
+      "trait_group_id": 11363
+    },
+    {
+      "class": "SHAMAN",
+      "tab_index": 3,
+      "tab_name": "Restoration",
+      "trait_group_id": 11362
+    },
+    {
+      "class": "WARLOCK",
+      "tab_index": 1,
+      "tab_name": "Affliction",
+      "trait_group_id": 11629
+    },
+    {
+      "class": "WARLOCK",
+      "tab_index": 2,
+      "tab_name": "Demonology",
+      "trait_group_id": 11636
+    },
+    {
+      "class": "WARLOCK",
+      "tab_index": 3,
+      "tab_name": "Destruction",
+      "trait_group_id": 11637
+    },
+    {
+      "class": "WARRIOR",
+      "tab_index": 1,
+      "tab_name": "Arms",
+      "trait_group_id": 11650
+    },
+    {
+      "class": "WARRIOR",
+      "tab_index": 2,
+      "tab_name": "Fury",
+      "trait_group_id": 11657
+    },
+    {
+      "class": "WARRIOR",
+      "tab_index": 3,
+      "tab_name": "Protection",
+      "trait_group_id": 11670
+    }
+  ]
+}
