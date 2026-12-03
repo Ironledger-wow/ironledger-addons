@@ -117,6 +117,7 @@ end
 --   ["taxiLedger"]   — flight ledger (append-only)                       (ADR 0336; written by TaxiLedger.lua, ONLY while the global `Journalator` is nil; a TakeTaxiNode post-hook reads the flight and a PLAYER_CONTROL_LOST within TAXI_TAKEOFF_WINDOW_SEC commits it: {ts, origin?, target, copper?, originNodeId?, targetNodeId?, mapId?, zone?}, ring capped TAXI_LEDGER_CAP)
 --   ["repairLedger"] — repair ledger (append-only)                      (ADR 0336; written by RepairLedger.lua, ONLY while the global `Journalator` is nil; a RepairAllItems post-hook reads the cost and balance and a PLAYER_MONEY fall within REPAIR_COMMIT_WINDOW_SEC commits it: {ts, copper, npcId?}, copper is the hook cost never the money delta, npcId from the Creature GUID seen at MERCHANT_SHOW, ring capped REPAIR_LEDGER_CAP)
 --   ["trainerLedger"] — trainer ledger (append-only)                    (ADR 0336; written by TrainerLedger.lua, ONLY while the global `Journalator` is nil; a BuyTrainerService post-hook reads the service, cost, skill line, trainer GUID and balance; a free service commits at once, a paid one is queued and committed by a PLAYER_MONEY fall within TRAINER_WINDOW_SEC: {ts, service, profession?, copper, npcId?}, copper is the hook cost never the money delta, ring capped TRAINER_LEDGER_CAP)
+--   ["trainerRecipes"] — a profession trainer's recipes (ROOT-level, account-wide, keyed by spell id, latest read wins)  (ADR 0578; written by TrainerCatalog.lua on TRAINER_SHOW/TRAINER_UPDATE while IsTradeskillTrainer() is true, whether or not Journalator is loaded; the spell id is C_TooltipInfo.GetTrainerService(i).id when its type is Enum.TooltipDataType.Spell; {cost, skill?, level?, npcId?, ts, by}, by is the reading character's "<realm>.<name>"; a read replaces the whole entry, nothing is ever removed)
 --   ["tradeLedger"]  — trades ledger (append-only)                      (ADR 0366; written by TradeLedger.lua, ONLY while the global `Journalator` is nil; TRADE_SHOW starts a snapshot of the partner (Player- GUID, full name) and both sides, and UI_INFO_MESSAGE 251 commits the reading taken at the last TRADE_ACCEPT_UPDATE (else the latest non-empty readings): {ts, partner?, partnerGuid?, moneyOut?, moneyIn?, items?={{side, itemId, qty}}}, ring capped TRADE_LEDGER_CAP)
 --   ["vendorLedger"] — vendor ledger (append-only)                      (ADR 0337; written by VendorLedger.lua, ONLY while the global `Journalator` is nil; BuyMerchantItem / BuybackItem / C_Container.UseContainerItem (merchant open) / C_MerchantFrame.SellAllJunkItems post-hooks queue a pending element and a PLAYER_MONEY change whose signed amount equals it, or that equals the sum of a coalesced consecutive run of them (ADR 0408), within ns.LEDGER_WINDOW_SEC, books it: {ts, kind = "sale"|"buy", itemId, name?, count, copper}, copper is the hook's amount never the money delta, ring capped VENDOR_LEDGER_CAP)
 --   ["mailSentLedger"] — sent-mail ledger (append-only)                 (ADR 0337 D8; written by MailSentLedger.lua, ONLY while the global `Journalator` is nil; a SendMail post-hook reads the recipient, subject, money, COD, price and the GetSendMailItem slots 1..ATTACHMENTS_MAX_SEND into ONE pending send (a later hook replaces it) and MAIL_SEND_SUCCESS within MAIL_SENT_COMMIT_WINDOW_SEC books it, MAIL_FAILED / PLAYER_LOGOUT drop it: {ts, recipient, subject?, money, cod, postage, items?={{itemId, qty}}}, postage is price less money, the sender is the owning character, ring capped MAIL_SENT_LEDGER_CAP)
@@ -197,7 +198,8 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 124  -- ADR 0580: the logout session sample carries the live XP reading (xpBar triple + newest rest reading)
+local SCHEMA_VERSION = 125  -- ADR 0578: a profession trainer's recipes are recorded when its window opens (the "trainerRecipes" section)
+-- (124) ADR 0580: the logout session sample carries the live XP reading (xpBar triple + newest rest reading)
 -- (123) ADR 0557: a character can be marked a bank alt (the "bankAlt" section)
 -- (122) ADR 0487: each disenchant is recorded when it happens (the "disenchants" section)
 -- (121) ADR 0481: each capture carries the realm id (a blank realm name is still written)
@@ -416,6 +418,12 @@ do
         ["trainerLedger"] = { alts = {
             { "event:PLAYER_MONEY", "BuyTrainerService", "GetTrainerServiceInfo",
               "GetTrainerServiceCost", "GetMoney" },
+        } },
+        -- ADR 0578 (trainer recipes, R2): the tradeskill test, the list and its spell, cost and
+        -- info accessors are required; the skill requirement and UnitGUID degrade to absent fields.
+        ["trainerRecipes"] = { alts = {
+            { "event:TRAINER_SHOW", "IsTradeskillTrainer", "GetNumTrainerServices",
+              "GetTrainerServiceInfo", "GetTrainerServiceCost", "C_TooltipInfo.GetTrainerService" },
         } },
         -- ADR 0366 (trades): the window and commit events and the four trade accessors are
         -- required; UnitGUID and GetUnitName (the partner) degrade to absent fields.
@@ -1462,6 +1470,12 @@ local function realmIdentity()
     return id, GetRealmName()
 end
 
+-- ADR 0578 R6: the key a character's entry is stored under, "<realm>.<name>" (a nil realm keys
+-- as ""). The one builder; entry() and the account-wide sections that name their author use it.
+ns.characterKey = function()
+    return (GetRealmName() or "") .. "." .. unitName("player")
+end
+
 -- ── SavedVariables write ─────────────────────────────────────────────────────
 -- Keyed by "Realm.Name" so one account-wide file holds every alt; the latest
 -- snapshot for a character overwrites its own entry (ingest is idempotent and
@@ -1477,7 +1491,7 @@ local function entry()
     local realmId, realm = realmIdentity()
     realm = realm or ""
     local name = unitName("player")
-    local key = realm .. "." .. name
+    local key = ns.characterKey()
 
     local c = CharacterTrackerDB["chars"][key]
     -- ADR 0348 D1: a name reused by a NEW character (different guid) must not inherit the

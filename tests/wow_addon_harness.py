@@ -1490,6 +1490,14 @@ function MOCK_SET_IN_COMBAT(flag) MOCK.inCombat = flag end
 -- GetTrainerServiceInfo(index): name is the first return; the BuyTrainerService hook
 -- reads it BEFORE the purchase moves money (ADR 0113 trainer protocol).
 function GetTrainerServiceInfo(index)
+    if MOCK.tsvc then
+        -- ADR 0578: a staged list answers the client's real order: name, type, texture, level,
+        -- subtext, category (Blizzard_TrainerUI.lua:634).
+        local s = MOCK.tsvc[index]
+        if not s then return nil end
+        if s.raises.info then error("GetTrainerServiceInfo (mock error)", 0) end
+        return s.name, s.type, nil, s.level, nil, nil
+    end
     local name = MOCK.trainerServices[index]
     -- name, rank, category, expanded (Classic trainer-service order; only name matters here)
     return name, nil, "available", false
@@ -1501,6 +1509,13 @@ end
 function BuyTrainerService(index) MOCK.trainerBuyCalls[#MOCK.trainerBuyCalls + 1] = index end
 -- ADR 0336 (trainer ledger): togglable (Forever lists both; see _TOGGLABLE_API).
 function GetTrainerServiceCost(index)
+    if MOCK.tsvc then
+        MOCK.tsvcCostReads = MOCK.tsvcCostReads + 1
+        local s = MOCK.tsvc[index]
+        if not s then return nil end
+        if s.raises.cost then error("GetTrainerServiceCost (mock error)", 0) end
+        return s.cost
+    end
     MOCK.trainerReads = MOCK.trainerReads + 1
     if MOCK.trainerErr then error("GetTrainerServiceCost (mock trainer error)", 0) end
     return MOCK.trainerCost[index]
@@ -1510,6 +1525,44 @@ function GetTrainerServiceSkillLine(index)
     if MOCK.trainerErr then error("GetTrainerServiceSkillLine (mock trainer error)", 0) end
     return MOCK.trainerLine[index]
 end
+-- ADR 0578 (trainer catalog): a staged service list (`MOCK.tsvc`, array of service tables built
+-- by Addon.stage_trainer_services) backs the readers the capture uses. All togglable on Forever.
+MOCK.tsvc = nil
+MOCK.tsvcNumSet, MOCK.tsvcNum = false, nil
+MOCK.tsvcCostReads, MOCK.tsvcTipReads, MOCK.tsvcFilterCalls = 0, 0, 0
+MOCK.tradeskillTrainer = nil
+function IsTradeskillTrainer()
+    if MOCK.tradeskillTrainer == "__raises__" then error("IsTradeskillTrainer (mock error)", 0) end
+    return MOCK.tradeskillTrainer
+end
+function GetNumTrainerServices()
+    if MOCK.tsvcNumSet then return MOCK.tsvcNum end
+    return MOCK.tsvc and #MOCK.tsvc or 0
+end
+function GetTrainerServiceSkillReq(index)
+    local s = MOCK.tsvc and MOCK.tsvc[index]
+    if not s then return nil end
+    if s.raises.skillreq then error("GetTrainerServiceSkillReq (mock error)", 0) end
+    if not s.req then return nil end
+    return s.req.name, s.req.rank, s.req.met
+end
+function SetTrainerServiceTypeFilter(...) MOCK.tsvcFilterCalls = MOCK.tsvcFilterCalls + 1 end
+C_TooltipInfo.GetTrainerService = function(index)
+    MOCK.tsvcTipReads = MOCK.tsvcTipReads + 1
+    local s = MOCK.tsvc and MOCK.tsvc[index]
+    if not s then return nil end
+    if s.raises.tooltip then error("C_TooltipInfo.GetTrainerService (mock error)", 0) end
+    local kind = s.tip
+    if kind == nil then return nil end
+    local data = { id = s.spell }
+    if kind == "spell" then data.type = Enum.TooltipDataType.Spell
+    elseif kind == "item" then data.type = Enum.TooltipDataType.Item
+    elseif kind ~= "absent" then data.type = kind end
+    return data
+end
+function MOCK_STAGE_TRAINER_SERVICES(list) MOCK.tsvc = list end
+function MOCK_SET_NUM_TRAINER_SERVICES(set, v) MOCK.tsvcNumSet, MOCK.tsvcNum = set, v end
+function MOCK_SET_TRADESKILL_TRAINER(v) MOCK.tradeskillTrainer = v end
 -- hooksecurefunc(name, post): wrap the global function so `post` runs after it with the
 -- same args (the real client's secure post-hook). Used by the trainer-spend service hook
 -- (and already by the quest-reward choice hook — additive, both share this one impl).
@@ -5741,6 +5794,9 @@ local _TOGGLABLE_API = {
     -- ADR 0336 (trainer ledger): the per-service cost and skill-line accessors, measured PRESENT on
     -- the Forever beta (forever_beta_1.60.1.69913_ledger_pass.json `trainer_spend`), unmeasured on Era.
     "GetTrainerServiceCost", "GetTrainerServiceSkillLine",
+    -- ADR 0578 (trainer catalog): measured PRESENT on the Forever beta at a skinning trainer.
+    "IsTradeskillTrainer", "GetNumTrainerServices", "GetTrainerServiceSkillReq",
+    "C_TooltipInfo.GetTrainerService",
     -- ADR 0356 (talents read from the trait tree): the class-talent readers and the spec-group
     -- accessors, measured PRESENT on the Forever beta (forever_beta_1.60.1.70291_talents_probe.json
     -- `api_existence`; `GetNumSpecGroups` is the GLOBAL, C_SpecializationInfo.GetNumSpecGroups is
@@ -6683,6 +6739,74 @@ class Addon:
         self.g.MOCK_SET_TRAINER_COST(index, self._taxi_val(cost))
         self.g.MOCK_SET_TRAINER_LINE(index, self._taxi_val(skill_line))
         self.g.MOCK_SET_TRAINER_ERR(raises)
+
+    # trainer catalog (ADR 0578) -------------------------------------------------
+    def stage_trainer_services(self, services, count="auto") -> None:
+        """Stage the open trainer window's list (replaces any `set_trainer_service` list as the
+        answer of every trainer reader). Each service is a dict: ``name``, ``type`` ("available"
+        | "used" | "unavailable" | "header"; default "available"), ``level``, ``cost``,
+        ``skill_req`` = (skillName, rank, met) or None, ``spell_id``, ``tooltip_type`` ("spell" |
+        "item" | "absent" (data with no type) | None (the call answers nil) | a raw number
+        verbatim; default "spell") and ``raises`` (a set of "info" / "cost" / "skillreq" /
+        "tooltip": that reader raises for this service). Any value may be "secret" (the sentinel)
+        or an odd raw value. ``count`` is what `GetNumTrainerServices()` answers ("auto" = the
+        list length; None -> nil; "secret"; any number verbatim). Re-staging models the window's
+        list changing (a filter, a purchase re-index)."""
+        lst = self.lua.table()
+        for i, sv in enumerate(services, start=1):
+            t = self.lua.table()
+            t["raises"] = self.lua.table_from({r: True for r in sv.get("raises", ())})
+            t["type"] = self._taxi_val(sv.get("type", "available"))
+            spell = sv.get("spell_id")
+            t["name"] = self._taxi_val(sv.get("name", f"Service {spell}"))
+            for key, lkey in (("level", "level"), ("cost", "cost"), ("spell_id", "spell")):
+                if sv.get(key) is not None:
+                    t[lkey] = self._taxi_val(sv[key])
+            tip = sv.get("tooltip_type", "spell")
+            if tip is not None:
+                t["tip"] = tip
+            req = sv.get("skill_req")
+            if req is not None:
+                rt = self.lua.table()
+                for k, v in zip(("name", "rank", "met"), req):
+                    if v is not None:
+                        rt[k] = self._taxi_val(v)
+                t["req"] = rt
+            lst[i] = t
+        self.g.MOCK_STAGE_TRAINER_SERVICES(lst)
+        if count == "auto":
+            self.g.MOCK_SET_NUM_TRAINER_SERVICES(False, None)
+        else:
+            self.g.MOCK_SET_NUM_TRAINER_SERVICES(True, self._taxi_val(count))
+
+    def set_tradeskill_trainer(self, value) -> None:
+        """What `IsTradeskillTrainer()` answers: True / False / None (nil) / "raises" (it errors).
+        Unset = nil (a class trainer), so every older trainer spec reads nothing new."""
+        self.g.MOCK_SET_TRADESKILL_TRAINER("__raises__" if value == "raises" else value)
+
+    def trainer_cost_reads(self) -> int:
+        """How many staged-list `GetTrainerServiceCost` calls were made."""
+        return int(self.g.MOCK.tsvcCostReads)
+
+    def trainer_tooltip_reads(self) -> int:
+        """How many `C_TooltipInfo.GetTrainerService` calls were made."""
+        return int(self.g.MOCK.tsvcTipReads)
+
+    def trainer_filter_calls(self) -> int:
+        """How many times `SetTrainerServiceTypeFilter` was called (the capture never may)."""
+        return int(self.g.MOCK.tsvcFilterCalls)
+
+    def trainer_recipes_present(self) -> bool:
+        """Whether the account-wide ``["trainerRecipes"]`` section exists at all."""
+        return "trainerRecipes" in self.db()
+
+    def trainer_recipes(self) -> dict:
+        """The account-wide ``["trainerRecipes"]`` section as ``{spell_id: entry}`` (``{}`` when
+        absent). Keys are returned as the parser yields them (ints for integer keys)."""
+        raw = self.db().get("trainerRecipes")
+        if not isinstance(raw, dict):
+            return {}
+        return {(int(k) if isinstance(k, (int, float)) else k): v for k, v in raw.items()}
 
     def trainer_buy_calls(self) -> list[int]:
         """The indices the BASE `BuyTrainerService` saw, in order (proves the ledger is a post-hook)."""
