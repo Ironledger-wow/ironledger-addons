@@ -78,7 +78,7 @@ end
 --   ["levelups"]— level-up ding ledger                  (ADR 0112; PLAYER_LEVEL_UP; ts/lvl/played/location/stat-deltas/talentPts, append-only)
 --   ["spellLearns"]— spell/ability learn ledger          (ADR 0113; LEARNED_SPELL_IN_SKILL_LINE; ts/spellId/name/rank/source, append-only)
 --   ["trainerSpend"]— RETIRED, no longer written         (ADR 0158: Journalator's TrainingCosts is the canonical training-spend source. The TRAINER_SHOW/TRAINER_CLOSED bracket survives only to stamp ["spellLearns"] source="trainer"; rows written before 0158 may still sit in older saved files)
---   ["xp_gains"]  — XP-grant event ledger                (ADR 0117; CHAT_MSG_COMBAT_XP_GAIN; ts/amount/restedBonus/source/mob, append-only; ADR 0281 D1/D2/D3 adds the unnamed party-kill shape, deferred behind a QUEST_TURNED_IN suppression window, source='kill'/mob=''; ADR 0444 books the bar-ledger remainder the chat never labelled as source='unattributed' (negative: 'overcount'), and a multi-level movement as an amount-less span row carrying fromLevel/fromXp/fromMax/toLevel/toXp/labelled)
+--   ["xp_gains"]  — XP-grant event ledger                (ADR 0117; CHAT_MSG_COMBAT_XP_GAIN; ts/amount/restedBonus/restedRule/source/mob, append-only; ADR 0579: a kill's restedBonus is half the rested pool's fall across the kill (GetXPExhaustion at the chat line vs the next PLAYER_XP_UPDATE), restedRule = 1 marks a pool-read row, absent = unknown; the chat's rested suffix is no longer read; ADR 0281 D1/D2/D3 adds the unnamed party-kill shape, deferred behind a QUEST_TURNED_IN suppression window, source='kill'/mob=''; ADR 0444 books the bar-ledger remainder the chat never labelled as source='unattributed' (negative: 'overcount'), and a multi-level movement as an amount-less span row carrying fromLevel/fromXp/fromMax/toLevel/toXp/labelled)
 --   ["xpBar"]     — last valid XP-bar reading (latest-wins)            (ADR 0444; { level, xp, max } from UnitLevel/UnitXP/UnitXPMax at PLAYER_LOGIN + every PLAYER_XP_UPDATE; the baseline the next session reconciles against; never written for an invalid read (max 0/nil))
 --   ["deaths"]    — death-event ledger                   (ADR 0114; PLAYER_DEAD open + PLAYER_ALIVE/PLAYER_UNGHOST close at the first event with the character alive again (ADR 0383: rezTs, plus releaseTs when released, rezRule = 1) + PLAYER_LOGOUT flush; always-on self-damage ring, or on a client with no combat log the death recap's first entry by GUID (ADR 0355); ts/level/zone/subzone/x/y/mapid/killerGuid/killerName/spellId/spellName/releaseTs/rezTs/rezRule, append-only)
 --   ["equipmentSets"]  — saved equipment sets (latest-wins)      (ADR 0359; C_EquipmentSet read 6 s after the session's first PLAYER_ENTERING_WORLD, then EQUIPMENT_SETS_CHANGED + EQUIPMENT_SWAP_FINISHED + PLAYER_EQUIPMENT_CHANGED; {ts, canUse, equipped={set, since}, lastSwap={set, since}, sets={{set, since, name, icon, assignedSpec, numLost, present, equipped, items, ignored}}}, every generation kept, a set is identified by its id plus `since`)
@@ -198,7 +198,8 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 125  -- ADR 0578: a profession trainer's recipes are recorded when its window opens (the "trainerRecipes" section)
+local SCHEMA_VERSION = 126  -- ADR 0579: a kill's rested share is read from the rested pool (xp_gains restedRule); the XpProbe is removed
+-- (125) ADR 0578: a profession trainer's recipes are recorded when its window opens (the "trainerRecipes" section)
 -- (124) ADR 0580: the logout session sample carries the live XP reading (xpBar triple + newest rest reading)
 -- (123) ADR 0557: a character can be marked a bank alt (the "bankAlt" section)
 -- (122) ADR 0487: each disenchant is recorded when it happens (the "disenchants" section)
@@ -2845,7 +2846,9 @@ end
 --   source = "kill"        — mob-kill XP (COMBATLOG_XPGAIN_FIRSTPERSON format)
 --   source = "exploration" — zone/area discovery (distinct prefix format)
 --   source = "unattributed"/"overcount" — a bar-ledger booking (ADR 0444, below), mob = ""
---   restedBonus            — the "of which was rested" figure (0 when absent)
+--   restedBonus            — the "of which was rested" figure (ADR 0579: half the rested pool's
+--                            fall across the kill, settled at the next PLAYER_XP_UPDATE; 0 until then)
+--   restedRule             — 1 when restedBonus was read from the pool; ABSENT = unknown
 --   mob                    — creature name for kills, "" otherwise
 -- `amount` is the TOTAL grant including the rested portion; `restedBonus` is the
 -- fraction that was rested (so the consumer can show "rested as % of kill XP").
@@ -2857,13 +2860,10 @@ end
 -- more than one level is an amount-less span row the ingest closes (fromLevel/fromXp/fromMax/
 -- toLevel/toXp/labelled). The last valid reading persists at c["xpBar"].
 --
--- enUS Classic Era message patterns matched:
---   Kill (no rested):  "<Mob> dies, you gain <N> experience."
---   Kill (rested):     "<Mob> dies, you gain <N> experience. (<R> exp Rested bonus)"
---   Kill (rested alt): "<Mob> dies, you gain <N> experience. (rested bonus: <R>)"
+-- enUS message patterns matched:
+--   Kill:              "<Mob> dies, you gain <N> experience."  (+ optional "(+G group bonus)")
 --   Exploration:       "Discovered <Area>: <N> experience gained"
--- The rested wording is matched flexibly to cover both the Blizzard global string
--- format ("(%s exp %s bonus)") and the ADR prose variant ("(rested bonus: N)").
+-- ADR 0579: the chat's rested suffix is NOT read (the Forever client never prints it).
 -- Never an engine input (ADR 0026/0034) — pure capture.
 -- ADR 0143: short-lived kill context for mob-level stamping. Stashed on PARTY_KILL
 -- (player/pet source, target GUID matches); consumed by the next matching kill XP line
@@ -2894,7 +2894,7 @@ do
     local addLabel   -- ADR 0444: defined below (the reconciliation block needs appendXpGain first)
 
     
-    local function appendXpGain(amount, restedBonus, groupBonus, source, mob, ts, isBooking)
+    local function appendXpGain(amount, restedBonus, groupBonus, source, mob, ts, isBooking, restedRule)
         local newEntry = {
             ["ts"]          = ts,
             ["amount"]      = amount,
@@ -2903,6 +2903,7 @@ do
             ["source"]      = source,
             ["mob"]         = mob,
         }
+        if restedRule then newEntry["restedRule"] = restedRule end   -- ADR 0579
         if source == "kill" and lastKill and lastKill.name == mob
            and type(lastKill.level) == "number"
            and (ts - lastKill.t) <= 5 then
@@ -2931,6 +2932,38 @@ do
     local reconcileGen = 0
     local pendingXpAppends = {}
     local xpSuppressUntil = nil
+    -- ADR 0579: kill grants awaiting the next PLAYER_XP_UPDATE (in memory only). Each is
+    -- { amount, before = pool at its chat line, row = its written ring row or nil }.
+    local pendingGrants = {}
+    local function readRestedPool()
+        if type(GetXPExhaustion) ~= "function" then return 0 end
+        local ok, v = pcall(GetXPExhaustion)
+        if ok and type(v) == "number" and v > 0 then return v end
+        return 0
+    end
+    local function dropPendingGrant(grant)
+        for i, g in ipairs(pendingGrants) do
+            if g == grant then table.remove(pendingGrants, i); return end
+        end
+    end
+    -- ADR 0579 D1: spend the pool's fall (from the OLDEST pending line's reading) on the
+    -- pending grants in arrival order, half of what each takes is its rested share.
+    local function settlePendingGrants()
+        if #pendingGrants == 0 then return end
+        local after = readRestedPool()
+        local left = math.max(0, pendingGrants[1].before - after)
+        local settled = pendingGrants
+        pendingGrants = {}
+        for _, g in ipairs(settled) do
+            local taken = math.min(g.amount, left)
+            left = left - taken
+            g.restedBonus, g.settled = math.floor(taken / 2), true
+            if g.row then
+                g.row["restedBonus"] = g.restedBonus
+                g.row["restedRule"] = 1
+            end
+        end
+    end
     local reconcileXpWindow
 
     -- (Re)start the one settle timer. A superseded timer is a no-op; if a 0281 append is
@@ -2994,12 +3027,14 @@ do
     --     cannot reach — see the ADR's 2026-08-14 amendment).
     -- Cancellation is never retroactive: `rec.done` guards a record whose timer already fired
     -- (the row is already written) against a later turn-in undoing it.
-    local function scheduleUnnamedXpGain(ts, amount, restedBonus, groupBonus)
+    local function scheduleUnnamedXpGain(ts, amount, groupBonus, before)
         armReconcile()   -- ADR 0444: an unnamed-line arrival restarts the reconcile timer, kept or dropped
         if xpSuppressUntil and ts <= xpSuppressUntil then
             return   -- turn-in-first half of D2: dropped outright, never deferred
         end
-        local rec = { cancelled = false, done = false }
+        local grant = { amount = amount, before = before }
+        pendingGrants[#pendingGrants + 1] = grant
+        local rec = { cancelled = false, done = false, grant = grant }
         pendingXpAppends[#pendingXpAppends + 1] = rec
         rec.settle = function()
             if rec.done then return end
@@ -3008,7 +3043,8 @@ do
                 if r == rec then table.remove(pendingXpAppends, i); break end
             end
             if rec.cancelled then return end
-            appendXpGain(amount, restedBonus, groupBonus, "kill", "", ts)
+            grant.row = appendXpGain(amount, grant.settled and grant.restedBonus or 0, groupBonus,
+                "kill", "", ts, false, grant.settled and 1 or nil)
         end
         if not ns.after(QUEST_XP_SUPPRESS_SEC, rec.settle) then rec.settle() end
     end
@@ -3018,7 +3054,10 @@ do
     -- halves of D2, order-agnostic: cancel whatever's currently pending, then arm the marker
     -- that catches an unnamed line still to arrive.
     onQuestTurnedInForXp = function(_, xpReward)
-        for _, r in ipairs(pendingXpAppends) do r.cancelled = true end
+        for _, r in ipairs(pendingXpAppends) do
+            r.cancelled = true
+            if r.grant then dropPendingGrant(r.grant) end   -- ADR 0579: a quest grant takes nothing
+        end
         pendingXpAppends = {}
         xpSuppressUntil = time() + QUEST_XP_SUPPRESS_SEC
         addLabel(xpReward)   -- ADR 0444 D1: the turn-in's own xpReward labels the bar (no xp_gains row)
@@ -3035,29 +3074,16 @@ do
         for _, r in ipairs(snapshot) do r.settle() end
         -- ADR 0444 D3: reconcile from the last valid reading (never a teardown read: the bar
         -- is not read here at all).
+        pendingGrants = {}   -- ADR 0579: an unsettled grant keeps its unknown share
         reconcileXpWindow()
     end
 
-    -- Rested/group bonus suffix, shared by both captureXpGain branches below (named and
-    -- unnamed kill lines carry the identical suffix grammar). The three shapes the live Era
-    -- 1.15 client actually emits, read off its own chat log (ADR 0193 keeps
-    -- `Logs/WoWChatLog.txt` on) over 2,130 XP lines — 546 rested-only, 401 rested+group, 550
-    -- group-only:
-    --     "(+45 exp Rested bonus)"
-    --     "(+71 exp Rested bonus, +21 group bonus)"
-    --     "(+21 group bonus)"
-    -- Two details are load-bearing and both were wrong before: the figure carries a LEADING
-    -- PLUS (so a `%((%d+)` anchor never matched), and in a party the rested clause is
-    -- followed by a comma, not the closing paren (so a `bonus%)` anchor never matched
-    -- either). The group clause is a DIFFERENT bonus and carries no "exp", which is what
-    -- keeps a group-only line from reading as rested XP.
+    -- Group bonus suffix, shared by both captureXpGain branches below. ADR 0579: the rested
+    -- clause "(+N exp Rested bonus)" is not read (the Forever client never prints it; the
+    -- rested share comes from the pool). The group clause "(+G group bonus)" carries no "exp"
+    -- and stays the source of groupBonus, also when a rested clause precedes it.
     local function parseXpBonusSuffix(msg)
-        local restedBonus = tonumber(msg:match("%+(%d+) exp %a+ bonus")) or 0
-        -- The party bonus is a SECOND, distinct quantity riding the same suffix
-        -- (COMBATLOG_XPGAIN_FIRSTPERSON_GROUP / …_EXHAUSTION1_GROUP). It carries no "exp",
-        -- which is exactly what keeps the two clauses apart.
-        local groupBonus = tonumber(msg:match("%+(%d+) group bonus")) or 0
-        return restedBonus, groupBonus
+        return tonumber(msg:match("%+(%d+) group bonus")) or 0
     end
 
     captureXpGain = function(msg)
@@ -3068,10 +3094,12 @@ do
         local killMob, killAmt = msg:match("^(.+) dies, you gain (%d+) experience%.")
         if killMob and killAmt then
             local amount = tonumber(killAmt)
-            local restedBonus, groupBonus = parseXpBonusSuffix(msg)
+            local groupBonus = parseXpBonusSuffix(msg)
+            local before = readRestedPool()   -- ADR 0579: the pool this kill is paid from
             -- Named kills are UNCHANGED (ADR 0281): still synchronous, never suppressed or
             -- deferred — a named kill is never a quest grant.
-            local row = appendXpGain(amount, restedBonus, groupBonus, "kill", killMob, time())
+            local row = appendXpGain(amount, 0, groupBonus, "kill", killMob, time())
+            pendingGrants[#pendingGrants + 1] = { amount = amount, before = before, row = row }
             -- ADR 0355 D2: on a client with no combat log, a named kill line is a credit
             -- signal for the kill step below (it only confirms credit; the row is its handle).
             if ns.onNamedKillXp then ns.onNamedKillXp(row) end
@@ -3084,8 +3112,8 @@ do
         local unnamedAmt = msg:match("^You gain (%d+) experience%.")
         if unnamedAmt then
             local amount = tonumber(unnamedAmt)
-            local restedBonus, groupBonus = parseXpBonusSuffix(msg)
-            scheduleUnnamedXpGain(time(), amount, restedBonus, groupBonus)
+            local groupBonus = parseXpBonusSuffix(msg)
+            scheduleUnnamedXpGain(time(), amount, groupBonus, readRestedPool())
         end
     end
 
@@ -3112,6 +3140,9 @@ do
     -- whole; a LOWER reading re-baselines and books nothing.
     onPlayerXpUpdate = function(unit)
         if unit ~= "player" then return end
+        -- ADR 0579: the pool's fall across the kill(s) pays their rested share. The measured
+        -- client sends no PLAYER_XP_UPDATE in the logout teardown (probe, build 71139).
+        settlePendingGrants()
         local level, xp, mx = UnitLevel("player"), UnitXP("player"), UnitXPMax("player")
         if not (type(level) == "number" and type(xp) == "number"
                 and type(mx) == "number" and mx > 0) then return end
