@@ -26,3 +26,4 @@ Currencies.lua
 Exploration.lua
 LootRolls.lua
 DisenchantLedger.lua
+XpProbe.lua
