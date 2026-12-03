@@ -1464,8 +1464,8 @@ end
 -- unmatched GUID yields nil, never an error. A nil name stays nil here; callers key it as "".
 local function realmIdentity()
     local id
-    local guid = UnitGUID("player")
-    if guid then
+    local okGuid, guid = pcall(UnitGUID, "player")
+    if okGuid and type(guid) == "string" then
         local m = guid:match("^Player%-(%d+)%-")
         if m then id = tonumber(m) end
     end
@@ -1475,7 +1475,8 @@ end
 -- ADR 0578 R6: the key a character's entry is stored under, "<realm>.<name>" (a nil realm keys
 -- as ""). The one builder; entry() and the account-wide sections that name their author use it.
 ns.characterKey = function()
-    return (GetRealmName() or "") .. "." .. unitName("player")
+    local _, realm = realmIdentity()
+    return (realm or "") .. "." .. unitName("player")
 end
 
 -- ── SavedVariables write ─────────────────────────────────────────────────────
