@@ -2432,68 +2432,12 @@ C_Map.GetFallbackWorldMapID = function() return MOCK.explore.fallback end
 C_Map.GetMapChildrenInfo = function(mapID, mapType, allDescendants)
     local e = MOCK.explore
     e.childrenCalls[#e.childrenCalls + 1] = { mapID, mapType, allDescendants }
-    local t = MOCK.maptree
-    if t and mapType == nil and allDescendants == true then
-        -- ADR 0537: a staged map tree answers every descendant of `mapID` (nothing for an
-        -- unknown map), plus any duplicate entries a spec injected (`extra`).
-        t.childCalls[#t.childCalls + 1] = { mapID = mapID, all = true }
-        local out = {}
-        if t.maps[mapID] then
-            local ids = {}
-            for id in pairs(t.maps) do
-                if id ~= mapID then
-                    local cur, hops = id, 0
-                    while cur and cur ~= 0 and hops < 100 do
-                        if cur == mapID then ids[#ids + 1] = id; break end
-                        local m = t.maps[cur]
-                        cur = m and m.parent or nil
-                        hops = hops + 1
-                    end
-                end
-            end
-            table.sort(ids)
-            for _, id in ipairs(ids) do out[#out + 1] = { mapID = id } end
-        end
-        for _, id in ipairs(t.extra[mapID] or {}) do out[#out + 1] = { mapID = id } end
-        if #out == 0 and t.nilWhenEmpty then return nil end
-        return out
-    end
     if e.zonesMode == "nil" then return nil end
     if e.zonesMode == "error" then error("MOCK_MAP_CHILDREN_ERROR", 0) end
     if mapID ~= e.fallback or mapType ~= Enum.UIMapType.Zone or allDescendants ~= true then
         return {}
     end
     return e.zones
-end
--- ADR 0537 harness addition: the map tree the Map level ranges walk reads. `GetMapInfo(id)`
--- answers {mapID, name, parentMapID} (0 for no parent) or nothing for an unknown map;
--- `GetMapLevels(id)` answers playerMin, playerMax, petMin, petMax as MULTIPLE returns, or nothing
--- for a map with no levels. Both are plain globals (not _TOGGLABLE_API); a spec removes one with
--- MOCK_DROP_API. Calls are logged for the "each map once" pins.
-MOCK.maptree = nil
-C_Map.GetMapInfo = function(id)
-    local t = MOCK.maptree
-    local m = t and t.maps[id]
-    if not m then return nil end
-    return { mapID = id, name = m.name or "", parentMapID = m.parent or 0, mapType = 3 }
-end
-C_Map.GetMapLevels = function(id)
-    local t = MOCK.maptree
-    if not t then return nil end
-    t.levelCalls[#t.levelCalls + 1] = id
-    local m = t.maps[id]
-    if not m or not m.levels then return end
-    return m.levels[1], m.levels[2], 0, 0
-end
-function MOCK_SET_MAP_TREE(maps, fallback, extra, nilWhenEmpty)
-    MOCK.maptree = { maps = maps, extra = extra or {}, levelCalls = {}, childCalls = {},
-                     nilWhenEmpty = nilWhenEmpty }
-    MOCK.explore.fallback = fallback
-end
-function MOCK_MAP_TREE_CALLS()
-    local t = MOCK.maptree
-    if not t then return {}, {} end
-    return t.levelCalls, t.childCalls
 end
 C_MapExplorationInfo = {
     GetExploredMapTextures = function(uiMapID)
@@ -9051,34 +8995,6 @@ end
         return {"textures": [t[k] for k in sorted(t)] if isinstance(t, dict) else [],
                 "children": [(c[k][1], c[k][2], c[k][3]) for k in sorted(c)]
                 if isinstance(c, dict) else []}
-
-    # ADR 0537 harness additions: the map tree the Map level ranges walk reads -----------------
-    def set_map_tree(self, maps: dict, fallback: int, children_extra: dict | None = None,
-                     nil_when_empty: bool = False) -> None:
-        """Stage the world-map tree: `maps` is `{uiMapID: {parent=int|None, name=str,
-        levels=(min, max)|None}}`. `C_Map.GetFallbackWorldMapID()` answers `fallback`;
-        `GetMapInfo(id)` answers `{mapID, name, parentMapID}` (0 for `parent=None`) or nothing
-        for an unknown id; `GetMapChildrenInfo(top, nil, true)` answers `{mapID=..}` for every
-        descendant of `top` (ascending id) followed by `children_extra[top]` (duplicates a spec
-        injects); `GetMapLevels(id)` answers `min, max, 0, 0` as multiple returns, or nothing
-        when `levels` is None. With `nil_when_empty` an empty children answer is nil."""
-        rows = {}
-        for map_id, m in maps.items():
-            row = {"name": m.get("name", f"Map {map_id}"), "parent": m.get("parent") or 0}
-            if m.get("levels") is not None:
-                row["levels"] = list(m["levels"])
-            rows[map_id] = row
-        extra = {top: list(ids) for top, ids in (children_extra or {}).items()}
-        self.g.MOCK_SET_MAP_TREE(self._py_to_lua(rows), fallback, self._py_to_lua(extra),
-                                 nil_when_empty)
-
-    def map_tree_calls(self) -> dict:
-        """`{"levels": [uiMapID, ...], "children": [mapID, ...]}`: every `GetMapLevels` id and
-        every `GetMapChildrenInfo(mapID, nil, true)` top asked of the staged tree, in order."""
-        levels, children = self.g.MOCK_MAP_TREE_CALLS()
-        lv, ch = _to_py(levels), _to_py(children)
-        return {"levels": [lv[k] for k in sorted(lv)] if isinstance(lv, dict) else [],
-                "children": [ch[k]["mapID"] for k in sorted(ch)] if isinstance(ch, dict) else []}
 
     def reset_exploration_api_calls(self) -> None:
         self.g.MOCK_RESET_EXPLORE_CALLS()
