@@ -141,12 +141,13 @@ local function ensureFrame()
     f:SetFrameStrata("DIALOG")
     -- the template's own title-bar text (BaseBasicFrameTemplate's TitleText,
     -- Blizzard_UIPanelTemplates/Mainline/UIPanelTemplates.xml), else one of our own
-    f.Title = f.TitleText
-    if not f.Title then
-        f.Title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        f.Title:SetPoint("TOP", f, "TOP", 0, -6)
+    local title = rawget(f, "TitleText")   -- a parentKey field; never an inherited lookup
+    if not title then
+        title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        title:SetPoint("TOP", f, "TOP", 0, -6)
     end
-    f.Title:SetText("Character setup")
+    title:SetText("Character setup")
+    f.Title = title
     f.Lines = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     f.Lines:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -36)
     f.Lines:SetPoint("RIGHT", f, "RIGHT", -16, 0)
