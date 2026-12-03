@@ -11631,6 +11631,13 @@ end
         client's own delivery event once a requested item's data finishes loading."""
         self.fire("ITEM_DATA_LOAD_RESULT", item_id, success)
 
+    def spell_data_load_result(self, spell_id: int, success: bool = True) -> None:
+        """Sugar for ``self.fire("SPELL_DATA_LOAD_RESULT", spell_id, success)`` -- the
+        client's own delivery event once a requested spell's data finishes (or fails)
+        loading. Fires the event only: it never touches ``MOCK.spellDataCached``, so a spec
+        that wants the cache to answer true calls :meth:`set_spell_data_cached` itself."""
+        self.fire("SPELL_DATA_LOAD_RESULT", spell_id, success)
+
     def set_in_combat(self, flag: bool) -> None:
         """Back ``InCombatLockdown()``'s return from here on (default ``False``)."""
         self.g.MOCK_SET_IN_COMBAT(flag)

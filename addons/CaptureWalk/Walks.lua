@@ -130,12 +130,18 @@ end
 runner:SetScript("OnUpdate", function()
     if not run or run.state ~= "running" then return end
     if InCombatLockdown and InCombatLockdown() then
-        bank()
+        -- The open segment ends at the last frame walked, not at this one: the frame that
+        -- finds combat may be long after the walk last advanced.
+        if run.segment then
+            run.banked = run.banked + math.max((run.frameAt or run.segment) - run.segment, 0)
+            run.segment = nil
+        end
         run.combat = true
         return
     end
     run.combat = false
     if not run.segment then run.segment = now() end
+    run.frameAt = now()
     local kind = run.kind
     local batch = kind.batch or 25
     local walk = run.buffer or root().walks[kind.id]
@@ -180,10 +186,24 @@ runner:SetScript("OnUpdate", function()
     end
     local last = math.min(run.i + batch - 1, run.total)
     for i = run.i, last do
-        local ok = pcall(kind.read, i, store)
-        if not ok then run.errors = run.errors + 1 end
+        -- ADR 0582 D1/D2: a kind may hold an entry until it can be read ("wait", retried next
+        -- frame, the entries after it held too) or skip it under a reason (no record stored).
+        local verdict = "go"
+        if kind.ready then
+            local okR, v = pcall(kind.ready, i)
+            if okR and v ~= nil then verdict = v end
+        end
+        if verdict == "wait" then
+            run.i = i
+            return
+        elseif verdict == "go" then
+            local ok = pcall(kind.read, i, store)
+            if not ok then run.errors = run.errors + 1 end
+        else
+            run.skips[verdict] = (run.skips[verdict] or 0) + 1
+        end
+        run.i = i + 1
     end
-    run.i = last + 1
     if run.i > run.total then finish("done") end
 end)
 
@@ -191,7 +211,7 @@ function W.register(kind)
     kinds[#kinds + 1] = kind
     CaptureWalk.register({
         id = kind.id, title = kind.title, native = true, shape = kind.shape,
-        unavailableText = kind.unavailableText,
+        unavailableText = kind.unavailableText, skipCounts = kind.skipCounts,
         list = function() return kind.available() and "native" or nil end,
         api = {
             start = function() W.start(kind) end,
@@ -227,6 +247,18 @@ function W.history(kind, prior)
     return ids[#ids] or 0, maxGap
 end
 
+-- Walking seconds of the running walk (banked time plus the open segment), combat and
+-- operator pauses excluded; 0 with no walk.
+function W.activeSeconds()
+    if not run then return 0 end
+    return run.banked + (run.segment and (now() - run.segment) or 0)
+end
+
+-- True while `kind` is the walk that is running or paused.
+function W.isRunning(kind)
+    return run ~= nil and run.kind == kind and (run.state == "running" or run.state == "paused")
+end
+
 -- One walk at a time across both engines: the item walk reports its own activity here.
 function W.busy()
     if W.itemActive and W.itemActive() then return true end
@@ -245,7 +277,7 @@ function W.start(kind)
             data = {}, count = 0 }
     end
     run = { kind = kind, i = 1, total = total, state = "running", banked = 0,
-            captured = 0, errors = 0 }
+            captured = 0, errors = 0, skips = {} }
     if kind.idRange then
         local floor, gap = W.history(kind, prior)
         run.idRange, run.floor, run.gapLimit = true, floor, gap
@@ -290,7 +322,7 @@ function W.state(kind)
     return {
         state = state, total = run.total, finished = math.min(run.i - 1, run.total),
         remaining = math.max(run.total - (run.i - 1), 0), captured = run.captured,
-        alreadyStored = run.captured, activeSeconds = active, skipped = {},
+        alreadyStored = run.captured, activeSeconds = active, skipped = copy(run.skips) or {},
         errors = run.errors,
         noAnswer = run.idRange and run.floor == 0 and run.lastHit == 0 or false,
         lastId = run.i - 1,
@@ -669,16 +701,71 @@ end
 -- or not (ADR 0382 D8; the in-game counterpart of the --legacy-trees extract). Shape 2: each
 -- rank's text is the tooltip library's mapped lines, texts[rank + 1], a hole where the
 -- answer was secret, empty or malformed.
+-- ADR 0582: an entry is read once its definition spell is cached (the text of a trait tooltip
+-- is the spell's description). `ready` holds an uncached entry, and the entries after it, for
+-- up to SPELL_WAIT_SECONDS of walking time; a refused or silent spell skips the entry under
+-- "spell".
 do
+    local SPELL_WAIT_SECONDS = 5
     local entries
-    W.register({
+    local requested, refused, hold = {}, {}, nil   -- hold = { spell, since }
+    local kind
+
+    -- Resolves the entry's trait entry, definition and spell once; `ready` and `read` share it.
+    local function resolve(e)
+        if e.resolved then return e end
+        e.resolved = true
+        e.entryInfo = first("C_Traits.GetEntryInfo", e.configId, e.entryId)
+        if type(e.entryInfo) == "table" and e.entryInfo.definitionID then
+            e.definition = first("C_Traits.GetDefinitionInfo", e.entryInfo.definitionID)
+            if type(e.definition) == "table" then e.spellId = e.definition.spellID end
+        end
+        return e
+    end
+
+    local function definitionSpell(e)
+        local spellId = resolve(e).spellId
+        if type(spellId) == "number" then return spellId end
+    end
+
+    local function ready(i)
+        if i == 1 then return "go" end
+        local spell = definitionSpell(entries[i - 1])
+        if not spell then return "go" end
+        local okC, cached = pcall(C_Spell.IsSpellDataCached, spell)
+        if okC and cached then hold = nil; return "go" end
+        if refused[spell] then hold = nil; return "spell" end
+        if not requested[spell] then
+            requested[spell] = true
+            pcall(C_Spell.RequestLoadSpellData, spell)
+        end
+        if not (hold and hold.spell == spell and hold.entry == i) then
+            hold = { spell = spell, entry = i, since = W.activeSeconds() }
+        end
+        if W.activeSeconds() - hold.since >= SPELL_WAIT_SECONDS then hold = nil; return "spell" end
+        return "wait"
+    end
+
+    local loads = CreateFrame("Frame")
+    pcall(loads.RegisterEvent, loads, "SPELL_DATA_LOAD_RESULT")
+    loads:SetScript("OnEvent", function(_, _, spell, success)
+        if success ~= false or isSecret(spell) or type(spell) ~= "number" then return end
+        if hold and hold.spell == spell and requested[spell] and W.isRunning(kind) then
+            refused[spell] = true
+        end
+    end)
+
+    kind = {
         id = "legacy_trees", title = "Legacy trees and node text", shape = 2, batch = 2,
+        skipCounts = true, ready = ready,
         available = function()
             return type(Constants) == "table" and type(Constants.LegacyConsts) == "table"
                 and has("C_Traits.GetTreeNodes") and has("C_TooltipInfo.GetTraitEntry")
+                and has("C_Spell.IsSpellDataCached") and has("C_Spell.RequestLoadSpellData")
         end,
         prepare = function()
             entries = {}
+            requested, refused, hold = {}, {}, nil
             local consts = Constants.LegacyConsts
             local walk = root().walks
             local nodes = {}
@@ -715,12 +802,7 @@ do
                 return
             end
             local e = entries[i - 1]
-            local ei = first("C_Traits.GetEntryInfo", e.configId, e.entryId)
-            local di, spellId
-            if type(ei) == "table" and ei.definitionID then
-                di = first("C_Traits.GetDefinitionInfo", ei.definitionID)
-                if type(di) == "table" then spellId = di.spellID end
-            end
+            local ei, di, spellId = resolve(e).entryInfo, e.definition, e.spellId
             local maxRanks = (type(ei) == "table" and tonumber(ei.maxRanks)) or e.maxRanks
             local texts = {}
             for rank = 0, maxRanks do
@@ -733,7 +815,8 @@ do
                 maxRanks = maxRanks, texts = texts,
             })
         end,
-    })
+    }
+    W.register(kind)
 end
 
 -- ── kind: Legacy Challenge definitions ────────────────────────────────────────
