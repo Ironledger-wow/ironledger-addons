@@ -1,0 +1,15 @@
+{
+  "_about": "In-game measurement on the World of Warcraft: Forever launch client (product wowf, build 1.60.1.71139), 2026-12-02, for ADR 0490 D4, by operator /run lines, read-only. isCraftingReagent is C_Item.GetItemInfo's 17th return (Blizzard_APIDocumentationGenerated/ItemDocumentation.lua, GetItemInfo returns). Murloc Eye was not in the item cache on the first two reads, which returned nothing; the third waited on Item:CreateFromItemID(730):ContinueOnItemLoad (Blizzard_ObjectAPI/Mainline/Item.lua:330).",
+  "product": "wowf",
+  "build": "1.60.1.71139",
+  "calls": {
+    "first": "for _,i in ipairs({730,6948}) do print(i, select(17, C_Item.GetItemInfo(i))) end",
+    "loaded": "Item:CreateFromItemID(730):ContinueOnItemLoad(function() print(730, select('#', C_Item.GetItemInfo(730)), select(17, C_Item.GetItemInfo(730))) end)"
+  },
+  "readings": [
+    {"item_id": 730, "name": "Murloc Eye", "tooltip_marks_crafting_reagent": true, "return_count": 18, "isCraftingReagent": true},
+    {"item_id": 6948, "name": "Hearthstone", "tooltip_marks_crafting_reagent": false, "isCraftingReagent": false}
+  ],
+  "uncached_read": "GetItemInfo(730) returned no values on two reads before the item loaded, so select(17, ...) printed nothing; an absent answer, not false.",
+  "verdict": "true then false, as D4 requires: ADR 0490 accepted."
+}
