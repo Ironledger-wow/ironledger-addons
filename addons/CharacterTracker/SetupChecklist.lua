@@ -1,4 +1,4 @@
--- CharacterTracker setup checklist (ADR 0555).
+-- CharacterTracker setup checklist (ADR 0555, amended by ADR 0557).
 --
 -- Once per login and once per /reload, 6 s after the PLAYER_ENTERING_WORLD that carries
 -- isInitialLogin or isReloadingUi (never a zone change), eight checks read the client directly
@@ -11,8 +11,14 @@
 --   6. max camera distance not at 2.0    cameraDistanceMaxZoomFactor CVar below 2.0
 --   7. auto loot off                     autoLootDefault CVar is "0"
 --   8. damage meter off                  damageMeterEnabled CVar is "0"
--- A check whose call is absent, errors or answers nothing usable lists nothing. Nothing is
--- written to SavedVariables; the window is a snapshot, read once and never updated while open.
+-- A check whose call is absent, errors or answers nothing usable lists nothing. The window is a
+-- snapshot, read once and never updated while open (ADR 0557 amends three things):
+--   * it lists what FAILS under "To do" and what PASSES under "Done", each line bulleted;
+--   * it is movable by a left-button drag, and the place it is dropped is saved at the root of
+--     CharacterTrackerDB (setupWindow), never inside a character entry;
+--   * a "Bank alt" checkbox marks the character (entry ["bankAlt"] = {ts, on}); a marked
+--     character never opens the window at login or reload. /chartracker setup clears the mark
+--     and shows the window at once.
 
 local _, ns = ...
 
@@ -36,6 +42,7 @@ local function checkEquipmentSet()
     local ok, n = pcall(C_EquipmentSet.GetNumEquipmentSets)
     n = ok and ns.cleanNumber(n) or nil
     if n == 0 then return "No equipment set saved" end
+    if n then return nil, "Equipment set saved" end
 end
 
 local function checkMacro()
@@ -43,6 +50,7 @@ local function checkMacro()
     local ok, _, mine = pcall(GetNumMacros)   -- 2nd return: this character's own macros
     mine = ok and ns.cleanNumber(mine) or nil
     if mine == 0 then return "No macro saved for this character" end
+    if mine then return nil, "Macro saved for this character" end
 end
 
 local function checkEditMode()
@@ -65,6 +73,7 @@ local function checkEditMode()
         isPreset = type(layout) ~= "table" or layout.layoutType == preset
     end
     if isPreset then return "Edit Mode is on a preset layout" end
+    return nil, "Edit Mode is on a saved layout"
 end
 
 -- The class talent pool's unspent count: the greatest currencyInfos[1].quantity any of the
@@ -96,6 +105,7 @@ end
 local function checkTalents()
     local q = classPoolQuantity()
     if q and q > 0 then return plural(q, "unspent talent point", "unspent talent points") end
+    if q then return nil, "No unspent talent points" end
 end
 
 local function checkLegacy()
@@ -103,31 +113,64 @@ local function checkLegacy()
     local ok, q = pcall(ns.legacyPoolQuantity)
     q = ok and ns.cleanNumber(q) or nil
     if q and q > 0 then return plural(q, "unspent Legacy point", "unspent Legacy points") end
+    if q then return nil, "No unspent Legacy points" end
 end
 
 local function checkCamera()
     local v = cvarNumber("cameraDistanceMaxZoomFactor")
     if v ~= nil and v < CAMERA_MAX then return "Max camera distance is not all the way out" end
+    if v ~= nil then return nil, "Max camera distance is all the way out" end
 end
 
 local function checkAutoLoot()
-    if cvarNumber("autoLootDefault") == 0 then return "Auto loot is off" end
+    local v = cvarNumber("autoLootDefault")
+    if v == 0 then return "Auto loot is off" end
+    if v ~= nil then return nil, "Auto loot is on" end
 end
 
 local function checkDamageMeter()
-    if cvarNumber("damageMeterEnabled") == 0 then return "Damage meter is off" end
+    local v = cvarNumber("damageMeterEnabled")
+    if v == 0 then return "Damage meter is off" end
+    if v ~= nil then return nil, "Damage meter is on" end
 end
 
 local CHECKS = { checkEquipmentSet, checkMacro, checkEditMode, checkTalents, checkLegacy,
                  checkCamera, checkAutoLoot, checkDamageMeter }
 
-local function failingLines()
-    local lines = {}
+-- Both lists in check order: the lines that fail and the lines that pass. A check that did not
+-- run (call absent, errored, no usable answer) is in neither.
+local function evaluate()
+    local failing, passing = {}, {}
     for _, check in ipairs(CHECKS) do
-        local ok, line = pcall(check)
-        if ok and type(line) == "string" then lines[#lines + 1] = line end
+        local ok, line, pass = pcall(check)
+        if ok and type(line) == "string" then
+            failing[#failing + 1] = line
+        elseif ok and type(pass) == "string" then
+            passing[#passing + 1] = pass
+        end
     end
-    return lines
+    return failing, passing
+end
+
+local BULLET = "\226\128\162 "    -- U+2022 and a space, as UTF-8
+local LINE_H = 14
+
+local function bulleted(lines)
+    local out = {}
+    for i, l in ipairs(lines) do out[i] = BULLET .. l end
+    return table.concat(out, "\n")
+end
+
+-- The character's bank-alt mark (entry ["bankAlt"] = {ts, on}); false when never recorded.
+local function isMarked()
+    local ok, c = pcall(ns.entry)
+    local m = ok and type(c) == "table" and c["bankAlt"] or nil
+    return type(m) == "table" and m["on"] == true
+end
+
+local function setMark(on)
+    local ok, c = pcall(ns.entry)
+    if ok and type(c) == "table" then c["bankAlt"] = { ts = time(), on = on and true or false } end
 end
 
 local frame
@@ -137,8 +180,35 @@ local function ensureFrame()
                         "BasicFrameTemplateWithInset")
     if not ok then f = CreateFrame("Frame", "CharacterTrackerSetupFrame", UIParent) end
     f:SetSize(320, 220)
-    f:SetPoint("CENTER", UIParent, "CENTER", 0, 80)
+    -- the place the operator last dropped it (CharacterTrackerDB.setupWindow), else 0555's
+    local saved = type(CharacterTrackerDB) == "table" and CharacterTrackerDB["setupWindow"] or nil
+    if type(saved) == "table" and type(saved.point) == "string"
+       and type(saved.relativePoint) == "string"
+       and type(saved.x) == "number" and type(saved.y) == "number" then
+        f:ClearAllPoints()
+        f:SetPoint(saved.point, UIParent, saved.relativePoint, saved.x, saved.y)
+    else
+        f:SetPoint("CENTER", UIParent, "CENTER", 0, 80)
+    end
     f:SetFrameStrata("DIALOG")
+    -- drag by the left button, the pattern Blizzard_RaidUI.xml (RegisterForDrag("LeftButton"),
+    -- StartMoving in OnDragStart, StopMovingOrSizing in OnDragStop) and Blizzard_QuickKeybind.lua
+    -- (StartMoving :248, StopMovingOrSizing :252) use
+    f:SetMovable(true)
+    f:EnableMouse(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetClampedToScreen(true)
+    f:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    f:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        local point, _, relativePoint, x, y = self:GetPoint(1)
+        if type(point) == "string" and type(relativePoint) == "string"
+           and type(x) == "number" and type(y) == "number" then
+            CharacterTrackerDB = CharacterTrackerDB or { ["chars"] = {} }
+            CharacterTrackerDB["setupWindow"] = { point = point, relativePoint = relativePoint,
+                                                  x = x, y = y }
+        end
+    end)
     -- the template's own title-bar text (BaseBasicFrameTemplate's TitleText,
     -- Blizzard_UIPanelTemplates/Mainline/UIPanelTemplates.xml), else one of our own
     local title = rawget(f, "TitleText")   -- a parentKey field; never an inherited lookup
@@ -148,13 +218,43 @@ local function ensureFrame()
     end
     title:SetText("Character setup")
     f.Title = title
+
+    local todo = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    todo:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -32)
+    todo:SetJustifyH("LEFT")
+    todo:SetText("To do")
+    f.TodoHeading = todo
     f.Lines = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    f.Lines:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -36)
+    f.Lines:SetPoint("TOPLEFT", todo, "BOTTOMLEFT", 0, -4)
     f.Lines:SetPoint("RIGHT", f, "RIGHT", -16, 0)
     f.Lines:SetJustifyH("LEFT")
+    local done = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    done:SetPoint("TOPLEFT", f.Lines, "BOTTOMLEFT", 0, -8)
+    done:SetJustifyH("LEFT")
+    done:SetText("Done")
+    f.DoneHeading = done
+    f.Passing = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    f.Passing:SetPoint("TOPLEFT", done, "BOTTOMLEFT", 0, -4)
+    f.Passing:SetPoint("RIGHT", f, "RIGHT", -16, 0)
+    f.Passing:SetJustifyH("LEFT")
+    f.Passing:SetTextColor(0.1, 1.0, 0.1)    -- the client's own green
+
+    -- "Bank alt": a CheckButton from UICheckButtonTemplate
+    -- (Blizzard_SharedXML/Shared/Button/CheckButtonTemplates.xml); its template text sits at
+    -- LEFT of RIGHT, -2, 0, so the label is one of our own anchored the same way
+    local box = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
+    box:SetSize(24, 24)
+    box:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 12, 10)
+    local label = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    label:SetPoint("LEFT", box, "RIGHT", -2, 0)
+    label:SetText("Bank alt")
+    box:SetScript("OnClick", function(self) setMark(self:GetChecked() == true) end)
+    f.BankAlt = box
+    f.BankAltLabel = label
+
     f.CloseButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
     f.CloseButton:SetSize(80, 22)
-    f.CloseButton:SetPoint("BOTTOM", f, "BOTTOM", 0, 12)
+    f.CloseButton:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 12)
     f.CloseButton:SetText("Close")
     f.CloseButton:SetScript("OnClick", function() f:Hide() end)
     f:Hide()
@@ -162,16 +262,57 @@ local function ensureFrame()
     return f
 end
 
-local function showChecklist()
-    local lines = failingLines()
-    if #lines == 0 then return end
+-- Fill one list: its heading and text shown, or both hidden and the text empty.
+local function fill(heading, text, lines)
+    if #lines == 0 then
+        text:SetText("")
+        text:Hide()
+        heading:Hide()
+    else
+        text:SetText(bulleted(lines))
+        text:Show()
+        heading:Show()
+    end
+end
+
+local function showChecklist(force)
+    local failing, passing = evaluate()
+    if not force then
+        if #failing == 0 or isMarked() then return end
+    end
     local f = ensureFrame()
-    f.Lines:SetText(table.concat(lines, "\n"))
-    f:SetHeight(60 + 16 * #lines + 40)
+    fill(f.TodoHeading, f.Lines, failing)
+    fill(f.DoneHeading, f.Passing, passing)
+    -- with no To do list, Done takes its place at the top rather than sitting below the gap
+    f.DoneHeading:ClearAllPoints()
+    if #failing > 0 then
+        f.DoneHeading:SetPoint("TOPLEFT", f.Lines, "BOTTOMLEFT", 0, -8)
+    else
+        f.DoneHeading:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -32)
+    end
+    f.BankAlt:SetChecked(isMarked())
+    local rows = #failing + #passing
+    local headings = (#failing > 0 and 1 or 0) + (#passing > 0 and 1 or 0)
+    f:SetHeight(70 + LINE_H * rows + 20 * headings + 40)
     f:Show()
 end
 
 ns.on("PLAYER_ENTERING_WORLD", function(isInitialLogin, isReloadingUi)
     if isInitialLogin ~= true and isReloadingUi ~= true then return end
-    ns.after(SETTLE_SEC, showChecklist)
+    ns.after(SETTLE_SEC, function() showChecklist(false) end)
 end)
+
+-- /chartracker (alias /ctrack): "setup" stops treating this character as a bank alt and shows
+-- the window now, even when every check passes; anything else lists the commands.
+SLASH_CHARTRACKER1 = "/chartracker"
+SLASH_CHARTRACKER2 = "/ctrack"
+SlashCmdList["CHARTRACKER"] = function(msg)
+    local word = string.lower((tostring(msg or ""):gsub("^%s+", ""):gsub("%s+$", "")))
+    if word == "setup" then
+        setMark(false)
+        showChecklist(true)
+    else
+        print("/chartracker setup: show the setup window, and stop treating this character as a bank alt")
+        print("/chartracker help: list these commands")
+    end
+end

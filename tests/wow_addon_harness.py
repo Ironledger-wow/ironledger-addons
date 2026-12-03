@@ -3220,7 +3220,11 @@ function CreateFrame(kind, name, parent, template)
         -- is byte-for-byte unaffected -- the addon's own OnClick handlers that (today)
         -- take only `self` simply ignore the extra argument, exactly as Lua does for any
         -- uncollected trailing parameter.
-        Click   = function(self, button) if self._onclick then self._onclick(self, button or "LeftButton") end end,
+        Click   = function(self, button)
+            -- a real CheckButton flips its checked state BEFORE OnClick runs (ADR 0557)
+            if self._kind == "CheckButton" then self._checked = not self._checked end
+            if self._onclick then self._onclick(self, button or "LeftButton") end
+        end,
         -- ADR 0318 -- records the RAW varargs a widget registered for
         -- (`row:RegisterForClicks("AnyUp")`, or a future "LeftButtonUp", "RightButtonUp"
         -- pair), as a Lua array table, so a spec can prove a row genuinely registered for
@@ -3232,6 +3236,22 @@ function CreateFrame(kind, name, parent, template)
         RegisterForClicks = function(self, ...) self._registeredClicks = { ... } end,
         CreateFontString = function(self) return CreateFrame("FontString") end,
         CreateTexture    = function(self) return CreateFrame("Texture") end,
+        -- ADR 0557 harness additions: a movable window's drag model (SetMovable /
+        -- RegisterForDrag / SetClampedToScreen / EnableMouse / StartMoving /
+        -- StopMovingOrSizing recorded and readable) and a CheckButton's checked state.
+        _movable = false, _dragButtons = false, _clamped = false, _mouse = false,
+        _moveStarts = 0, _moveStops = 0, _checked = false,
+        SetMovable = function(self, v) self._movable = v and true or false end,
+        IsMovable = function(self) return self._movable end,
+        RegisterForDrag = function(self, ...) self._dragButtons = { ... } end,
+        SetClampedToScreen = function(self, v) self._clamped = v and true or false end,
+        IsClampedToScreen = function(self) return self._clamped end,
+        EnableMouse = function(self, v) self._mouse = v and true or false end,
+        IsMouseEnabled = function(self) return self._mouse end,
+        StartMoving = function(self) self._moveStarts = self._moveStarts + 1 end,
+        StopMovingOrSizing = function(self) self._moveStops = self._moveStops + 1 end,
+        SetChecked = function(self, v) self._checked = v and true or false end,
+        GetChecked = function(self) return self._checked end,
     }
     setmetatable(f, _frame_mt)
     if kind == "EditBox" then MOCK_INIT_EDITBOX(f) end

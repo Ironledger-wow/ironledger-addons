@@ -88,6 +88,7 @@ end
 --   ["lootCoords"] — loot coordinate-context stream (ADR 0118; CHAT_MSG_LOOT self "loot" lines, open-world only; {ts, x, y, mapid}, coalesced ≤1/sec, append-only)
 --   ["consumables"]— consumable-use ledger                   (ADR 0122, trigger rewritten by ADR 0352; UNIT_SPELLCAST_SUCCEEDED from player, spellId→candidate-list cache-hit, a shared spell resolved by which candidate's bag count fell at the next BAG_UPDATE_DELAYED; {ts, itemId, itemName, spellId}, ring capped CONSUMABLE_BUFFER_CAP, append-only)
 --   ["destroyed"] — item-destroy event ledger                (ADR 0125/0268 D2; stashed on DELETE_ITEM_CONFIRM, committed on the DeleteCursorItem hook; {ts, itemId, name, qty}, ring capped DESTROY_BUFFER_CAP, append-only)
+--   ["bankAlt"]   — the bank-alt mark                          (ADR 0557; the setup window's "Bank alt" checkbox and /chartracker setup; {ts, on}, latest-wins, written only on a change)
 --   ["crafts"]    — craft-cast ledger, spell id keyed          (ADR 0121/0268 D1; UNIT_SPELLCAST_SUCCEEDED from player; {ts, spellId, profession} — profession read live, spellId resolved against the seeded craft_spell map by INGEST, not the addon; ring capped CRAFT_BUFFER_CAP, append-only; v50 PLAYER_LOGIN prunes pre-0268 poisoned entries)
 --   ["groupSessions"]— world group-formation episode ledger    (ADR 0128; always-on GROUP_ROSTER_UPDATE, open-world only (not in any instance); {startTs, endTs, zone, members=[{guid,name,class,level,self}]}, ring capped GROUP_SESSION_CAP, append-only)
 --   ["skill_events"]— per-point skill-up event stream            (ADR 0116; CHAT_MSG_SKILL primary + SKILL_LINES_CHANGED diff safety net; {ts, skill, level}, ring capped SKILL_EVENT_CAP, append-only)
@@ -196,7 +197,8 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 122  -- ADR 0487: each disenchant is recorded when it happens (the "disenchants" section)
+local SCHEMA_VERSION = 123  -- ADR 0557: a character can be marked a bank alt (the "bankAlt" section)
+-- (122) ADR 0487: each disenchant is recorded when it happens (the "disenchants" section)
 -- (121) ADR 0481: each capture carries the realm id (a blank realm name is still written)
 -- (120) ADR 0465: each Legacy reading records the pool it was read in (hardcore)
 -- (119) ADR 0462 D7: an auction purchase records the vendor's price at the moment of the buy (vendorPrice)

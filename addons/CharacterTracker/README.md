@@ -193,21 +193,32 @@ backtest/log path.
 
 At every login and every `/reload` (never a zone change), 6 seconds after entering the world,
 CharacterTracker checks eight setup items against the client and, when at least one is missing,
-shows a **Character setup** window listing only the ones that fail, with one **Close** button.
-The checks are read once, never stored to SavedVariables, and the window does not update while
-open: a fix shows at the next login or reload. A check whose game call is unavailable or gives no
-usable answer lists nothing.
+shows a **Character setup** window with one **Close** button. The window has two lists, each
+line bulleted: **To do** holds the items that fail and **Done** (in green) the ones that pass; a
+list with nothing in it is left out with its heading. The checks are read once, never stored to
+SavedVariables, and the window does not update while open: a fix shows at the next login or
+reload. A check whose game call is unavailable or gives no usable answer is in neither list.
 
-| Check | Fails when | Line shown |
-| --- | --- | --- |
-| Equipment set | no equipment set is saved | No equipment set saved |
-| Macro | this character has no macro of its own (account macros do not count) | No macro saved for this character |
-| Edit Mode layout | the active layout is a preset | Edit Mode is on a preset layout |
-| Class talent points | the class talent pool has points to spend | N unspent talent points |
-| Legacy points | the Legacy pool has points to spend | N unspent Legacy points |
-| Camera distance | the max camera distance is below its 2.0 maximum | Max camera distance is not all the way out |
-| Auto loot | the auto loot default is off | Auto loot is off |
-| Damage meter | the damage meter is off | Damage meter is off |
+Drag the window with the left mouse button; it stays where you drop it, at every later login.
+
+**Bank alt** checkbox: tick it on a character that only holds items and the window never opens
+for that character at login or reload, whatever fails. Untick it to bring the window back.
+
+| Command | What it does |
+| --- | --- |
+| `/chartracker setup` (or `/ctrack setup`) | shows the setup window now, even when every check passes, and stops treating the character as a bank alt |
+| `/chartracker help` (or anything else) | lists these commands in chat |
+
+| Check | Fails when | To do line | Done line |
+| --- | --- | --- | --- |
+| Equipment set | no equipment set is saved | No equipment set saved | Equipment set saved | |
+| Macro | this character has no macro of its own (account macros do not count) | No macro saved for this character | Macro saved for this character | |
+| Edit Mode layout | the active layout is a preset | Edit Mode is on a preset layout | Edit Mode is on a saved layout | |
+| Class talent points | the class talent pool has points to spend | N unspent talent points | No unspent talent points | |
+| Legacy points | the Legacy pool has points to spend | N unspent Legacy points | No unspent Legacy points | |
+| Camera distance | the max camera distance is below its 2.0 maximum | Max camera distance is not all the way out | Max camera distance is all the way out | |
+| Auto loot | the auto loot default is off | Auto loot is off | Auto loot is on | |
+| Damage meter | the damage meter is off | Damage meter is off | Damage meter is on | |
 
 ## Install (manual)
 
