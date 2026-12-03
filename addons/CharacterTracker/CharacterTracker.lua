@@ -197,7 +197,8 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 123  -- ADR 0557: a character can be marked a bank alt (the "bankAlt" section)
+local SCHEMA_VERSION = 124  -- ADR 0580: the logout session sample carries the live XP reading (xpBar triple + newest rest reading)
+-- (123) ADR 0557: a character can be marked a bank alt (the "bankAlt" section)
 -- (122) ADR 0487: each disenchant is recorded when it happens (the "disenchants" section)
 -- (121) ADR 0481: each capture carries the realm id (a blank realm name is still written)
 -- (120) ADR 0465: each Legacy reading records the pool it was read in (hardcore)
@@ -2555,6 +2556,26 @@ local function captureLootCoord(msg)
     ns.ringAppend("lootCoords", { ["ts"] = now, ["x"] = x, ["y"] = y, ["mapid"] = mapid }, LOOT_BUFFER_CAP)
 end
 
+-- The newest LIVE rest reading of this load (ADR 0580 D1): { rested, resting, reststate },
+-- overwritten by every valid session sample and by the rest/XP events below, but only while
+-- UnitXPMax("player") > 0 (a teardown-time event never poisons it). In memory only; nil
+-- until a reading is taken this load.
+local liveRest = nil
+
+-- The rest triple, with appendSession's own coercions.
+local function readRest()
+    return {
+        ["rested"]    = (GetXPExhaustion and GetXPExhaustion()) or 0,
+        ["resting"]   = (IsResting and IsResting()) and 1 or 0,
+        ["reststate"] = GetRestState and GetRestState(),
+    }
+end
+
+-- Record a live rest reading from an event, only when the XP bar is readable right now.
+local function recordLiveRest()
+    if (UnitXPMax and UnitXPMax("player") or 0) > 0 then liveRest = readRest() end
+end
+
 -- Append one session sample. No-op until /played is known (the login request fills it
 -- a beat later). Coalesce to <=1 row per second (PK granularity), last value wins.
 local function appendSession()
@@ -2574,22 +2595,27 @@ local function appendSession()
     if last and (last["lvl"] or 0) > lvl then
         lvl = last["lvl"]
     end
-    -- Guard the logout/reload zero read: UnitXP/UnitXPMax return 0 during teardown (the
-    -- PLAYER_LOGOUT anchor) — the same spurious-0 the money facet guards in appendMoney.
-    -- At the level cap xpmax is legitimately 0, so only carry the last real xp/xpmax
-    -- forward BELOW the cap, and only when a non-zero xpmax is already on record.
+    -- Guard the logout/reload zero read (ADR 0093, restated by ADR 0580): UnitXP/UnitXPMax
+    -- return 0 during teardown (the PLAYER_LOGOUT anchor). At the level cap xpmax is
+    -- legitimately 0, so the guard acts only BELOW the cap. On such an invalid read the
+    -- level/xp/xpmax come as ONE triple from the persisted xpBar (the newest live XP-bar
+    -- reading, ADR 0444), never from the previous session sample, which can be hours stale.
     local maxLevel = (GetMaxPlayerLevel and GetMaxPlayerLevel()) or 60
-    -- Rested-XP pool + rest state (ADR 0133). Read before the carry-forward guard so
-    -- the guard can overwrite them from `last` when it fires (teardown zero-read).
-    local rested    = (GetXPExhaustion and GetXPExhaustion()) or 0
-    local resting   = (IsResting and IsResting()) and 1 or 0
-    local reststate = GetRestState and GetRestState()
-    if xpmax == 0 and lvl < maxLevel and last and (last["xpmax"] or 0) > 0 then
-        xp, xpmax = last["xp"], last["xpmax"]
-        -- Also carry the rested fields forward so the logout row is internally consistent.
-        rested   = last["rested"]   or rested
-        resting  = last["resting"]  or resting
-        reststate = last["reststate"] or reststate
+    local rest = readRest()
+    local rested, resting, reststate = rest["rested"], rest["resting"], rest["reststate"]
+    if xpmax == 0 and lvl < maxLevel then
+        local bar = c["xpBar"]
+        if type(bar) == "table" and type(bar["level"]) == "number" and type(bar["xp"]) == "number"
+           and type(bar["max"]) == "number" and bar["max"] > 0 then
+            lvl, xp, xpmax = bar["level"], bar["xp"], bar["max"]
+        end
+        -- The rest fields come from the newest live reading of this load, so the logout
+        -- row is internally consistent; no reading this load -> the raw reads stand.
+        if liveRest then
+            rested, resting, reststate = liveRest["rested"], liveRest["resting"], liveRest["reststate"]
+        end
+    else
+        liveRest = rest
     end
     -- Resting location (ADR 0097) with a carry-forward guard mirroring the xp guard
     -- above: the logout sample is the "last seen" anchor, but coords read nil during
@@ -6930,4 +6956,11 @@ do
     -- nothing else fired, so a quiet session still densifies the playtime series. Uses the
     -- cached /played + elapsed (no RequestTimePlayed → no recurring "time played" chat spam).
     ns.ticker(SESSION_HEARTBEAT_SEC, function() appendSession() end)
+    -- ADR 0580 D1: the live rest readings the logout sample falls back on.
+    ns.on("PLAYER_XP_UPDATE", function(unit)
+        if unit ~= nil and unit ~= "player" then return end
+        recordLiveRest()
+    end)
+    ns.on("UPDATE_EXHAUSTION", recordLiveRest)
+    ns.on("PLAYER_UPDATE_RESTING", recordLiveRest)
 end
