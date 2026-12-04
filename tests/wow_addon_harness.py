@@ -3393,6 +3393,10 @@ function CreateFrame(kind, name, parent, template)
         SetColorTexture = function(self, r, g, b, a) self._colorTexture = { r, g, b, a } end,
         SetFrameStrata = function(self, s) self._strata = s end,
         GetFrameStrata = function(self) return self._strata end,
+        -- ADR 0628: a frame's level, recorded so a spec can see what draws over what (the client
+        -- gives every frame a numeric level; 1 stands in for an unset one).
+        SetFrameLevel  = function(self, n) self._frameLevel = n end,
+        GetFrameLevel  = function(self) return rawget(self, "_frameLevel") or 1 end,
         GetRect = function(self)
             if MOCK.rects then return MOCK_RESOLVE_RECT(self) end
             return _noop
@@ -12024,11 +12028,16 @@ end
         self.fire("SCREENSHOT_FAILED")
         self.flush_timers()
 
-    def stage_character_frame(self):
+    def stage_character_frame(self, close_level: int = 510):
         """Create the client's ``CharacterFrame`` (hidden, a child of ``UIParent``), as Forever
         loads it before any addon runs. Call after boot and before login; returns the frame."""
         cf = self.g.CreateFrame("Frame", "CharacterFrame", self.g.UIParent)
         cf.Hide(cf)
+        # Its close button sits above the window's border art (the client's NineSlice is level 500
+        # and CloseButton 510 on Forever, measured 2026-12-04).
+        close = self.g.CreateFrame("Button", "CharacterFrameCloseButton", cf)
+        close.SetFrameLevel(close, close_level)
+        cf.CloseButton = close
         return cf
 
     def press_photo_button(self) -> None:

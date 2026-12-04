@@ -133,7 +133,7 @@ local function pollBody(mine)
         shoot("body")
         return
     end
-    C_Timer.After(POLL_SEC, function() pollBody(mine) end)
+    ns.after(POLL_SEC, pollBody, mine)
 end
 
 local function onSucceeded()
@@ -176,6 +176,10 @@ local function makeButton()
     b:SetSize(22, 22)
     -- beside the window's close button, on its title bar (Camelot/CharacterFrame.xml:405)
     b:SetPoint("TOPRIGHT", CharacterFrame, "TOPRIGHT", -34, -4)
+    -- The window's border art (its NineSlice, level 500 on Forever) draws over a plain child,
+    -- so the button takes the close button's level and draws with the window's own controls.
+    local close = CharacterFrame.CloseButton
+    if close then b:SetFrameLevel(close:GetFrameLevel()) end
     b:SetNormalAtlas(ICON_ATLAS)
     b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
     b:SetScript("OnClick", press)
