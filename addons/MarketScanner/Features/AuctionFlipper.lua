@@ -2002,6 +2002,11 @@ end
 -- always from the staged figures), and Price each / Profit each follow the cheapest
 -- listing still held (first in scan order on a tie).
 refreshModernRow = function(row)
+    -- A listing with no units left is dropped (ADR 0621 D5: the row holds the live auctions
+    -- that remain).
+    for idx = #row.listings, 1, -1 do
+        if row.listings[idx].remaining <= 0 then table.remove(row.listings, idx) end
+    end
     local units, total = 0, 0
     for _, l in ipairs(row.listings) do
         if l.remaining > 0 then
@@ -2378,6 +2383,20 @@ local function removeGoneRow(rowKey)
     if name then modern.goneNotice = { name = name } end
 end
 
+-- ADR 0621 D2 -- replace the row's listings wholesale by those a live answer holds and
+-- recompute its figures. The row keeps its place in the list (D6). Returns false when the
+-- row is not on the board.
+local function rebuildRowListings(rowKey, listings)
+    for _, row in ipairs(AuctionFlipper.candidates or {}) do
+        if row.rowKey == rowKey then
+            row.listings = listings
+            refreshModernRow(row)
+            return true
+        end
+    end
+    return false
+end
+
 -- Retire a LANDED purchase off `itemId`'s row, found BY IDENTITY (never by a
 -- remembered index, which the live browse's own churn could have shifted) -- the
 -- same "retire by identity" discipline as the legacy arm's own
@@ -2387,7 +2406,7 @@ end
 -- by `unitsBought` -- a commodity buy's confirmed quantity, an item buy one
 -- auction's own units -- rather than always by one. The row disappears once its
 -- count reaches zero (or below, defensively), with no rescan either way.
-local function retireModernRow(rowKey, unitsBought)
+local function retireModernRow(rowKey, unitsBought, buyout)
     local rows = AuctionFlipper.candidates
     if type(rows) ~= "table" then return end
     local bought = unitsBought or 1
@@ -2395,10 +2414,24 @@ local function retireModernRow(rowKey, unitsBought)
         local row = rows[idx]
         if row and row.rowKey == rowKey then
             if type(row.quantity) == "number" and row.quantity - bought > 0 then
-                takeUnitsOffRow(row, bought)
+                -- ADR 0621 D5 -- an item buy takes its unit off the listing of the auction
+                -- it bought (the one holding that buyout); a commodity buy, or an item buy
+                -- whose auction a later answer has already replaced, takes the cheapest.
+                local match
+                if buyout then
+                    for _, l in ipairs(row.listings) do
+                        if l.remaining > 0 and l.buyoutPerUnit == buyout then match = l break end
+                    end
+                end
+                if match then
+                    match.remaining = match.remaining - 1
+                    refreshModernRow(row)
+                else
+                    takeUnitsOffRow(row, bought)
+                end
             else
-                table.remove(rows, idx)
-                syncModernSelection()
+                -- ADR 0621 D5/D4 -- nothing left: the row leaves, remembered as gone, named.
+                removeGoneRow(rowKey)
             end
             return
         end
@@ -2628,9 +2661,10 @@ local function requestLookup(step)
     sendLookup(step)
 end
 
--- A click on an item row (ADR 0613 D4/D6): the clicked row becomes the row being looked up,
--- whatever lookup was running, and its first request is the browse for its base name.
-local function beginLookup(desc)
+-- A click on a row (ADR 0613 D4/D6): the clicked row becomes the row being looked up,
+-- whatever lookup was running, and its first request is the browse for its base name, or,
+-- for a known commodity (ADR 0621 D1), the search itself with the row's item key.
+local function beginLookup(desc, step, matchKey)
     modern.priceChangedNotice = false
     modern.removedNotice = nil
     modern.goneNotice = nil
@@ -2640,8 +2674,9 @@ local function beginLookup(desc)
     setModernSelection(desc.rowKey)
     clearOutcome()
     modern.itemKey = nil
-    modern.lookup = { desc = desc, step = "browse" }
-    requestLookup("browse")
+    step = step or "browse"
+    modern.lookup = { desc = desc, step = step, matchKey = matchKey }
+    requestLookup(step)
 end
 
 -- Is a browse or page request of the current lookup sent and unanswered?
@@ -2706,7 +2741,7 @@ end
 
 -- R10 -- "the row is the button: click, buy, click, buy". A row's FIRST click
 -- (or any click while its row is not yet current) takes that row's own first step
--- (a browse then a search, or -- R10 item 4 -- a direct commodity Start for a KNOWN
+-- (a browse then a search, or -- ADR 0621 D1 -- a direct search for a KNOWN
 -- commodity kind); every FURTHER click on the SAME row, once its results are current, buys
 -- or advances the quote directly through executeModern() -- the SAME judgment
 -- Execute()/the Buy button already perform, never a second copy of it. Clicking a
@@ -2740,29 +2775,16 @@ local function onRowClickModern(i)
     -- step.
     cancelOutstandingQuote()
 
-    -- R10 item 4: a row with a KNOWN commodity kind skips the lookup entirely and
-    -- starts the purchase straight from the scan's own profitable units (D4a),
-    -- through the SAME commodity-start step executeModern() already performs --
-    -- the single staged listing's own (per-unit price, unit count) stands in for
-    -- the live price tiers a search answer would otherwise carry.
+    -- ADR 0621 D1: a row with a KNOWN commodity kind searches directly with its item key
+    -- (a commodity has no variants to browse for); its answer rebuilds the row.
     if itemKind[c.itemId] == true then
-        modern.priceChangedNotice = false
-        modern.removedNotice = nil
-        modern.goneNotice = nil
-        abandonLookup()
-        setCurrentRow(rowDescriptor(c))
-        setModernSelection(c.rowKey)
-        clearOutcome()
-        modern.kind = "commodity"
-        modern.tiers = { { unitPrice = c.buyoutTotal, quantity = c.quantity } }
-        modern.lines = commodityLines(c.itemId, modern.tiers)
-        modern.itemKey = nil
-        executeModern()
+        beginLookup(rowDescriptor(c), "search", C_AuctionHouse.MakeItemKey(c.itemId, c.itemLevel, c.itemSuffix))
+        refreshWindow()
         return
     end
 
     -- Every other row (a known-false kind, or still unknown) takes the item path's first
-    -- step: browse for it, exactly as D4-D6 provide. A row whose kind is still unknown
+    -- step: browse for it, exactly as 0613 D4-D6 provide. A row whose kind is still unknown
     -- learns it from the item search's own answer.
     beginLookup(rowDescriptor(c))
     refreshWindow()
@@ -2829,6 +2851,13 @@ local function onCommoditySearchResultsUpdated(itemID)
     modern.itemArmed = nil
     local n = C_AuctionHouse.GetNumCommoditySearchResults(itemID)
     local tiers = {}
+    -- ADR 0621 D2/D3 -- the row's listings become this answer's tiers strictly below the
+    -- row's vendor price, one listing per tier, whatever the gold covers.
+    local listings = {}
+    local rowVendor = MarketScanner.GetVendorPrice(itemID)
+    for _, row in ipairs(AuctionFlipper.candidates or {}) do
+        if row.rowKey == rowKey then rowVendor = row.vendorPrice or rowVendor break end
+    end
     for i = 1, n do
         local r = C_AuctionHouse.GetCommoditySearchResultInfo(itemID, i)
         -- ADR 0322 R9 -- a tier carrying the operator's own (or account-wide) stock
@@ -2836,20 +2865,28 @@ local function onCommoditySearchResultsUpdated(itemID)
         -- deprioritized: it is not this addon's to buy out from under itself.
         if r and not r.containsOwnerItem and not r.containsAccountItem then
             tiers[#tiers + 1] = { unitPrice = r.unitPrice, quantity = r.quantity }
+            local units, price = r.quantity or 0, r.unitPrice
+            if rowVendor and price and price > 0 and price < rowVendor and units > 0 then
+                local margin = rowVendor - price
+                listings[#listings + 1] = {
+                    stagedUnits = units, remaining = units,
+                    buyoutTotal = price * units, stagedMargin = margin * units,
+                    buyoutPerUnit = price, unitMargin = margin,
+                }
+            end
         end
     end
     modern.tiers = tiers
     modern.lines = commodityLines(itemID, tiers)
 
-    -- ADR 0323 R8 -- a live answer with no profitable tier at all (bought out, or
-    -- priced up since the scan) retires the row outright; capped-to-zero by
-    -- gold alone (computeCommodityPlan's "money" reason) leaves the row in place with
-    -- its existing limit line.
-    local _, _, reason = computeCommodityPlan(itemID, tiers)
-    if reason == "no profit" then
+    -- ADR 0323 R8 / 0621 D4 -- a live answer with no profitable tier at all (bought out, or
+    -- priced up since the scan) retires the row outright; one the gold alone cannot cover
+    -- stays, rebuilt, with its existing limit line.
+    if #listings == 0 then
         removeGoneRow(rowKey)
     else
         clearGone(rowKey)
+        rebuildRowListings(rowKey, listings)
     end
     refreshWindow()
 end
@@ -2885,6 +2922,9 @@ local function onItemSearchResultsUpdated(itemKey)
     -- ADR 0615 D4 -- every result that could be bought (one with a buyout, and not the
     -- operator's own), as a line of the right pane.
     local lines = {}
+    -- ADR 0621 D2/D3 -- one one-unit listing per unit of each result strictly below the
+    -- vendor price (buyoutAmount is ONE auction's buyout, 0322 R6), whatever the gold covers.
+    local listings = {}
     for i = 1, n do
         local r = C_AuctionHouse.GetItemSearchResultInfo(modern.itemKey, i)
         -- ADR 0322 R9 -- the client refuses "You can't buy your own auction": a
@@ -2896,6 +2936,15 @@ local function onItemSearchResultsUpdated(itemKey)
                 lines[#lines + 1] = { price = buyout, profit = (vendorPrice or 0) - buyout,
                                       totalQuantity = r.quantity or 1, auctionID = r.auctionID,
                                       order = i }
+            end
+            if buyout and buyout > 0 and vendorPrice and buyout < vendorPrice then
+                for _ = 1, r.quantity or 1 do
+                    listings[#listings + 1] = {
+                        stagedUnits = 1, remaining = 1, buyoutTotal = buyout,
+                        stagedMargin = vendorPrice - buyout, buyoutPerUnit = buyout,
+                        unitMargin = vendorPrice - buyout,
+                    }
+                end
             end
             if not buyout or buyout <= 0 then
                 if REASON_RANK["no buyout"] > reasonRank then
@@ -2935,6 +2984,7 @@ local function onItemSearchResultsUpdated(itemKey)
         -- ADR 0322 R10 -- a profitable live result puts the row back if an earlier
         -- click on this same (still current) item already retired it.
         ensureModernItemRow(rowDesc, best)
+        rebuildRowListings(modern.rowKey, listings)
     end
     refreshWindow()
 end
@@ -2993,7 +3043,8 @@ local function onCommodityPurchaseSucceeded()
         recordBought(modern.quoteRowKey, modern.quoteQty, modern.quoteScanTs)
     end
     clearQuoteFields()
-    clearCurrentRow()
+    -- ADR 0621 D5 -- the row stays current (its search is still open), so a later answer
+    -- for it replaces the listings, as after an item buy.
     modern.kind = nil
     modern.tiers = nil
     refreshWindow()
@@ -3009,7 +3060,7 @@ local function onItemPurchaseCompleted(auctionID)
         if p.auctionID == auctionID then
             table.remove(modern.pending, i)
             if p.scanTs == AuctionFlipper.stagedScanTs then
-                retireModernRow(p.rowKey, 1)
+                retireModernRow(p.rowKey, 1, p.buyout)
                 recordBought(p.rowKey, 1, p.scanTs)
             end
             refreshWindow()
@@ -3075,6 +3126,7 @@ executeModern = function()
         -- not at this call; the pending buyout is kept by auction id.
         modern.pending[#modern.pending + 1] = { auctionID = modern.itemArmed.auctionID,
             itemId = modern.itemId, rowKey = modern.rowKey,
+            buyout = modern.itemArmed.buyoutAmount,
             scanTs = AuctionFlipper.stagedScanTs }
         modern.kind = nil
         modern.itemArmed = nil
