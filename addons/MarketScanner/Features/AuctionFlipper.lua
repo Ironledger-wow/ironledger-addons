@@ -1040,6 +1040,36 @@ local function miniTab(name, id, pane)
     return b
 end
 
+-- ADR 0619 -- the flips rows rest while a scan runs: read LIVE off the foundation (a missing
+-- API is awake), the rows of both left lists dim to half and a Flips click does nothing.
+local function boardResting()
+    local state = MarketScanner.GetRequestState and MarketScanner.GetRequestState()
+    return state ~= nil and state.outstanding == true
+end
+
+local function paintRowFrame(frame)
+    if frame and frame.SetAlpha then frame:SetAlpha(boardResting() and 0.5 or 1) end
+end
+
+-- Dim (or restore) every row line of both left lists, absolute alpha; never the list frame,
+-- headers, scroll bar, mini tabs or the auctions list.
+local function paintRestingRows()
+    for _, list in ipairs({ flipsList, unaffList }) do
+        local box = list and list.ScrollBox
+        if box and box.ForEachFrame then box:ForEachFrame(paintRowFrame) end
+    end
+end
+
+-- A line Blizzard acquires or recycles takes the current state. The existing-frame pass calls
+-- callback(frame, elementData); the event calls callback(owner, frame, elementData).
+local function watchRowFrames(list)
+    local box = list.ScrollBox
+    if not (ScrollUtil and ScrollUtil.AddInitializedFrameCallback and box) then return end
+    ScrollUtil.AddInitializedFrameCallback(box, function(a, b)
+        paintRowFrame(type(a) == "table" and a.SetAlpha and a or b)
+    end, nil, true)
+end
+
 -- Blizzard's own tab frame, anchored as Auctionator's Shopping tab is
 -- (`Source/Tabs/Shopping/Frames/Main.xml`): 40 below the top of the auction house frame, flush
 -- left, 4 from the right and 27 from the bottom (above the tab strip).
@@ -1122,6 +1152,7 @@ local function buildTab()
     flipsList:SetTableBuilderLayout(boardLayout(flipsList, tab.flipsSortOwner,
         { { "Profit / run", "profitPerRun" }, { "Total profit", "totalProfit" } }))
     flipsList:SetSelectionCallback(function(rowData)
+        if boardResting() then return false end
         local idx = boardIndexOf(rowData.rowKey)
         if idx then AuctionFlipper.OnRowClick(idx) end
         return true
@@ -1129,6 +1160,8 @@ local function buildTab()
     flipsList:SetHighlightCallback(function(rowData)
         return modern.selectedKey ~= nil and rowData.rowKey == modern.selectedKey
     end)
+    watchRowFrames(flipsList)
+    watchRowFrames(unaffList)
 
     -- ── the right pane: the chosen flip's auctions, the rest of the width. Its edges are the
     -- left pane's right edge, the tab's right edge, the mini tabs' bottom and the bottom bar,
@@ -1622,7 +1655,7 @@ end
 -- actually land (a fresh scan at or after `pendingScanStartedAt`), or was it
 -- abandoned with nothing to show (timed out, or the auction house closed)? The
 -- latter renders "No answer" and stays that way until the next request.
-function AuctionFlipper.RepaintScanAge()
+local function repaintScanAge()
     local surface = board()
     if not surface or not surface.scanAgeText then return end
     local now = GetServerTime()
@@ -1668,6 +1701,11 @@ function AuctionFlipper.RepaintScanAge()
         AuctionFlipper.stagedScanState, AuctionFlipper.stagedScanTs, now, tickerInterval)
     surface.scanAgeText:SetText(ageMarkup(band, text))
     renderScanSummary()
+end
+
+function AuctionFlipper.RepaintScanAge()
+    repaintScanAge()
+    paintRestingRows()  -- ADR 0619: the rows follow the scan state the repaint just rendered
 end
 
 -- Start the once-a-second scan-age repaint. Idempotent: a second call while a live ticker

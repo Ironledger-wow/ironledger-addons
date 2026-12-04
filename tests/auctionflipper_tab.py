@@ -65,6 +65,8 @@ __all__ = [
     "mini_tab_state", "click_mini_tab", "tab_field_is_frame", "cell_text", "cell_justify_h", "cell_style_calls",
     "list_headers", "header_click", "rows_order", "frame_shown", "rebuild_list_layout", "owner_contract",
     "money_string", "set_quality_colour", "tooltip_log", "line_log", "NameCell", "set_money",
+    "frame_alpha", "alpha_calls", "header_alphas", "row_frames", "row_alphas", "scroll_list",
+    "set_list_capacity", "line_click", "scroll_parts", "scan_button_press", "scan_answered", "scan_abandoned",
 ]
 
 # ── the Lua prelude, executed BEFORE the addon files (`Addon(pre_lua=TAB_LUA)`) ────────────
@@ -154,6 +156,117 @@ local function newMoneyDisplay()
     return md
 end
 
+-- ── the list's ScrollBox: a pooled line model, from the exported Forever UI source ──────────
+-- Blizzard_AuctionHouseUI/Shared/Blizzard_AuctionHouseItemList.lua:141-154: the list builds a
+-- ScrollBoxListLinearView whose element factory acquires a line (AuctionHouseItemListLineTemplate)
+-- and runs an Initializer (`button:SetEnabled(self.selectionCallback ~= nil)`), then
+-- ScrollUtil.InitScrollBoxListWithScrollBar(self.ScrollBox, self.ScrollBar, view).
+-- Blizzard_SharedXML/Shared/Scroll/ScrollBoxListView.lua:392 and :409 fire OnAcquiredFrame and
+-- OnInitializedFrame on EVERY acquire (a scroll, a data provider change); :150 ForEachFrame calls
+-- `func(frame, frame:GetElementData())` and stops on a truthy answer. Pooled frames are reused and
+-- nothing resets a frame's alpha. ScrollUtil.lua:21 AddInitializedFrameCallback is copied below.
+ScrollBoxListMixin = { Event = { OnInitializedFrame = "OnInitializedFrame", OnAcquiredFrame = "OnAcquiredFrame",
+                                 OnReleasedFrame = "OnReleasedFrame" } }
+ScrollUtil = ScrollUtil or {}
+function ScrollUtil.AddInitializedFrameCallback(scrollBox, callback, owner, iterateExisting)
+    if iterateExisting then
+        scrollBox:ForEachFrame(callback)
+    end
+    local function OnInitialized(o, frame, elementData)
+        callback(o, frame, elementData)
+    end
+    scrollBox:RegisterCallback(ScrollBoxListMixin.Event.OnInitializedFrame, OnInitialized, owner)
+end
+
+MOCK_TAB.lines = MOCK_TAB.lines or {}
+MOCK_TAB.lineLog = MOCK_TAB.lineLog or {}
+function MOCK_NEW_SCROLLBOX(list)
+    local sb = CreateFrame("Frame", nil, list)
+    sb._list, sb._callbacks, sb._pool, sb._first, sb._capacity = list, {}, {}, 1, 8
+    sb.RegisterCallback = function(self, event, fn, owner)
+        local t = self._callbacks[event]
+        if not t then t = {}; self._callbacks[event] = t end
+        t[#t + 1] = { fn = fn, owner = owner }
+    end
+    sb.TriggerEvent = function(self, event, ...)
+        for _, c in ipairs(self._callbacks[event] or {}) do c.fn(c.owner, ...) end
+    end
+    sb.ForEachFrame = function(self, fn)
+        for _, line in ipairs(self._pool) do
+            if line._acquired then
+                local result = fn(line, line.elementData)
+                if result then return result end
+            end
+        end
+        return nil
+    end
+    return sb
+end
+
+-- A pooled line: a Button whose left click selects its entry on an enabled line (the same path as
+-- MOCK_LINE_MAKE), its entry kept as `elementData`.
+local function newPooledLine(sb)
+    local list = sb._list
+    local line = CreateFrame("Button", nil, sb)
+    line.OnLineEnter = function(self) MOCK_TAB.lineLog[#MOCK_TAB.lineLog + 1] = "OnLineEnter" end
+    line.OnLineLeave = function(self) MOCK_TAB.lineLog[#MOCK_TAB.lineLog + 1] = "OnLineLeave" end
+    line.OnClick = function(self, button)
+        MOCK_TAB.lineLog[#MOCK_TAB.lineLog + 1] = "OnClick\t" .. tostring(button)
+        if button == "LeftButton" and list.selectionCallback and self.elementData ~= nil then
+            list:SetSelectedEntry(self.elementData)
+        end
+    end
+    line.GetElementData = function(self) return self.elementData end
+    sb._pool[#sb._pool + 1] = line
+    return line
+end
+
+-- Acquire the window of entries [first, first + capacity) into the pool (a refresh, a data change
+-- or a scroll), firing OnAcquiredFrame then OnInitializedFrame per acquired frame.
+function MOCK_SCROLLBOX_SYNC(sb)
+    local list = sb._list
+    local n = (type(list.getNumEntries) == "function" and type(list.getEntry) == "function")
+        and list.getNumEntries() or 0
+    if sb._first > n then sb._first = math.max(1, n) end
+    local count = math.max(0, math.min(sb._capacity, n - sb._first + 1))
+    local acquired = {}
+    for i = 1, count do
+        local line = sb._pool[i] or newPooledLine(sb)
+        line.elementData = list.getEntry(sb._first + i - 1)
+        line.dataIndex = sb._first + i - 1
+        line._acquired = true
+        line:Show()
+        acquired[i] = line
+    end
+    for i = count + 1, #sb._pool do
+        sb._pool[i]._acquired = false
+        sb._pool[i]:Hide()
+    end
+    for _, line in ipairs(acquired) do sb:TriggerEvent(ScrollBoxListMixin.Event.OnAcquiredFrame, line, line.elementData, false) end
+    for _, line in ipairs(acquired) do sb:TriggerEvent(ScrollBoxListMixin.Event.OnInitializedFrame, line, line.elementData) end
+end
+function MOCK_SCROLLBOX_SCROLL(sb, first) sb._first = first; MOCK_SCROLLBOX_SYNC(sb) end
+function MOCK_SCROLLBOX_CAPACITY(sb, n) sb._capacity = n end
+function MOCK_SCROLLBOX_FRAMES(sb)
+    local out = {}
+    for i, line in ipairs(sb._pool) do
+        local e = line.elementData
+        local calls = {}
+        for j, v in ipairs(line._alphaCalls) do calls[j] = v end
+        out[i] = { rowKey = type(e) == "table" and e.rowKey or nil, alpha = line:GetAlpha(),
+                   shown = line._acquired and true or false, calls = calls }
+    end
+    return out
+end
+function MOCK_SCROLLBOX_LINE_CLICK(sb, i, button)
+    local shown = {}
+    for _, line in ipairs(sb._pool) do if line._acquired then shown[#shown + 1] = line end end
+    local line = shown[i]
+    if not line then return false end
+    line:OnClick(button)
+    return true
+end
+
 -- ── the item list stand-in: `AuctionHouseItemListTemplate` ─────────────────────────────────
 local function applyItemList(f)
     f._list = { providerSets = 0, layoutSets = 0, selectionSets = 0, highlightSets = 0,
@@ -200,7 +313,11 @@ local function applyItemList(f)
     f.RefreshScrollFrame = function(self)
         self._list.refresh = self._list.refresh + 1
         self:UpdateTableBuilderLayout()
+        MOCK_SCROLLBOX_SYNC(self.ScrollBox)
     end
+    -- Blizzard_AuctionHouseItemList.xml: the list holds a ScrollBox (the line pool) and a ScrollBar.
+    f.ScrollBox = MOCK_NEW_SCROLLBOX(f)
+    f.ScrollBar = CreateFrame("Frame", nil, f)
 end
 
 MOCK_TAB.tpl["AuctionHouseItemListTemplate"] = { apply = applyItemList }
@@ -318,6 +435,11 @@ local STYLE_METHODS = { "SetBackdrop", "SetBackdropColor", "SetBackdropBorderCol
 local _tabOrigCreateFrame = CreateFrame
 function CreateFrame(kind, name, parent, template)
     local f = _tabOrigCreateFrame(kind, name, parent, template)
+    -- ADR 0619: SetAlpha / GetAlpha recorded on every frame, FontString and texture (the client's
+    -- default alpha is 1); `_alphaCalls` lists every value SetAlpha was ever called with.
+    f._alpha, f._alphaCalls = 1, {}
+    f.SetAlpha = function(self, v) self._alpha = v; self._alphaCalls[#self._alphaCalls + 1] = v end
+    f.GetAlpha = function(self) return self._alpha end
     for _, m in ipairs(STYLE_METHODS) do
         local base = rawget(f, m)
         f[m] = function(self, ...)
@@ -1005,6 +1127,31 @@ function MOCK_MINI_TAB(name)
              template = rawget(f, "_template"),
              parentName = rawget(f, "_parent") and rawget(rawget(f, "_parent"), "_name") or nil }
 end
+
+-- ── ADR 0619: alpha readers ─────────────────────────────────────────────────────────────────
+function MOCK_TAB_ALPHA(target)
+    local f = resolveTarget(target)
+    if not f then return nil end
+    return f:GetAlpha()
+end
+function MOCK_TAB_ALPHA_CALLS(target)
+    local f = resolveTarget(target)
+    if not f then return nil end
+    local out = {}
+    for i, v in ipairs(f._alphaCalls) do out[i] = v end
+    return out
+end
+-- every header button's alpha of a list, and its header container's alpha
+function MOCK_LIST_HEADER_ALPHAS(list)
+    local out = {}
+    if not list or type(list.tableBuilderLayoutFunction) ~= "function" then return out end
+    list:UpdateTableBuilderLayout()
+    for i, c in ipairs(list.tableBuilder.columns) do
+        out[i] = { alpha = c.headerFrame:GetAlpha(), calls = #c.headerFrame._alphaCalls,
+                   half = (function() for _, v in ipairs(c.headerFrame._alphaCalls) do if v == 0.5 then return true end end return false end)() }
+    end
+    return out
+end
 """
 
 
@@ -1527,3 +1674,93 @@ def gsc(copper: int) -> str:
     if copper >= 100:
         return f"{copper // 100}s {copper % 100}c"
     return f"{copper}c"
+
+
+# ── ADR 0619: alpha, the list's ScrollBox pool, the scan phases ────────────────────────────────
+def frame_alpha(a: Addon, target: str):
+    """`GetAlpha()` of `target` (a frame's global name, or `"tab.<field>"` for a FontString held on
+    the tab); 1 until something calls `SetAlpha`. `None` when the target does not exist."""
+    v = a.g.MOCK_TAB_ALPHA(target)
+    return v if isinstance(v, (int, float)) else None
+
+
+def alpha_calls(a: Addon, target: str):
+    """Every value `SetAlpha` was ever called with on `target`, in order (`None`: no such target)."""
+    raw = a.g.MOCK_TAB_ALPHA_CALLS(target)
+    return None if lua_type(raw) != "table" else _rows(_to_py(raw))
+
+
+def header_alphas(a: Addon, which: str) -> list:
+    """Per column header button of list `which`: `{"alpha", "calls", "half"}` (`half`: SetAlpha(0.5)
+    was ever called on it)."""
+    lst = _list(a, which)
+    if lst is None:
+        return []
+    return _rows(_to_py(a.g.MOCK_LIST_HEADER_ALPHAS(lst)))
+
+
+def scroll_parts(a: Addon, which: str) -> dict:
+    """The alpha of list `which`'s ScrollBox container and ScrollBar, and whether SetAlpha(0.5) was
+    ever called on either: `{"box", "bar", "box_half", "bar_half"}`."""
+    lst = _list(a, which)
+    assert lst is not None, f"the {which} list was never created"
+    box, bar = lst.ScrollBox, lst.ScrollBar
+    ever = a.lua.eval("function(f) for _, v in ipairs(f._alphaCalls) do if v == 0.5 then return true end end "
+                      "return false end")
+    return {"box": box.GetAlpha(box), "bar": bar.GetAlpha(bar),
+            "box_half": bool(ever(box)), "bar_half": bool(ever(bar))}
+
+
+def row_frames(a: Addon, which: str) -> list:
+    """Every pooled line frame of list `which`'s ScrollBox, in pool order, as `{"rowKey", "alpha",
+    "shown", "calls"}` (`shown`: acquired for an entry now; a released frame keeps its alpha;
+    `calls`: every value SetAlpha was ever called with on it)."""
+    lst = _list(a, which)
+    if lst is None:
+        return []
+    return [{"rowKey": f.get("rowKey"), "alpha": f.get("alpha"), "shown": bool(f.get("shown")),
+             "calls": _rows(f.get("calls"))}
+            for f in _rows(_to_py(a.g.MOCK_SCROLLBOX_FRAMES(lst.ScrollBox)))]
+
+
+def row_alphas(a: Addon, which: str) -> list:
+    """The alpha of every row frame now showing an entry of list `which`, top to bottom."""
+    return [f["alpha"] for f in row_frames(a, which) if f["shown"]]
+
+
+def scroll_list(a: Addon, which: str, first_index: int) -> None:
+    """Scroll list `which` so entry `first_index` (1-based) is its first visible row: the pooled
+    frames are re-acquired for the new window and fire OnInitializedFrame."""
+    a.g.MOCK_SCROLLBOX_SCROLL(_list(a, which).ScrollBox, first_index)
+
+
+def set_list_capacity(a: Addon, which: str, n: int) -> None:
+    """How many rows list `which` shows at once (default 8); takes effect at the next acquire."""
+    a.g.MOCK_SCROLLBOX_CAPACITY(_list(a, which).ScrollBox, n)
+
+
+def line_click(a: Addon, which: str, i: int, button: str = "LeftButton") -> bool:
+    """Click the i-th (1-based) showing row frame of list `which` with `button`: the line's own
+    OnClick (a left click on an enabled line selects its entry). False when no such frame."""
+    return bool(a.g.MOCK_SCROLLBOX_LINE_CLICK(_list(a, which).ScrollBox, i, button))
+
+
+# the scan phases, over the real Scan button and the real answer / abandon / close routes
+def scan_button_press(a: Addon) -> None:
+    """Press the on-screen Scan button (the tab's own)."""
+    btn = frame(a, "AuctionFlipperScanButton")
+    assert btn is not None, "the Scan button was never created"
+    btn.Click(btn)
+
+
+def scan_answered(a: Addon) -> None:
+    """Deliver the auction house's answer to the outstanding scan and let its batches run."""
+    from tests.marketscanner_mock import fire_replicate_update, settle
+    fire_replicate_update(a)
+    settle(a)
+
+
+def scan_abandoned(a: Addon) -> None:
+    """Let the 60 s answer wait lapse with no answer (ADR 0475 D1)."""
+    from tests.marketscanner_mock import pass_time
+    pass_time(a, 60)
