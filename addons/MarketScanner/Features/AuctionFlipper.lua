@@ -174,6 +174,10 @@ AuctionFlipper = {
 --                      with, reused to read the item arm's own results back
 --   itemArmed       -- item: {auctionID, buyoutAmount, quantity} of the best live
 --                      buyable result, or nil ("no profitable listing is up now")
+--   lines           -- ADR 0615 D4 -- the right pane's lines for the row clicked: one per
+--                      auction (item) or per price tier (commodity) of the last answer,
+--                      cheapest first, `{price, profit, totalQuantity, auctionID}`; nil
+--                      until an answer lands and dropped with the outcome
 --   itemReason      -- ADR 0322 R6 -- which rail refused EVERY live result when
 --                      itemArmed is nil ("no buyout" | "below margin" | "unaffordable"),
 --                      ranked the same way REASON_RANK already ranks
@@ -221,6 +225,7 @@ local modern = {
     searchSeq = 0, searchTimedOut = false,
     lookup = nil, queuedStep = nil, staleBrowse = 0,
     kind = nil, tiers = nil, itemKey = nil, itemArmed = nil, itemReason = nil,
+    lines = nil,
     quoteState = "none", quoteItemId = nil, quoteQty = nil,
     quoteUnitPrice = nil, quoteTotal = nil, priceChangedNotice = false,
     queued = nil,
@@ -521,8 +526,8 @@ end
 
 -- ── The surfaces ─────────────────────────────────────────────────────────────
 --
--- ADR 0613: on the modern client the board is a TAB of the auction house window,
--- `AuctionFlipperTab`, built only from Blizzard's own templates (two
+-- ADR 0613/0615: on the modern client the board is a TAB of the auction house window,
+-- `AuctionFlipperTab`, built only from Blizzard's own templates (three
 -- `AuctionHouseItemListTemplate` lists, `UIPanelButtonTemplate` buttons, FontStrings in
 -- Blizzard font objects) and placed beside the other tabs by LibAHTab. The legacy client's
 -- auction house has no tab strip to join, so it keeps its standalone window
@@ -563,35 +568,39 @@ local WINDOW_BASE_HEIGHT = -ROW_START_Y + (WINDOW_ROWS - 1) * ROW_PITCH
 
 local window, rowName, rowInfo, rowButton, emptyText = nil, {}, {}, {}, nil
 
--- ── The tab (modern client, ADR 0613) ────────────────────────────────────────
+-- ── The tab (modern client, ADRs 0613 and 0615) ──────────────────────────────
 
 local TAB_ID = "AuctionFlipper"
 local TAB_LABEL = "Vendor Flips"
 local MONEY_CELL_TEMPLATE = "AuctionFlipperMoneyCellTemplate"
--- The money, count and padding figures of Blizzard's own Browse list layout
--- (`Blizzard_AuctionHouseTableBuilder.lua`: STANDARD_PADDING 10, PRICE_DISPLAY_PADDING 0,
--- `PRICE_DISPLAY_WIDTH` 120 on Mainline and Camelot). The Count column is the Browse list's
--- own Quantity width when copper values are shown (60).
+local NAME_CELL_TEMPLATE = "AuctionFlipperNameCellTemplate"
+local PROFIT_CELL_TEMPLATE = "AuctionFlipperProfitCellTemplate"
+-- The padding and money width of Blizzard's own Browse list layout
+-- (`Blizzard_AuctionHouseTableBuilder.lua`: STANDARD_PADDING 10, `PRICE_DISPLAY_WIDTH` 120 on
+-- Mainline and Camelot).
 local CELL_PADDING = 10
 local MONEY_COLUMN_WIDTH = 120
-local COUNT_COLUMN_WIDTH = 60
--- The "Can't afford" list takes this share of the tab's height while it has rows; the
--- flips list takes the rest (derived from the container, never measured once).
-local UNAFFORDABLE_HEIGHT_SHARE = 0.3
--- The gap kept between stacked tab parts.
+-- ADR 0615 D3 -- the left pane's width, the one fixed width on the tab: Auctionator's
+-- Shopping tab fixes its left pane at 280 (`Source/Tabs/Shopping/Frames/Main.xml`).
+local LEFT_PANE_WIDTH = 280
+-- The gap kept between tab parts.
 local TAB_GAP = 8
+local CLICK_A_FLIP = "Click a flip to see its auctions."
+local PANE_FLIPS, PANE_UNAFFORDABLE = 1, 2
 
-local tab, flipsList, unaffList = nil, nil, nil
-local unaffShown = false
+local tab, flipsList, unaffList, auctionsList = nil, nil, nil, nil
+local flipsMiniTab, unaffMiniTab = nil, nil
+-- Which of the two left lists is showing (a PANE_ constant): the operator's own choice, kept
+-- across every board refresh.
+local leftPane = PANE_FLIPS
 -- Is the auction house open: set by AUCTION_HOUSE_SHOW, cleared by AUCTION_HOUSE_CLOSED. /flip
 -- selects the tab only while it is.
 local ahOpen = false
 
--- ADR 0613 D3 -- Blizzard's money cell reads ONE fixed field of a browse row (`minPrice`,
--- `unitPrice`, ...). The virtual template `AuctionFlipperMoneyCellTemplate`
--- (Features/AuctionFlipperTemplates.xml) inherits it and adds only this mixin: which field of
--- the row the cell shows. The XML names the mixin, so it is a global; the cell's own Blizzard
--- mixin arrives through `inherits`, and `Init` calls it explicitly.
+-- ADR 0613 D3 / 0615 D6 -- Blizzard's cells read ONE fixed field of a browse row. The virtual
+-- templates in Features/AuctionFlipperTemplates.xml inherit Blizzard's money and text cells and
+-- add only these mixins, which name the field of the row the cell shows. The XML names a mixin,
+-- so each is a global; the cell's own Blizzard parts arrive through `inherits`.
 AuctionFlipperMoneyCellMixin = {}
 
 function AuctionFlipperMoneyCellMixin:Init(owner, field)
@@ -603,14 +612,61 @@ function AuctionFlipperMoneyCellMixin:Populate(rowData)
     self.MoneyDisplay:SetAmount(rowData[self.field])
 end
 
--- One board row as an entry of Blizzard's list: the fields Blizzard's own cells read
--- (`itemKey`, `totalQuantity`) and the ones ours read (`priceEach`, `profitEach`,
--- `totalProfit`, `goldShort`), plus the row key a click resolves the row by. A commodity's
--- key carries suffix 0 and species 0 like any plain item's.
+-- A text cell (`AuctionHouseTableCellTextTemplate`, whose FontString child is `Text`) that
+-- shows one field of the row as it stands.
+AuctionFlipperNameCellMixin = {}
+
+function AuctionFlipperNameCellMixin:Init(owner, field)
+    self.owner = owner
+    self.field = field
+end
+
+function AuctionFlipperNameCellMixin:Populate(rowData)
+    self.Text:SetText(rowData[self.field])
+end
+
+-- ADR 0615 D4 -- a profit in Blizzard's own colour objects (`SharedColorConstants.lua`): green
+-- for a gain, red with a minus sign for zero or a loss, the amount in Blizzard's coin text
+-- (`GetMoneyString`, `Blizzard_SharedXML/FormattingUtil.lua`).
+local function profitText(copper)
+    if copper > 0 then
+        return GREEN_FONT_COLOR:WrapTextInColorCode(GetMoneyString(copper, true))
+    end
+    return RED_FONT_COLOR:WrapTextInColorCode("-" .. GetMoneyString(0 - copper, true))
+end
+
+-- Takes its field the way the name cell does.
+AuctionFlipperProfitCellMixin = { Init = AuctionFlipperNameCellMixin.Init }
+
+function AuctionFlipperProfitCellMixin:Populate(rowData)
+    self.Text:SetText(profitText(rowData[self.field]))
+end
+
+-- ADR 0615 D3 -- the row's own variant name in Blizzard's colour for the item's quality
+-- (`ITEM_QUALITY_COLORS[quality].hex`, `Blizzard_Colors`; the quality from
+-- `C_Item.GetItemQualityByID`, as `Blizzard_AuctionHouseBuyDialog.lua` reads it), then the
+-- item level in parentheses for a row that is not a commodity.
+local function boardName(c)
+    local name = c.name or ""
+    if itemKind[c.itemId] ~= true and type(c.itemLevel) == "number" and c.itemLevel > 0 then
+        name = name .. " (" .. c.itemLevel .. ")"
+    end
+    local quality = C_Item.GetItemQualityByID(c.itemId)
+    if quality == nil then quality = select(3, C_Item.GetItemInfo(c.itemId)) end
+    local color = quality and ITEM_QUALITY_COLORS[quality]
+    if color then return color.hex .. name .. "|r" end
+    return name
+end
+
+-- One board row as an entry of Blizzard's list: the fields Blizzard's cells read
+-- (`itemKey`, `totalQuantity`) and the ones ours read (`name`, `totalProfit`, `goldShort`),
+-- plus the figures and the row key a click resolves the row by. A commodity's key carries
+-- suffix 0 and species 0 like any plain item's.
 local function boardEntry(c)
     return {
         itemKey = { itemID = c.itemId, itemLevel = c.itemLevel, itemSuffix = c.itemSuffix,
                     battlePetSpeciesID = 0 },
+        name = boardName(c),
         totalQuantity = c.quantity,
         priceEach = c.buyoutTotal,
         profitEach = c.listingMargin,
@@ -639,29 +695,61 @@ local function setBoardProvider(list, rowsOf, emptyMessage)
         function() return true end)
 end
 
--- The layout function Blizzard's list builds its columns from (`SetTableBuilderLayout`).
--- Item and Count are Blizzard's own cells (the item's icon and quality-coloured name, read
--- from the entry's item key; the quantity), the money columns are ours through the one
--- virtual template.
-local function boardLayout(list, owner, goldShortColumn)
+-- The layout function Blizzard's list builds its columns from (`SetTableBuilderLayout`): the
+-- row's name fills the pane, then one money column.
+local function boardLayout(list, owner, moneyHeader, moneyField)
     return function(tableBuilder)
         tableBuilder:SetColumnHeaderOverlap(2)
         tableBuilder:SetHeaderContainer(list:GetHeaderContainer())
-        tableBuilder:AddUnsortableFillColumn(owner, 0, 1.0, CELL_PADDING, 0, "Item",
-            "AuctionHouseTableCellItemDisplayTemplate")
-        if goldShortColumn then
-            tableBuilder:AddUnsortableFixedWidthColumn(owner, 0, MONEY_COLUMN_WIDTH, CELL_PADDING,
-                0, "Gold short", MONEY_CELL_TEMPLATE, "goldShort")
-        end
-        tableBuilder:AddUnsortableFixedWidthColumn(owner, 0, COUNT_COLUMN_WIDTH, CELL_PADDING, 0,
-            "Count", "AuctionHouseTableCellQuantityTemplate")
+        tableBuilder:AddUnsortableFillColumn(owner, 0, 1.0, CELL_PADDING, 0, "Name",
+            NAME_CELL_TEMPLATE, "name")
         tableBuilder:AddUnsortableFixedWidthColumn(owner, 0, MONEY_COLUMN_WIDTH, CELL_PADDING, 0,
-            "Price each", MONEY_CELL_TEMPLATE, "priceEach")
-        tableBuilder:AddUnsortableFixedWidthColumn(owner, 0, MONEY_COLUMN_WIDTH, CELL_PADDING, 0,
-            "Profit each", MONEY_CELL_TEMPLATE, "profitEach")
-        tableBuilder:AddUnsortableFixedWidthColumn(owner, 0, MONEY_COLUMN_WIDTH, CELL_PADDING, 0,
-            "Total profit", MONEY_CELL_TEMPLATE, "totalProfit")
+            moneyHeader, MONEY_CELL_TEMPLATE, moneyField)
     end
+end
+
+-- ADR 0615 D4 -- the right pane's lines: the chosen flip's auctions as the last answer
+-- listed them (`modern.lines`, cheapest first), each `{price, profit, totalQuantity}` plus the
+-- `auctionID` of an item auction, and `takes`, which the Buy button's own plan decides at every
+-- paint (an item: the armed auction; a commodity: the tiers its plan works from).
+local function auctionLineTakes(i, line)
+    if modern.kind == "item" then
+        return modern.itemArmed ~= nil and line.auctionID == modern.itemArmed.auctionID
+    end
+    if modern.kind == "commodity" then
+        local q = computeCommodityPlan(modern.itemId, modern.tiers)
+        local left = q or 0
+        for j = 1, i - 1 do left = left - modern.lines[j].totalQuantity end
+        return left > 0
+    end
+    return false
+end
+
+local function auctionLines()
+    if modern.selectedKey == nil then return {} end
+    return modern.lines or {}
+end
+
+local function setAuctionsProvider(list)
+    list:SetDataProvider(
+        function()
+            if #auctionLines() > 0 then return true end
+            -- No flip chosen reads the invitation; a flip chosen but not answered (or one that
+            -- ended without an answer, or a notice that applies) reads the state line's text.
+            if modern.selectedKey ~= nil or modern.kind ~= nil or modern.searchTimedOut
+                    or modern.priceChangedNotice or modern.removedNotice ~= nil then
+                return false, computeModernStateLine()
+            end
+            return false, CLICK_A_FLIP
+        end,
+        function(i)
+            local line = auctionLines()[i]
+            if not line then return nil end
+            return { price = line.price, profit = line.profit,
+                     totalQuantity = line.totalQuantity, takes = auctionLineTakes(i, line) }
+        end,
+        function() return #auctionLines() end,
+        function() return true end)
 end
 
 local function boardIndexOf(rowKey)
@@ -677,57 +765,60 @@ local function tabText(parent, fontObject)
     return fs
 end
 
--- The flips list sits under the strip and, while the Can't afford list is shown, ends
--- above that list's heading.
-local function anchorFlips(withUnaffordable)
-    flipsList:ClearAllPoints()
-    flipsList:SetPoint("TOPLEFT", tab.buyButton, "BOTTOMLEFT", 0, -TAB_GAP)
-    flipsList:SetPoint("TOPRIGHT", tab.scanButton, "BOTTOMRIGHT", 0, -TAB_GAP)
-    if withUnaffordable then
-        flipsList:SetPoint("BOTTOM", tab.cantAffordHeading, "TOP", 0, TAB_GAP / 2)
+-- The left pane's two lists stand in the same place, 280 wide, from the mini tabs' bottom to
+-- the state line: Auctionator's Shopping lists container.
+local function placeLeftList(list)
+    list:SetPoint("TOPLEFT", flipsMiniTab, "BOTTOMLEFT", 0, 0)
+    list:SetPoint("BOTTOMLEFT", tab.stateText, "TOPLEFT", 0, TAB_GAP)
+    list:SetWidth(LEFT_PANE_WIDTH)
+end
+
+-- Show one of the left lists and select its mini tab (`PanelTemplates_SelectTab` and
+-- `PanelTemplates_DeselectTab`, `Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.lua`).
+-- Nothing but what is shown changes.
+local function showLeftPane(which)
+    leftPane = which
+    if which == PANE_FLIPS then
+        PanelTemplates_SelectTab(flipsMiniTab)
+        PanelTemplates_DeselectTab(unaffMiniTab)
+        unaffList:Hide()
+        flipsList:Show()
     else
-        flipsList:SetPoint("BOTTOM", tab, "BOTTOM", 0, 0)
+        PanelTemplates_SelectTab(unaffMiniTab)
+        PanelTemplates_DeselectTab(flipsMiniTab)
+        flipsList:Hide()
+        unaffList:Show()
     end
 end
 
--- Blizzard's own tab frame, anchored the way Blizzard's display frames are: inside the
--- auction house window, under its title bar and above its money frame.
+-- A mini tab, a `PanelTopTabButtonTemplate` button like Auctionator's own
+-- (`Source_ModernAH/Tabs/Shopping/Frames/MiniTabButton.xml`).
+local function miniTab(name, id, pane)
+    local b = CreateFrame("Button", name, tab, "PanelTopTabButtonTemplate")
+    b:SetID(id)
+    b:SetScript("OnClick", function() showLeftPane(pane) end)
+    return b
+end
+
+-- Blizzard's own tab frame, anchored as Auctionator's Shopping tab is
+-- (`Source/Tabs/Shopping/Frames/Main.xml`): 40 below the top of the auction house frame, flush
+-- left, 4 from the right and 27 from the bottom (above the tab strip).
 local function buildTab()
     if tab then return tab end
 
     tab = CreateFrame("Frame", "AuctionFlipperTab", AuctionHouseFrame)
-    tab:SetPoint("TOPLEFT", AuctionHouseFrame, "TOPLEFT", 8, -32)
-    tab:SetPoint("BOTTOMRIGHT", AuctionHouseFrame, "BOTTOMRIGHT", -26, 30)
+    tab:SetPoint("TOP", AuctionHouseFrame, "TOP", 0, -40)
+    tab:SetPoint("LEFT", AuctionHouseFrame, "LEFT", 0, 0)
+    tab:SetPoint("BOTTOMRIGHT", AuctionHouseFrame, "BOTTOMRIGHT", -4, 27)
     -- The auction house frame, for Blizzard's own cells (they ask their owner for it).
     tab.GetAuctionHouseFrame = function() return AuctionHouseFrame end
 
-    -- The scan age, top right; the summary line fills the rest of that row. ADR 0291 D15.
-    tab.scanAgeText = tabText(tab, GameFontNormalSmall)
-    tab.scanAgeText:SetPoint("TOPRIGHT", tab, "TOPRIGHT", 0, 0)
-    tab.scanAgeText:SetJustifyH("RIGHT")
-
-    -- ADR 0323 R6/R7 -- the scan-progress summary line.
-    tab.scanSummaryText = tabText(tab, GameFontNormalSmall)
-    tab.scanSummaryText:SetPoint("TOPLEFT", tab, "TOPLEFT", 0, 0)
-    tab.scanSummaryText:SetPoint("RIGHT", tab.scanAgeText, "LEFT", -TAB_GAP, 0)
-    tab.scanSummaryText:SetJustifyH("LEFT")
-    tab.scanSummaryText:SetWordWrap(false)
-    tab.scanSummaryText:SetText("")
-
-    -- ADR 0453 -- the strip under the summary: Buy at the left, Scan at the right, the state
-    -- line between them.
-    local buy = CreateFrame("Button", "AuctionFlipperBuyButton", tab, "UIPanelButtonTemplate")
-    buy:SetSize(100, BUTTON_HEIGHT)
-    buy:SetPoint("TOPLEFT", tab.scanSummaryText, "BOTTOMLEFT", 0, -TAB_GAP)
-    buy:SetText("Buy")
-    buy:SetScript("OnClick", function() AuctionFlipper.Execute() end)
-    tab.buyButton = buy
-
+    -- ── the top bar: the summary at the left, the scan age and the Scan button at the right.
     -- ADR 0323 R4 -- calls the SAME `MarketScanner.RequestScan()` the (now-removed) binding
     -- used to reach.
     local scan = CreateFrame("Button", "AuctionFlipperScanButton", tab, "UIPanelButtonTemplate")
-    scan:SetSize(80, BUTTON_HEIGHT)
-    scan:SetPoint("TOPRIGHT", tab.scanAgeText, "BOTTOMRIGHT", 0, -TAB_GAP)
+    scan:SetSize(80, 22)
+    scan:SetPoint("TOPRIGHT", tab, "TOPRIGHT", 0, 0)
     scan:SetText("Scan")
     scan:SetScript("OnClick", function()
         MarketScanner.RequestScan()
@@ -737,34 +828,54 @@ local function buildTab()
     end)
     tab.scanButton = scan
 
+    -- ADR 0291 D15 -- the scan age, left of the Scan button.
+    tab.scanAgeText = tabText(tab, GameFontNormalSmall)
+    tab.scanAgeText:SetPoint("RIGHT", scan, "LEFT", -TAB_GAP, 0)
+    tab.scanAgeText:SetJustifyH("RIGHT")
+
+    -- ADR 0323 R6/R7 -- the scan-progress summary line.
+    tab.scanSummaryText = tabText(tab, GameFontNormal)
+    tab.scanSummaryText:SetPoint("TOPLEFT", tab, "TOPLEFT", 0, -TAB_GAP / 2)
+    tab.scanSummaryText:SetPoint("RIGHT", tab.scanAgeText, "LEFT", -TAB_GAP, 0)
+    tab.scanSummaryText:SetJustifyH("LEFT")
+    tab.scanSummaryText:SetWordWrap(false)
+    tab.scanSummaryText:SetText("")
+
+    -- ── the bottom bar: the state line at the left, the Buy button at the right.
+    local buy = CreateFrame("Button", "AuctionFlipperBuyButton", tab, "UIPanelButtonTemplate")
+    buy:SetSize(100, 22)
+    buy:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", 0, 0)
+    buy:SetText("Buy")
+    buy:SetScript("OnClick", function() AuctionFlipper.Execute() end)
+    tab.buyButton = buy
+
     -- ADR 0306 D6 -- the state line.
     tab.stateText = tabText(tab, GameFontNormalSmall)
-    tab.stateText:SetPoint("LEFT", buy, "RIGHT", TAB_GAP, 0)
-    tab.stateText:SetPoint("RIGHT", scan, "LEFT", -TAB_GAP, 0)
-    tab.stateText:SetJustifyH("CENTER")
+    tab.stateText:SetPoint("BOTTOMLEFT", tab, "BOTTOMLEFT", 0, 0)
+    tab.stateText:SetPoint("RIGHT", buy, "LEFT", -TAB_GAP, 0)
+    tab.stateText:SetJustifyH("LEFT")
 
-    -- ADR 0472 -- the "Can't afford" section: a heading over a display-only list that is
-    -- shown only while it has rows. A list with no selection callback is one Blizzard
-    -- disables the lines of.
+    -- ── the left pane: two small tabs on its top edge, hung from the top bar.
+    flipsMiniTab = miniTab("AuctionFlipperFlipsMiniTab", 1, PANE_FLIPS)
+    flipsMiniTab:SetPoint("TOPLEFT", tab.scanSummaryText, "BOTTOMLEFT", 0, -TAB_GAP)
+    unaffMiniTab = miniTab("AuctionFlipperCantAffordMiniTab", 2, PANE_UNAFFORDABLE)
+    unaffMiniTab:SetPoint("TOPLEFT", flipsMiniTab, "TOPRIGHT", 0, 0)
+    tab.flipsMiniTab, tab.cantAffordMiniTab = flipsMiniTab, unaffMiniTab
+
+    -- ADR 0472 -- the "Can't afford" list: display only (a list with no selection callback is
+    -- one Blizzard disables the lines of).
     unaffList = CreateFrame("Frame", "AuctionFlipperCantAffordList", tab, "AuctionHouseItemListTemplate")
-    unaffList:SetPoint("BOTTOMLEFT", tab, "BOTTOMLEFT", 0, 0)
-    unaffList:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", 0, 0)
-    unaffList:SetHeight(1)
+    placeLeftList(unaffList)
     setBoardProvider(unaffList, unaffordableRows, "")
-    unaffList:SetTableBuilderLayout(boardLayout(unaffList, tab, true))
-    unaffList:Hide()
-
-    tab.cantAffordHeading = tabText(tab, GameFontNormal)
-    tab.cantAffordHeading:SetPoint("BOTTOMLEFT", unaffList, "TOPLEFT", 0, TAB_GAP / 2)
-    tab.cantAffordHeading:SetText("Can't afford")
-    tab.cantAffordHeading:Hide()
+    unaffList:SetTableBuilderLayout(boardLayout(unaffList, tab, "Gold short", "goldShort"))
 
     -- ADR 0613 D3 -- the flips list: Blizzard's Browse list itself. A left click on one of
-    -- its lines is the row click (right-click is dropped, D2), and the line Blizzard
-    -- highlights is the flipper's selected row.
+    -- its lines is the row click, and the line Blizzard highlights is the flipper's selected
+    -- row.
     flipsList = CreateFrame("Frame", "AuctionFlipperFlipsList", tab, "AuctionHouseItemListTemplate")
+    placeLeftList(flipsList)
     setBoardProvider(flipsList, flipRows, NO_FLIP_MESSAGE)
-    flipsList:SetTableBuilderLayout(boardLayout(flipsList, tab, false))
+    flipsList:SetTableBuilderLayout(boardLayout(flipsList, tab, "Total profit", "totalProfit"))
     flipsList:SetSelectionCallback(function(rowData)
         local idx = boardIndexOf(rowData.rowKey)
         if idx then AuctionFlipper.OnRowClick(idx) end
@@ -774,12 +885,30 @@ local function buildTab()
         return modern.selectedKey ~= nil and rowData.rowKey == modern.selectedKey
     end)
 
-    -- The Can't afford list's height follows the tab's (a share of it).
-    tab:SetScript("OnSizeChanged", function(_, _, height)
-        if height and height > 0 then unaffList:SetHeight(height * UNAFFORDABLE_HEIGHT_SHARE) end
+    -- ── the right pane: the chosen flip's auctions, the rest of the width. Its edges are the
+    -- left pane's right edge, the tab's right edge, the mini tabs' bottom and the bottom bar,
+    -- as Auctionator anchors its own fill panes (TOP, LEFT, BOTTOM and RIGHT anchors only).
+    -- No selection callback: its lines are display only.
+    auctionsList = CreateFrame("Frame", "AuctionFlipperAuctionsList", tab, "AuctionHouseItemListTemplate")
+    auctionsList:SetPoint("TOP", flipsMiniTab, "BOTTOM", 0, 0)
+    auctionsList:SetPoint("LEFT", flipsList, "RIGHT", TAB_GAP, 0)
+    auctionsList:SetPoint("BOTTOM", buy, "TOP", 0, TAB_GAP)
+    auctionsList:SetPoint("RIGHT", tab, "RIGHT", 0, 0)
+    setAuctionsProvider(auctionsList)
+    auctionsList:SetTableBuilderLayout(function(tableBuilder)
+        tableBuilder:SetColumnHeaderOverlap(2)
+        tableBuilder:SetHeaderContainer(auctionsList:GetHeaderContainer())
+        tableBuilder:AddUnsortableFixedWidthColumn(tab, 0, MONEY_COLUMN_WIDTH, CELL_PADDING, 0,
+            "Price", MONEY_CELL_TEMPLATE, "price")
+        tableBuilder:AddUnsortableFixedWidthColumn(tab, 0, MONEY_COLUMN_WIDTH, CELL_PADDING, 0,
+            "Profit", PROFIT_CELL_TEMPLATE, "profit")
+        tableBuilder:AddUnsortableFillColumn(tab, 0, 1.0, CELL_PADDING, 0, "Available",
+            "AuctionHouseTableCellQuantityTemplate")
     end)
+    auctionsList:SetHighlightCallback(function(rowData) return rowData.takes == true end)
+    tab.auctionsList = auctionsList
 
-    anchorFlips(false)
+    showLeftPane(PANE_FLIPS)
 
     return tab
 end
@@ -807,19 +936,12 @@ local function refreshTab()
     if not tab then return end
     flipsList:RefreshScrollFrame()
     unaffList:RefreshScrollFrame()
+    auctionsList:RefreshScrollFrame()
 
-    local showUnaffordable = #unaffordableRows() > 0
-    if showUnaffordable ~= unaffShown then
-        unaffShown = showUnaffordable
-        if showUnaffordable then
-            unaffList:Show()
-            tab.cantAffordHeading:Show()
-        else
-            unaffList:Hide()
-            tab.cantAffordHeading:Hide()
-        end
-        anchorFlips(showUnaffordable)
-    end
+    flipsMiniTab:SetText("Flips (" .. #flipRows() .. ")")
+    unaffMiniTab:SetText("Can't afford (" .. #unaffordableRows() .. ")")
+    PanelTemplates_TabResize(flipsMiniTab, 0)
+    PanelTemplates_TabResize(unaffMiniTab, 0)
 
     tab.stateText:SetText(computeModernStateLine())
     local enabled, label = computeModernBuyButton()
@@ -2042,6 +2164,20 @@ end
 -- which holds only the newest click's next request) and each one sent has its own deadline.
 local LOOKUP_DEADLINE_SECONDS = 10
 
+-- ADR 0615 D4 -- the right pane's lines for a commodity: one per price tier of the answer's
+-- profitable run (cheapest first, stopping at the first tier that is not below the vendor
+-- price, as computeCommodityPlan walks them), unit price, profit per unit and the tier's quantity.
+local function commodityLines(itemId, tiers)
+    local vendorPrice = MarketScanner.GetVendorPrice(itemId)
+    local lines = {}
+    for _, t in ipairs(tiers) do
+        if not (vendorPrice and t.unitPrice and t.unitPrice < vendorPrice) then break end
+        lines[#lines + 1] = { price = t.unitPrice, profit = vendorPrice - t.unitPrice,
+                              totalQuantity = t.quantity or 0 }
+    end
+    return lines
+end
+
 -- The last answer's outcome (kind, tiers, armed result and its reason), dropped so the next
 -- paint reads no verdict. The item key and the current row are the caller's to keep or drop.
 local function clearOutcome()
@@ -2049,6 +2185,7 @@ local function clearOutcome()
     modern.tiers = nil
     modern.itemArmed = nil
     modern.itemReason = nil
+    modern.lines = nil
 end
 
 -- The request waiting for the throttle, forgotten.
@@ -2268,6 +2405,7 @@ local function onRowClickModern(i)
         clearOutcome()
         modern.kind = "commodity"
         modern.tiers = { { unitPrice = c.buyoutTotal, quantity = c.quantity } }
+        modern.lines = commodityLines(c.itemId, modern.tiers)
         modern.itemKey = nil
         executeModern()
         return
@@ -2313,7 +2451,12 @@ end
 -- (fires twice, measured) or an answer naming a different item is ignored outright.
 local function beginModernAnswer(itemID, kind)
     if itemID ~= modern.itemId then return false end
-    if modern.kind ~= nil and not modern.searchInFlight then return false end
+    -- ADR 0615 D4 -- an item answer repeating an answered search is a fresh live update of
+    -- the same results, read again so the right pane never shows lines the answer replaced.
+    if modern.kind ~= nil and not modern.searchInFlight
+            and not (kind == "item" and modern.kind == "item") then
+        return false
+    end
     modern.searchInFlight = false
     modern.lookup = nil
     modern.kind = kind
@@ -2336,6 +2479,7 @@ local function onCommoditySearchResultsUpdated(itemID)
         end
     end
     modern.tiers = tiers
+    modern.lines = commodityLines(itemID, tiers)
 
     -- ADR 0323 R8 -- a live answer with no profitable tier at all (bought out, or
     -- priced up since the scan) retires the row outright; capped-to-zero by
@@ -2379,6 +2523,9 @@ local function onItemSearchResultsUpdated(itemKey)
     local money = GetMoney and GetMoney() or 0
     local n = C_AuctionHouse.GetNumItemSearchResults(modern.itemKey)
     local best, bestMargin, reason, reasonRank = nil, nil, nil, 0
+    -- ADR 0615 D4 -- every result that could be bought (one with a buyout, and not the
+    -- operator's own), as a line of the right pane.
+    local lines = {}
     for i = 1, n do
         local r = C_AuctionHouse.GetItemSearchResultInfo(modern.itemKey, i)
         -- ADR 0322 R9 -- the client refuses "You can't buy your own auction": a
@@ -2386,6 +2533,11 @@ local function onItemSearchResultsUpdated(itemKey)
         -- buyable, excluded here before any rail below ever judges it.
         if r and not r.containsOwnerItem and not r.containsAccountItem then
             local buyout = r.buyoutAmount
+            if buyout and buyout > 0 then
+                lines[#lines + 1] = { price = buyout, profit = (vendorPrice or 0) - buyout,
+                                      totalQuantity = r.quantity or 1, auctionID = r.auctionID,
+                                      order = i }
+            end
             if not buyout or buyout <= 0 then
                 if REASON_RANK["no buyout"] > reasonRank then
                     reason, reasonRank = "no buyout", REASON_RANK["no buyout"]
@@ -2408,6 +2560,11 @@ local function onItemSearchResultsUpdated(itemKey)
             end
         end
     end
+    table.sort(lines, function(x, y)
+        if x.price ~= y.price then return x.price < y.price end
+        return x.order < y.order
+    end)
+    modern.lines = lines
     modern.itemArmed = best
     modern.itemReason = best and nil or reason
     -- ADR 0323 R8 -- no profitable result at all (bought out, priced up, or every

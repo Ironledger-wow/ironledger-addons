@@ -2390,8 +2390,9 @@ def row_info_text(a: Addon, visual_row: int) -> str | None:
 
 
 def header_item_text(a: Addon) -> str | None:
+    """The flips list's name column header (ADR 0615: "Name"; the 0613 "Item" item cell is gone)."""
     if _modern(a):
-        return _header_for(a, "flips", template="ItemDisplay")
+        return _header_for(a, "flips", template="NameCell")
     return _legacy_header_item_text(a)
 
 

@@ -24,9 +24,19 @@ Two further capabilities live here:
   `SetTextColor`, `SetTexture`, `SetColorTexture`, `SetVertexColor` and `CreateTexture`, so a
   spec can prove the tab draws nothing of its own (`style_calls_under_tab`).
 
+ADR 0615 adds, on the same footing: the recorded `SetPoint` anchors and `SetSize`/`SetWidth`/
+`SetHeight` calls of any frame or tab FontString (`frame_points`, `frame_size_calls`); the
+`PanelTopTabButtonTemplate` stand-in the two mini tabs are made from (it records `SetID` and the
+`PanelTemplates_*` selection); `AuctionHouseTableCellTextTemplate` with its `Text` FontString (the
+name and profit cells inherit it); `GetMoneyString` (Blizzard's coin text, standing in as the same
+text `gsc` returns); and `ITEM_QUALITY_COLORS` (Blizzard_Colors/Mainline/ColorConstants.lua and
+ColorManager.lua: `ITEM_QUALITY_COLORS[q].hex` is the `|cffRRGGBB` markup, `.color` the ColorMixin).
+
 Reading what is on the tab goes through the accessors at the foot of this module. The tab
-frame is `AuctionFlipperTab`; the two lists are `AuctionFlipperFlipsList` and
-`AuctionFlipperCantAffordList`; the buttons keep `AuctionFlipperScanButton` and
+frame is `AuctionFlipperTab`; the three lists are `AuctionFlipperFlipsList`,
+`AuctionFlipperCantAffordList` and `AuctionFlipperAuctionsList`; the two mini tabs are
+`AuctionFlipperFlipsMiniTab` and `AuctionFlipperCantAffordMiniTab`; the buttons keep
+`AuctionFlipperScanButton` and
 `AuctionFlipperBuyButton`. The summary line, the state line and the scan age are FontStrings
 held on the tab as `scanSummaryText`, `stateText` and `scanAgeText` (the window's own field
 names, which the tab inherits).
@@ -51,7 +61,9 @@ __all__ = [
     "fire_browse_results_updated", "fire_browse_results_added", "fire_browse_failure",
     "browse_result", "stage_item_name", "search_key_is_staged", "fire_ah_show",
     "fire_ah_close", "show_ah", "close_ah", "flip_slash", "gsc", "tab_button",
-    "button_template", "tab_texts_under_tab",
+    "button_template", "tab_texts_under_tab", "frame_points", "frame_size_calls", "list_shown",
+    "mini_tab_state", "click_mini_tab", "tab_field_is_frame", "cell_text", "cell_style_calls",
+    "money_string", "set_quality_colour",
 ]
 
 # ── the Lua prelude, executed BEFORE the addon files (`Addon(pre_lua=TAB_LUA)`) ────────────
@@ -76,6 +88,32 @@ GREEN_FONT_COLOR = GREEN_FONT_COLOR or mockColor("ff19ff19")
 NORMAL_FONT_COLOR = NORMAL_FONT_COLOR or mockColor("ffffd100")
 RED_FONT_COLOR = RED_FONT_COLOR or mockColor("ffff1919")
 GRAY_FONT_COLOR = GRAY_FONT_COLOR or mockColor("ff7f7f7f")
+
+-- Blizzard_Colors: ITEM_QUALITY_COLORS[quality] = { r, g, b, hex = "|cffRRGGBB", color = ColorMixin }.
+ITEM_QUALITY_COLORS = {}
+for q, hex in pairs({ [0] = "9d9d9d", [1] = "ffffff", [2] = "1eff00", [3] = "0070dd",
+                      [4] = "a335ee", [5] = "ff8000", [6] = "e6cc80", [7] = "00ccff",
+                      [8] = "00ccff" }) do
+    ITEM_QUALITY_COLORS[q] = { hex = "|cff" .. hex, color = mockColor("ff" .. hex),
+                               r = tonumber(hex:sub(1, 2), 16) / 255,
+                               g = tonumber(hex:sub(3, 4), 16) / 255,
+                               b = tonumber(hex:sub(5, 6), 16) / 255 }
+end
+function MOCK_SET_QUALITY_COLOUR(q, hex)
+    ITEM_QUALITY_COLORS[q] = { hex = "|c" .. hex, color = mockColor(hex) }
+end
+
+-- Blizzard_SharedXML/FormattingUtil.lua GetMoneyString(money, separateThousands, ...): stands in
+-- as the text the harness's `gsc` returns ("1g 40s 0c", "50s 0c", "5c").
+function GetMoneyString(money, separateThousands)
+    money = math.floor(money)
+    if money >= 10000 then
+        return math.floor(money / 10000) .. "g " .. math.floor((money % 10000) / 100) .. "s " .. (money % 100) .. "c"
+    elseif money >= 100 then
+        return math.floor(money / 100) .. "s " .. (money % 100) .. "c"
+    end
+    return money .. "c"
+end
 
 if Mixin == nil then
     function Mixin(object, ...)
@@ -156,6 +194,19 @@ MOCK_TAB.tpl["AuctionHouseFrameDisplayModeTabTemplate"] = {}
 MOCK_TAB.tpl["UIPanelButtonTemplate"] = {}
 MOCK_TAB.tpl["AuctionHouseTableCellItemDisplayTemplate"] = {}
 MOCK_TAB.tpl["AuctionHouseTableCellQuantityTemplate"] = {}
+-- Blizzard_AuctionHouseUI/Shared/Blizzard_AuctionHouseTableBuilder.xml: a text cell is a Frame
+-- holding one FontString child `Text` (parentKey), no mixin of its own.
+MOCK_TAB.tpl["AuctionHouseTableCellTextTemplate"] = {
+    apply = function(f) f.Text = f:CreateFontString() end,
+}
+-- Auctionator's MiniTabButton.xml inherits PanelTopTabButtonTemplate: a Button whose id and text
+-- the addon sets; selection goes through PanelTemplates_SelectTab / DeselectTab (above).
+MOCK_TAB.tpl["PanelTopTabButtonTemplate"] = {
+    apply = function(f)
+        f.SetID = function(self, id) self._id = id end
+        f.GetID = function(self) return self._id end
+    end,
+}
 MOCK_TAB.tpl["AuctionHouseTableMoneyDisplayTemplate"] = {
     mixin = "AuctionHouseTablePriceDisplayMixin",
     apply = function(f) f.MoneyDisplay = newMoneyDisplay() end,
@@ -208,6 +259,21 @@ function CreateFrame(kind, name, parent, template)
             MOCK_TAB.styleLog[#MOCK_TAB.styleLog + 1] = { frame = self, method = m }
             if base then return base(self, ...) end
         end
+    end
+    f._sizeLog = { width = {}, height = {} }
+    local baseSetSize, baseSetWidth, baseSetHeight = rawget(f, "SetSize"), rawget(f, "SetWidth"), rawget(f, "SetHeight")
+    f.SetSize = function(self, w, h)
+        if w ~= nil then self._sizeLog.width[#self._sizeLog.width + 1] = w end
+        if h ~= nil then self._sizeLog.height[#self._sizeLog.height + 1] = h end
+        return baseSetSize(self, w, h)
+    end
+    f.SetWidth = function(self, w)
+        self._sizeLog.width[#self._sizeLog.width + 1] = w
+        return baseSetWidth(self, w)
+    end
+    f.SetHeight = function(self, h)
+        self._sizeLog.height[#self._sizeLog.height + 1] = h
+        return baseSetHeight(self, h)
     end
     local baseCFS, baseCT = f.CreateFontString, f.CreateTexture
     f.CreateFontString = function(self, ...)
@@ -362,7 +428,8 @@ function MOCK_TAB_TEXTS()
     for _, f in ipairs(_MOCK_FRAMES) do
         if under(f, tab) and type(rawget(f, "_text")) == "string" then out[#out + 1] = rawget(f, "_text") end
     end
-    for _, name in ipairs({ "AuctionFlipperFlipsList", "AuctionFlipperCantAffordList" }) do
+    for _, name in ipairs({ "AuctionFlipperFlipsList", "AuctionFlipperCantAffordList",
+                            "AuctionFlipperAuctionsList" }) do
         local list = MOCK_FRAME_BY_NAME(name)
         if list and list.tableBuilderLayoutFunction then
             for _, col in ipairs(MOCK_LIST_LAYOUT(list)) do
@@ -470,6 +537,71 @@ function MOCK_CELL_AMOUNTS(template, field, rowData)
     local out = {}
     for i, v in ipairs(cell.MoneyDisplay._amounts) do out[i] = v end
     return out
+end
+
+-- A text cell built through a registered template, initialised and populated: the text its
+-- `Text` FontString holds, and how many style calls (SetTextColor, SetFont, ...) the build made.
+function MOCK_CELL_TEXT(template, field, rowData)
+    local before = #MOCK_TAB.styleLog
+    local cell = CreateFrame("Frame", nil, nil, template)
+    cell:Init({}, field)
+    cell:Populate(rowData)
+    local text = rawget(cell, "Text")
+    return { text = (type(text) == "table" and rawget(text, "_text")) or nil,
+             styleCalls = #MOCK_TAB.styleLog - before }
+end
+
+-- ── anchors and sizes ────────────────────────────────────────────────────────────────────────
+-- A target is a frame's global name, or "tab.<field>" for a FontString held on the tab.
+local function resolveTarget(target)
+    local fieldName = type(target) == "string" and target:match("^tab%.(.+)$")
+    if fieldName then
+        local tab = MOCK_FRAME_BY_NAME("AuctionFlipperTab")
+        local v = tab and rawget(tab, fieldName)
+        if type(v) == "table" and not isNoop(v) then return v end
+        return nil
+    end
+    return MOCK_FRAME_BY_NAME(target)
+end
+local function nameOf(obj)
+    if type(obj) == "string" then return obj end
+    if type(obj) ~= "table" then return nil end
+    local n = rawget(obj, "_name")
+    if n then return n end
+    local tab = MOCK_FRAME_BY_NAME("AuctionFlipperTab")
+    if tab then
+        for k, v in pairs(tab) do
+            if rawequal(v, obj) then return "tab." .. tostring(k) end
+        end
+    end
+    return "?"
+end
+function MOCK_TAB_POINTS(target)
+    local f = resolveTarget(target)
+    if not f then return nil end
+    local out = {}
+    for i, p in ipairs(f._points) do
+        out[i] = { point = p.point, rel = nameOf(p.relativeTo), relPoint = p.relativePoint,
+                   x = p.x, y = p.y }
+    end
+    return out
+end
+function MOCK_TAB_SIZE_CALLS(target)
+    local f = resolveTarget(target)
+    if not f then return nil end
+    return { width = f._sizeLog.width, height = f._sizeLog.height }
+end
+function MOCK_TAB_FIELD_IS_FRAME(field, name)
+    local tab = MOCK_FRAME_BY_NAME("AuctionFlipperTab")
+    local f = MOCK_FRAME_BY_NAME(name)
+    return tab ~= nil and f ~= nil and rawequal(rawget(tab, field), f)
+end
+function MOCK_MINI_TAB(name)
+    local f = MOCK_FRAME_BY_NAME(name)
+    if not f then return nil end
+    return { text = f:GetText(), selected = rawget(f, "_selected") == true, id = rawget(f, "_id"),
+             template = rawget(f, "_template"),
+             parentName = rawget(f, "_parent") and rawget(rawget(f, "_parent"), "_name") or nil }
 end
 """
 
@@ -605,11 +737,65 @@ def flip_slash(a: Addon) -> bool:
 
 
 # ── the lists ─────────────────────────────────────────────────────────────────────────────────
-_LIST_NAMES = {"flips": "AuctionFlipperFlipsList", "cant_afford": "AuctionFlipperCantAffordList"}
+_LIST_NAMES = {"flips": "AuctionFlipperFlipsList", "cant_afford": "AuctionFlipperCantAffordList",
+               "auctions": "AuctionFlipperAuctionsList"}
+_MINI_TAB_NAMES = {"flips": "AuctionFlipperFlipsMiniTab",
+                   "cant_afford": "AuctionFlipperCantAffordMiniTab"}
 
 
 def list_frames(a: Addon) -> dict:
     return {k: frame(a, n) for k, n in _LIST_NAMES.items()}
+
+
+def list_shown(a: Addon, which: str):
+    """Is the list shown (`IsShown`)? `None` when the list does not exist."""
+    lst = frame(a, _LIST_NAMES[which])
+    return None if lst is None else bool(lst.IsShown(lst))
+
+
+def mini_tab_state(a: Addon, which: str) -> dict | None:
+    """`{"text", "selected", "id", "template", "parentName"}` of a left pane mini tab
+    (`"flips"` or `"cant_afford"`), or `None` when it does not exist. `selected` is True once
+    `PanelTemplates_SelectTab` ran on it last."""
+    raw = _to_py(a.g.MOCK_MINI_TAB(_MINI_TAB_NAMES[which]))
+    return raw if isinstance(raw, dict) else None
+
+
+def click_mini_tab(a: Addon, which: str) -> None:
+    """Click a mini tab: its registered OnClick."""
+    btn = frame(a, _MINI_TAB_NAMES[which])
+    assert btn is not None, f"the {which} mini tab was never created"
+    btn.Click(btn)
+
+
+def tab_field_is_frame(a: Addon, field: str, name: str) -> bool:
+    """Is `AuctionFlipperTab[field]` the very frame named `name`?"""
+    return bool(a.g.MOCK_TAB_FIELD_IS_FRAME(field, name))
+
+
+def frame_points(a: Addon, target: str) -> list | None:
+    """Every `SetPoint` still standing on `target` (a frame's global name, or `"tab.<field>"`
+    for a FontString held on the tab), in call order, as `{"point", "rel", "relPoint", "x",
+    "y"}`: `rel` is the anchor frame's global name (`"tab.<field>"` for a tab FontString), `x`
+    and `y` default to 0. `None` when the target does not exist."""
+    raw = a.g.MOCK_TAB_POINTS(target)
+    if lua_type(raw) != "table":
+        return None
+    out = []
+    for p in _rows(_to_py(raw)):
+        out.append({"point": p.get("point"), "rel": p.get("rel"), "relPoint": p.get("relPoint"),
+                    "x": p.get("x") or 0, "y": p.get("y") or 0})
+    return out
+
+
+def frame_size_calls(a: Addon, target: str) -> dict | None:
+    """`{"width": [...], "height": [...]}`: every width and height `SetSize`/`SetWidth`/
+    `SetHeight` was ever called with on `target`. `None` when the target does not exist."""
+    raw = a.g.MOCK_TAB_SIZE_CALLS(target)
+    if lua_type(raw) != "table":
+        return None
+    d = _to_py(raw)
+    return {"width": _rows(d.get("width")), "height": _rows(d.get("height"))}
 
 
 def _list(a: Addon, which: str):
@@ -713,6 +899,28 @@ def money_cell_amounts(a: Addon, template: str, field: str, row_data: dict) -> l
     return _rows(_to_py(a.g.MOCK_CELL_AMOUNTS(template, field, a._py_to_lua(row_data))))
 
 
+def cell_text(a: Addon, template: str, field: str, row_data: dict):
+    """Create a cell from the registered text-cell template, `Init(owner, field)` it,
+    `Populate(row_data)` it, and answer the text its `Text` FontString holds (`None` when it
+    holds none)."""
+    raw = _to_py(a.g.MOCK_CELL_TEXT(template, field, a._py_to_lua(row_data)))
+    text = raw.get("text") if isinstance(raw, dict) else None
+    return text if isinstance(text, str) else None
+
+
+def cell_style_calls(a: Addon, template: str, field: str, row_data: dict) -> int:
+    """How many style calls (SetTextColor, SetFont, SetTexture, ...) building, initialising and
+    populating that cell made."""
+    raw = _to_py(a.g.MOCK_CELL_TEXT(template, field, a._py_to_lua(row_data)))
+    return int(raw.get("styleCalls", 0)) if isinstance(raw, dict) else 0
+
+
+def set_quality_colour(a: Addon, quality: int, hex_argb: str) -> None:
+    """Replace Blizzard's `ITEM_QUALITY_COLORS[quality]` with the colour `hex_argb` (`ffRRGGBB`),
+    so a spec proves the name reads the global rather than a colour of its own."""
+    a.g.MOCK_SET_QUALITY_COLOUR(quality, hex_argb)
+
+
 # ── the browse half ────────────────────────────────────────────────────────────────────────────
 def browse_query_calls(a: Addon) -> list:
     return _rows(_to_py(a.g.MOCK_TAB_BROWSE_CALLS()))
@@ -767,6 +975,11 @@ def search_key_is_staged(a: Addon, call_index: int, result_index: int, source: s
 
 
 # ── money text, in the copy standard a coin display shows ──────────────────────────────────────
+def money_string(copper: int) -> str:
+    """What the `GetMoneyString` stand-in answers: the text `gsc` returns."""
+    return gsc(copper)
+
+
 def gsc(copper: int) -> str:
     """`1g 40s 0c`, `50s 0c`, `5c`: the text a money display reads for an amount of copper."""
     copper = int(copper)

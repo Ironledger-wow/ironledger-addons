@@ -1,8 +1,17 @@
 <Ui xmlns="http://www.blizzard.com/wow/ui/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.blizzard.com/wow/ui/
 ..\..\..\..\..\WoW\Data\Interface\AddOns\Blizzard_SharedXML\UI.xsd">
 
-	<!-- ADR 0613 D3: Blizzard's money cell reads one fixed field of a browse row. This cell
-	     inherits it and adds only which field of the row it shows (AuctionFlipperMoneyCellMixin,
-	     defined in Features/AuctionFlipper.lua); it draws nothing of its own. -->
+	<!-- ADR 0613 D3 / 0615 D6: Blizzard's cells read one fixed field of a browse row. Each
+	     template here inherits one of Blizzard's cells and adds only a mixin naming which field
+	     of the row it shows (the mixins are defined in Features/AuctionFlipper.lua); none draws
+	     anything of its own. -->
+
+	<!-- The money cell: the field's copper amount in Blizzard's coin display. -->
 	<Frame name="AuctionFlipperMoneyCellTemplate" inherits="AuctionHouseTableMoneyDisplayTemplate" mixin="AuctionFlipperMoneyCellMixin" virtual="true"/>
+
+	<!-- The name cell: the field's text in Blizzard's text cell. -->
+	<Frame name="AuctionFlipperNameCellTemplate" inherits="AuctionHouseTableCellTextTemplate" mixin="AuctionFlipperNameCellMixin" virtual="true"/>
+
+	<!-- The profit cell: the field's copper amount as coin text in Blizzard's green or red. -->
+	<Frame name="AuctionFlipperProfitCellTemplate" inherits="AuctionHouseTableCellTextTemplate" mixin="AuctionFlipperProfitCellMixin" virtual="true"/>
 </Ui>
