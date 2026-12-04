@@ -29,19 +29,19 @@ local RACE_SCENES = {
     [6] = 132046, [7] = 131940, [8] = 132003, [95] = 8035354, [96] = 8035354,
 }
 
-local HEAD_ZOOM = 0.75        -- PlayerModel portrait zoom for the head shot (1 clipped the hair)
+local HEAD_ZOOM = 0.55        -- head portrait zoom: the largest that held a Tauren's horns and crown (ADR 0632)
 local BODY_ZOOM = 0           -- full-body framing
 local HEAD_SIDE = 0.6         -- head shot: a square of this x the overlay height
 local BODY_HEIGHT = 0.9       -- body shot: this x the overlay height tall ...
 local BODY_ASPECT = 0.72      -- ... and this x its height wide
-local POLL_SEC = 0.25         -- how often the body waits to see the clock pass the head's second
+local POLL_SEC = 0.25         -- how often the body waits to see the clock pass the head's answer
 
 -- The client's own screenshot glyph, a UiTextureAtlasMember (id 4382, 32x32) set through
 -- Button:SetNormalAtlas (Blizzard_APIDocumentationGenerated/SimpleButtonAPIDocumentation.lua:413).
 local ICON_ATLAS = "WoWShare-ScreenshotIcon"
 
 local overlay
-local state    -- nil when idle, else {phase = "head" | "wait" | "body", ts =, press =, rect =}
+local state    -- nil when idle, else {phase = "head" | "wait" | "body", ts =, press =, rect =, answered =}
 
 local function raceScene()
     if type(UnitRace) ~= "function" then return nil end
@@ -125,11 +125,12 @@ local function appendRow(kind)
     rows[#rows + 1] = { kind = kind, press = state.press, ts = state.ts, rect = state.rect }
 end
 
--- The body shot is taken once time() is past the head's second: both would otherwise write the
--- same screenshot file name. Polls until then; abandons itself when the press has ended.
+-- The body shot is taken once time() is past the second the head was answered in (ADR 0632): the
+-- client names a file when it writes it, before it answers, so an earlier body would share the
+-- head's file name. Polls until then; abandons itself when the press has ended.
 local function pollBody(mine)
     if state ~= mine or mine.phase ~= "wait" then return end
-    if time() > mine.press then
+    if time() > mine.answered then
         shoot("body")
         return
     end
@@ -140,7 +141,7 @@ local function onSucceeded()
     if not state then return end
     if state.phase == "head" then
         appendRow("head")
-        state.phase = "wait"
+        state.phase, state.answered = "wait", time()
         pollBody(state)
     elseif state.phase == "body" then
         appendRow("body")
