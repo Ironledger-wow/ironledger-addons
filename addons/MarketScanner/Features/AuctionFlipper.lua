@@ -580,9 +580,6 @@ local PROFIT_CELL_TEMPLATE = "AuctionFlipperProfitCellTemplate"
 -- Mainline and Camelot).
 local CELL_PADDING = 10
 local MONEY_COLUMN_WIDTH = 120
--- ADR 0615 D3 -- the left pane's width, the one fixed width on the tab: Auctionator's
--- Shopping tab fixes its left pane at 280 (`Source/Tabs/Shopping/Frames/Main.xml`).
-local LEFT_PANE_WIDTH = 280
 -- The gap kept between tab parts.
 local TAB_GAP = 8
 -- ADR 0615 D1/D2 -- Auctionator's insets (`Source/Tabs/Shopping/Frames/Main.xml`): its top bar
@@ -741,6 +738,7 @@ local function boardEntry(c)
         priceEach = c.buyoutTotal,
         profitEach = c.listingMargin,
         totalProfit = c.totalMargin,
+        avgProfit = (c.quantity or 0) > 0 and math.floor(c.totalMargin / c.quantity) or nil,
         rowKey = c.rowKey,
         goldShort = c.goldShort,
     }
@@ -766,15 +764,17 @@ local function setBoardProvider(list, rowsOf, emptyMessage)
 end
 
 -- The layout function Blizzard's list builds its columns from (`SetTableBuilderLayout`): the
--- row's name fills the pane, then one money column.
-local function boardLayout(list, owner, moneyHeader, moneyField)
+-- row's name fills the pane, then its money columns, each `{header, field}`.
+local function boardLayout(list, owner, moneyColumns)
     return function(tableBuilder)
         tableBuilder:SetColumnHeaderOverlap(2)
         tableBuilder:SetHeaderContainer(list:GetHeaderContainer())
         tableBuilder:AddUnsortableFillColumn(owner, 0, 1.0, CELL_PADDING, 0, "Name",
             NAME_CELL_TEMPLATE, "name")
-        tableBuilder:AddUnsortableFixedWidthColumn(owner, 0, MONEY_COLUMN_WIDTH, CELL_PADDING, 0,
-            moneyHeader, MONEY_CELL_TEMPLATE, moneyField)
+        for _, col in ipairs(moneyColumns) do
+            tableBuilder:AddUnsortableFixedWidthColumn(owner, 0, MONEY_COLUMN_WIDTH, CELL_PADDING,
+                0, col[1], MONEY_CELL_TEMPLATE, col[2])
+        end
     end
 end
 
@@ -835,12 +835,12 @@ local function tabText(parent, fontObject)
     return fs
 end
 
--- The left pane's two lists stand in the same place, 280 wide, from the mini tabs' bottom to
+-- The left pane's two lists stand in the same place, half the tab wide, from the mini tabs' bottom to
 -- the state line: Auctionator's Shopping lists container.
 local function placeLeftList(list)
     list:SetPoint("TOPLEFT", flipsMiniTab, "BOTTOMLEFT", -MINI_TAB_INSET, 0)
     list:SetPoint("BOTTOMLEFT", tab.stateText, "TOPLEFT", -STATE_INSET, TAB_GAP)
-    list:SetWidth(LEFT_PANE_WIDTH)
+    list:SetPoint("RIGHT", tab, "CENTER", 0, 0)
 end
 
 -- Show one of the left lists and select its mini tab (`PanelTemplates_SelectTab` and
@@ -938,7 +938,7 @@ local function buildTab()
     unaffList = CreateFrame("Frame", "AuctionFlipperCantAffordList", tab, "AuctionHouseItemListTemplate")
     placeLeftList(unaffList)
     setBoardProvider(unaffList, unaffordableRows, "")
-    unaffList:SetTableBuilderLayout(boardLayout(unaffList, tab, "Gold short", "goldShort"))
+    unaffList:SetTableBuilderLayout(boardLayout(unaffList, tab, { { "Gold short", "goldShort" } }))
 
     -- ADR 0613 D3 -- the flips list: Blizzard's Browse list itself. A left click on one of
     -- its lines is the row click, and the line Blizzard highlights is the flipper's selected
@@ -946,7 +946,8 @@ local function buildTab()
     flipsList = CreateFrame("Frame", "AuctionFlipperFlipsList", tab, "AuctionHouseItemListTemplate")
     placeLeftList(flipsList)
     setBoardProvider(flipsList, flipRows, NO_FLIP_MESSAGE)
-    flipsList:SetTableBuilderLayout(boardLayout(flipsList, tab, "Total profit", "totalProfit"))
+    flipsList:SetTableBuilderLayout(boardLayout(flipsList, tab,
+        { { "Avg profit / unit", "avgProfit" }, { "Total profit", "totalProfit" } }))
     flipsList:SetSelectionCallback(function(rowData)
         local idx = boardIndexOf(rowData.rowKey)
         if idx then AuctionFlipper.OnRowClick(idx) end
