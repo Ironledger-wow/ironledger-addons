@@ -1018,6 +1018,15 @@ end
 -- simply NOT setting rested. IsResting() returns the bool. GetRestState() returns its first
 -- value as the exhaustionStateID (default 2 = normal) plus a name + multiplier.
 function GetXPExhaustion() return MOCK.rested end
+-- The player's buffs (ADR 0588's probe): C_UnitAuras.GetBuffDataByIndex(unit, index[, filter])
+-- answers the index-th AuraData of MOCK.buffs for "player", nil past the end or for another unit.
+MOCK.buffs = {}
+C_UnitAuras = C_UnitAuras or {}
+C_UnitAuras.GetBuffDataByIndex = function(unit, index)
+    if unit ~= "player" then return nil end
+    return MOCK.buffs[index]
+end
+function MOCK_SET_BUFFS(list) MOCK.buffs = list or {} end
 function IsResting() return MOCK.resting end
 function GetRestState()
     local state = MOCK.reststate or 2
@@ -6743,6 +6752,24 @@ class Addon:
         API returns nil there, so the addon's nil→0 coercion below the cap is exercised.
         Mirrors `set_xp` — read on the same cadence as xp/xpmax."""
         self.g.MOCK_SET_RESTED(rested, resting, reststate)
+
+    def set_buffs(self, buffs: list[dict]) -> None:
+        """Set the player's buffs `C_UnitAuras.GetBuffDataByIndex("player", i)` answers, in order
+        (ADR 0588's probe). Each dict is an AuraData (`spellId`, `name`, `applications`,
+        `duration`, `expirationTime`, `points`: a list). The string ``"secret"`` as a value, as a
+        `points` element, or as a whole buff answers the secret sentinel there."""
+        S = self.g.MOCK.SECRET_VALUE
+
+        def conv(v):
+            if v == "secret":
+                return S
+            if isinstance(v, list):
+                return self.lua.table_from([conv(x) for x in v])
+            return v
+
+        self.g.MOCK_SET_BUFFS(self.lua.table_from(
+            [conv(b) if b == "secret" else self.lua.table_from({k: conv(v) for k, v in b.items()})
+             for b in buffs]))
 
     def set_location(self, zone: str | None, sub: str | None = None,
                      x: float | None = None, y: float | None = None,
