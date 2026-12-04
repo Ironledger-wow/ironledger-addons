@@ -4723,6 +4723,9 @@ function MOCK_INIT_MODEL(f)
     end
     f.SetUnit = function(self, u) self._unit = u or false end
     f.SetPortraitZoom = function(self, z) self._zoom = z; self._zoomCalls = self._zoomCalls + 1 end
+    -- ADR 0634: the view's pan inside the frame (FrameAPI: SetViewTranslation(x, y), UI units).
+    f._view = { 0, 0 }
+    f.SetViewTranslation = function(self, x, y) self._view = { x, y } end
     f.GetPortraitZoom = function(self) return self._zoom or nil end
 end
 MOCK.setModelCalls = {}
@@ -4865,6 +4868,7 @@ function Screenshot()
         if type(pl) == "table" then
             snap.player_level = pl:GetFrameLevel()
             snap.unit, snap.zoom = pl._unit, pl._zoom
+            snap.view = { pl._view and pl._view[1] or 0, pl._view and pl._view[2] or 0 }
             local pl_l, pl_b, pl_w, pl_h = MOCK_RESOLVE_RECT(pl)
             if pl_l then snap.player_rect = { pl_l, pl_b, pl_w, pl_h } end
             snap.width, snap.height = pl_w or pl._width, pl_h or pl._height

@@ -29,7 +29,10 @@ local RACE_SCENES = {
     [6] = 132046, [7] = 131940, [8] = 132003, [95] = 8035354, [96] = 8035354,
 }
 
-local HEAD_ZOOM = 0.55        -- head portrait zoom: the largest that held a Tauren's horns and crown (ADR 0632)
+-- The head is framed tight on the face (ADR 0634), measured on a Tauren and an Orc: portrait
+-- zoom 0.85 with the view panned down 0.3 of the square keeps both crowns inside it.
+local HEAD_ZOOM = 0.85        -- head portrait zoom
+local HEAD_PAN = -0.3         -- head view pan, as a share of the square (negative: the view moves down)
 local BODY_ZOOM = 0           -- full-body framing
 local HEAD_SIDE = 0.6         -- head shot: a square of this x the overlay height
 local BODY_HEIGHT = 0.9       -- body shot: this x the overlay height tall ...
@@ -149,18 +152,20 @@ end
 local function frame(kind)
     local _, _, _, oh = overlay:GetRect()
     if type(oh) ~= "number" or oh <= 0 then return false end
-    local w, h, zoom
+    local w, h, zoom, pan
     if kind == "head" then
         w, h, zoom = HEAD_SIDE * oh, HEAD_SIDE * oh, HEAD_ZOOM
+        pan = HEAD_PAN * h
         layPlate(w)
         overlay.Plate:Show()
     else
         h = BODY_HEIGHT * oh
-        w, zoom = BODY_ASPECT * h, BODY_ZOOM
+        w, zoom, pan = BODY_ASPECT * h, BODY_ZOOM, 0
         overlay.Plate:Hide()
     end
     overlay.Player:SetSize(w, h)
     overlay.Player:SetPortraitZoom(zoom)
+    overlay.Player:SetViewTranslation(0, pan)
     return true
 end
 
