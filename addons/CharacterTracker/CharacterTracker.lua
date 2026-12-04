@@ -105,8 +105,8 @@ end
 --   ["stats"]        — resolved stat-sheet snapshot (latest-wins)          (ADR 0126, corrected by ADR 0300; DEBOUNCED — a single shared one-shot ~0.5s timer collapses PLAYER_LOGIN/PLAYER_EQUIPMENT_CHANGED/UNIT_STATS/COMBAT_RATING_UPDATE bursts into one settled write; {ts, str, agi, sta, int, spi, ap, rap, meleeCritPct, rangedCritPct, meleeHitPct, spellHitPct, defense, dodgePct, parryPct, blockPct, armor, fireRes, frostRes, arcaneRes, shadowRes, natureRes, hpMax, manaMax, schools = { [1..7] = {sp=, critPct=} }, degraded = { accessor names that pcall-failed this capture }}, wholesale overwrite, no ring; reads through the real Classic Era 1.15.9 accessors — GetCritChance/GetRangedCritChance/GetHitModifier/GetSpellHitModifier/GetDodgeChance/GetParryChance/GetBlockChance/GetSpellBonusDamage(school)/GetSpellCritChance(school) — never the TBC+ combat-rating or pre-8.0 unit accessors)
 --   ["weapon_skills"] — weapon-proficiency training + ranks (latest-wins)   (ADR 0169; PLAYER_LOGIN + SKILL_LINES_CHANGED, same one-walk header expansion as ["skills"]; { [weaponType] = {rank=, max=} }, sibling facet — extends, not replaces, ["skills"])
 --   ["questlog"]     — active quest log snapshot (latest-wins)               (ADR 0211; DEBOUNCED — a single shared one-shot ~1s timer collapses PLAYER_LOGIN/PLAYER_ENTERING_WORLD/QUEST_ACCEPTED/QUEST_REMOVED/QUEST_LOG_UPDATE/UNIT_QUEST_LOG_CHANGED(player) bursts into one settled write; { captured=bool, ts=, quests = { [questID] = {title=, level=, frequency=, complete=bool, failed=bool, objectives = { {text=, type=, fulfilled=, required=, finished=bool}, … }}, … } }, wholesale overwrite; arm chosen by existence per capture (ADR 0350): C_QuestLog.GetNumQuestLogEntries/GetInfo/IsComplete/IsFailed/GetQuestObjectives on Forever, else the legacy GetNumQuestLogEntries/GetQuestLogTitle + C_QuestLog.GetQuestObjectives on Era; header rows set zone and are skipped; sibling of ["quests"] — the lifetime completed SET — not nested under it)
---   ["actionbars"]   — action-bar slot contents (latest-wins)                  (ADR 0260, extended by ADR 0334 D1/D2; DEBOUNCED — shares ONE one-shot timer with ["uiframes"] (amendment A1), same `ts`; PLAYER_LOGIN/ACTIONBAR_SLOT_CHANGED/UPDATE_MACROS/UPDATE_BINDINGS; { ts=, bars = { [barName] = {first=, n=} }, slots = { [slot] = {t=, id=, name=, rank=, icon=, link=, body=, key=} } } — bars lists every WALKED bar frame (main bar + MultiBarBottomLeft/BottomRight/Right/Left/5/6/7, the main bar resolving to the FIRST of MainMenuBar/MainActionBar that exists — D1), slots carries OCCUPIED slots only over 1..120 PLUS every slot a walked button's `.action` names (D2, no second ceiling constant); bar->{first,n} DERIVED from real button frames (D3), never a hardcoded slot-range; name/rank/icon/link resolved through the shared spellInfoByID/itemInfoByID helpers, modern C_Spell/C_Item preferred over legacy — ADR 0334 D3)
---   ["uiframes"]     — resolved action-bar/button geometry (latest-wins)       (ADR 0260; DEBOUNCED on the SAME shared timer as ["actionbars"] (amendment A1); PLAYER_LOGIN/PLAYER_LOGOUT/UI_SCALE_CHANGED/DISPLAY_SIZE_CHANGED (amendment A3, supersedes the original Edit-Mode-exit trigger); { ts=, screen={w=,h=,scale=}, bars = { [barName] = {shown=, scale=, rect={l,b,w,h}} }, buttons = { [slot] = {l,b,w,h} } } — every walked button gets a rect, occupied or not (D6/amendment A2))
+--   ["actionbars"]   — action-bar slot contents (latest-wins)                  (ADR 0260, extended by ADR 0334 D1/D2; DEBOUNCED — shares ONE one-shot timer with ["uiframes"] (amendment A1), same `ts`; PLAYER_LOGIN/ACTIONBAR_SLOT_CHANGED/UPDATE_MACROS/UPDATE_BINDINGS; { ts=, bars = { [barName] = {first=, n=} }, slots = { [slot] = {t=, id=, name=, rank=, icon=, link=, body=, key=, keyShort=, keyText=, tooltip=} } } — bars lists every WALKED bar frame (main bar + MultiBarBottomLeft/BottomRight/Right/Left/5/6/7, the main bar resolving to the FIRST of MainMenuBar/MainActionBar that exists — D1), slots carries OCCUPIED slots only over 1..120 PLUS every slot a walked button's `.action` names (D2, no second ceiling constant); bar->{first,n} DERIVED from real button frames (D3), never a hardcoded slot-range; name/rank/icon/link resolved through the shared spellInfoByID/itemInfoByID helpers, modern C_Spell/C_Item preferred over legacy — ADR 0334 D3)
+--   ["uiframes"]     — resolved action-bar/button geometry (latest-wins)       (ADR 0260; DEBOUNCED on the SAME shared timer as ["actionbars"] (amendment A1); PLAYER_LOGIN/PLAYER_LOGOUT/UI_SCALE_CHANGED/DISPLAY_SIZE_CHANGED (amendment A3, supersedes the original Edit-Mode-exit trigger); { ts=, screen={w=,h=,scale=}, bars = { [barName] = {shown=, scale=, rect={l,b,w,h}} }, buttons = { [slot] = {l,b,w,h} }, systems = { {system=, systemIndex=, part=, name=, shown=, scale=, rect={l,b,w,h}} ... } } — every walked button gets a rect, occupied or not (D6/amendment A2); `systems` (ADR 0587 D4) is every Edit Mode registered frame in registry order, rewritten whole each pass and omitted when the walk cannot complete)
 --   ["editmode"]     — Edit Mode layout metadata (latest-wins)                 (ADR 0260, re-read FLAT by ADR 0334 D4-D6; independent clock — PLAYER_LOGIN + EDIT_MODE_LAYOUTS_UPDATED ONLY, never polled (D8); every C_EditMode read pcall-guarded behind an existence check; { ts=, activeLayout=, presetCount= (KEY ABSENT when the preset manager is absent/errors), activePreset={name=,type=} (ONLY when activeLayout indexes a known preset), layouts = { [i] = {name=, type=, exportString=(ADR 0417: the client's share string from C_EditMode.ConvertLayoutInfoToString, pcall per layout, ABSENT unless a non-empty string), systems = { [j] = {system=, systemIndex=(nil for a single-instance system), systemName=(reverse Enum.EditModeSystem lookup, absent if unknown), isInDefaultPosition=} } } } — `anchorInfo`/`settings` are NEVER emitted; OMITTED ENTIRELY — never partial — when C_EditMode is absent, lacks a `layouts` key, or a read errors; an explicit EMPTY `layouts` still writes the section)
 --   ["charters"]     — guild/arena charter petition encounters (append-only)        (ADR 0312; PETITION_SHOW opens an in-memory pending record from GetPetitionInfo(), a SignPetition hooksecurefunc stamps signedTs (first stamp wins), PETITION_CLOSED/PLAYER_LOGOUT commits; identity-keyed re-show refreshes in place; {shownTs, signedTs, petitionType, title, originator, isOriginator, minSigs, maxSigs}, ring capped CHARTER_BUFFER_CAP, append-only; NO persisted scratch slot -- a hard disconnect loses the pending record, unlike ["openRun"])
 --   ["durability"]   — item durability snapshot (latest-wins)                        (ADR 0391; written by Durability.lua; GetInventoryItemDurability over the worn slots and C_Container.GetContainerItemDurability over the carried bags, read on a debounced settle after UPDATE_INVENTORY_DURABILITY/UPDATE_INVENTORY_ALERTS/PLAYER_EQUIPMENT_CHANGED/BAG_UPDATE_DELAYED; {ts, repairDisabled?, worn={[invSlot]={item,cur,max,cost?}}, carried?={{bag,slot,item,cur,max,cost?}}, alerts?={[alertIndex]=1|2}})
@@ -198,7 +198,8 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 127  -- ADR 0583: an action-bar slot's icon is the texture the client draws, a macro slot records its subtype and what it resolves to, an equipment-set slot its name
+local SCHEMA_VERSION = 128  -- ADR 0587: the UI tab's capture -- every Edit Mode frame's rect/scale/shown (uiframes.systems), each action slot's tooltip and binding texts, a subtype macro's body
+-- (127) ADR 0583: an action-bar slot's icon is the texture the client draws, a macro slot records its subtype and what it resolves to, an equipment-set slot its name
 -- (126) ADR 0579: a kill's rested share is read from the rested pool (xp_gains restedRule); the XpProbe is removed
 -- (125) ADR 0578: a profession trainer's recipes are recorded when its window opens (the "trainerRecipes" section)
 -- (124) ADR 0580: the logout session sample carries the live XP reading (xpBar triple + newest rest reading)
@@ -5092,6 +5093,14 @@ do
                     resolved = itemInfoByID(aid)
                 end
                 if resolved ~= nil and resolved ~= "" then out["resolvesTo"] = resolved end
+                -- ADR 0587 D11: the macro's own body, found by the name the action text gave.
+                if type(out["name"]) == "string" and GetMacroIndexByName then
+                    local okI, idx = pcall(GetMacroIndexByName, out["name"])
+                    if okI and type(idx) == "number" and idx > 0 then
+                        local okB, _, _, body = pcall(GetMacroInfo, idx)
+                        if okB and type(body) == "string" and body ~= "" then out["body"] = body end
+                    end
+                end
             else
                 -- D4: durable name+body identity, re-read through the CURRENT (unstable)
                 -- macro index every capture — never cached across a renumber.
@@ -5112,7 +5121,67 @@ do
             local okKey, key = pcall(GetBindingKey, m.bindCmd)
             if okKey and key and key ~= "" then out["key"] = key end
         end
+        -- ADR 0587 D10: the client's own display texts for the bound key, each read on its own.
+        if out["key"] and GetBindingText then
+            local okS, short = pcall(GetBindingText, out["key"], 1)
+            if okS and type(short) == "string" and short ~= "" then out["keyShort"] = short end
+            local okL, long = pcall(GetBindingText, out["key"])
+            if okL and type(long) == "string" and long ~= "" then out["keyText"] = long end
+        end
+        -- ADR 0587 D9: the tooltip the client draws for the slot, mapped through the shared
+        -- tooltip library (looked up at use time). Absent whenever any step does not answer.
+        if C_TooltipInfo and C_TooltipInfo.GetAction then
+            local lib = LibStub and LibStub("LibCaptureTooltip-1.0", true)
+            if lib and type(lib.buildTooltipLines) == "function" then
+                local okT, d = pcall(C_TooltipInfo.GetAction, slot)
+                if okT and type(d) == "table" and type(d.lines) == "table" and #d.lines > 0 then
+                    local okM, lines, secret = pcall(lib.buildTooltipLines, d.lines)
+                    if okM and not secret and type(lines) == "table" and #lines > 0 then
+                        out["tooltip"] = lines
+                    end
+                end
+            end
+        end
         return out
+    end
+
+    -- ADR 0587 D4: every frame Edit Mode registers, in registry order, as
+    -- {system, systemIndex?, name?, shown, scale, rect?}; the target unit frame is followed by
+    -- its `totFrame` child ({..., part="totFrame"}). Only the name read has its own pcall; any
+    -- other raise (or a frame lacking a method) fails the whole walk, which answers nil so the
+    -- caller omits the key: a partial list is never written.
+    local function walkEditModeSystems()
+        local mgr = _G.EditModeManagerFrame
+        if type(mgr) ~= "table" or type(mgr.registeredSystemFrames) ~= "table" then return nil end
+        local function geometry(f, e)
+            e["shown"] = f:IsShown()
+            e["scale"] = f:GetEffectiveScale()
+            local l, b, w, h = f:GetRect()
+            if l ~= nil then e["rect"] = { l, b, w, h } end
+            return e
+        end
+        local ok, list = pcall(function()
+            local enum = Enum
+            local unitFrame = enum and enum.EditModeSystem and enum.EditModeSystem.UnitFrame
+            local targetIdx = enum and enum.EditModeUnitFrameSystemIndices
+                and enum.EditModeUnitFrameSystemIndices.Target
+            local out = {}
+            for _, f in ipairs(mgr.registeredSystemFrames) do
+                local e = { ["system"] = f.system }
+                if f.systemIndex ~= nil then e["systemIndex"] = f.systemIndex end
+                local okN, nm = pcall(f.GetSystemName, f)
+                if okN and type(nm) == "string" and nm ~= "" then e["name"] = nm end
+                out[#out + 1] = geometry(f, e)
+                if unitFrame ~= nil and targetIdx ~= nil and f.system == unitFrame
+                        and f.systemIndex == targetIdx and f.totFrame then
+                    out[#out + 1] = geometry(f.totFrame,
+                        { ["system"] = f.system, ["systemIndex"] = f.systemIndex, ["part"] = "totFrame" })
+                end
+            end
+            return out
+        end)
+        if ok then return list end
+        return nil
     end
 
     -- Settle-capture: ONE coupled pass writes BOTH ["actionbars"] and ["uiframes"] off the SAME
@@ -5167,6 +5236,7 @@ do
                            ["scale"] = UIParent:GetEffectiveScale() },
             ["bars"] = ufBars,
             ["buttons"] = buttons,
+            ["systems"] = walkEditModeSystems(),
         }
     end
 

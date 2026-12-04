@@ -4570,6 +4570,8 @@ function MOCK_SET_ACTION_API_ERROR(texture, text)
 end
 function MOCK_RESET_ACTION_CALL_LOGS()
     MOCK.actionTextureCalls = {}; MOCK.actionTextCalls = {}; MOCK.macroInfoCalls = {}
+    -- ADR 0587: the tooltip, binding-text and macro-by-name logs share the reset.
+    MOCK.actionTooltipCalls = {}; MOCK.bindingTextCalls = {}; MOCK.macroIndexCalls = {}
 end
 
 -- Macro durable identity (D4): `GetMacroInfo(index)` -> name, icon, body, keyed by the
@@ -4672,6 +4674,114 @@ function MOCK_HIDE_MACRO_FRAME()
     MacroFrame:Hide()
     if was then
         for _, fn in ipairs(MacroFrame._hooks.OnHide or {}) do fn(MacroFrame) end
+    end
+end
+
+-- ADR 0587 harness additions ------------------------------------------------------------
+-- (1) Edit Mode registry: `EditModeManagerFrame.registeredSystemFrames`, an array of frame
+-- tables carrying `.system`, `.systemIndex` (nil when single-instance) and the methods
+-- GetSystemName / IsShown / GetEffectiveScale / GetRect, plus an optional `.totFrame` child
+-- (IsShown / GetEffectiveScale / GetRect, NO GetSystemName). Absent by default. Each method
+-- may be told to RAISE per frame (`frame._raises[method]`), and every call is counted per
+-- frame key so a spec can pin "one walk per pass". `Enum.EditModeSystem` /
+-- `Enum.EditModeUnitFrameSystemIndices` are MERGED into, never replaced.
+MOCK.edit587 = { calls = {} }
+function MOCK_SET_EDIT_MODE_ENUMS(sys, unit)
+    Enum.EditModeSystem = Enum.EditModeSystem or {}
+    for k, v in pairs(sys) do Enum.EditModeSystem[k] = v end
+    Enum.EditModeUnitFrameSystemIndices = Enum.EditModeUnitFrameSystemIndices or {}
+    for k, v in pairs(unit) do Enum.EditModeUnitFrameSystemIndices[k] = v end
+end
+function MOCK_DROP_UNIT_FRAME_INDICES() Enum.EditModeUnitFrameSystemIndices = nil end
+function MOCK_BUILD_EM_FRAME(spec, part)
+    local key = tostring(spec.system) .. ":" .. tostring(spec.systemIndex or "-")
+    if part then key = key .. ":" .. part end
+    local f = { system = spec.system, systemIndex = spec.systemIndex, _raises = {}, _emKey = key }
+    if spec.bare then return f end
+    local function count(self, m)
+        local c = MOCK.edit587.calls[self._emKey]
+        if not c then c = { GetRect = 0, IsShown = 0, GetSystemName = 0, GetEffectiveScale = 0 }
+            MOCK.edit587.calls[self._emKey] = c end
+        c[m] = c[m] + 1
+        if self._raises[m] then error("MOCK_EDIT_MODE_" .. m .. "_ERROR") end
+    end
+    if not part then
+        function f.GetSystemName(self) count(self, "GetSystemName"); return spec.name end
+    end
+    function f.IsShown(self) count(self, "IsShown"); return spec.shown end
+    function f.GetEffectiveScale(self) count(self, "GetEffectiveScale"); return spec.scale or 1.0 end
+    function f.GetRect(self)
+        count(self, "GetRect")
+        local r = spec.rect
+        if r then return r[1], r[2], r[3], r[4] end
+    end
+    if spec.tot and not part then f.totFrame = MOCK_BUILD_EM_FRAME(
+        { system = spec.system, systemIndex = spec.systemIndex, shown = spec.tot.shown,
+          rect = spec.tot.rect, scale = spec.tot.scale }, "totFrame") end
+    return f
+end
+function MOCK_SET_EM_FRAMES(specs)
+    local arr = {}
+    for i = 1, #specs do arr[i] = MOCK_BUILD_EM_FRAME(specs[i]) end
+    EditModeManagerFrame = { registeredSystemFrames = arr }
+end
+function MOCK_EM_FAULT(index, method, on, child)
+    local fr = EditModeManagerFrame.registeredSystemFrames[index]
+    if child then fr = fr.totFrame end
+    fr._raises[method] = on and true or nil
+end
+function MOCK_RESET_EM_COUNTS() MOCK.edit587.calls = {} end
+
+-- (2) C_TooltipInfo.GetAction(slot): answers nil for every slot until a spec stages one.
+MOCK.actionTooltip = {}
+MOCK.actionTooltipCalls = {}
+C_TooltipInfo.GetAction = function(slot)
+    MOCK.actionTooltipCalls[#MOCK.actionTooltipCalls + 1] = slot
+    local s = MOCK.actionTooltip[slot]
+    if not s then return nil end
+    if s.raises then error("MOCK_ACTION_TOOLTIP_ERROR") end
+    if s.raw ~= nil then return s.raw end
+    if s.lines == nil then return nil end
+    return { lines = s.lines }
+end
+function MOCK_SET_ACTION_TOOLTIP(slot, spec) MOCK.actionTooltip[slot] = spec end
+function MOCK_UNREGISTER_LIB(major)
+    if LibStub then
+        if LibStub.libs then LibStub.libs[major] = nil end
+        if LibStub.minors then LibStub.minors[major] = nil end
+    end
+end
+
+-- (3) GetBindingText(key, abbrev): the global is ABSENT until a spec stages a key.
+MOCK.bindingText = {}
+MOCK.bindingTextCalls = {}
+function MOCK_SET_BINDING_TEXT(key, short, full, shortRaises, fullRaises)
+    MOCK.bindingText[key] = { short = short, full = full, shortRaises = shortRaises,
+                              fullRaises = fullRaises }
+    function GetBindingText(k, abbrev)
+        MOCK.bindingTextCalls[#MOCK.bindingTextCalls + 1] = { key = k, abbrev = abbrev }
+        local e = MOCK.bindingText[k]
+        if not e then return nil end
+        if abbrev then
+            if e.shortRaises then error("MOCK_BINDING_TEXT_ERROR") end
+            return e.short
+        end
+        if e.fullRaises then error("MOCK_BINDING_TEXT_ERROR") end
+        return e.full
+    end
+end
+
+-- (4) GetMacroIndexByName(name): ABSENT until a spec stages a name.
+MOCK.macroIndex = {}
+MOCK.macroIndexCalls = {}
+function MOCK_SET_MACRO_INDEX_BY_NAME(name, value, raises)
+    MOCK.macroIndex[name] = { value = value, raises = raises }
+    function GetMacroIndexByName(n)
+        MOCK.macroIndexCalls[#MOCK.macroIndexCalls + 1] = n
+        local e = MOCK.macroIndex[n]
+        if not e then return nil end
+        if e.raises then error("MOCK_MACRO_INDEX_ERROR") end
+        return e.value
     end
 end
 
@@ -11506,6 +11616,130 @@ end
         calls = self.macro_info_calls()
         return len(calls) if index is None else sum(1 for c in calls if c == index)
 
+    # ADR 0587 harness additions: Edit Mode frame registry, slot tooltips, binding text, macro name lookup ---
+    EDIT_MODE_SYSTEM = {"ActionBar": 0, "CastBar": 1, "Minimap": 2, "UnitFrame": 3,
+                        "ChatFrame": 8, "ObjectiveTracker": 12, "MicroMenu": 13, "Bags": 14,
+                        "DamageMeter": 23}
+    EDIT_MODE_UNIT_FRAME_INDEX = {"Player": 1, "Target": 2, "Focus": 3, "Party": 4, "Pet": 8}
+
+    def set_edit_mode_systems(self, entries) -> None:
+        """Stage ``EditModeManagerFrame.registeredSystemFrames`` (array order = ``entries`` order).
+        ``None`` removes ``EditModeManagerFrame`` entirely; ``[]`` is a present, empty registry.
+        Each entry: ``{system, system_index|None, name|None, shown, rect|None, scale=1.0,
+        tot={shown, rect|None}|None, bare=False}``. ``rect`` is ``(l, b, w, h)``; ``None`` makes
+        ``GetRect`` answer nothing. ``bare`` makes a frame with only ``.system``/``.systemIndex``
+        (no methods). Merges the Edit Mode enums into ``Enum`` (call :meth:`drop_unit_frame_indices`
+        afterwards to model that enum's absence)."""
+        if entries is None:
+            self.g.EditModeManagerFrame = None
+            return
+        self.g.MOCK_SET_EDIT_MODE_ENUMS(self.lua.table_from(self.EDIT_MODE_SYSTEM),
+                                        self.lua.table_from(self.EDIT_MODE_UNIT_FRAME_INDEX))
+        specs = []
+        for e in entries:
+            spec = {"system": e["system"], "systemIndex": e.get("system_index"),
+                    "name": e.get("name"), "shown": e.get("shown", True),
+                    "scale": e.get("scale"), "bare": e.get("bare") or None}
+            if e.get("rect") is not None:
+                spec["rect"] = list(e["rect"])
+            tot = e.get("tot")
+            if tot is not None:
+                t = {"shown": tot.get("shown", True), "scale": tot.get("scale")}
+                if tot.get("rect") is not None:
+                    t["rect"] = list(tot["rect"])
+                spec["tot"] = t
+            specs.append(spec)
+        self.g.MOCK_SET_EM_FRAMES(self._py_to_lua(specs))
+
+    def set_edit_mode_registry_absent(self) -> None:
+        """``EditModeManagerFrame`` exists but carries no ``registeredSystemFrames`` field."""
+        self.lua.execute("EditModeManagerFrame = {}")
+
+    def drop_unit_frame_indices(self) -> None:
+        """Nil ``Enum.EditModeUnitFrameSystemIndices`` only."""
+        self.g.MOCK_DROP_UNIT_FRAME_INDICES()
+
+    def set_edit_mode_system_fault(self, index: int, method: str, on: bool = True,
+                                   child: bool = False) -> None:
+        """Make ``method`` (GetSystemName / IsShown / GetRect / GetEffectiveScale) RAISE on the
+        ``index``th (1-based) registered frame, or on its ``totFrame`` child when ``child``."""
+        self.g.MOCK_EM_FAULT(index, method, on, child)
+
+    def edit_mode_read_counts(self) -> dict:
+        """``{(system, system_index|None[, 'totFrame']): {GetRect, IsShown, GetSystemName,
+        GetEffectiveScale}}`` read counts since staging / the last reset."""
+        out = {}
+        raw = _to_py(self.g.MOCK.edit587.calls)
+        for key, counts in raw.items():
+            parts = key.split(":")
+            idx = None if parts[1] == "-" else int(parts[1])
+            tup = (int(parts[0]), idx) + ((parts[2],) if len(parts) > 2 else ())
+            out[tup] = counts
+        return out
+
+    def reset_edit_mode_read_counts(self) -> None:
+        self.g.MOCK_RESET_EM_COUNTS()
+
+    def ui_frame_systems(self, realm: str = DEFAULT_REALM, name: str = "Bob"):
+        """``["uiframes"]["systems"]`` as an ordered Python list (each ``rect`` a 4-element list),
+        or None when the key is absent."""
+        uf = self.ui_frames(realm, name)
+        if uf is None:
+            return None
+        return uf.get("systems")
+
+    def set_action_tooltip(self, slot: int, lines=None, *, raises: bool = False, raw=_UNSET) -> None:
+        """Back ``C_TooltipInfo.GetAction(slot)``. ``lines=None`` answers nil; a list of line dicts
+        (``leftText``/``rightText``/``leftColor``/``rightColor``/``price``, as in
+        :meth:`set_tooltip_data`) answers ``{lines=<array>}``; ``[]`` answers ``{lines={}}``;
+        ``raw=<value>`` answers that table verbatim; ``raises`` makes the call error. An unstaged
+        slot answers nil."""
+        spec = {}
+        if raises:
+            spec["raises"] = True
+        elif raw is not _UNSET:
+            spec["raw"] = self._py_to_lua(raw)
+        elif lines is not None:
+            spec["lines"] = self._py_to_lua(list(lines))
+        self.g.MOCK_SET_ACTION_TOOLTIP(slot, self.lua.table_from(spec))
+
+    def action_tooltip_calls(self) -> list:
+        """Every slot the ADDON passed to ``C_TooltipInfo.GetAction``, in order, duplicates kept."""
+        return self._call_log("actionTooltipCalls")
+
+    def unregister_lib(self, major: str = "LibCaptureTooltip-1.0") -> None:
+        """Make ``LibStub(major, true)`` answer nil from here on."""
+        self.g.MOCK_UNREGISTER_LIB(major)
+
+    def set_binding_text(self, key: str, short=None, full=None, *, raises: bool = False,
+                         short_raises: bool = False, full_raises: bool = False) -> None:
+        """Define the global ``GetBindingText`` (ABSENT until first staged) so ``(key, 1)`` answers
+        ``short`` and ``(key)`` answers ``full``; values pass through untouched (a string, ``''``,
+        a number, a boolean; ``None`` answers nil). ``raises`` errors both arms."""
+        self.g.MOCK_SET_BINDING_TEXT(key, short, full, short_raises or raises,
+                                     full_raises or raises)
+
+    def binding_text_calls(self) -> list:
+        """Every ``(key, abbrev)`` the ADDON passed to ``GetBindingText`` (abbrev None when the
+        second argument was not passed), in order."""
+        raw = self.g.MOCK.bindingTextCalls
+        if lua_type(raw) != "table":
+            return []
+        out = []
+        for i in range(1, len(raw) + 1):
+            c = raw[i]
+            out.append((c["key"], c["abbrev"]))
+        return out
+
+    def set_macro_index_by_name(self, name: str, index, *, raises: bool = False) -> None:
+        """Define the global ``GetMacroIndexByName`` (ABSENT until first staged); ``name`` answers
+        ``index`` verbatim (a number, 0, -1, a string, None for nil)."""
+        self.g.MOCK_SET_MACRO_INDEX_BY_NAME(name, index, raises)
+
+    def macro_index_by_name_calls(self) -> list:
+        """Every name the ADDON passed to ``GetMacroIndexByName``, in order."""
+        return self._call_log("macroIndexCalls")
+
     def reset_macro_info_calls(self) -> None:
         self.reset_action_call_logs()
 
@@ -12013,7 +12247,17 @@ end
         Python dict ``{ts, bars={barName:{first,n}}, slots={slotNum:{t,id,name,...}}}``, or
         None if never written. Mirrors ``stats()``/``pvp_standing()``."""
         raw = self.char(realm, name).get("actionbars")
-        return raw if isinstance(raw, dict) else None
+        if not isinstance(raw, dict):
+            return None
+        slots = raw.get("slots")
+        if isinstance(slots, dict):
+            # ADR 0587: a slot's `tooltip` is a Lua array; flatten it to an ordered list.
+            raw = dict(raw)
+            raw["slots"] = {
+                n: ({**e, "tooltip": [e["tooltip"][i] for i in sorted(e["tooltip"])]}
+                    if isinstance(e, dict) and isinstance(e.get("tooltip"), dict) else e)
+                for n, e in slots.items()}
+        return raw
 
     def ui_frames(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
         """The character's ``["uiframes"]`` latest-wins resolved-geometry snapshot (ADR
@@ -12038,6 +12282,15 @@ end
         buttons = out.get("buttons")
         if isinstance(buttons, dict):
             out["buttons"] = {slot: self._rect_to_list(rect) for slot, rect in buttons.items()}
+        systems = out.get("systems")
+        if isinstance(systems, dict):
+            flat = []
+            for i in sorted(systems):
+                entry = dict(systems[i])
+                if "rect" in entry:
+                    entry["rect"] = self._rect_to_list(entry["rect"])
+                flat.append(entry)
+            out["systems"] = flat
         return out
 
     def edit_mode(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
