@@ -4482,10 +4482,27 @@ function MOCK_SEED_BAR(name, left, bottom, width, height, shown, scale)
 end
 -- `actionSlot` is exposed as the plain FIELD `f.action` (ground truth point 1 above) — NOT
 -- staged into `_attrs`, so `GetAttribute("action")` stays nil exactly like the live client.
-function MOCK_SEED_BUTTON(name, actionSlot, left, bottom, width, height, shown, scale, bindingCommand)
+-- ADR 0603: `boxShown` models the button's `container` (the box the client draws around it).
+-- nil seeds NO `container` field (every pre-0603 spec); true/false makes `container:IsShown()`
+-- answer it; the string "error" makes `container:IsShown()` raise.
+function MOCK_SET_BOX_SHOWN(name, boxShown)
+    local f = _G[name]
+    if boxShown == nil then
+        f.container = nil
+        return
+    end
+    f.container = {
+        IsShown = function(self)
+            if boxShown == "error" then error("container:IsShown boom") end
+            return boxShown
+        end,
+    }
+end
+function MOCK_SEED_BUTTON(name, actionSlot, left, bottom, width, height, shown, scale, bindingCommand, boxShown)
     local f = _MOCK_MAKE_FRAME(name, left, bottom, width, height, shown, scale)
     f.action = actionSlot
     f._bindingCommand = bindingCommand
+    if boxShown ~= nil then MOCK_SET_BOX_SHOWN(name, boxShown) end
     return f
 end
 function MOCK_CLEAR_FRAMES()
@@ -11513,7 +11530,8 @@ end
 
     def seed_button(self, name: str, action_slot: int | None,
                     rect: tuple[float, float, float, float], shown: bool = True,
-                    scale: float = 1.0, binding_command: str | None = None) -> None:
+                    scale: float = 1.0, binding_command: str | None = None,
+                    box_shown: bool | str | None = None) -> None:
         """Seed a named action BUTTON frame (``_G[name]``, e.g. "ActionButton1") whose
         ``action`` FIELD (ground truth, verified in-game 2026-07-24 — NOT
         ``GetAttribute("action")``, which is nil on every real button) resolves to
@@ -11523,7 +11541,12 @@ end
         (D9), consumed by ``GetBindingKey`` — not stored on the frame itself."""
         left, bottom, width, height = rect
         self.g.MOCK_SEED_BUTTON(name, action_slot, left, bottom, width, height, shown,
-                                scale, binding_command)
+                                scale, binding_command, box_shown)
+
+    def set_button_box_shown(self, name: str, box_shown: bool | str | None) -> None:
+        """ADR 0603: change a seeded button's ``container:IsShown()`` answer (True/False), make it
+        raise (``"error"``), or drop the ``container`` field (None)."""
+        self.g.MOCK_SET_BOX_SHOWN(name, box_shown)
 
     def clear_frames(self) -> None:
         """Remove every frame seeded via ``seed_bar``/``seed_button`` from ``_G`` (mirrors

@@ -198,7 +198,7 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 128  -- ADR 0587: the UI tab's capture -- every Edit Mode frame's rect/scale/shown (uiframes.systems), each action slot's tooltip and binding texts, a subtype macro's body
+local SCHEMA_VERSION = 129  -- ADR 0603: uiframes.buttonShown, whether each walked button's box (its container) is drawn. Before that: ADR 0587: the UI tab's capture -- every Edit Mode frame's rect/scale/shown (uiframes.systems), each action slot's tooltip and binding texts, a subtype macro's body
 -- (127) ADR 0583: an action-bar slot's icon is the texture the client draws, a macro slot records its subtype and what it resolves to, an equipment-set slot its name
 -- (126) ADR 0579: a kill's rested share is read from the rested pool (xp_gains restedRule); the XpProbe is removed
 -- (125) ADR 0578: a profession trainer's recipes are recorded when its window opens (the "trainerRecipes" section)
@@ -5014,7 +5014,15 @@ do
                     if slot then
                         if first == nil or slot < first then first = slot end
                         local bindCmd = cand.bindPrefix and (cand.bindPrefix .. i) or nil
-                        buttonMap[slot] = { rect = { l, b, w, h }, bindCmd = bindCmd }
+                        -- ADR 0603: whether the button's box is drawn (the container, not the
+                        -- icon). Its own pcall; no container or a raise leaves it nil.
+                        local boxShown = nil
+                        local cont = btn.container
+                        if cont then
+                            local okS, shown = pcall(function() return cont:IsShown() end)
+                            if okS and type(shown) == "boolean" then boxShown = shown end
+                        end
+                        buttonMap[slot] = { rect = { l, b, w, h }, bindCmd = bindCmd, shown = boxShown }
                     end
                 end
             end
@@ -5227,8 +5235,10 @@ do
             ufBars[name] = { ["shown"] = info.shown, ["scale"] = info.scale, ["rect"] = info.rect }
         end
         local buttons = {}
+        local buttonShown = {}
         for slot, m in pairs(buttonMap) do
             buttons[slot] = m.rect
+            if m.shown ~= nil then buttonShown[slot] = m.shown end
         end
         entry()["uiframes"] = {
             ["ts"] = ts,
@@ -5236,6 +5246,7 @@ do
                            ["scale"] = UIParent:GetEffectiveScale() },
             ["bars"] = ufBars,
             ["buttons"] = buttons,
+            ["buttonShown"] = buttonShown,
             ["systems"] = walkEditModeSystems(),
         }
     end
