@@ -694,8 +694,14 @@ local function profitText(copper)
     return RED_FONT_COLOR:WrapTextInColorCode("-" .. GetMoneyString(0 - copper, true))
 end
 
--- Takes its field the way the name cell does.
-AuctionFlipperProfitCellMixin = { Init = initFieldCell }
+-- Takes its field the way the name cell does, and right-aligns its text as Blizzard's
+-- money columns do (`Blizzard_AuctionHouseTableBuilder.lua:181`).
+AuctionFlipperProfitCellMixin = {}
+
+function AuctionFlipperProfitCellMixin:Init(owner, field)
+    initFieldCell(self, owner, field)
+    self.Text:SetJustifyH("RIGHT")
+end
 
 function AuctionFlipperProfitCellMixin:Populate(rowData)
     self.Text:SetText(profitText(rowData[self.field]))

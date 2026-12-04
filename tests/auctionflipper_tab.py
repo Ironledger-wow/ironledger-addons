@@ -62,7 +62,7 @@ __all__ = [
     "browse_result", "stage_item_name", "search_key_is_staged", "fire_ah_show",
     "fire_ah_close", "show_ah", "close_ah", "flip_slash", "gsc", "tab_button",
     "button_template", "tab_texts_under_tab", "frame_points", "frame_size_calls", "list_shown",
-    "mini_tab_state", "click_mini_tab", "tab_field_is_frame", "cell_text", "cell_style_calls",
+    "mini_tab_state", "click_mini_tab", "tab_field_is_frame", "cell_text", "cell_justify_h", "cell_style_calls",
     "money_string", "set_quality_colour", "tooltip_log", "line_log", "NameCell",
 ]
 
@@ -227,6 +227,7 @@ MOCK_TAB.tpl["AuctionHouseTableCellItemDisplayTemplate"] = {
         f.Icon = newTexture()
         f.IconBorder = newTexture()
         f.Text = f:CreateFontString()
+        f.Text:SetJustifyH("LEFT")   -- Blizzard_AuctionHouseTableBuilder.xml:143
         f.ExtraInfo = f:CreateFontString()
     end,
 }
@@ -234,7 +235,10 @@ MOCK_TAB.tpl["AuctionHouseTableCellQuantityTemplate"] = {}
 -- Blizzard_AuctionHouseUI/Shared/Blizzard_AuctionHouseTableBuilder.xml: a text cell is a Frame
 -- holding one FontString child `Text` (parentKey), no mixin of its own.
 MOCK_TAB.tpl["AuctionHouseTableCellTextTemplate"] = {
-    apply = function(f) f.Text = f:CreateFontString() end,
+    apply = function(f)
+        f.Text = f:CreateFontString()
+        f.Text:SetJustifyH("LEFT")   -- Blizzard_AuctionHouseTableBuilder.xml:24
+    end,
 }
 -- Auctionator's MiniTabButton.xml inherits PanelTopTabButtonTemplate: a Button whose id and text
 -- the addon sets; selection goes through PanelTemplates_SelectTab / DeselectTab (above).
@@ -588,6 +592,12 @@ end
 
 -- A text cell built through a registered template, initialised and populated: the text its
 -- `Text` FontString holds, and how many style calls (SetTextColor, SetFont, ...) the build made.
+function MOCK_CELL_JUSTIFY(template, field, rowData)
+    local cell = CreateFrame("Frame", nil, nil, template)
+    cell:Init({}, field)
+    cell:Populate(rowData)
+    return cell.Text:GetJustifyH()
+end
 function MOCK_CELL_TEXT(template, field, rowData)
     local before = #MOCK_TAB.styleLog
     local cell = CreateFrame("Frame", nil, nil, template)
@@ -1063,6 +1073,12 @@ def cell_text(a: Addon, template: str, field: str, row_data: dict):
     raw = _to_py(a.g.MOCK_CELL_TEXT(template, field, a._py_to_lua(row_data)))
     text = raw.get("text") if isinstance(raw, dict) else None
     return text if isinstance(text, str) else None
+
+
+def cell_justify_h(a: Addon, template: str, field: str, row_data: dict):
+    """The horizontal justification of the `Text` FontString of a cell made from `template`,
+    `Init(owner, field)`-ed and populated (the template's XML `justifyH`, then any `SetJustifyH`)."""
+    return a.g.MOCK_CELL_JUSTIFY(template, field, a._py_to_lua(row_data))
 
 
 def cell_style_calls(a: Addon, template: str, field: str, row_data: dict) -> int:
