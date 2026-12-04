@@ -234,6 +234,8 @@ local modern = {
     -- ADR 0456 D1 -- a REPORT flag of the priceChangedNotice kind: {name, qty, total}
     -- of the quote that landed no longer profitable and whose row was removed.
     removedNotice = nil,
+    -- ADR 0618 -- a REPORT flag: {name} of the clicked row a live answer found gone.
+    goneNotice = nil,
     -- ADR 0456 R3 -- item buyouts sent with PlaceBid and not yet confirmed, in call
     -- order: { auctionID, itemId, scanTs }.
     pending = {},
@@ -390,6 +392,10 @@ local function computeModernStateLine()
         return n.name .. ": quote " .. n.qty .. " for " .. moneyString(n.total)
             .. ", no longer profitable. Removed."
     end
+    -- ADR 0618 -- a live answer found the clicked row's auctions gone and removed it.
+    if modern.goneNotice then
+        return modern.goneNotice.name .. " no longer available."
+    end
     -- ADR 0456 R1 -- a quote is held only when it landed profitable (D1), so the
     -- quoted state has one form.
     if modern.quoteState == "quoted" then
@@ -438,6 +444,7 @@ local function computeModernBuyButton()
     if modern.queued ~= nil then return false, "Buy" end
     -- ADR 0456 R2 -- after D1 removes a row nothing is armed until the next click.
     if modern.removedNotice then return false, "Buy" end
+    if modern.goneNotice then return false, "Buy" end
     -- ADR 0456 R1 -- a held quote is always a profitable one (the "Cancel quote"
     -- state of 0322 R5 is retired).
     if modern.quoteState == "quoted" then
@@ -959,7 +966,8 @@ local function setAuctionsProvider(list)
             -- No flip chosen reads the invitation; a flip chosen but not answered (or one that
             -- ended without an answer, or a notice that applies) reads the state line's text.
             if modern.selectedKey ~= nil or modern.kind ~= nil or modern.searchTimedOut
-                    or modern.priceChangedNotice or modern.removedNotice ~= nil then
+                    or modern.priceChangedNotice or modern.removedNotice ~= nil
+                    or modern.goneNotice ~= nil then
                 return false, computeModernStateLine()
             end
             return false, CLICK_A_FLIP
@@ -2320,6 +2328,18 @@ local function clearGone(rowKey)
     if type(rec) == "table" and type(rec.gone) == "table" then rec.gone[rowKey] = nil end
 end
 
+-- ADR 0618 -- a live answer found the clicked row's auctions gone: remove the row, remember
+-- it as gone, and name it (its plain board name, read before the removal) in the notice.
+local function removeGoneRow(rowKey)
+    local name
+    for _, c in ipairs(AuctionFlipper.candidates or {}) do
+        if c.rowKey == rowKey then name = c.name break end
+    end
+    removeModernRow(rowKey)
+    recordGone(rowKey)
+    if name then modern.goneNotice = { name = name } end
+end
+
 -- Retire a LANDED purchase off `itemId`'s row, found BY IDENTITY (never by a
 -- remembered index, which the live browse's own churn could have shifted) -- the
 -- same "retire by identity" discipline as the legacy arm's own
@@ -2575,6 +2595,7 @@ end
 local function beginLookup(desc)
     modern.priceChangedNotice = false
     modern.removedNotice = nil
+    modern.goneNotice = nil
     modern.searchTimedOut = false
     abandonLookup()
     setCurrentRow(desc)
@@ -2634,8 +2655,7 @@ local function onBrowseResults(added)
     modern.kind = "item"
     modern.itemArmed = nil
     modern.itemReason = nil
-    removeModernRow(rowKey)
-    recordGone(rowKey)
+    removeGoneRow(rowKey)
     refreshWindow()
 end
 
@@ -2690,6 +2710,7 @@ local function onRowClickModern(i)
     if itemKind[c.itemId] == true then
         modern.priceChangedNotice = false
         modern.removedNotice = nil
+        modern.goneNotice = nil
         abandonLookup()
         setCurrentRow(rowDescriptor(c))
         setModernSelection(c.rowKey)
@@ -2788,8 +2809,7 @@ local function onCommoditySearchResultsUpdated(itemID)
     -- its existing limit line.
     local _, _, reason = computeCommodityPlan(itemID, tiers)
     if reason == "no profit" then
-        removeModernRow(rowKey)
-        recordGone(rowKey)
+        removeGoneRow(rowKey)
     else
         clearGone(rowKey)
     end
@@ -2872,8 +2892,7 @@ local function onItemSearchResultsUpdated(itemKey)
     -- listing failed on margin/no-buyout) retires the row outright; an answer whose
     -- only failure is gold ("unaffordable") leaves the row in place with its reason.
     if not best and reason ~= "unaffordable" then
-        removeModernRow(modern.rowKey)
-        recordGone(modern.rowKey)
+        removeGoneRow(modern.rowKey)
     else
         -- ADR 0322 R10 -- a profitable live result puts the row back if an earlier
         -- click on this same (still current) item already retired it.
@@ -3293,6 +3312,7 @@ function AuctionFlipper.Stage(quiet)
     modern.priceChangedNotice = false
     modern.searchTimedOut = false
     modern.removedNotice = nil
+    modern.goneNotice = nil
 
     -- D5's scan state covers both the "AHDB/its accessor is missing entirely" and the
     -- "no scan has landed yet" cases alike (the foundation's own D2/D6 fail-loud rail)
