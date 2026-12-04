@@ -206,6 +206,11 @@ Drag the window with the left mouse button; it stays where you drop it, at every
 **Bank alt** checkbox: tick it on a character that only holds items and the window never opens
 for that character at login or reload, whatever fails. Untick it to bring the window back.
 
+**Main** checkbox, right of Bank alt: tick it on the character you play as your main. It is
+stored as the `main` section (`{ ts, on }`) and never silences the window. The two boxes
+exclude each other: ticking one unticks the other. The dashboard keeps one main per realm and
+faction, the newest mark winning, and draws a main's name in its class colour with a leaf.
+
 | Command | What it does |
 | --- | --- |
 | `/chartracker` or `/chartracker setup` (or `/ctrack`) | shows the setup window now, even when every check passes, and stops treating the character as a bank alt |

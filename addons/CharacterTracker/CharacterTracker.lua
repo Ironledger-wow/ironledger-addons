@@ -89,6 +89,7 @@ end
 --   ["consumables"]— consumable-use ledger                   (ADR 0122, trigger rewritten by ADR 0352; UNIT_SPELLCAST_SUCCEEDED from player, spellId→candidate-list cache-hit, a shared spell resolved by which candidate's bag count fell at the next BAG_UPDATE_DELAYED; {ts, itemId, itemName, spellId}, ring capped CONSUMABLE_BUFFER_CAP, append-only)
 --   ["destroyed"] — item-destroy event ledger                (ADR 0125/0268 D2; stashed on DELETE_ITEM_CONFIRM, committed on the DeleteCursorItem hook; {ts, itemId, name, qty}, ring capped DESTROY_BUFFER_CAP, append-only)
 --   ["bankAlt"]   — the bank-alt mark                          (ADR 0557; the setup window's "Bank alt" checkbox and /chartracker setup; {ts, on}, latest-wins, written only on a change)
+--   ["main"]      — the main mark                              (ADR 0637; the setup window's "Main" checkbox; {ts, on}, latest-wins, written on every click)
 --   ["crafts"]    — craft-cast ledger, spell id keyed          (ADR 0121/0268 D1; UNIT_SPELLCAST_SUCCEEDED from player; {ts, spellId, profession} — profession read live, spellId resolved against the seeded craft_spell map by INGEST, not the addon; ring capped CRAFT_BUFFER_CAP, append-only; v50 PLAYER_LOGIN prunes pre-0268 poisoned entries)
 --   ["groupSessions"]— world group-formation episode ledger    (ADR 0128; always-on GROUP_ROSTER_UPDATE, open-world only (not in any instance); {startTs, endTs, zone, members=[{guid,name,class,level,self}]}, ring capped GROUP_SESSION_CAP, append-only)
 --   ["skill_events"]— per-point skill-up event stream            (ADR 0116; CHAT_MSG_SKILL primary + SKILL_LINES_CHANGED diff safety net; {ts, skill, level}, ring capped SKILL_EVENT_CAP, append-only)
@@ -198,12 +199,13 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 131  -- ADR 0628: the photos ledger (Photo.lua), one head and one body row per press of the camera button on the character window, each {kind, press, ts, rect} with the crop as fractions of the screen. Before that: ADR 0623: an auction purchase carries flip, whether MarketScanner's Vendor Flipper made it. Before that: ADR 0603: uiframes.buttonShown, whether each walked button's box (its container) is drawn. Before that: ADR 0587: the UI tab's capture -- every Edit Mode frame's rect/scale/shown (uiframes.systems), each action slot's tooltip and binding texts, a subtype macro's body
+local SCHEMA_VERSION = 132  -- ADR 0637: a character can be marked a main (the "main" section, the setup window's "Main" checkbox, excluding the bank-alt box). Before that: ADR 0628: the photos ledger (Photo.lua), one head and one body row per press of the camera button on the character window, each {kind, press, ts, rect} with the crop as fractions of the screen. Before that: ADR 0623: an auction purchase carries flip, whether MarketScanner's Vendor Flipper made it. Before that: ADR 0603: uiframes.buttonShown, whether each walked button's box (its container) is drawn. Before that: ADR 0587: the UI tab's capture -- every Edit Mode frame's rect/scale/shown (uiframes.systems), each action slot's tooltip and binding texts, a subtype macro's body
 -- (130) ADR 0623: an auctionLedger purchase entry carries flip = true|false (the Vendor Flipper's marker read at the buy hook)
 -- (127) ADR 0583: an action-bar slot's icon is the texture the client draws, a macro slot records its subtype and what it resolves to, an equipment-set slot its name
 -- (126) ADR 0579: a kill's rested share is read from the rested pool (xp_gains restedRule); the XpProbe is removed
 -- (125) ADR 0578: a profession trainer's recipes are recorded when its window opens (the "trainerRecipes" section)
 -- (124) ADR 0580: the logout session sample carries the live XP reading (xpBar triple + newest rest reading)
+-- (132) ADR 0637: a character can be marked a main (the "main" section)
 -- (123) ADR 0557: a character can be marked a bank alt (the "bankAlt" section)
 -- (122) ADR 0487: each disenchant is recorded when it happens (the "disenchants" section)
 -- (121) ADR 0481: each capture carries the realm id (a blank realm name is still written)

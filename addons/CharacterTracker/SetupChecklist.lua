@@ -18,7 +18,9 @@
 --     CharacterTrackerDB (setupWindow), never inside a character entry;
 --   * a "Bank alt" checkbox marks the character (entry ["bankAlt"] = {ts, on}); a marked
 --     character never opens the window at login or reload. /chartracker setup clears the mark
---     and shows the window at once.
+--     and shows the window at once;
+--   * a "Main" checkbox (ADR 0637) marks the character (entry ["main"] = {ts, on}); the two boxes
+--     exclude each other, and a main mark never silences the window.
 
 local _, ns = ...
 
@@ -169,15 +171,33 @@ local function bulleted(lines)
 end
 
 -- The character's bank-alt mark (entry ["bankAlt"] = {ts, on}); false when never recorded.
-local function isMarked()
+-- One reader and one writer serve both marks, named by section key: "bankAlt" and "main"
+-- (ADR 0637, entry ["main"] = {ts, on}).
+local function readMark(key)
     local ok, c = pcall(ns.entry)
-    local m = ok and type(c) == "table" and c["bankAlt"] or nil
-    return type(m) == "table" and m["on"] == true
+    local m = ok and type(c) == "table" and c[key] or nil
+    return type(m) == "table" and type(m["ts"]) == "number" and m["on"] == true
 end
 
-local function setMark(on)
+local function writeMark(key, on, ts)
     local ok, c = pcall(ns.entry)
-    if ok and type(c) == "table" then c["bankAlt"] = { ts = time(), on = on and true or false } end
+    if ok and type(c) == "table" then c[key] = { ts = ts or time(), on = on and true or false } end
+end
+
+local function isMarked() return readMark("bankAlt") end
+local function setMark(on) writeMark("bankAlt", on) end
+
+-- A click on one box (ADR 0637 D2): its own section is written, and ticking it ON while the
+-- other box is ticked unticks the other and writes the other's section off with the same ts.
+-- Unticking never touches the other.
+local function onBoxClick(self, key, otherKey, other)
+    local on = self:GetChecked() == true
+    local ts = time()
+    writeMark(key, on, ts)
+    if on and readMark(otherKey) then
+        writeMark(otherKey, false, ts)
+        other:SetChecked(false)
+    end
 end
 
 local frame
@@ -256,9 +276,20 @@ local function ensureFrame()
     local label = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     label:SetPoint("LEFT", box, "RIGHT", -2, 0)
     label:SetText("Bank alt")
-    box:SetScript("OnClick", function(self) setMark(self:GetChecked() == true) end)
     f.BankAlt = box
     f.BankAltLabel = label
+
+    -- "Main" (ADR 0637): the same box, right of the Bank alt label
+    local mainBox = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
+    mainBox:SetSize(24, 24)
+    mainBox:SetPoint("LEFT", label, "RIGHT", 8, 0)
+    local mainLabel = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    mainLabel:SetPoint("LEFT", mainBox, "RIGHT", -2, 0)
+    mainLabel:SetText("Main")
+    f.Main = mainBox
+    f.MainLabel = mainLabel
+    box:SetScript("OnClick", function(self) onBoxClick(self, "bankAlt", "main", mainBox) end)
+    mainBox:SetScript("OnClick", function(self) onBoxClick(self, "main", "bankAlt", box) end)
 
     -- no Close button of our own: f.CloseButton is the template's corner close
     -- (UIPanelCloseButtonDefaultAnchors), which hides the frame
@@ -315,6 +346,7 @@ refill = function()
         f.DoneHeading:SetPoint("TOPLEFT", f.Inset, "TOPLEFT", INSET_MARGIN, -INSET_MARGIN)
     end
     f.BankAlt:SetChecked(isMarked())
+    f.Main:SetChecked(readMark("main"))
     local rows = #failing + #passing
     local headings = (#failing > 0 and 1 or 0) + (#passing > 0 and 1 or 0)
     -- PortraitFrameMixin:SetPortraitToUnit (PortraitFrame.lua:51), on every fill
