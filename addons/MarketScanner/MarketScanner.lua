@@ -357,7 +357,38 @@ function MarketScanner.GetItemLink(itemId)
     return entry and entry.link or nil
 end
 
+-- ADR 0491 D1-D2: an item a vendor will buy is one whose tooltip shows a sell price.
+-- One gate, shared by both vendor-price accessors. It reads the client's own tooltip
+-- data (`C_TooltipInfo.GetItemByID`, through the global table on every call, exactly
+-- once) and decides on the PRESENCE of a `Enum.TooltipDataLineType.SellPrice` line
+-- (Blizzard_APIDocumentationGenerated/TooltipInfoSharedDocumentation.lua:45), never
+-- on that line's price. Answers:
+--   "pass"  -- API absent (client without it) or a SellPrice line present: the caller
+--              gives today's answer
+--   nil     -- no tooltip data yet (nil, or no lines): unknown, never coerced to 0
+--   0       -- tooltip data present with no SellPrice line: the vendor will not buy it
+local function vendorSellGate(itemId)
+    if not (C_TooltipInfo and C_TooltipInfo.GetItemByID) then
+        return "pass"
+    end
+    local data = C_TooltipInfo.GetItemByID(itemId)
+    local lines = data and data.lines
+    if type(lines) ~= "table" or #lines == 0 then
+        return nil
+    end
+    local sellPriceType = Enum.TooltipDataLineType.SellPrice
+    for i = 1, #lines do
+        if lines[i].type == sellPriceType then
+            return "pass"
+        end
+    end
+    return 0
+end
+
+-- ADR 0491: gated by the tooltip's sell-price line (see `vendorSellGate`).
 function MarketScanner.GetVendorPrice(itemId)
+    local gate = vendorSellGate(itemId)
+    if gate ~= "pass" then return gate end
     local entry = catalogIndexEntry(itemId)
     return entry and entry.vendorPrice or nil
 end
@@ -374,7 +405,11 @@ end
 -- no link for it at all (an item never seen on a scan) -- the real client's
 -- `GetItemInfo` already accepts either. `nil` whenever the client has no answer
 -- (uncached), never coerced to 0 (ADR 0289's "absent is not zero" discipline).
+-- ADR 0491: first gated by the tooltip's sell-price line (`vendorSellGate`), so an
+-- item the vendor will not buy answers 0 and one with no tooltip data yet answers nil.
 function MarketScanner.GetLiveVendorPrice(itemId)
+    local gate = vendorSellGate(itemId)
+    if gate ~= "pass" then return gate end
     local entry = catalogIndexEntry(itemId)
     local target = (entry and entry.link) or itemId
     local sellPrice

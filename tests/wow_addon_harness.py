@@ -2148,7 +2148,11 @@ Enum = { BagIndex = {}, EditModeSystem = {},
          EditModeLayoutType = { Preset = 0, Account = 1, Character = 2, Override = 3 },
          -- ADR 0376: the client's tooltip-data kind enum. Only Item=0 is measured on the beta;
          -- the rest are illustrative. Existence-gated per profile via _TOGGLABLE_API below.
-         TooltipDataType = { Item = 0, Spell = 1, Unit = 2 } }
+         TooltipDataType = { Item = 0, Spell = 1, Unit = 2 },
+         -- ADR 0491 H1: the client's tooltip line-type enum. SellPrice = 11 is the measured
+         -- value (the "Sell Price:" line's type); existence-gated per profile like
+         -- TooltipDataType (absent on Era).
+         TooltipDataLineType = { SellPrice = 11 } }
 NUM_TOTAL_EQUIPPED_BAG_SLOTS = nil
 -- `Enum.AuctionHouseTimeLeftBand` (ADR 0323 harness addition 3) is deliberately NOT
 -- staged per client profile -- unlike BagIndex/EditModeSystem above, no in-game
@@ -2177,6 +2181,14 @@ function MOCK_SET_TOOLTIP_DATA_ENUM(t)
     Enum.TooltipDataType = {}
     for k, v in pairs(t) do
         Enum.TooltipDataType[k] = v
+    end
+end
+-- ADR 0491 H1: replace Enum.TooltipDataLineType's entries WHOLESALE (a spec proves the addon
+-- compares against the client's own SellPrice value, not a literal 11).
+function MOCK_SET_TOOLTIP_LINE_TYPE_ENUM(t)
+    Enum.TooltipDataLineType = {}
+    for k, v in pairs(t) do
+        Enum.TooltipDataLineType[k] = v
     end
 end
 function MOCK_SET_NUM_EQUIPPED_BAG_SLOTS(n) NUM_TOTAL_EQUIPPED_BAG_SLOTS = n end
@@ -5964,6 +5976,8 @@ local _TOGGLABLE_API = {
     -- ADR 0376: the client's tooltip-data kind enum; measured PRESENT on the Forever beta,
     -- absent from every classic_era* profile.
     "Enum.TooltipDataType",
+    -- ADR 0491 H1: the tooltip line-type enum (SellPrice), same gate.
+    "Enum.TooltipDataLineType",
     -- ADR 0375 (Legacy System capture, red-phase #1): the three whole-namespace/dotted
     -- surfaces the facet's D1 existence gate (Constants.LegacyConsts AND
     -- C_Traits.GetConfigIDByTreeID) and D3 account reads (C_MajorFactions) depend on.
@@ -12049,6 +12063,10 @@ end
     def set_tooltip_data_enum(self, mapping: dict) -> None:
         """Replace ``Enum.TooltipDataType``'s members wholesale (ADR 0376)."""
         self.g.MOCK_SET_TOOLTIP_DATA_ENUM(self.lua.table_from(mapping))
+
+    def set_tooltip_line_type_enum(self, mapping: dict) -> None:
+        """Replace ``Enum.TooltipDataLineType``'s members wholesale (ADR 0491 H1)."""
+        self.g.MOCK_SET_TOOLTIP_LINE_TYPE_ENUM(self.lua.table_from(mapping))
 
     def item_data_load_result(self, item_id: int, success: bool = True) -> None:
         """Sugar for ``self.fire("ITEM_DATA_LOAD_RESULT", item_id, success)`` — the

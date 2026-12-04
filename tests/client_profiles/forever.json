@@ -54,6 +54,7 @@
     "C_Spell.RequestLoadSpellData",
     "C_TooltipInfo.GetHyperlink",
     "Enum.TooltipDataType",
+    "Enum.TooltipDataLineType",
     "C_QuestLog.GetNumQuestLogEntries",
     "C_QuestLog.GetInfo",
     "C_QuestLog.IsComplete",
