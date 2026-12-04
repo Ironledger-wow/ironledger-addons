@@ -61,7 +61,9 @@
 --           duration is the call's raw argument; link (ADR 0448 D7) is the posted item's hyperlink,
 --           verbatim, read in the post-hook (a non-empty, non-secret string, else omitted).
 --   cancel: { kind = "cancel", ts, auctionId, itemId, name?, qty }
---   purchase: { kind = "purchase", ts, itemId, name?, qty, paid, counterparty?, link?, vendorPrice? }
+--   purchase: { kind = "purchase", ts, itemId, name?, qty, paid, counterparty?, link?, vendorPrice?, flip }
+--           flip (ADR 0623) is true when MarketScanner's Vendor Flipper made the buy (its marker read in the
+--           PlaceBid / StartCommoditiesPurchase hook), else false; always present.
 --           ts is the completion event's; paid is the total; a commodity has no counterparty;
 --           link is an item buyout's search result itemLink (a commodity has no variant, none).
 --           vendorPrice (ADR 0462 D7) is the vendor's per-unit price read at the arming hook (C_Item.GetItemInfo's
@@ -251,6 +253,15 @@ local function findResult(auctionId)
     return nil
 end
 
+-- ADR 0623 D2: whether MarketScanner's Vendor Flipper marked the call being hooked. Read lazily,
+-- strictly true; a raising read is false.
+local function flipMarked()
+    local ok, v = pcall(function()
+        return type(MarketScanner) == "table" and MarketScanner.flipPurchase == true
+    end)
+    return ok and v == true
+end
+
 onLedgerHook("C_AuctionHouse.PlaceBid", function(auctionId, amount)
     auctionId, amount = wholeCount(auctionId), wholeCount(amount)
     if not auctionId or not amount then return end
@@ -267,6 +278,7 @@ onLedgerHook("C_AuctionHouse.PlaceBid", function(auctionId, amount)
     actions[#actions + 1] = { kind = "buyout", ts = time(), auctionId = auctionId,
                               itemId = itemId, name = itemName(itemId), qty = 1, paid = amount,
                               link = link, vendorPrice = vendorPriceOf(link or itemId),
+                              flip = flipMarked(),
                               counterparty = type(r.owners) == "table" and cleanText(r.owners[1])
                                   or nil }
 end)
@@ -281,7 +293,7 @@ onLedgerEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", function(auctionId)
             ns.ringAppend("auctionLedger", { ["kind"] = "purchase", ["ts"] = time(),
                 ["itemId"] = a.itemId, ["name"] = a.name, ["qty"] = a.qty, ["paid"] = a.paid,
                 ["counterparty"] = a.counterparty, ["link"] = a.link,
-                ["vendorPrice"] = a.vendorPrice }, AUCTION_LEDGER_CAP)
+                ["vendorPrice"] = a.vendorPrice, ["flip"] = a.flip == true }, AUCTION_LEDGER_CAP)
             return
         end
     end
@@ -291,7 +303,8 @@ onLedgerHook("C_AuctionHouse.StartCommoditiesPurchase", function(itemId, quantit
     commodity = nil
     itemId, quantity = wholeCount(itemId), wholeCount(quantity)
     if itemId and quantity then
-        commodity = { itemId = itemId, qty = quantity, vendorPrice = vendorPriceOf(itemId) }
+        commodity = { itemId = itemId, qty = quantity, vendorPrice = vendorPriceOf(itemId),
+                      flip = flipMarked() }
     end
 end)
 
@@ -320,7 +333,7 @@ onLedgerEvent("COMMODITY_PURCHASE_SUCCEEDED", function()
     if not c or not c.ts or now - c.ts > AUCTION_WINDOW_SEC then return end
     ns.ringAppend("auctionLedger", { ["kind"] = "purchase", ["ts"] = now,
         ["itemId"] = c.itemId, ["name"] = itemName(c.itemId), ["qty"] = c.qty,
-        ["paid"] = c.total, ["vendorPrice"] = c.vendorPrice }, AUCTION_LEDGER_CAP)
+        ["paid"] = c.total, ["vendorPrice"] = c.vendorPrice, ["flip"] = c.flip == true }, AUCTION_LEDGER_CAP)
 end)
 
 onLedgerEvent("AUCTION_HOUSE_CLOSED", function() itemKeys = {}; commodity = nil end)

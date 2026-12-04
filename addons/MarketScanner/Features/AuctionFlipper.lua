@@ -89,6 +89,15 @@ local STATE_LINE_COLOR_GOLD = { 1, 0.82, 0 }
 local STATE_LINE_COLOR_GREY = { 0.5, 0.5, 0.5 }
 local STATE_LINE_COLOR_RED = { 1, 0.1, 0.1 }
 
+-- ADR 0623 D1 -- the Vendor Flipper marks its own purchase calls: the marker is up for exactly
+-- the call and cleared even when it raises (the error is re-raised unchanged).
+local function markedCall(fn, ...)
+    MarketScanner.flipPurchase = true
+    local ok, err = pcall(fn, ...)
+    MarketScanner.flipPurchase = nil
+    if not ok then error(err, 0) end
+end
+
 local function itemNameFromLink(link)
     if not link then return nil end
     return link:match("%[(.-)%]")
@@ -3117,7 +3126,7 @@ executeModern = function()
             return
         end
 
-        C_AuctionHouse.PlaceBid(modern.itemArmed.auctionID, modern.itemArmed.buyoutAmount)
+        markedCall(C_AuctionHouse.PlaceBid, modern.itemArmed.auctionID, modern.itemArmed.buyoutAmount)
         AuctionFlipper.lastAction = { ok = true, itemId = modern.itemId,
                                       quantity = modern.itemArmed.quantity,
                                       totalPrice = modern.itemArmed.buyoutAmount }
@@ -3151,7 +3160,7 @@ executeModern = function()
                 refreshWindow()
                 return
             end
-            C_AuctionHouse.StartCommoditiesPurchase(modern.itemId, q, unitPrice)
+            markedCall(C_AuctionHouse.StartCommoditiesPurchase, modern.itemId, q, unitPrice)
             modern.quoteState = "awaiting"
             modern.quoteItemId = modern.itemId
             modern.quoteRowKey = modern.rowKey
@@ -3179,7 +3188,7 @@ executeModern = function()
             local effectivePrice = liveVendorPrice or 0
             local profitable = modern.quoteTotal < effectivePrice * modern.quoteQty
             if profitable then
-                C_AuctionHouse.ConfirmCommoditiesPurchase(modern.quoteItemId, modern.quoteQty)
+                markedCall(C_AuctionHouse.ConfirmCommoditiesPurchase, modern.quoteItemId, modern.quoteQty)
                 modern.quoteState = "confirmed"
             else
                 C_AuctionHouse.CancelCommoditiesPurchase()

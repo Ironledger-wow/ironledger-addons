@@ -2019,6 +2019,17 @@ def modern_bid_calls(a: Addon) -> list[dict]:
     return _rows(_to_py(a.g.MOCK_AUC_PLACE_BID_CALLS()))
 
 
+def flip_marks(a: Addon) -> list[dict]:
+    """ADR 0623: every recorded `C_AuctionHouse` purchase/search call's `{call, marker}`, where
+    `marker` is `MarketScanner.flipPurchase` at call time (nil -> None), in call order."""
+    return a.flip_marks()
+
+
+def make_auction_call_raise(a: Addon, call: str, on: bool = True) -> None:
+    """ADR 0623: make the stubbed `C_AuctionHouse.<call>` record its mark and then `error("boom")`."""
+    a.make_auction_call_raise(call, on)
+
+
 def stage_container_free_slots(a: Addon, bag: int, free: int, family: int = 0) -> None:
     """Stage C_Container.GetContainerNumFreeSlots(bag) -> (free, family) -- an
     unstaged bag answers (0, 0) (the harness default)."""

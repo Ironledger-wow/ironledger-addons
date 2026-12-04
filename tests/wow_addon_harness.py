@@ -1185,6 +1185,16 @@ MOCK.aucCancelCalls = 0                -- CancelCommoditiesPurchase() takes no a
 MOCK.aucPlaceBidCalls = {}             -- recorded PlaceBid(auctionID, amount) -- DISTINCT from
                                         -- the legacy PlaceAuctionBid, which stays its own global
 MOCK.aucQueryOwnedCalls = 0
+-- ADR 0623: each purchase/search stub below also records `{call, marker}`, the value of the Lua global
+-- `MarketScanner.flipPurchase` at call time (nil -> a missing `marker` key), and raises when armed.
+MOCK.aucMarks = {}
+MOCK.aucRaise = {}                     -- call name -> true: record, then error("boom")
+local function _aucMark(call)
+    local m = nil
+    if type(MarketScanner) == "table" then m = rawget(MarketScanner, "flipPurchase") end
+    MOCK.aucMarks[#MOCK.aucMarks + 1] = { call = call, marker = m }
+    if MOCK.aucRaise[call] then error("boom") end
+end
 MOCK.aucOwnedAuctions = {}             -- 1-indexed array of GetOwnedAuctionInfo_row-shaped tables
 -- Measured bounds for bands 0/1 (forever_beta_1.60.1.70291_auction_shapes.json
 -- `time_left_bands`); bands 2/3 are UNMEASURED defaults (plausible continuation of the
@@ -1206,6 +1216,7 @@ C_AuctionHouse.MakeItemKey = function(itemID, itemLevel, itemSuffix, battlePetSp
 end
 C_AuctionHouse.IsThrottledMessageSystemReady = function() return MOCK.aucThrottleReady end
 C_AuctionHouse.SendSearchQuery = function(itemKey, sorts, separateOwnerItems)
+    _aucMark("SendSearchQuery")
     MOCK.aucSearchCalls[#MOCK.aucSearchCalls + 1] =
         { itemKey = itemKey, sorts = sorts, separateOwnerItems = separateOwnerItems }
 end
@@ -1243,16 +1254,20 @@ C_AuctionHouse.GetItemSearchResultInfo = function(itemKey, index)
     return rows and rows[index] or nil
 end
 C_AuctionHouse.StartCommoditiesPurchase = function(itemID, quantity, unitPrice)
+    _aucMark("StartCommoditiesPurchase")
     MOCK.aucStartCalls[#MOCK.aucStartCalls + 1] =
         { itemID = itemID, quantity = quantity, unitPrice = unitPrice }
 end
 C_AuctionHouse.ConfirmCommoditiesPurchase = function(itemID, quantity)
+    _aucMark("ConfirmCommoditiesPurchase")
     MOCK.aucConfirmCalls[#MOCK.aucConfirmCalls + 1] = { itemID = itemID, quantity = quantity }
 end
 C_AuctionHouse.CancelCommoditiesPurchase = function()
+    _aucMark("CancelCommoditiesPurchase")
     MOCK.aucCancelCalls = MOCK.aucCancelCalls + 1
 end
 C_AuctionHouse.PlaceBid = function(auctionID, amount)
+    _aucMark("PlaceBid")
     MOCK.aucPlaceBidCalls[#MOCK.aucPlaceBidCalls + 1] = { auctionID = auctionID, amount = amount }
 end
 C_AuctionHouse.QueryOwnedAuctions = function(sorts)
@@ -1274,6 +1289,8 @@ function MOCK_AUC_START_CALLS() return MOCK.aucStartCalls end
 function MOCK_AUC_CONFIRM_CALLS() return MOCK.aucConfirmCalls end
 function MOCK_AUC_CANCEL_CALL_COUNT() return MOCK.aucCancelCalls end
 function MOCK_AUC_PLACE_BID_CALLS() return MOCK.aucPlaceBidCalls end
+function MOCK_AUC_MARKS() return MOCK.aucMarks end
+function MOCK_AUC_RAISE(call, on) MOCK.aucRaise[call] = on and true or nil end
 function MOCK_AUC_QUERY_OWNED_CALL_COUNT() return MOCK.aucQueryOwnedCalls end
 function MOCK_SET_OWNED_AUCTIONS(rows) MOCK.aucOwnedAuctions = rows end
 function MOCK_SET_TIMELEFT_BAND_INFO(band, lo, hi) MOCK.aucTimeLeftBandInfo[band] = { lo, hi } end
@@ -10656,6 +10673,45 @@ end
         event time)."""
         g = self.lua.globals()
         g.Journalator = self.lua.table() if loaded else None
+
+    # ── ADR 0623 harness additions: the MarketScanner flip marker CharacterTracker reads ────
+    def set_flip_marker(self, value=None) -> None:
+        """Make the Lua global `MarketScanner` a table `{flipPurchase = value}` (the marker the
+        flipper raises around its purchase calls; ADR 0623 D1). `None` -> an EMPTY table (the
+        field nil); `"secret"` -> the secret sentinel; a dict -> a Lua table; any other value
+        verbatim. A rawset, so a hostile metatable can't interfere."""
+        g = self.lua.globals()
+        t = self.lua.table()
+        if value is not None:
+            if isinstance(value, dict):
+                value = self.lua.table_from(value)
+            t["flipPurchase"] = self._taxi_val(value)
+        g.MarketScanner = t
+
+    def remove_market_scanner(self) -> None:
+        """Nil the global `MarketScanner` (MarketScanner not loaded)."""
+        self.lua.globals().MarketScanner = None
+
+    def set_market_scanner_global(self, value) -> None:
+        """Make the global `MarketScanner` a NON-table value (`"x"`, `5`, `True`)."""
+        self.lua.globals().MarketScanner = value
+
+    def set_hostile_market_scanner(self) -> None:
+        """Make `MarketScanner` a table whose metatable `__index` raises, so reading
+        `MarketScanner.flipPurchase` errors."""
+        self.lua.execute(
+            'MarketScanner = setmetatable({}, { __index = function() error("hostile marker") end })')
+
+    def flip_marks(self) -> list[dict]:
+        """Every recorded auction call's `{call, marker}` (the value of `MarketScanner.flipPurchase`
+        at call time, nil -> None), in call order, across the purchase and search stubs."""
+        raw = _to_py(self.g.MOCK_AUC_MARKS())
+        rows = [raw[k] for k in sorted(raw)] if isinstance(raw, dict) else list(raw or [])
+        return [{"call": r["call"], "marker": r.get("marker")} for r in rows]
+
+    def make_auction_call_raise(self, call: str, on: bool = True) -> None:
+        """Make the stubbed `C_AuctionHouse.<call>` record its mark and then `error("boom")`."""
+        self.g.MOCK_AUC_RAISE(call, on)
 
     def pending_timer_delays(self) -> list:
         """The `sec` argument of every queued `C_Timer.After`, in arming order (ADR 0336) --
