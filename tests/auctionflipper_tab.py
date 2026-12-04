@@ -277,12 +277,17 @@ if C_Item and C_Item.GetItemInfo then
     local baseGetItemInfo = C_Item.GetItemInfo
     C_Item.GetItemInfo = function(id)
         if type(id) == "number" and MOCK.itemInfoFull[id] == nil then
+            -- The first matching link in sorted order, so two variants of one id (Gorilla and
+            -- Monkey) answer the same way on every run (pairs() order is not stable).
+            local keys = {}
             for k, row in pairs(MOCK.itemInfoFull) do
                 if type(k) == "string" and type(row) == "table" and type(row.link) == "string"
                    and tonumber(row.link:match("Hitem:(%d+)")) == id then
-                    return baseGetItemInfo(k)
+                    keys[#keys + 1] = k
                 end
             end
+            table.sort(keys)
+            if keys[1] then return baseGetItemInfo(keys[1]) end
         end
         return baseGetItemInfo(id)
     end
