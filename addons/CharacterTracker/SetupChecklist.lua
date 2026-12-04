@@ -154,6 +154,13 @@ end
 
 local BULLET = "\226\128\162 "    -- U+2022 and a space, as UTF-8
 local LINE_H = 14
+-- ButtonFrameTemplate geometry (Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.lua):
+-- the Inset starts 60 below the top (PANEL_INSET_ATTIC_OFFSET) and the button bar along the
+-- bottom is 26 high (PANEL_INSET_BOTTOM_BUTTON_OFFSET)
+local INSET_ATTIC = 60
+local BUTTON_BAR_H = 26
+-- the margin the lists keep inside the Inset, so its top and bottom edges cost 2 * this
+local INSET_MARGIN = 10
 
 local function bulleted(lines)
     local out = {}
@@ -177,10 +184,12 @@ local frame
 local refill   -- defined below ensureFrame; the refresh button's press calls it
 local function ensureFrame()
     if frame then return frame end
-    local ok, f = pcall(CreateFrame, "Frame", "CharacterTrackerSetupFrame", UIParent,
-                        "BasicFrameTemplateWithInset")
-    if not ok then f = CreateFrame("Frame", "CharacterTrackerSetupFrame", UIParent) end
-    f:SetSize(320, 220)
+    -- The client's own framed window (ADR 0630): ButtonFrameTemplate,
+    -- Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.xml:711 (a PortraitFrameTemplate with
+    -- a button bar). It brings the portrait, the title container, the corner close button and
+    -- the Inset the lists live in. Forever is the only client, so there is no fallback frame.
+    local f = CreateFrame("Frame", "CharacterTrackerSetupFrame", UIParent, "ButtonFrameTemplate")
+    f:SetWidth(338)
     -- the place the operator last dropped it (CharacterTrackerDB.setupWindow), else 0555's
     local saved = type(CharacterTrackerDB) == "table" and CharacterTrackerDB["setupWindow"] or nil
     if type(saved) == "table" and type(saved.point) == "string"
@@ -210,33 +219,31 @@ local function ensureFrame()
                                                   x = x, y = y }
         end
     end)
-    -- the template's own title-bar text (BaseBasicFrameTemplate's TitleText,
-    -- Blizzard_UIPanelTemplates/Mainline/UIPanelTemplates.xml), else one of our own
-    local title = rawget(f, "TitleText")   -- a parentKey field; never an inherited lookup
-    if not title then
-        title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        title:SetPoint("TOP", f, "TOP", 0, -6)
-    end
+    -- the template's own title text, TitleContainer.TitleText (PortraitFrameMixin has no
+    -- SetTitle); f.Title stays an alias of that same FontString
+    local title = f.TitleContainer.TitleText
     title:SetText("Character setup")
     f.Title = title
 
-    local todo = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    todo:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -32)
+    -- the lists live in the template's Inset (the panel's content area)
+    local inset = f.Inset
+    local todo = inset:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    todo:SetPoint("TOPLEFT", inset, "TOPLEFT", INSET_MARGIN, -INSET_MARGIN)
     todo:SetJustifyH("LEFT")
     todo:SetText("To do")
     f.TodoHeading = todo
-    f.Lines = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    f.Lines = inset:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     f.Lines:SetPoint("TOPLEFT", todo, "BOTTOMLEFT", 0, -4)
-    f.Lines:SetPoint("RIGHT", f, "RIGHT", -16, 0)
+    f.Lines:SetPoint("RIGHT", inset, "RIGHT", -INSET_MARGIN, 0)
     f.Lines:SetJustifyH("LEFT")
-    local done = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    local done = inset:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     done:SetPoint("TOPLEFT", f.Lines, "BOTTOMLEFT", 0, -8)
     done:SetJustifyH("LEFT")
     done:SetText("Done")
     f.DoneHeading = done
-    f.Passing = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    f.Passing = inset:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     f.Passing:SetPoint("TOPLEFT", done, "BOTTOMLEFT", 0, -4)
-    f.Passing:SetPoint("RIGHT", f, "RIGHT", -16, 0)
+    f.Passing:SetPoint("RIGHT", inset, "RIGHT", -INSET_MARGIN, 0)
     f.Passing:SetJustifyH("LEFT")
     f.Passing:SetTextColor(0.1, 1.0, 0.1)    -- the client's own green
 
@@ -245,7 +252,7 @@ local function ensureFrame()
     -- LEFT of RIGHT, -2, 0, so the label is one of our own anchored the same way
     local box = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
     box:SetSize(24, 24)
-    box:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 12, 10)
+    box:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 8, 2)   -- the button bar along the bottom edge
     local label = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     label:SetPoint("LEFT", box, "RIGHT", -2, 0)
     label:SetText("Bank alt")
@@ -253,24 +260,21 @@ local function ensureFrame()
     f.BankAlt = box
     f.BankAltLabel = label
 
-    f.CloseButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-    f.CloseButton:SetSize(80, 22)
-    f.CloseButton:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 12)
-    f.CloseButton:SetText("Close")
-    f.CloseButton:SetScript("OnClick", function() f:Hide() end)
+    -- no Close button of our own: f.CloseButton is the template's corner close
+    -- (UIPanelCloseButtonDefaultAnchors), which hides the frame
 
     -- Refresh: the client's own circular-arrow button (RefreshButtonTemplate,
     -- Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.xml:1332, a SquareIconButtonTemplate of
     -- Shared/Button/IconButtonTemplate.xml, 32x32 with a 16 icon), no text. Where the template
     -- will not build, a plain Button with the texture Blizzard_LFGVanilla_Browse.xml shows.
-    local rok, rb = pcall(CreateFrame, "Button", nil, f, "RefreshButtonTemplate")
+    local rok, rb = pcall(CreateFrame, "Button", nil, inset, "RefreshButtonTemplate")
     if not rok or not rb then
-        rb = CreateFrame("Button", nil, f)
+        rb = CreateFrame("Button", nil, inset)
         rb:SetNormalTexture("Interface\\Buttons\\UI-RefreshButton")
     end
     rb:SetText("")   -- an icon button: no text
     rb:SetSize(24, 24)
-    rb:SetPoint("TOPRIGHT", f, "TOPRIGHT", -16, -28)   -- level with the To do heading
+    rb:SetPoint("TOPRIGHT", inset, "TOPRIGHT", -6, -6)   -- level with the To do heading
     rb:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText("Check again")
@@ -308,12 +312,14 @@ refill = function()
     if #failing > 0 then
         f.DoneHeading:SetPoint("TOPLEFT", f.Lines, "BOTTOMLEFT", 0, -8)
     else
-        f.DoneHeading:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -32)
+        f.DoneHeading:SetPoint("TOPLEFT", f.Inset, "TOPLEFT", INSET_MARGIN, -INSET_MARGIN)
     end
     f.BankAlt:SetChecked(isMarked())
     local rows = #failing + #passing
     local headings = (#failing > 0 and 1 or 0) + (#passing > 0 and 1 or 0)
-    f:SetHeight(70 + LINE_H * rows + 20 * headings + 40)
+    -- PortraitFrameMixin:SetPortraitToUnit (PortraitFrame.lua:51), on every fill
+    f:SetPortraitToUnit("player")
+    f:SetHeight(INSET_ATTIC + BUTTON_BAR_H + 2 * INSET_MARGIN + LINE_H * rows + 20 * headings)
     f:Show()
 end
 

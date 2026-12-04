@@ -193,7 +193,7 @@ backtest/log path.
 
 At every login and every `/reload` (never a zone change), 6 seconds after entering the world,
 CharacterTracker checks eight setup items against the client and, when at least one is missing,
-shows a **Character setup** window with one **Close** button. The window has two lists, each
+shows a **Character setup** window in the client's own framed style (portrait, corner close button). The window has two lists, each
 line bulleted: **To do** holds the items that fail and **Done** (in green) the ones that pass; a
 list with nothing in it is left out with its heading. The checks are never stored to
 SavedVariables, and the window does not update on its own while open: a fix shows at the next

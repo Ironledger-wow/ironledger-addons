@@ -3353,8 +3353,20 @@ function CreateFrame(kind, name, parent, template)
         -- call silently before -- unrelated to any other addon, so every pre-0318 spec is
         -- unaffected.
         RegisterForClicks = function(self, ...) self._registeredClicks = { ... } end,
-        CreateFontString = function(self) return CreateFrame("FontString") end,
-        CreateTexture    = function(self) return CreateFrame("Texture") end,
+        -- ADR 0630 harness addition: a region is created WITH its owner as parent (the real
+        -- client's `frame:CreateFontString(name, layer, template)` / `CreateTexture(name, layer)`),
+        -- so `region:GetParent()` answers the frame. Name and template are recorded; a name also
+        -- becomes a `_G` entry, as it does in the client.
+        CreateFontString = function(self, name, layer, template)
+            local r = CreateFrame("FontString", name, self, template)
+            r._layer = layer
+            return r
+        end,
+        CreateTexture    = function(self, name, layer, template)
+            local r = CreateFrame("Texture", name, self, template)
+            r._layer = layer
+            return r
+        end,
         -- ADR 0557 harness additions: a movable window's drag model (SetMovable /
         -- RegisterForDrag / SetClampedToScreen / EnableMouse / StartMoving /
         -- StopMovingOrSizing recorded and readable) and a CheckButton's checked state.
@@ -3377,7 +3389,43 @@ function CreateFrame(kind, name, parent, template)
     _MOCK_FRAMES[#_MOCK_FRAMES + 1] = f
     if _MOCK_FRAME == nil then _MOCK_FRAME = f end
     if name then _G[name] = f end
+    if template == "ButtonFrameTemplate" then MOCK_INIT_BUTTON_FRAME(f, name) end
     return f
+end
+-- ADR 0630 harness addition (ADR 0629 reuses it): the client's `ButtonFrameTemplate` stand-in.
+-- Only a frame created from exactly that template string gets these children and methods; every
+-- other template keeps the no-op stand-in. Mirrors the shipped template: `Inset` (an
+-- `InsetFrameTemplate` child), `TitleContainer.TitleText` (also `_G[name .. "TitleText"]`), the
+-- corner `CloseButton` (`UIPanelCloseButtonDefaultAnchors`, whose default click hides the frame
+-- and which an addon's own `SetScript("OnClick")` overrides), `PortraitContainer.portrait`,
+-- `SetPortraitToUnit` / `SetPortraitToAsset` / `GetPortrait` (PortraitFrameMixin has NO
+-- `SetTitle` in build 70338, so none is provided), a button bar that stays shown until
+-- `ButtonFrameTemplate_HideButtonBar(frame)` is called, and the template's 338 x 424 size.
+function ButtonFrameTemplate_HideButtonBar(frame) frame._buttonBarHidden = true end
+function MOCK_INIT_BUTTON_FRAME(f, name)
+    f._width, f._height = 338, 424
+    f._buttonBarHidden = false
+    f._portraitCalls = {}
+    f._portraitAssetCalls = {}
+    f.Inset = CreateFrame("Frame", nil, f, "InsetFrameTemplate")
+    f.TitleContainer = CreateFrame("Frame", nil, f)
+    f.TitleContainer.TitleText = CreateFrame("FontString", nil, f.TitleContainer)
+    if name then _G[name .. "TitleText"] = f.TitleContainer.TitleText end
+    local close = CreateFrame("Button", nil, f, "UIPanelCloseButtonDefaultAnchors")
+    close._onclick = function() f:Hide() end
+    -- the real corner close carries no text: GetText answers nil, not the no-op stand-in
+    close.GetText = function(self) return rawget(self, "_text") end
+    f.CloseButton = close
+    f.PortraitContainer = CreateFrame("Frame", nil, f)
+    f.PortraitContainer.portrait = CreateFrame("Texture", nil, f.PortraitContainer)
+    f.SetPortraitToUnit = function(self, unit)
+        self._portraitCalls[#self._portraitCalls + 1] = { unit = unit, shown = self._shown }
+    end
+    f.SetPortraitToAsset = function(self, tex)
+        self._portraitAsset = tex
+        self._portraitAssetCalls[#self._portraitAssetCalls + 1] = tex
+    end
+    f.GetPortrait = function(self) return self.PortraitContainer.portrait end
 end
 -- ADR 0441 harness addition: the EditBox widget model. A real EditBox keeps text, a focus
 -- state, a selection and fires OnEditFocusGained/Lost, OnTextChanged(self, userInput),
@@ -7783,6 +7831,40 @@ class Addon:
                 return
             self.capturewalk_tick()
         raise AssertionError("walk %s did not finish: %r" % (kind_id, self.capturewalk_view(kind_id)))
+
+    # ── ADR 0630 harness additions: the ButtonFrameTemplate stand-in's readers ───────────────
+    def same(self, x, y) -> bool:
+        """Lua `rawequal(x, y)`: lupa wraps a Lua table afresh on each access, so identity of
+        two frames is asked of Lua itself."""
+        return bool(self.lua.eval("function(a, b) return rawequal(a, b) end")(x, y))
+
+    def frames(self, parent=None, kind=None, template=None) -> list:
+        """Every created mock frame/region, in creation order, optionally filtered by direct
+        parent (identity), `_kind` and `_template`."""
+        out = []
+        frames = self.g._MOCK_FRAMES
+        for i in range(1, len(frames) + 1):
+            f = frames[i]
+            if kind is not None and f._kind != kind:
+                continue
+            if template is not None and f._template != template:
+                continue
+            if parent is not None and not self.same(f._parent, parent):
+                continue
+            out.append(f)
+        return out
+
+    def portrait_calls(self, with_shown: bool = False) -> list:
+        """The units `CharacterTrackerSetupFrame:SetPortraitToUnit` was called with, in order
+        (`(unit, shown)` pairs with `with_shown`); `[]` while the frame is not built."""
+        f = self.g.CharacterTrackerSetupFrame
+        if f is None:
+            return []
+        raw = f._portraitCalls
+        calls = [raw[i] for i in range(1, len(raw) + 1)]
+        if with_shown:
+            return [(c["unit"], bool(c["shown"])) for c in calls]
+        return [c["unit"] for c in calls]
 
     def run_script(self, frame, which: str, *args):
         """Run `frame`'s stored `which` script as the client would, `(frame, *args)`."""
