@@ -198,12 +198,7 @@ function CaptureWalk.Refresh()
             end
             ui.stateText:SetText(stateLine)
             if compactRow(kind) then
-                if isActive(vm.state) then
-                    ui.alreadyText:SetText(string.format("Read %d of %d, stored %d",
-                        vm.finished, vm.total, vm.captured))
-                else
-                    ui.alreadyText:SetText("Stored on this build: " .. vm.alreadyStored)
-                end
+                ui.alreadyText:SetText("Stored on this build: " .. vm.alreadyStored)
             else
                 ui.alreadyText:SetText("Already stored: " .. vm.alreadyStored)
                 local lines = {}
@@ -211,6 +206,22 @@ function CaptureWalk.Refresh()
                     lines[#lines + 1] = row.label .. ": " .. row.count
                 end
                 ui.skipsText:SetText(table.concat(lines, "\n"))
+            end
+            -- The read progress is the client's own coloured bar while a walk is active (ADR
+            -- 0629); the stored-on-this-build line takes its place while it is not.
+            if isActive(vm.state) then
+                local p = 0
+                if vm.total > 0 then p = math.min(1, math.max(0, vm.finished / vm.total)) end
+                ui.bar:SetFillPercent(p)
+                ui.bar:SetText(string.format("%d of %d", vm.finished, vm.total))
+                ui.storedText:SetText("Stored " .. vm.captured)
+                ui.bar:Show()
+                ui.storedText:Show()
+                ui.alreadyText:Hide()
+            else
+                ui.bar:Hide()
+                ui.storedText:Hide()
+                ui.alreadyText:Show()
             end
             ui.elapsedText:SetText("Elapsed: " .. CaptureWalk.formatDuration(vm.elapsed))
             ui.etaText:SetText("Time left: " .. CaptureWalk.formatDuration(vm.eta))
@@ -270,49 +281,80 @@ local function newButton(parent, name, label, x, y, onClick)
     return b
 end
 
+-- The rows, headings and command boxes live in the template's Inset (ADR 0629). Its top edge
+-- is 60 below the frame top (PANEL_INSET_ATTIC_OFFSET, -60) and, with the button bar hidden,
+-- its bottom edge is 4 above the frame bottom (PANEL_INSET_BOTTOM_OFFSET), both in
+-- Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.lua:6,9.
+local INSET_TOP, INSET_BOTTOM = 60, 4
+-- The gap between the Inset's edge and the first / last widget (the setup window's
+-- INSET_MARGIN in addons/CharacterTracker/SetupChecklist.lua).
+local INSET_MARGIN = 10
+
+-- The read-progress bar: the client's ColoredProgressBarTemplate
+-- (Blizzard_SharedXML/Mainline/ColoredProgressBar.xml, ColoredProgressBarMixin), built blue.
+local function newBar(parent, x, y)
+    local bar = CreateFrame("Frame", nil, parent, "ColoredProgressBarTemplate")
+    bar:SetSize(160, 16)
+    bar:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    bar:SetFillTextureByColorType(ColoredProgressBarMixin.ColorType.Blue)
+    bar:Hide()
+    return bar
+end
+
 -- One status row in the window for a registered kind (`compactRow` picks its layout).
 local NATIVE_ROW_HEIGHT = 96
-local nextRowY = -34
+local nextRowY = -INSET_MARGIN
+local function fitWindow()
+    window:SetHeight(INSET_TOP - nextRowY + INSET_MARGIN + INSET_BOTTOM)
+end
+
 local function buildRow(kind, index)
     local y0 = nextRowY
-    local title = window:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    title:SetPoint("TOPLEFT", window, "TOPLEFT", 16, y0)
+    local inset = window.Inset
+    local title = inset:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    title:SetPoint("TOPLEFT", inset, "TOPLEFT", 16, y0)
     title:SetText(kind.title)
     local id = kind.id
     if compactRow(kind) then
         CaptureWalk.ui[id] = {
             title = title,
-            stateText = newText(window, 16, y0 - 18, 300),
-            alreadyText = newText(window, 16, y0 - 34, 300),
-            elapsedText = newText(window, 16, y0 - 50, 140),
-            etaText = newText(window, 160, y0 - 50, 140),
-            start = newButton(window, "CaptureWalkStart_" .. id, "Start", 16, y0 - 68,
+            stateText = newText(inset, 16, y0 - 18, 300),
+            alreadyText = newText(inset, 16, y0 - 34, 300),
+            storedText = newText(inset, 184, y0 - 36, 120),
+            bar = newBar(inset, 16, y0 - 34),
+            elapsedText = newText(inset, 16, y0 - 50, 140),
+            etaText = newText(inset, 160, y0 - 50, 140),
+            start = newButton(inset, "CaptureWalkStart_" .. id, "Start", 16, y0 - 68,
                 function() CaptureWalk.startKind(id) end),
-            pause = newButton(window, "CaptureWalkPause_" .. id, "Pause", 100, y0 - 68,
+            pause = newButton(inset, "CaptureWalkPause_" .. id, "Pause", 100, y0 - 68,
                 function() CaptureWalk.pauseKind(id) end),
-            stop = newButton(window, "CaptureWalkStop_" .. id, "Stop", 184, y0 - 68,
+            stop = newButton(inset, "CaptureWalkStop_" .. id, "Stop", 184, y0 - 68,
                 function() CaptureWalk.stopKind(id) end),
         }
+        CaptureWalk.ui[id].storedText:Hide()
         nextRowY = y0 - NATIVE_ROW_HEIGHT
-        window:SetHeight(-nextRowY + 16)
+        fitWindow()
         return
     end
     CaptureWalk.ui[id] = {
         title = title,
-        stateText = newText(window, 16, y0 - 18, 260),
-        alreadyText = newText(window, 16, y0 - 34, 260),
-        skipsText = newText(window, 16, y0 - 50, 260),
-        elapsedText = newText(window, 16, y0 - 130, 260),
-        etaText = newText(window, 16, y0 - 146, 260),
-        start = newButton(window, "CaptureWalkStart_" .. id, "Start", 16, y0 - 168,
+        stateText = newText(inset, 16, y0 - 18, 260),
+        alreadyText = newText(inset, 16, y0 - 34, 260),
+        storedText = newText(inset, 184, y0 - 36, 120),
+        bar = newBar(inset, 16, y0 - 34),
+        skipsText = newText(inset, 16, y0 - 50, 260),
+        elapsedText = newText(inset, 16, y0 - 130, 260),
+        etaText = newText(inset, 16, y0 - 146, 260),
+        start = newButton(inset, "CaptureWalkStart_" .. id, "Start", 16, y0 - 168,
             function() CaptureWalk.startKind(id) end),
-        pause = newButton(window, "CaptureWalkPause_" .. id, "Pause", 100, y0 - 168,
+        pause = newButton(inset, "CaptureWalkPause_" .. id, "Pause", 100, y0 - 168,
             function() CaptureWalk.pauseKind(id) end),
-        stop = newButton(window, "CaptureWalkStop_" .. id, "Stop", 184, y0 - 168,
+        stop = newButton(inset, "CaptureWalkStop_" .. id, "Stop", 184, y0 - 168,
             function() CaptureWalk.stopKind(id) end),
     }
+    CaptureWalk.ui[id].storedText:Hide()
     nextRowY = y0 - ROW_HEIGHT
-    window:SetHeight(-nextRowY + 16)
+    fitWindow()
 end
 
 -- A kind is { id, title, list(version) -> csv or nil, and its controls }: a foreign `api`
@@ -383,14 +425,33 @@ end
 CaptureWalk.commandBoxes = {}
 
 function CaptureWalk.newCommandBox(x, y, command)
-    local box = CreateFrame("EditBox", nil, window)
+    local box = CreateFrame("EditBox", nil, window.Inset)
     box:SetMultiLine(true)
     box:SetAutoFocus(false)
     box:SetFontObject(GameFontHighlightSmall)
     box:SetTextColor(0.667, 0.667, 0.667)
     box:SetText(command)
-    box:SetPoint("TOPLEFT", window, "TOPLEFT", x, y)
+    box:SetPoint("TOPLEFT", window.Inset, "TOPLEFT", x, y)
     box:SetWidth(292)
+    -- The input-box frame art the client's InputScrollFrameTemplate draws
+    -- (Blizzard_SharedXML/Shared/InputBox/InputBoxTemplates.xml:72): four corners, four edges and
+    -- the middle fill, laid out around the box.
+    local function border(piece)
+        local t = box:CreateTexture(nil, "BACKGROUND")
+        t:SetTexture("Interface\\Common\\Common-Input-Border-" .. piece)
+        return t
+    end
+    local tl, tr, bl, br = border("TL"), border("TR"), border("BL"), border("BR")
+    local top, bottom, left, right, mid = border("T"), border("B"), border("L"), border("R"), border("M")
+    tl:SetSize(8, 8); tl:SetPoint("TOPLEFT", box, "TOPLEFT", -5, 5)
+    tr:SetSize(8, 8); tr:SetPoint("TOPRIGHT", box, "TOPRIGHT", 5, 5)
+    bl:SetSize(8, 8); bl:SetPoint("BOTTOMLEFT", box, "BOTTOMLEFT", -5, -5)
+    br:SetSize(8, 8); br:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", 5, -5)
+    top:SetPoint("TOPLEFT", tl, "TOPRIGHT"); top:SetPoint("BOTTOMRIGHT", tr, "BOTTOMLEFT")
+    bottom:SetPoint("TOPLEFT", bl, "TOPRIGHT"); bottom:SetPoint("BOTTOMRIGHT", br, "BOTTOMLEFT")
+    left:SetPoint("TOPLEFT", tl, "BOTTOMLEFT"); left:SetPoint("BOTTOMRIGHT", bl, "TOPRIGHT")
+    right:SetPoint("TOPLEFT", tr, "BOTTOMLEFT"); right:SetPoint("BOTTOMRIGHT", br, "TOPRIGHT")
+    mid:SetPoint("TOPLEFT", tl, "BOTTOMRIGHT"); mid:SetPoint("BOTTOMRIGHT", br, "TOPLEFT")
     box:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
     box:SetScript("OnMouseUp", function(self) self:HighlightText() end)
     box:SetScript("OnEditFocusLost", function(self) self:HighlightText(0, 0) end)
@@ -430,12 +491,13 @@ function CaptureWalk.buildHostSteps()
     if type(entry) ~= "table" or type(entry.steps) ~= "table" then return end
     local build = currentBuild()
     local y0 = nextRowY
-    local heading = window:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    heading:SetPoint("TOPLEFT", window, "TOPLEFT", 16, y0)
+    local inset = window.Inset
+    local heading = inset:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    heading:SetPoint("TOPLEFT", inset, "TOPLEFT", 16, y0)
     heading:SetText("Run in terminal")
     local y = y0 - 18
     if type(entry.all) == "string" then
-        local all = newText(window, 16, y, 300)
+        local all = newText(inset, 16, y, 300)
         all:SetText("All that are not current:")
         y = y - 14
         CaptureWalk.newCommandBox(24, y, entry.all)
@@ -452,7 +514,7 @@ function CaptureWalk.buildHostSteps()
             showCommand = not current
         end
         local status = (current and COLOUR_CURRENT or COLOUR_STALE) .. label .. "|r"
-        local line = newText(window, 16, y, 300)
+        local line = newText(inset, 16, y, 300)
         line:SetText(step.title .. ": " .. status)
         y = y - 14
         if showCommand then
@@ -463,7 +525,7 @@ function CaptureWalk.buildHostSteps()
         CaptureWalk.hostSteps[#CaptureWalk.hostSteps + 1] = { title = step.title, current = current }
     end
     nextRowY = y - 8
-    window:SetHeight(-nextRowY + 16)
+    fitWindow()
 end
 
 local function stopRefreshTicker()
@@ -471,10 +533,17 @@ local function stopRefreshTicker()
 end
 
 local function createWindow()
-    local ok, frame = pcall(CreateFrame, "Frame", "CaptureWalkFrame", UIParent,
-        "BasicFrameTemplateWithInset")
-    if not ok then frame = CreateFrame("Frame", "CaptureWalkFrame", UIParent) end
-    frame:SetSize(330, 250)
+    -- The client's own framed window (ADR 0629): ButtonFrameTemplate,
+    -- Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.xml:711. It brings the portrait, the
+    -- title container, the corner close button and the Inset the rows live in. Forever is the
+    -- only client, so there is no fallback frame.
+    local frame = CreateFrame("Frame", "CaptureWalkFrame", UIParent, "ButtonFrameTemplate")
+    frame:SetSize(338, 250)
+    -- the title is the template's own TitleContainer.TitleText (PortraitFrameMixin has no SetTitle)
+    frame.TitleContainer.TitleText:SetText("Capture Walk")
+    frame:SetPortraitToAsset("Interface\\Icons\\INV_Misc_Note_01")
+    -- no button bar: the Inset runs to the frame's bottom edge
+    ButtonFrameTemplate_HideButtonBar(frame)
     local saved = CaptureWalkDB.window
     if type(saved) == "table" and saved.point then
         frame:SetPoint(saved.point, UIParent, saved.relativePoint or saved.point,
@@ -486,9 +555,6 @@ local function createWindow()
     frame:EnableMouse(true)
     frame:RegisterForDrag("LeftButton")
     frame:SetFrameStrata("DIALOG")
-    local heading = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    heading:SetPoint("TOP", frame, "TOP", 0, -6)
-    heading:SetText("Capture Walk")
     frame:Hide()
     frame:SetScript("OnDragStart", function(self) self:StartMoving() end)
     frame:SetScript("OnDragStop", function(self)
@@ -520,13 +586,25 @@ SLASH_CAPTUREWALK1 = "/walk"
 SlashCmdList["CAPTUREWALK"] = toggleWindow
 
 -- ── Minimap button ────────────────────────────────────────────────────────────
-local mapButton = CreateFrame("Button", "CaptureWalkMinimapButton", Minimap)
+local mapButton = CreateFrame("Button", "CaptureWalkMinimapButton", Minimap,
+    "MiniMapButtonTemplate")
 mapButton:SetSize(31, 31)
 mapButton:SetFrameStrata("MEDIUM")
 mapButton:SetFrameLevel(8)
-local mapIcon = mapButton:CreateTexture(nil, "ARTWORK")
+-- The client's minimap-button look: tracking ring over a dark disc (QueueStatusFrame.xml:125,
+-- Blizzard_Minimap/Shared/MinimapButtonTemplate.lua). The icon is named <button>Icon because
+-- the template's own OnMouseDown/OnMouseUp nudge the texture of that name.
+local mapRing = mapButton:CreateTexture(nil, "OVERLAY")
+mapRing:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+mapRing:SetSize(54, 54)
+mapRing:SetPoint("TOPLEFT", mapButton, "TOPLEFT")
+local mapDisc = mapButton:CreateTexture(nil, "BACKGROUND")
+mapDisc:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+mapDisc:SetSize(20, 20)
+mapDisc:SetPoint("CENTER", mapButton, "CENTER", 0, 1)
+local mapIcon = mapButton:CreateTexture("CaptureWalkMinimapButtonIcon", "ARTWORK")
 mapIcon:SetTexture("Interface\\Icons\\INV_Misc_Note_01")
-mapIcon:SetPoint("CENTER", mapButton, "CENTER", 0, 0)
+mapIcon:SetPoint("CENTER", mapButton, "CENTER", 0, 1)
 mapIcon:SetSize(20, 20)
 mapButton:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
 

@@ -3397,6 +3397,11 @@ function CreateFrame(kind, name, parent, template)
             if MOCK.rects then return MOCK_RESOLVE_RECT(self) end
             return _noop
         end,
+        -- ADR 0629 harness addition: a Texture's path is recorded (it used to fall to the no-op
+        -- stand-in) so a spec can tell which client art a frame was dressed in. `false` = never set.
+        _texturePath = false,
+        SetTexture = function(self, path) self._texturePath = path or false end,
+        GetTexture = function(self) return self._texturePath or nil end,
     }
     setmetatable(f, _frame_mt)
     if kind == "EditBox" then MOCK_INIT_EDITBOX(f) end
@@ -3405,7 +3410,41 @@ function CreateFrame(kind, name, parent, template)
     if _MOCK_FRAME == nil then _MOCK_FRAME = f end
     if name then _G[name] = f end
     if template == "ButtonFrameTemplate" then MOCK_INIT_BUTTON_FRAME(f, name) end
+    if template == "ColoredProgressBarTemplate" then MOCK_INIT_COLORED_BAR(f) end
+    if template == "MiniMapButtonTemplate" then MOCK_INIT_MINIMAP_BUTTON(f) end
     return f
+end
+-- ADR 0629 harness additions: the client's `ColoredProgressBarTemplate` and
+-- `MiniMapButtonTemplate` stand-ins (only a frame created from exactly that template string).
+-- The bar records `SetFillPercent` (and RAISES on anything but a finite number in [0, 1], so a
+-- NaN from a zero total is a red spec rather than an in-game error), `SetText`, and
+-- `SetFillTextureByColorType`; unset readings are `false`, never absent. The minimap button
+-- installs, at creation, the template's own OnMouseDown / OnMouseUp, which press and release
+-- the `<name>Icon` global (Blizzard_Minimap/Shared/MinimapButtonTemplate.lua), recorded as
+-- `icon._nudged`.
+ColoredProgressBarMixin = { ColorType = { Red = 1, Green = 2, Blue = 3, White = 4 } }
+function MOCK_INIT_COLORED_BAR(f)
+    f._fill, f._fillCalls = false, {}
+    f._barText = false
+    f._colorType, f._colorTypeCalls = false, {}
+    f.SetFillPercent = function(self, p)
+        if type(p) ~= "number" or p ~= p or p == math.huge or p == -math.huge or p < 0 or p > 1 then
+            error("SetFillPercent expects a number in [0, 1], got " .. tostring(p), 2)
+        end
+        self._fill = p
+        self._fillCalls[#self._fillCalls + 1] = p
+    end
+    f.SetText = function(self, t) self._barText = t; self._text = t end
+    f.GetText = function(self) return self._barText or nil end
+    f.SetFillTextureByColorType = function(self, c)
+        self._colorType = c
+        self._colorTypeCalls[#self._colorTypeCalls + 1] = c
+    end
+end
+function MOCK_INIT_MINIMAP_BUTTON(f)
+    local function icon(self) return self._name and _G[self._name .. "Icon"] or nil end
+    f._scripts.OnMouseDown = function(self) local i = icon(self); if i then i._nudged = true end end
+    f._scripts.OnMouseUp = function(self) local i = icon(self); if i then i._nudged = false end end
 end
 -- ADR 0630 harness addition (ADR 0629 reuses it): the client's `ButtonFrameTemplate` stand-in.
 -- Only a frame created from exactly that template string gets these children and methods; every
@@ -8001,6 +8040,47 @@ class Addon:
         if with_shown:
             return [(c["unit"], bool(c["shown"])) for c in calls]
         return [c["unit"] for c in calls]
+
+    # ── ADR 0629 harness additions: texture and colored-bar readers ──────────────────────────
+    def textures(self, frame, recursive: bool = False) -> list:
+        """Every Texture region owned by `frame` (direct children; with `recursive`, also those of
+        its descendant frames), in creation order."""
+        owners = [frame]
+        out = []
+        allf = self.frames()
+        changed = True
+        if recursive:
+            while changed:
+                changed = False
+                for f in allf:
+                    if f._kind == "Texture":
+                        continue
+                    if any(self.same(f._parent, o) for o in owners) and not any(
+                            self.same(f, o) for o in owners):
+                        owners.append(f)
+                        changed = True
+        for f in allf:
+            if f._kind == "Texture" and any(self.same(f._parent, o) for o in owners):
+                out.append(f)
+        return out
+
+    def texture_paths(self, frame, recursive: bool = False) -> list:
+        """The `SetTexture` paths of `textures(frame)`, in creation order (unset ones skipped)."""
+        return [t._texturePath for t in self.textures(frame, recursive) if t._texturePath]
+
+    def bar_label(self, bar):
+        """A ColoredProgressBarTemplate bar's `SetText` text, or None if never set."""
+        t = bar._barText
+        return t if isinstance(t, str) else None
+
+    def bar_fill(self, bar):
+        """A bar's last `SetFillPercent`, or None if never filled."""
+        v = bar._fill
+        return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+    def bar_fill_calls(self, bar) -> list:
+        raw = bar._fillCalls
+        return [raw[i] for i in range(1, len(raw) + 1)]
 
     def run_script(self, frame, which: str, *args):
         """Run `frame`'s stored `which` script as the client would, `(frame, *args)`."""
