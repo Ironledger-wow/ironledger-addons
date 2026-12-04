@@ -4696,14 +4696,37 @@ function MOCK_INIT_MODEL(f)
     f._zoomCalls = 0
     f.SetModel = function(self, id)
         self._model = id or false
+        self._loaded = false
         self._modelCalls[#self._modelCalls + 1] = id == nil and false or id
         MOCK.setModelCalls[#MOCK.setModelCalls + 1] = id == nil and false or id
+        -- The client answers every SetModel with OnModelLoaded: at once for a model it already
+        -- holds, later for one it must read (measured 2026-12-04, ADR 0628). Specs see the cached
+        -- case unless they defer loads (`defer_model_loads`), then finish them by hand.
+        if not id then return end
+        if MOCK.deferModelLoads then
+            MOCK.pendingModelLoads[#MOCK.pendingModelLoads + 1] = self
+        else
+            MOCK_MODEL_LOADED(self)
+        end
     end
     f.SetUnit = function(self, u) self._unit = u or false end
     f.SetPortraitZoom = function(self, z) self._zoom = z; self._zoomCalls = self._zoomCalls + 1 end
     f.GetPortraitZoom = function(self) return self._zoom or nil end
 end
 MOCK.setModelCalls = {}
+MOCK.deferModelLoads = false
+MOCK.pendingModelLoads = {}
+-- The model a frame was last given has loaded: mark it and run the frame's OnModelLoaded.
+function MOCK_MODEL_LOADED(f)
+    f._loaded = f._model
+    local fn = f._scripts and f._scripts.OnModelLoaded
+    if fn then fn(f) end
+end
+function MOCK_FINISH_MODEL_LOADS()
+    local pending = MOCK.pendingModelLoads
+    MOCK.pendingModelLoads = {}
+    for i = 1, #pending do MOCK_MODEL_LOADED(pending[i]) end
+end
 MOCK.rects = false          -- GetRect stays the no-op stand-in until set_screen_size()
 MOCK.forcedRects = {}       -- frame kind or global name -> false (answer nil) | {l,b,w,h}
 local function _anchor_rect(rel, owner, depth)
@@ -4787,6 +4810,7 @@ function Screenshot()
         local sc = rawget(o, "Scene")
         if type(sc) == "table" and sc._kind == "Model" and _effectively_shown(sc) and sc._model then
             snap.has_scene, snap.scene_file = true, sc._model
+            snap.scene_loaded = sc._loaded == sc._model
             local sl, sb, sw, sh = MOCK_RESOLVE_RECT(sc)
             if sl then snap.scene_rect = { sl, sb, sw, sh } end
         end
@@ -12041,10 +12065,21 @@ end
         return cf
 
     def press_photo_button(self) -> None:
-        """Click ``CharacterTrackerPhotoButton`` (the photo button on the character window)."""
+        """Click ``CharacterTrackerPhotoButton`` (the photo button on the character window), then
+        let the next frame come (the queued ``C_Timer.After`` callbacks run)."""
         b = self.g.CharacterTrackerPhotoButton
         assert b is not None and b._kind == "Button", "there is no CharacterTrackerPhotoButton"
         b.Click(b)
+        self.flush_timers()
+
+    def defer_model_loads(self) -> None:
+        """From now on a ``SetModel`` loads later, as for a model the client must read: its
+        ``OnModelLoaded`` waits for ``finish_model_loads``."""
+        self.g.MOCK.deferModelLoads = True
+
+    def finish_model_loads(self) -> None:
+        """Every deferred model finishes loading: each frame's ``OnModelLoaded`` runs (no timers)."""
+        self.g.MOCK_FINISH_MODEL_LOADS()
 
     def click_photo_overlay(self) -> None:
         """A left click on ``CharacterTrackerPhotoOverlay``: its mouse-down, mouse-up and click

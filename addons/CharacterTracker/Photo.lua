@@ -41,7 +41,8 @@ local POLL_SEC = 0.25         -- how often the body waits to see the clock pass 
 local ICON_ATLAS = "WoWShare-ScreenshotIcon"
 
 local overlay
-local state    -- nil when idle, else {phase = "head" | "wait" | "body", ts =, press =, rect =, answered =}
+local backdropReady   -- the scene's OnModelLoaded answer (defined with the press, below)
+local state    -- nil when idle, else {phase = "load" | "head" | "wait" | "body", ts =, press =, rect =, answered =}
 
 local function raceScene()
     if type(UnitRace) ~= "function" then return nil end
@@ -68,6 +69,7 @@ local function ensureOverlay()
     o.Backdrop:SetColorTexture(0, 0, 0, 1)
     o.Scene = CreateFrame("Model", nil, o)
     o.Scene:SetAllPoints(o)
+    o.Scene:SetScript("OnModelLoaded", function() backdropReady() end)
     o.Scene:Hide()
     o.Player = CreateFrame("PlayerModel", nil, o)
     o.Player:SetPoint("CENTER", o, "CENTER", 0, 0)
@@ -153,22 +155,36 @@ local function onFailed()
     if state and (state.phase == "head" or state.phase == "body") then endPress() end
 end
 
+-- The head is taken on the frame after the backdrop is ready, so the scene has been drawn once.
+local function shootHead(mine)
+    if state ~= mine or mine.phase ~= "load" then return end
+    shoot("head")
+end
+
+function backdropReady()
+    if not state or state.phase ~= "load" or state.ready then return end
+    state.ready = true
+    if not ns.after(0, shootHead, state) then shootHead(state) end
+end
+
 local function press()
     if state then return end
     local ok, c = pcall(ns.entry)
     if not ok or type(c) ~= "table" then return end   -- identity unavailable: no shot
     local o = ensureOverlay()
-    state = { phase = "wait" }
-    local scene = raceScene()
-    if scene then
-        o.Scene:SetModel(scene)
-        o.Scene:Show()
-    else
-        o.Scene:Hide()
-    end
+    state = { phase = "load" }
     o.Player:SetUnit("player")
     o:Show()
-    shoot("head")
+    -- The client reads a scene it does not hold yet and answers OnModelLoaded when it has (at
+    -- once for one it holds): the head waits for it, or the backdrop is plain black (D4).
+    local scene = raceScene()
+    if scene then
+        o.Scene:Show()
+        o.Scene:SetModel(scene)
+    else
+        o.Scene:Hide()
+        backdropReady()
+    end
 end
 
 local function makeButton()
