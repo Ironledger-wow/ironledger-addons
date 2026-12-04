@@ -56,7 +56,7 @@ __all__ = [
     "tab_shown", "ah_shown", "remove_ah_frame", "reinstall_ah_frame",
     "list_frames", "list_entries", "list_columns", "list_click", "list_highlighted",
     "list_state", "list_wiring", "list_has_selection_callback", "tab_fontstring_text",
-    "tab_fontstring_font_object", "style_calls_under_tab", "created_frames_under_tab",
+    "tab_fontstring_font_object", "tab_fontstring_justify_h", "style_calls_under_tab", "created_frames_under_tab",
     "money_cell_amounts", "browse_query_calls", "stage_browse_results", "browse_more_calls",
     "fire_browse_results_updated", "fire_browse_results_added", "fire_browse_failure",
     "browse_result", "stage_item_name", "search_key_is_staged", "fire_ah_show",
@@ -467,6 +467,14 @@ local function under(f, ancestor)
         seen = seen + 1
     end
     return false
+end
+-- The horizontal justification recorded on a FontString held on the tab (false when never set).
+function MOCK_TAB_FS_JUSTIFY(field)
+    local tab = MOCK_FRAME_BY_NAME("AuctionFlipperTab")
+    if not tab then return nil end
+    local fs = rawget(tab, field)
+    if isNoop(fs) then return nil end
+    return fs:GetJustifyH()
 end
 function MOCK_TAB_STYLE_CALLS()
     local tab = MOCK_FRAME_BY_NAME("AuctionFlipperTab")
@@ -1341,6 +1349,13 @@ def button_template(a: Addon, name: str):
 def tab_fontstring_text(a: Addon, field: str):
     text = a.g.MOCK_TAB_FS_TEXT(field)
     return text if isinstance(text, str) else None
+
+
+def tab_fontstring_justify_h(a: Addon, field: str):
+    """The `SetJustifyH` value of a FontString held on the tab (`stateText`, ...), or `None`
+    when it never set one or does not exist."""
+    j = a.g.MOCK_TAB_FS_JUSTIFY(field)
+    return j if isinstance(j, str) else None
 
 
 def tab_fontstring_font_object(a: Addon, field: str):

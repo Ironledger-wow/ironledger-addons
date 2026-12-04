@@ -1093,7 +1093,7 @@ local function buildTab()
     tab.stateText = tabText(tab, GameFontNormalSmall)
     tab.stateText:SetPoint("BOTTOMLEFT", tab, "BOTTOMLEFT", STATE_INSET, 0)
     tab.stateText:SetPoint("RIGHT", buy, "LEFT", -TAB_GAP, 0)
-    tab.stateText:SetJustifyH("LEFT")
+    tab.stateText:SetJustifyH("RIGHT")
 
     -- ── the left pane: two small tabs on its top edge, hung from the top bar.
     flipsMiniTab = miniTab("AuctionFlipperFlipsMiniTab", 1, PANE_FLIPS)
