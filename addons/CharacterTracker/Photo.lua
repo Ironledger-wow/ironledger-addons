@@ -32,7 +32,19 @@ local RACE_SCENES = {
 -- The head is framed tight on the face (ADR 0634), measured on a Tauren and an Orc: portrait
 -- zoom 0.85 with the view panned down 0.3 of the square keeps both crowns inside it.
 local HEAD_ZOOM = 0.85        -- head portrait zoom
-local HEAD_PAN = -0.3         -- head view pan, as a share of the square (negative: the view moves down)
+local HEAD_PAN = -0.3         -- head view pan, as a share of the square (negative: the model moves down)
+
+-- Each race's face moved onto the Orc's (ADR 0638): {across, up} as shares of the head square,
+-- measured from the Forever characters' headshots on 2026-12-04. Keyed by race id; a race with no
+-- entry (Orc, and the races not yet measured) takes no shift.
+local RACE_FACE_SHIFT = {
+    [3] = { 0, 0.05 },        -- Dwarf
+    [5] = { 0, 0.15 },        -- Undead
+    [6] = { 0, 0.15 },        -- Tauren
+    [8] = { 0, 0.10 },        -- Troll
+    [95] = { -0.15, 0.10 },   -- Skyborne
+    [96] = { -0.15, 0.10 },   -- Skyborne
+}
 local BODY_ZOOM = 0           -- full-body framing
 local HEAD_SIDE = 0.6         -- head shot: a square of this x the overlay height
 local BODY_HEIGHT = 0.9       -- body shot: this x the overlay height tall ...
@@ -58,11 +70,17 @@ local sceneLoaded   -- the scene's OnModelLoaded answer (defined with the press,
 -- answered = (the second the head was answered in), sceneReady = (the body's backdrop is in)}
 local state
 
-local function raceScene()
+-- UnitRace's third return, the race id; nil when unreadable.
+local function raceId()
     if type(UnitRace) ~= "function" then return nil end
     local ok, _, _, id = pcall(UnitRace, "player")
     if not ok or type(id) ~= "number" or ns.isSecret(id) then return nil end
-    return RACE_SCENES[id]
+    return id
+end
+
+local function raceScene()
+    local id = raceId()
+    return id and RACE_SCENES[id]
 end
 
 -- UnitRace's second return, the token the Dressing Room names its painting by; nil if unreadable.
@@ -152,20 +170,22 @@ end
 local function frame(kind)
     local _, _, _, oh = overlay:GetRect()
     if type(oh) ~= "number" or oh <= 0 then return false end
-    local w, h, zoom, pan
+    local w, h, zoom, panX, panY
     if kind == "head" then
         w, h, zoom = HEAD_SIDE * oh, HEAD_SIDE * oh, HEAD_ZOOM
-        pan = HEAD_PAN * h
+        local id = raceId()
+        local shift = id and RACE_FACE_SHIFT[id] or { 0, 0 }
+        panX, panY = shift[1] * w, (HEAD_PAN + shift[2]) * h
         layPlate(w)
         overlay.Plate:Show()
     else
         h = BODY_HEIGHT * oh
-        w, zoom, pan = BODY_ASPECT * h, BODY_ZOOM, 0
+        w, zoom, panX, panY = BODY_ASPECT * h, BODY_ZOOM, 0, 0
         overlay.Plate:Hide()
     end
     overlay.Player:SetSize(w, h)
     overlay.Player:SetPortraitZoom(zoom)
-    overlay.Player:SetViewTranslation(0, pan)
+    overlay.Player:SetViewTranslation(panX, panY)
     return true
 end
 
