@@ -8,6 +8,7 @@ Libs\LibStub\LibStub.lua
 Libs\LibCaptureTooltip-1.0\LibCaptureTooltip-1.0.lua
 CurrencyCatalog.lua
 CharacterTracker.lua
+Photo.lua
 Durability.lua
 QuestLedger.lua
 LootLedger.lua

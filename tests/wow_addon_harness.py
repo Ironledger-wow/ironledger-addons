@@ -3383,9 +3383,24 @@ function CreateFrame(kind, name, parent, template)
         StopMovingOrSizing = function(self) self._moveStops = self._moveStops + 1 end,
         SetChecked = function(self, v) self._checked = v and true or false end,
         GetChecked = function(self) return self._checked end,
+        -- ADR 0628 harness additions (the photo overlay's frame model): SetAllPoints, a colour
+        -- texture, the frame strata, and GetRect. SetAllPoints/SetColorTexture/SetFrameStrata
+        -- only RECORD (they used to fall to the no-op stand-in). GetRect answers the no-op
+        -- stand-in exactly as before until a spec opts in with `set_screen_size`
+        -- (MOCK.rects), then resolves from the recorded anchors (MOCK_RESOLVE_RECT).
+        _allPoints = false, _colorTexture = false, _strata = "MEDIUM",
+        SetAllPoints = function(self, rel) self._allPoints = rel or true end,
+        SetColorTexture = function(self, r, g, b, a) self._colorTexture = { r, g, b, a } end,
+        SetFrameStrata = function(self, s) self._strata = s end,
+        GetFrameStrata = function(self) return self._strata end,
+        GetRect = function(self)
+            if MOCK.rects then return MOCK_RESOLVE_RECT(self) end
+            return _noop
+        end,
     }
     setmetatable(f, _frame_mt)
     if kind == "EditBox" then MOCK_INIT_EDITBOX(f) end
+    if kind == "Model" or kind == "PlayerModel" then MOCK_INIT_MODEL(f) end
     _MOCK_FRAMES[#_MOCK_FRAMES + 1] = f
     if _MOCK_FRAME == nil then _MOCK_FRAME = f end
     if name then _G[name] = f end
@@ -4627,6 +4642,127 @@ function MOCK_SET_SCREEN(w, h, scale)
     MOCK.screen.w = w
     MOCK.screen.h = h
     if scale ~= nil then MOCK.screen.scale = scale end
+end
+
+-- ADR 0628 harness additions: the Model/PlayerModel widgets, a GetRect resolver and the
+-- Screenshot() mock. Purely additive: nothing here runs for a spec that never touches a Model
+-- frame, `set_screen_size` or `Screenshot`.
+function MOCK_INIT_MODEL(f)
+    f._model, f._unit, f._zoom = false, false, false
+    f._modelCalls = {}
+    f._zoomCalls = 0
+    f.SetModel = function(self, id)
+        self._model = id or false
+        self._modelCalls[#self._modelCalls + 1] = id == nil and false or id
+        MOCK.setModelCalls[#MOCK.setModelCalls + 1] = id == nil and false or id
+    end
+    f.SetUnit = function(self, u) self._unit = u or false end
+    f.SetPortraitZoom = function(self, z) self._zoom = z; self._zoomCalls = self._zoomCalls + 1 end
+    f.GetPortraitZoom = function(self) return self._zoom or nil end
+end
+MOCK.setModelCalls = {}
+MOCK.rects = false          -- GetRect stays the no-op stand-in until set_screen_size()
+MOCK.forcedRects = {}       -- frame kind or global name -> false (answer nil) | {l,b,w,h}
+local function _anchor_rect(rel, owner, depth)
+    if type(rel) == "string" then rel = _G[rel] end
+    if rel == nil or type(rel) == "number" then rel = rawget(owner, "_parent") or UIParent end
+    return MOCK_RESOLVE_RECT(rel, depth + 1)
+end
+function MOCK_RESOLVE_RECT(f, depth)
+    depth = depth or 0
+    if f == UIParent then return 0, 0, MOCK.screen.w, MOCK.screen.h end
+    if type(f) ~= "table" or depth > 20 then return nil end
+    for _, key in ipairs({ rawget(f, "_name") or "", f._kind }) do
+        local forced = MOCK.forcedRects[key]
+        if forced == false then return nil end
+        if type(forced) == "table" then return forced[1], forced[2], forced[3], forced[4] end
+    end
+    if f._allPoints then
+        local rel = f._allPoints
+        if rel == true then rel = rawget(f, "_parent") or UIParent end
+        return MOCK_RESOLVE_RECT(rel, depth + 1)
+    end
+    local tl, br, center
+    for i = 1, #f._points do
+        local p = f._points[i]
+        if p.point == "TOPLEFT" then tl = p elseif p.point == "BOTTOMRIGHT" then br = p
+        elseif p.point == "CENTER" then center = p end
+    end
+    local function off(p)
+        if type(p.relativeTo) == "number" then return p.relativeTo, p.relativePoint or 0 end
+        return p.x or 0, p.y or 0
+    end
+    if tl and br then
+        local l, b, w, h = _anchor_rect(tl.relativeTo, f, depth)
+        if not l then return nil end
+        local tx, ty = off(tl)
+        local bx, by = off(br)
+        local left, top = l + tx, b + h + ty
+        local right, bottom = l + w + bx, b + by
+        return left, bottom, right - left, top - bottom
+    end
+    if center and (f._width or 0) > 0 and (f._height or 0) > 0 then
+        local l, b, w, h = _anchor_rect(center.relativeTo, f, depth)
+        if not l then return nil end
+        local cx, cy = off(center)
+        return l + w / 2 + cx - f._width / 2, b + h / 2 + cy - f._height / 2, f._width, f._height
+    end
+    return nil
+end
+function MOCK_SET_SCREEN_SIZE(w, h)
+    MOCK.rects = true
+    MOCK_SET_SCREEN(w, h, nil)
+end
+function MOCK_FORCE_RECT(key, mode, l, b, w, h)
+    if mode == "clear" then MOCK.forcedRects[key] = nil
+    elseif mode == "nil" then MOCK.forcedRects[key] = false
+    else MOCK.forcedRects[key] = { l, b, w, h } end
+end
+local function _effectively_shown(f)
+    while type(f) == "table" and f ~= UIParent do
+        if not f._shown then return false end
+        f = rawget(f, "_parent")
+    end
+    return true
+end
+-- Screenshot(): snapshots the photo overlay AT CALL TIME (the photo is whatever is drawn at
+-- that instant), then records it. MOCK.screenshotRaises makes the call raise instead.
+MOCK.screenshots = {}
+MOCK.screenshotRaises = nil
+function Screenshot()
+    if MOCK.screenshotRaises then error(MOCK.screenshotRaises, 2) end
+    local snap = { time = time(), overlay_shown = false, shown_player_models = 0,
+                   shown_scene_models = 0, has_scene = false }
+    local o = _G.CharacterTrackerPhotoOverlay
+    if type(o) == "table" then
+        snap.overlay_shown = _effectively_shown(o)
+        snap.strata = o._strata
+        local ol, ob, ow, oh = MOCK_RESOLVE_RECT(o)
+        if ol then snap.overlay_rect = { ol, ob, ow, oh } end
+        local bd = rawget(o, "Backdrop")
+        if type(bd) == "table" then snap.backdrop_color = bd._colorTexture or nil end
+        local sc = rawget(o, "Scene")
+        if type(sc) == "table" and sc._kind == "Model" and _effectively_shown(sc) and sc._model then
+            snap.has_scene, snap.scene_file = true, sc._model
+            local sl, sb, sw, sh = MOCK_RESOLVE_RECT(sc)
+            if sl then snap.scene_rect = { sl, sb, sw, sh } end
+        end
+        local pl = rawget(o, "Player")
+        if type(pl) == "table" then
+            snap.unit, snap.zoom = pl._unit, pl._zoom
+            local pl_l, pl_b, pl_w, pl_h = MOCK_RESOLVE_RECT(pl)
+            if pl_l then snap.player_rect = { pl_l, pl_b, pl_w, pl_h } end
+            snap.width, snap.height = pl_w or pl._width, pl_h or pl._height
+        end
+    end
+    for i = 1, #_MOCK_FRAMES do
+        local f = _MOCK_FRAMES[i]
+        if _effectively_shown(f) then
+            if f._kind == "PlayerModel" then snap.shown_player_models = snap.shown_player_models + 1
+            elseif f._kind == "Model" then snap.shown_scene_models = snap.shown_scene_models + 1 end
+        end
+    end
+    MOCK.screenshots[#MOCK.screenshots + 1] = snap
 end
 
 -- Per-button keybinding (D9). `GetBindingKey(command)` returns the staged key or nil
@@ -11747,6 +11883,109 @@ end
         """Set ``GetScreenWidth()``/``GetScreenHeight()`` and (optionally) ``UIParent``'s
         ``GetEffectiveScale()`` — D7's coordinate space every geometry snapshot records."""
         self.g.MOCK_SET_SCREEN(w, h, scale)
+
+    # ADR 0628 harness additions: the photo overlay's frame model --------------------------------
+    def set_screen_size(self, w: float, h: float) -> None:
+        """Set the screen size AND turn on the ``GetRect`` resolver: from here a frame made by
+        ``CreateFrame`` answers the rect its recorded anchors imply (``SetAllPoints``,
+        TOPLEFT+BOTTOMRIGHT, or CENTER with a size), ``UIParent`` answers ``(0, 0, w, h)``, and
+        a frame with no resolvable anchor answers nil. Before this call every frame's
+        ``GetRect`` is the old no-op stand-in, so no earlier spec changes."""
+        self.g.MOCK_SET_SCREEN_SIZE(float(w), float(h))
+
+    def force_rect_nil(self, key: str) -> None:
+        """Make ``GetRect`` answer nil on every frame whose global name or widget kind is ``key``
+        (``"CharacterTrackerPhotoOverlay"``, ``"PlayerModel"``), whenever it is created."""
+        self.g.MOCK_FORCE_RECT(key, "nil")
+
+    def force_rect(self, key: str, left: float, bottom: float, width: float, height: float) -> None:
+        """Make ``GetRect`` answer ``(left, bottom, width, height)`` on every frame named ``key``."""
+        self.g.MOCK_FORCE_RECT(key, "set", float(left), float(bottom), float(width), float(height))
+
+    def clear_forced_rect(self, key: str) -> None:
+        self.g.MOCK_FORCE_RECT(key, "clear")
+
+    def set_screenshot_raises(self, message: str | None) -> None:
+        """Make the global ``Screenshot()`` raise ``message`` (None restores it)."""
+        self.g.MOCK.screenshotRaises = message
+
+    def screenshots(self) -> list[dict]:
+        """Every ``Screenshot()`` call so far, in order, each a snapshot taken AT the call:
+        ``time``, ``overlay_shown``, ``strata``, ``unit``/``zoom``/``width``/``height`` of the
+        overlay's ``.Player`` model, ``has_scene``/``scene_file`` of its ``.Scene`` model,
+        ``backdrop_color``, the resolved ``overlay_rect``/``player_rect``/``scene_rect`` (when
+        ``set_screen_size`` was called), and ``shown_player_models``/``shown_scene_models``."""
+        raw = _to_py(self.g.MOCK.screenshots)
+        if not isinstance(raw, dict):
+            return []
+        out = []
+        for k in sorted(raw):
+            snap = raw[k]
+            for key in ("backdrop_color", "overlay_rect", "player_rect", "scene_rect"):
+                v = snap.get(key)
+                if isinstance(v, dict):
+                    snap[key] = tuple(v[i] for i in sorted(v))
+            out.append(snap)
+        return out
+
+    def set_model_calls(self) -> list:
+        """The argument of every ``SetModel`` call on any Model/PlayerModel frame (False for nil)."""
+        raw = _to_py(self.g.MOCK.setModelCalls)
+        return [raw[k] for k in sorted(raw)] if isinstance(raw, dict) else []
+
+    def screenshot_succeeded(self) -> None:
+        """The client answers a ``Screenshot()`` with ``SCREENSHOT_SUCCEEDED``, then the queued
+        ``C_Timer.After`` callbacks run (a poll that waits for the clock to move on)."""
+        self.fire("SCREENSHOT_SUCCEEDED")
+        self.flush_timers()
+
+    def screenshot_failed(self) -> None:
+        """The client answers a ``Screenshot()`` with ``SCREENSHOT_FAILED``, then flushes timers."""
+        self.fire("SCREENSHOT_FAILED")
+        self.flush_timers()
+
+    def stage_character_frame(self):
+        """Create the client's ``CharacterFrame`` (hidden, a child of ``UIParent``), as Forever
+        loads it before any addon runs. Call after boot and before login; returns the frame."""
+        cf = self.g.CreateFrame("Frame", "CharacterFrame", self.g.UIParent)
+        cf.Hide(cf)
+        return cf
+
+    def press_photo_button(self) -> None:
+        """Click ``CharacterTrackerPhotoButton`` (the photo button on the character window)."""
+        b = self.g.CharacterTrackerPhotoButton
+        assert b is not None and b._kind == "Button", "there is no CharacterTrackerPhotoButton"
+        b.Click(b)
+
+    def click_photo_overlay(self) -> None:
+        """A left click on ``CharacterTrackerPhotoOverlay``: its mouse-down, mouse-up and click
+        scripts, whichever it has, in the order the client runs them."""
+        o = self.g.CharacterTrackerPhotoOverlay
+        assert o is not None, "there is no CharacterTrackerPhotoOverlay"
+        ran = False
+        for which in ("OnMouseDown", "OnMouseUp"):
+            if o._scripts[which] is not None:
+                self.run_script(o, which, "LeftButton")
+                ran = True
+        if o._onclick is not None:
+            o.Click(o)
+            ran = True
+        assert ran, "the photo overlay has no mouse script to click"
+
+    def gameplay_calls(self) -> list:
+        """Every call the harness records that changes the game or the operator's client: a
+        CVar write, an addon enable/disable, a sound, a mail send, a trainer purchase, a repair,
+        a taxi flight. Reuses the existing recorders; empty means the addon only drew and read."""
+        calls = []
+        calls += [("SetCVar", c) for c in self.set_cvar_calls()]
+        calls += [("addon", c) for c in self.addon_calls()]
+        calls += [("PlaySoundFile", c) for c in self.play_sound_file_calls()]
+        calls += [("SendMail", c) for c in self.send_mail_calls()]
+        calls += [("trainer_buy", c) for c in self.trainer_buy_calls()]
+        calls += [("taxi", c) for c in self.taxi_take_calls()]
+        if self.repair_all_calls():
+            calls.append(("RepairAllItems", self.repair_all_calls()))
+        return calls
 
     def set_binding(self, command: str, key: str | None) -> None:
         """Register ``GetBindingKey(command)`` (D9). ``key=None`` models an unbound

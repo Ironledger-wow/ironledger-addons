@@ -222,6 +222,17 @@ for that character at login or reload, whatever fails. Untick it to bring the wi
 | Auto loot | the auto loot default is off | Auto loot is off | Auto loot is on | |
 | Damage meter | the damage meter is off | Damage meter is off | Damage meter is on | |
 
+## Photo button
+
+A camera button sits on the title bar of the character window, beside its close button
+(hover: "Take photos"). One press covers the screen with a black overlay (behind the character,
+the select-screen scene of its race when the race has one), draws the character's own model
+and calls the client's screenshot twice: a head shot, then a full-body shot. Click anywhere on
+the overlay to cancel. Each answered shot adds a row to the character's `photos` ledger (kind,
+press time, shot time and the crop as fractions of the screen); the ingest cuts the crop out of
+the client's own screenshot file. The addon only draws and takes screenshots: no setting is
+changed.
+
 ## Install (manual)
 
 Symlink (preferred — edits here go live on `/reload`) or copy this folder into the

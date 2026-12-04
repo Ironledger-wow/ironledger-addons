@@ -198,7 +198,7 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 130  -- ADR 0623: an auction purchase carries flip, whether MarketScanner's Vendor Flipper made it. Before that: ADR 0603: uiframes.buttonShown, whether each walked button's box (its container) is drawn. Before that: ADR 0587: the UI tab's capture -- every Edit Mode frame's rect/scale/shown (uiframes.systems), each action slot's tooltip and binding texts, a subtype macro's body
+local SCHEMA_VERSION = 131  -- ADR 0628: the photos ledger (Photo.lua), one head and one body row per press of the camera button on the character window, each {kind, press, ts, rect} with the crop as fractions of the screen. Before that: ADR 0623: an auction purchase carries flip, whether MarketScanner's Vendor Flipper made it. Before that: ADR 0603: uiframes.buttonShown, whether each walked button's box (its container) is drawn. Before that: ADR 0587: the UI tab's capture -- every Edit Mode frame's rect/scale/shown (uiframes.systems), each action slot's tooltip and binding texts, a subtype macro's body
 -- (130) ADR 0623: an auctionLedger purchase entry carries flip = true|false (the Vendor Flipper's marker read at the buy hook)
 -- (127) ADR 0583: an action-bar slot's icon is the texture the client draws, a macro slot records its subtype and what it resolves to, an equipment-set slot its name
 -- (126) ADR 0579: a kill's rested share is read from the rested pool (xp_gains restedRule); the XpProbe is removed
