@@ -657,7 +657,12 @@ end
 -- ADR 0615 D3 -- the row's own variant name in Blizzard's colour for the item's quality
 -- (`ITEM_QUALITY_COLORS[quality].hex`, `Blizzard_Colors`; the quality from
 -- `C_Item.GetItemQualityByID`, as `Blizzard_AuctionHouseBuyDialog.lua` reads it), then the
--- item level in parentheses for a row that is not a commodity.
+-- item level in parentheses for a row that is not a commodity. A quality the client has not
+-- loaded yet (seen in game after a /reload: every name painted white and stayed so) asks the
+-- client for the item (`C_Item.RequestLoadItemDataByID`); its GET_ITEM_INFO_RECEIVED repaints
+-- the left lists (`onItemInfoReceived`), so the name comes back in colour.
+local qualityPending = {}
+
 local function boardName(c)
     local name = c.name or ""
     if itemKind[c.itemId] ~= true and type(c.itemLevel) == "number" and c.itemLevel > 0 then
@@ -665,6 +670,10 @@ local function boardName(c)
     end
     local quality = C_Item.GetItemQualityByID(c.itemId)
     if quality == nil then quality = select(3, C_Item.GetItemInfo(c.itemId)) end
+    if quality == nil and not qualityPending[c.itemId] and C_Item.RequestLoadItemDataByID then
+        qualityPending[c.itemId] = true
+        C_Item.RequestLoadItemDataByID(c.itemId)
+    end
     local color = quality and ITEM_QUALITY_COLORS[quality]
     if color then return color.hex .. name .. "|r" end
     return name
@@ -2454,6 +2463,16 @@ local function onItemKeyItemInfoReceived(itemID)
     end
 end
 
+-- ADR 0615 D3 -- an item whose quality a name asked for has loaded: repaint the left lists so
+-- the name takes its colour. Any other item's load (the client fires this for every addon's
+-- requests) is ignored.
+local function onItemInfoReceived(itemID)
+    if not qualityPending[itemID] then return end
+    qualityPending[itemID] = nil
+    if flipsList then flipsList:RefreshScrollFrame() end
+    if unaffList then unaffList:RefreshScrollFrame() end
+end
+
 -- R1, extended by R10 -- the shared guard the commodity and item answer handlers
 -- below both open with: an answer matching the CURRENT row's own item id is read
 -- when either this is the first answer to an in-flight search (`searchInFlight`),
@@ -3419,6 +3438,8 @@ else
     -- ADR 0322 R10 item 4 -- fills in a row's kind once its item info, absent at
     -- the last restage, arrives.
     button:RegisterEvent("ITEM_KEY_ITEM_INFO_RECEIVED")
+    -- ADR 0615 D3 -- repaints a name whose quality was requested once the item loads.
+    button:RegisterEvent("GET_ITEM_INFO_RECEIVED")
     -- ADR 0613 D4/D5 -- the answers to the click's browse: its results (the first page
     -- and each further page) and its failure.
     button:RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
@@ -3487,6 +3508,8 @@ button:SetScript("OnEvent", function(self, event, ...)
         onThrottleReady()
     elseif event == "ITEM_KEY_ITEM_INFO_RECEIVED" then
         onItemKeyItemInfoReceived(...)
+    elseif event == "GET_ITEM_INFO_RECEIVED" then
+        onItemInfoReceived(...)
     elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" then
         onBrowseResults()
     elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
