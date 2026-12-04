@@ -6197,8 +6197,15 @@ class Addon:
                  known_events: tuple = (), capture_walk_only: bool = False,
                  defer_addon_loaded: bool = False,
                  currency_catalog: dict[str, "list[int] | str"] | None = None,
-                 loadouts: bool = False, loadouts_only: bool = False):
-        """`loadouts` / `loadouts_only` (ADR 0417 harness addition): boot the Loadouts toc files
+                 loadouts: bool = False, loadouts_only: bool = False,
+                 pre_lua: str | None = None):
+        """`pre_lua` (ADR 0613 harness addition): Lua source executed in the fresh runtime
+        right before the addon files run (after the client profile is applied), for
+        stand-ins the real client has loaded before any addon file runs (`Mixin`,
+        `CreateFromMixins`, the Blizzard frame templates and `AuctionHouseFrame`). Defaults
+        to `None`, so every earlier caller is byte-for-byte unaffected.
+
+        `loadouts` / `loadouts_only` (ADR 0417 harness addition): boot the Loadouts toc files
         beside CharacterTracker's (`loadouts`) or alone (`loadouts_only`), mirroring
         `capture_walk` / `capture_walk_only`. Both default False.
 
@@ -6384,6 +6391,8 @@ class Addon:
             self._addon_path = _toc_addon_files() + capture_walk_files_from_toc()
         else:
             self._addon_path = _toc_addon_files()
+        if pre_lua:
+            self.lua.execute(pre_lua)
         self._exec_addon_files()
         self.g = self.lua.globals()
         # ADR fix for issue #72 (harness fidelity): the REAL client assigns an addon's

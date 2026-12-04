@@ -77,16 +77,10 @@ local STATE_LINE_REFUSED = "Cannot search while a scan is running. Click again w
 -- STATE_LINE_SEARCHING: "not in the auction house" is a different claim than "still
 -- searching".
 local STATE_LINE_EXHAUSTED = "That listing is not in the auction house. Click to search again."
--- ADR 0323 D7 -- on the modern client the legacy search/buy calls are simply absent
--- (the browse-list buy is 0322's arm, not this file's), so neither "click a row" nor
--- "ready to buy" is a true statement there. Replaces STATE_LINE_READY/NO_MATCH (the
--- only two that invite a click or a buy) whenever the capability guard below finds
--- those calls missing; Era is unaffected.
-local STATE_LINE_UNAVAILABLE = "Buying from this list is not available on this client."
 
--- The state line's own colour vocabulary -- deliberately NOT the scan-age indicator's
--- SCAN_AGE_COLOR_* strings above (those are inline "|cff..." escapes for a single
--- concatenated FontString), because the state line's colour is read back by
+-- The legacy window's state line's own colour vocabulary -- deliberately NOT the scan-age
+-- indicator's SCAN_AGE_COLOR escapes (inline "|cff..." escapes for a single concatenated
+-- FontString), because the state line's colour is read back by
 -- SetTextColor/GetTextColor as three separate numbers, never baked into the string
 -- itself. Gold matches the existing buyable-row highlight below; grey and red are
 -- unique to this line (no row marker is ever red -- a refusal never re-colours a row,
@@ -94,31 +88,6 @@ local STATE_LINE_UNAVAILABLE = "Buying from this list is not available on this c
 local STATE_LINE_COLOR_GOLD = { 1, 0.82, 0 }
 local STATE_LINE_COLOR_GREY = { 0.5, 0.5, 0.5 }
 local STATE_LINE_COLOR_RED = { 1, 0.1, 0.1 }
-
--- ADR 0291 D15 -- the game's own colour vocabulary the scan-age indicator borrows,
--- rather than inventing a private one: fresh is the same green this window already
--- uses for a positive margin, aging is the gold already on the top row, stale is red,
--- and grey (the client's poor-quality colour) covers every case where no age judgment
--- can be asserted at all.
-local SCAN_AGE_COLOR_FRESH = "|cff40ff40"
-local SCAN_AGE_COLOR_AGING = "|cffffd100"
-local SCAN_AGE_COLOR_STALE = "|cffff2020"
-local SCAN_AGE_COLOR_GREY = "|cff9d9d9d"
-
--- ADR 0323 R13 -- the selected row's translucent background tint, modern arm only.
--- Reuses this file's OWN existing colour vocabulary wherever one already exists,
--- rather than inventing a fresh one next to it: gold/red are byte-identical to
--- STATE_LINE_COLOR_GOLD/STATE_LINE_COLOR_RED above. Green is the plain-fraction
--- equivalent of SCAN_AGE_COLOR_FRESH's hex (0x40/255 ~= 0.251); blue has no
--- existing constant to reuse (every one of this file's own colours is gold/grey/
--- red/green), so it is a plain, legible sky blue distinct from all three. One
--- alpha for every state, comfortably under "low enough that the text stays
--- readable".
-local TINT_COLOR_BLUE = { 0.2, 0.6, 1.0 }
-local TINT_COLOR_GOLD = STATE_LINE_COLOR_GOLD
-local TINT_COLOR_GREEN = { 0.25, 1.0, 0.25 }
-local TINT_COLOR_RED = STATE_LINE_COLOR_RED
-local TINT_ALPHA = 0.3
 
 local function itemNameFromLink(link)
     if not link then return nil end
@@ -194,11 +163,9 @@ AuctionFlipper = {
 -- spec reaches into this table directly (it reads candidates/lastAction/the state
 -- line instead), so there is nothing to keep byte-compatible here.
 --   itemId          -- the row CLICKED (armed or still searching for), or nil
---   searchInFlight  -- true from the click's own SendSearchQuery until the first
---                      matching answer (R1/R4)
---   notReady        -- the LAST click was refused (throttle not ready, or a search
---                      already in flight) -- a report flag, same discipline as the
---                      legacy arm's own searchRefused
+--   searchInFlight  -- true from a lookup request being SENT (the browse, a further
+--                      page or the item search, ADR 0613 D4-D6) until its answer; false
+--                      while a request waits for the throttle
 --   kind            -- "commodity" | "item" | nil, set by whichever answer landed
 --   tiers           -- commodity: the answer's own price tiers (cheapest first),
 --                      re-walked LIVE at every state-line render and at every press
@@ -221,33 +188,38 @@ AuctionFlipper = {
 --   quoteItemId/quoteQty/quoteUnitPrice -- frozen at the Start() that opened the
 --                      quote, so a later click/money change can never retarget it
 --   quoteTotal      -- COMMODITY_PRICE_UPDATED's own total, once quoted
---   priceChangedNotice -- ADR 0323 R9.2 -- a REPORT flag, same discipline as
---                      notReady: the LAST press refused because the live vendor
+--   priceChangedNotice -- ADR 0323 R9.2 -- a REPORT flag, not board
+--                      state: the LAST press refused because the live vendor
 --                      price (never the catalog's) was absent or no longer cleared
 --                      margin. Read by the state line with top priority, cleared by
 --                      the next click (onRowClickModern) or restage (Stage()).
---   searchSeq       -- ADR 0477 -- a counter bumped by every search start, right-click
---                      and AUCTION_HOUSE_CLOSED; the 10 second no-answer timer captures
---                      the value it was armed under and drops the search only if it
---                      still matches, so a later click's search is never dropped by an
---                      earlier click's timer.
---   searchTimedOut  -- ADR 0477 -- a REPORT flag of the notReady kind: the in-flight
---                      search got no answer in 10 seconds and was dropped. Read by the
---                      state line, cleared by the next click, a restage, a right-click
---                      or AUCTION_HOUSE_CLOSED.
+--   searchSeq       -- ADR 0477 -- a counter bumped by every request sent or queued and
+--                      by every lookup dropped; the 10 second no-answer timer captures
+--                      the value it was armed under and drops the lookup only if it
+--                      still matches, so a later request is never dropped by an
+--                      earlier request's timer (ADR 0613 D6: each request sent has its
+--                      own deadline).
+--   searchTimedOut  -- ADR 0477 -- a REPORT flag: the lookup got no answer in 10 seconds,
+--                      its browse failed, or the item's name was not available to browse
+--                      for, and it was dropped. Read by the state line, cleared by the
+--                      next click, a restage or AUCTION_HOUSE_CLOSED.
+--   lookup          -- ADR 0613 D4-D6 -- the row being looked up, `{ desc, step, matchKey }`
+--                      (see the lookup section below), or nil
+--   staleBrowse     -- ADR 0613 D6 -- browse or page requests sent for a row since replaced
+--                      by a newer click and not yet answered; their answers are skipped
 --   rowKey / row    -- ADR 0607 D6 -- the current row's key ("<id>:<level>:<suffix>") and
 --                      its descriptor {itemId, itemLevel, itemSuffix, rowKey, link}.
 --                      `itemId` alone still names the commodity a purchase starts from.
---   queued          -- ADR 0322 R8 / 0607 D6 -- a click's row descriptor while the throttle was not
---                      ready, waiting to be searched on the next
+--   queued          -- ADR 0322 R8 / 0613 D6 -- the looked-up row's descriptor while its
+--                      NEXT request (`queuedStep`: "browse", "more" or "search") waits
+--                      for the throttle, to be sent on the next
 --                      AUCTION_HOUSE_THROTTLED_SYSTEM_READY. Only the LATEST click
 --                      survives: a further click (on any row) overwrites this
---                      outright, never queues a second one. Distinct from
---                      `notReady` (a report for the "search already in flight"
---                      refusal, which stays immediate and unqueued).
+--                      outright, never queues a second one.
 local modern = {
-    itemId = nil, searchInFlight = false, notReady = false,
+    itemId = nil, searchInFlight = false,
     searchSeq = 0, searchTimedOut = false,
+    lookup = nil, queuedStep = nil, staleBrowse = 0,
     kind = nil, tiers = nil, itemKey = nil, itemArmed = nil, itemReason = nil,
     quoteState = "none", quoteItemId = nil, quoteQty = nil,
     quoteUnitPrice = nil, quoteTotal = nil, priceChangedNotice = false,
@@ -366,11 +338,9 @@ local function computeCommodityPlan(itemId, tiers)
     return q, marginal, nil
 end
 
--- computeModernStateLine() (ADR 0322 -- the modern arm's own state line, replacing
--- STATE_LINE_UNAVAILABLE wholesale: buying exists on this arm, so every line below
--- names a REAL thing a click or a press would do). Priority: a just-refused click's
--- not-ready report wins first (same "report flag, not board state" discipline as the
--- legacy arm's searchRefused); then the two-press quote states (quoted's own line
+-- computeModernStateLine() (ADR 0322 -- the modern arm's own state line: every line below
+-- names a REAL thing a click or a press would do). Priority: a request waiting for the
+-- throttle wins first; then the report flags; then the two-press quote states (quoted's own line
 -- already says whether it is still profitable); then "still searching"; then
 -- whichever kind the last answer named -- ADR 0323 R8: a no-profit click's own
 -- outcome line is read from `modern.kind`/`tiers`/`itemArmed`/`itemReason`, which a
@@ -387,17 +357,14 @@ local function computeModernStateLine()
     if modern.queued ~= nil then
         return "Waiting for the auction house to be ready."
     end
-    if modern.notReady then
-        return "The auction house is not ready. Click the row again."
-    end
-    -- ADR 0477 -- the in-flight search got no answer and was dropped; same
-    -- "report flag, not board state" discipline as notReady.
+    -- ADR 0477 -- the lookup got no answer and was dropped ("report flag, not board
+    -- state" discipline, like the legacy arm's searchRefused).
     if modern.searchTimedOut then
         return "No answer from the auction house. Click the row again."
     end
     -- ADR 0323 R9.2 -- the last press refused because the vendor price (read live,
     -- never the catalog's) moved out from under it; wins over every state below,
-    -- same "report flag, not board state" discipline as notReady above.
+    -- same "report flag, not board state" discipline.
     if modern.priceChangedNotice then
         return "The vendor price for this item changed. Click the row again."
     end
@@ -453,7 +420,6 @@ local function computeModernBuyButton()
     local rows = AuctionFlipper.candidates or {}
     if #rows == 0 then return false, "Buy" end
     if modern.queued ~= nil then return false, "Buy" end
-    if modern.notReady then return false, "Buy" end
     -- ADR 0456 R2 -- after D1 removes a row nothing is armed until the next click.
     if modern.removedNotice then return false, "Buy" end
     -- ADR 0456 R1 -- a held quote is always a profitable one (the "Cancel quote"
@@ -483,58 +449,19 @@ local function computeModernBuyButton()
     return false, "Buy"
 end
 
--- computeRowTintColor() (ADR 0323 R13) -- the ONE function the selected row's tint
--- colour is derived from, modern arm only. Named by `itemId` (never a board index,
--- which a restage/retirement can shift) so refreshWindow() below can ask "what
--- colour, if any, does THIS row's item currently carry" for every row in one pass
--- without a second copy of this judgment anywhere else. Priority mirrors
--- computeModernStateLine()/computeModernBuyButton() above (the same state
--- machine, read for a colour rather than a sentence/button): a queued click
--- (still waiting on the throttle) is blue even before `modern.itemId` itself
--- moves onto it; every other branch is read off `modern.itemId == itemId`, so a
--- row that is not the one this arm is currently tracking is never tinted at all --
--- "no other row is tinted" falls out of that equality check, not a second guard.
--- Returns `nil` for "no tint" (nothing tracked yet, a restage that cleared the
--- pending kind, or a resolved-but-removed state no row survives to show).
-local function computeRowTintColor(rowKey)
-    if rowKey == nil then return nil end
-    -- ADR 0322 R8 -- a click queued behind the throttle is blue ("loads") even
-    -- though `modern.itemId` itself has not moved onto it yet.
-    if modern.queued ~= nil and modern.queued.rowKey == rowKey then return TINT_COLOR_BLUE end
-    if modern.rowKey ~= rowKey then return nil end
+-- The scan age's colour BANDS (ADR 0291 D15): fresh is the green this board already uses
+-- for a positive margin, aging the gold already on the top row, stale red, and grey (the
+-- client's poor-quality colour) covers every case where no age judgment can be asserted at
+-- all. The legacy window colours them with these escapes; the modern tab takes the band to
+-- Blizzard's own colour constants (ageMarkup, below), since it draws nothing of its own.
+local SCAN_AGE_COLOR = {
+    fresh = "|cff40ff40",
+    aging = "|cffffd100",
+    stale = "|cffff2020",
+    grey = "|cff9d9d9d",
+}
 
-    if modern.quoteState == "quoted" then
-        -- ADR 0456 R1 -- a held quote is always profitable.
-        return TINT_COLOR_GREEN
-    end
-    if modern.quoteState == "awaiting" or modern.quoteState == "confirmed" then
-        return TINT_COLOR_GOLD
-    end
-    if modern.searchInFlight then
-        return TINT_COLOR_BLUE
-    end
-    if modern.kind == "item" then
-        if modern.itemArmed then return TINT_COLOR_GREEN end
-        -- ADR 0322 R6/R5 -- the only item-branch reasons that leave a row ON THE
-        -- BOARD at all (every other reason retires it outright, ADR 0323 R8's
-        -- removeModernRow -- a retired row is never rendered, so it needs no
-        -- colour here): unaffordable from a live search answer, or a
-        -- vendor-price-changed refusal from the press itself.
-        if modern.itemReason == "unaffordable"
-                or modern.itemReason == "vendor price changed" then
-            return TINT_COLOR_RED
-        end
-        return nil
-    end
-    -- `kind == "commodity"` with no quote yet is unreachable here in practice (a
-    -- known commodity's first click goes straight to `executeModern()`, landing
-    -- on `quoteState`), and `kind == nil` (a restage, or nothing ever clicked) has
-    -- nothing to show.
-    return nil
-end
-
--- FormatScanAge (ADR 0291 D15) -- PURE: reads no globals, touches no frame. Dot-
--- declared (not colon) so it takes exactly the four listed arguments.
+-- scanAgeBand (ADR 0291 D15) -- PURE: reads no globals, touches no frame.
 --
 -- `state` short-circuits first: "no_scan"/"other_realm" ignore ts/tickerInterval
 -- entirely and read grey, since no age can be asserted either way. Otherwise the age
@@ -542,7 +469,7 @@ end
 -- future).
 --
 -- Returns TWO values on purpose: the display text is floored to its largest whole
--- unit ("1m ago"), but the colour judgment is made on the clamped-but-NOT-floored age,
+-- unit ("1m ago"), but the band judgment is made on the clamped-but-NOT-floored age,
 -- so a 119-second age can print "1m ago" while still being judged aging rather than
 -- fresh. A fused pre-coloured string could not keep those two facts independently
 -- pinnable.
@@ -552,9 +479,9 @@ end
 -- number-vs-string comparison, unlike the arithmetic operators which coerce, so a
 -- malformed third-party `AuctionDB.tickerInterval` must not be able to error out of a
 -- 1-second ticker callback.
-function AuctionFlipper.FormatScanAge(state, ts, now, tickerInterval)
-    if state == "no_scan" then return "no scan", SCAN_AGE_COLOR_GREY end
-    if state == "other_realm" then return "other realm", SCAN_AGE_COLOR_GREY end
+local function scanAgeBand(state, ts, now, tickerInterval)
+    if state == "no_scan" then return "no scan", "grey" end
+    if state == "other_realm" then return "other realm", "grey" end
 
     local age = now - ts
     if age < 0 then age = 0 end
@@ -571,26 +498,42 @@ function AuctionFlipper.FormatScanAge(state, ts, now, tickerInterval)
     end
 
     local t = tickerInterval
-    local color
+    local band
     if type(t) ~= "number" or t <= 0 then
-        color = SCAN_AGE_COLOR_GREY
+        band = "grey"
     elseif age <= t then
-        color = SCAN_AGE_COLOR_FRESH
+        band = "fresh"
     elseif age <= 2 * t then
-        color = SCAN_AGE_COLOR_AGING
+        band = "aging"
     else
-        color = SCAN_AGE_COLOR_STALE
+        band = "stale"
     end
 
-    return text, color
+    return text, band
 end
 
--- ── The window ───────────────────────────────────────────────────────────────
+-- FormatScanAge (ADR 0291 D15) -- scanAgeBand's text with the legacy colour escape of its
+-- band. Dot-declared (not colon) so it takes exactly the four listed arguments.
+function AuctionFlipper.FormatScanAge(state, ts, now, tickerInterval)
+    local text, band = scanAgeBand(state, ts, now, tickerInterval)
+    return text, SCAN_AGE_COLOR[band]
+end
+
+-- ── The surfaces ─────────────────────────────────────────────────────────────
+--
+-- ADR 0613: on the modern client the board is a TAB of the auction house window,
+-- `AuctionFlipperTab`, built only from Blizzard's own templates (two
+-- `AuctionHouseItemListTemplate` lists, `UIPanelButtonTemplate` buttons, FontStrings in
+-- Blizzard font objects) and placed beside the other tabs by LibAHTab. The legacy client's
+-- auction house has no tab strip to join, so it keeps its standalone window
+-- (`AuctionFlipperWindow`) exactly as before. Chat is not a usable surface for this: a
+-- shortlist you must read BEFORE spending gold cannot live somewhere Trade spam buries it
+-- within seconds.
+
+-- ── The legacy window ────────────────────────────────────────────────────────
 --
 -- Native Blizzard chrome (BasicFrameTemplateWithInset + UIPanelButtonTemplate) so it
--- reads as part of the auction house rather than something bolted on. Chat is not a
--- usable surface for this: a shortlist you must read BEFORE spending gold cannot live
--- somewhere Trade spam buries it within seconds.
+-- reads as part of the auction house rather than something bolted on.
 --
 -- The BUYABLE row (ADR 0305 D3 -- the first row, in board order, that matches the live
 -- browse; not necessarily row 1) is the one a press buys, so it is the only emphasized
@@ -600,11 +543,9 @@ end
 -- cannot succeed.
 
 local WINDOW_ROWS = 14
--- ADR 0453 -- the Buy/Scan/state-line strip sits between the summary line and the
--- grid (y -74 to -98), so the header row takes -106 (8px under the strip) and the
--- first row -126 (the header's own 20px band below it). Rows then pitch 22px.
+-- ADR 0453 -- the Buy/state-line strip sits between the title and the grid (y -74 to
+-- -98), so the first row takes -126. Rows then pitch 22px.
 local ROW_START_Y = -126
-local HEADER_Y = -106
 local ROW_PITCH = 22
 local ROW_HEIGHT = 20
 -- ADR 0453 -- the strip's own geometry: top edge, button height, and the gap kept
@@ -613,52 +554,284 @@ local STRIP_Y = -74
 local BUTTON_HEIGHT = 24
 local STRIP_GAP = 8
 local WINDOW_BOTTOM_MARGIN = 16
-
--- ADR 0323 R13 -- the fixed column grid, modern arm only: ONE right edge per
--- column, shared by its header and every row, rather than each row/header anchor
--- computing its own offset by hand (which is exactly how the first header row
--- overlapped "Count" and "Price each" -- the incident that forced this ADR).
--- Window width grows from 360 to 400; the left margin (16) stays even with a
--- matching 16px right margin, so the row frame itself grows to 368
--- (400 - 16 - 16) and lands its own right edge exactly on PROFIT_EDGE below.
--- ADR 0452 R3 adds a fifth 64px column, Total profit, right of Profit each: the window
--- widens a further 72px (400 -> 472), the row frame grows to 440 (472 - 16 - 16) and
--- lands its own right edge on TOTAL_EDGE instead; the other three edges are unchanged.
-local WINDOW_WIDTH_MODERN = 472
 local WINDOW_WIDTH_ERA = 360
 local GRID_LEFT_MARGIN = 16
 local ITEM_COLUMN_WIDTH = 190
-local COUNT_EDGE = 250
-local PRICE_EDGE = 320
-local PROFIT_EDGE = 384
-local TOTAL_EDGE = 456
-
--- ADR 0472 R5 -- the "Can't afford" section's own geometry, modern arm only. It sits under
--- the flips list's fourteenth row slot whatever the list holds: heading, then a header
--- row, then rows at the flips list's own pitch. Gold short is taken from the Item
--- column's right end (right-aligned on UNAFF_GOLD_SHORT_EDGE), so item names here end
--- where it begins. The window's base height is the flips list alone; with the section
--- shown it is always RECOMPUTED from that base, never grown by `+=`.
+-- ADR 0453 -- the height follows the grid: the last row's bottom plus a 16px margin.
 local WINDOW_BASE_HEIGHT = -ROW_START_Y + (WINDOW_ROWS - 1) * ROW_PITCH
     + ROW_HEIGHT + WINDOW_BOTTOM_MARGIN
-local UNAFF_GAP = 8
-local UNAFF_HEADING_HEIGHT = 14
-local UNAFF_HEADING_Y = ROW_START_Y - (WINDOW_ROWS - 1) * ROW_PITCH - ROW_HEIGHT - UNAFF_GAP
-local UNAFF_HEADER_Y = UNAFF_HEADING_Y - UNAFF_HEADING_HEIGHT - UNAFF_GAP
-local UNAFF_ROW_START_Y = UNAFF_HEADER_Y - 20
-local UNAFF_GOLD_SHORT_WIDTH = 56
-local UNAFF_GOLD_SHORT_EDGE = GRID_LEFT_MARGIN + ITEM_COLUMN_WIDTH
-local UNAFF_NAME_WIDTH = UNAFF_GOLD_SHORT_EDGE - UNAFF_GOLD_SHORT_WIDTH - GRID_LEFT_MARGIN
-local UNAFF_RED = { 1, 0.1, 0.1 }
 
-local window, rowName, rowInfo, rowCount, rowPrice, rowProfit, rowTotal, rowTint, rowButton, emptyText =
-    nil, {}, {}, {}, {}, {}, {}, {}, {}, nil
--- ADR 0472 -- the "Can't afford" section's row frames, one per flips-list slot.
-local unaffRows = {}
+local window, rowName, rowInfo, rowButton, emptyText = nil, {}, {}, {}, nil
 
--- ADR 0291 D15 -- the one-second repaint ticker for the scan-age indicator, started
--- (idempotently) by ShowWindow() and cancelled by HideWindow().
-local scanAgeTicker = nil
+-- ── The tab (modern client, ADR 0613) ────────────────────────────────────────
+
+local TAB_ID = "AuctionFlipper"
+local TAB_LABEL = "Vendor Flips"
+local MONEY_CELL_TEMPLATE = "AuctionFlipperMoneyCellTemplate"
+-- The money, count and padding figures of Blizzard's own Browse list layout
+-- (`Blizzard_AuctionHouseTableBuilder.lua`: STANDARD_PADDING 10, PRICE_DISPLAY_PADDING 0,
+-- `PRICE_DISPLAY_WIDTH` 120 on Mainline and Camelot). The Count column is the Browse list's
+-- own Quantity width when copper values are shown (60).
+local CELL_PADDING = 10
+local MONEY_COLUMN_WIDTH = 120
+local COUNT_COLUMN_WIDTH = 60
+-- The "Can't afford" list takes this share of the tab's height while it has rows; the
+-- flips list takes the rest (derived from the container, never measured once).
+local UNAFFORDABLE_HEIGHT_SHARE = 0.3
+-- The gap kept between stacked tab parts.
+local TAB_GAP = 8
+
+local tab, flipsList, unaffList = nil, nil, nil
+local unaffShown = false
+-- Is the auction house open: set by AUCTION_HOUSE_SHOW, cleared by AUCTION_HOUSE_CLOSED. /flip
+-- selects the tab only while it is.
+local ahOpen = false
+
+-- ADR 0613 D3 -- Blizzard's money cell reads ONE fixed field of a browse row (`minPrice`,
+-- `unitPrice`, ...). The virtual template `AuctionFlipperMoneyCellTemplate`
+-- (Features/AuctionFlipperTemplates.xml) inherits it and adds only this mixin: which field of
+-- the row the cell shows. The XML names the mixin, so it is a global; the cell's own Blizzard
+-- mixin arrives through `inherits`, and `Init` calls it explicitly.
+AuctionFlipperMoneyCellMixin = {}
+
+function AuctionFlipperMoneyCellMixin:Init(owner, field)
+    AuctionHouseTablePriceDisplayMixin.Init(self, owner)
+    self.field = field
+end
+
+function AuctionFlipperMoneyCellMixin:Populate(rowData)
+    self.MoneyDisplay:SetAmount(rowData[self.field])
+end
+
+-- One board row as an entry of Blizzard's list: the fields Blizzard's own cells read
+-- (`itemKey`, `totalQuantity`) and the ones ours read (`priceEach`, `profitEach`,
+-- `totalProfit`, `goldShort`), plus the row key a click resolves the row by. A commodity's
+-- key carries suffix 0 and species 0 like any plain item's.
+local function boardEntry(c)
+    return {
+        itemKey = { itemID = c.itemId, itemLevel = c.itemLevel, itemSuffix = c.itemSuffix,
+                    battlePetSpeciesID = 0 },
+        totalQuantity = c.quantity,
+        priceEach = c.buyoutTotal,
+        profitEach = c.listingMargin,
+        totalProfit = c.totalMargin,
+        rowKey = c.rowKey,
+        goldShort = c.goldShort,
+    }
+end
+
+local function flipRows() return AuctionFlipper.candidates or {} end
+local function unaffordableRows() return AuctionFlipper.unaffordable or {} end
+
+-- The data provider Blizzard's list reads (`SetDataProvider`): the board rows themselves, no
+-- cap, with `emptyMessage` as the text the list shows while it has none.
+local function setBoardProvider(list, rowsOf, emptyMessage)
+    list:SetDataProvider(
+        function()
+            if #rowsOf() > 0 then return true end
+            return false, emptyMessage
+        end,
+        function(i)
+            local c = rowsOf()[i]
+            return c and boardEntry(c) or nil
+        end,
+        function() return #rowsOf() end,
+        function() return true end)
+end
+
+-- The layout function Blizzard's list builds its columns from (`SetTableBuilderLayout`).
+-- Item and Count are Blizzard's own cells (the item's icon and quality-coloured name, read
+-- from the entry's item key; the quantity), the money columns are ours through the one
+-- virtual template.
+local function boardLayout(list, owner, goldShortColumn)
+    return function(tableBuilder)
+        tableBuilder:SetColumnHeaderOverlap(2)
+        tableBuilder:SetHeaderContainer(list:GetHeaderContainer())
+        tableBuilder:AddUnsortableFillColumn(owner, 0, 1.0, CELL_PADDING, 0, "Item",
+            "AuctionHouseTableCellItemDisplayTemplate")
+        if goldShortColumn then
+            tableBuilder:AddUnsortableFixedWidthColumn(owner, 0, MONEY_COLUMN_WIDTH, CELL_PADDING,
+                0, "Gold short", MONEY_CELL_TEMPLATE, "goldShort")
+        end
+        tableBuilder:AddUnsortableFixedWidthColumn(owner, 0, COUNT_COLUMN_WIDTH, CELL_PADDING, 0,
+            "Count", "AuctionHouseTableCellQuantityTemplate")
+        tableBuilder:AddUnsortableFixedWidthColumn(owner, 0, MONEY_COLUMN_WIDTH, CELL_PADDING, 0,
+            "Price each", MONEY_CELL_TEMPLATE, "priceEach")
+        tableBuilder:AddUnsortableFixedWidthColumn(owner, 0, MONEY_COLUMN_WIDTH, CELL_PADDING, 0,
+            "Profit each", MONEY_CELL_TEMPLATE, "profitEach")
+        tableBuilder:AddUnsortableFixedWidthColumn(owner, 0, MONEY_COLUMN_WIDTH, CELL_PADDING, 0,
+            "Total profit", MONEY_CELL_TEMPLATE, "totalProfit")
+    end
+end
+
+local function boardIndexOf(rowKey)
+    for idx, row in ipairs(AuctionFlipper.candidates or {}) do
+        if row.rowKey == rowKey then return idx end
+    end
+    return nil
+end
+
+local function tabText(parent, fontObject)
+    local fs = parent:CreateFontString(nil, "ARTWORK")
+    fs:SetFontObject(fontObject)
+    return fs
+end
+
+-- The flips list sits under the strip and, while the Can't afford list is shown, ends
+-- above that list's heading.
+local function anchorFlips(withUnaffordable)
+    flipsList:ClearAllPoints()
+    flipsList:SetPoint("TOPLEFT", tab.buyButton, "BOTTOMLEFT", 0, -TAB_GAP)
+    flipsList:SetPoint("TOPRIGHT", tab.scanButton, "BOTTOMRIGHT", 0, -TAB_GAP)
+    if withUnaffordable then
+        flipsList:SetPoint("BOTTOM", tab.cantAffordHeading, "TOP", 0, TAB_GAP / 2)
+    else
+        flipsList:SetPoint("BOTTOM", tab, "BOTTOM", 0, 0)
+    end
+end
+
+-- Blizzard's own tab frame, anchored the way Blizzard's display frames are: inside the
+-- auction house window, under its title bar and above its money frame.
+local function buildTab()
+    if tab then return tab end
+
+    tab = CreateFrame("Frame", "AuctionFlipperTab", AuctionHouseFrame)
+    tab:SetPoint("TOPLEFT", AuctionHouseFrame, "TOPLEFT", 8, -32)
+    tab:SetPoint("BOTTOMRIGHT", AuctionHouseFrame, "BOTTOMRIGHT", -26, 30)
+    -- The auction house frame, for Blizzard's own cells (they ask their owner for it).
+    tab.GetAuctionHouseFrame = function() return AuctionHouseFrame end
+
+    -- The scan age, top right; the summary line fills the rest of that row. ADR 0291 D15.
+    tab.scanAgeText = tabText(tab, GameFontNormalSmall)
+    tab.scanAgeText:SetPoint("TOPRIGHT", tab, "TOPRIGHT", 0, 0)
+    tab.scanAgeText:SetJustifyH("RIGHT")
+
+    -- ADR 0323 R6/R7 -- the scan-progress summary line.
+    tab.scanSummaryText = tabText(tab, GameFontNormalSmall)
+    tab.scanSummaryText:SetPoint("TOPLEFT", tab, "TOPLEFT", 0, 0)
+    tab.scanSummaryText:SetPoint("RIGHT", tab.scanAgeText, "LEFT", -TAB_GAP, 0)
+    tab.scanSummaryText:SetJustifyH("LEFT")
+    tab.scanSummaryText:SetWordWrap(false)
+    tab.scanSummaryText:SetText("")
+
+    -- ADR 0453 -- the strip under the summary: Buy at the left, Scan at the right, the state
+    -- line between them.
+    local buy = CreateFrame("Button", "AuctionFlipperBuyButton", tab, "UIPanelButtonTemplate")
+    buy:SetSize(100, BUTTON_HEIGHT)
+    buy:SetPoint("TOPLEFT", tab.scanSummaryText, "BOTTOMLEFT", 0, -TAB_GAP)
+    buy:SetText("Buy")
+    buy:SetScript("OnClick", function() AuctionFlipper.Execute() end)
+    tab.buyButton = buy
+
+    -- ADR 0323 R4 -- calls the SAME `MarketScanner.RequestScan()` the (now-removed) binding
+    -- used to reach.
+    local scan = CreateFrame("Button", "AuctionFlipperScanButton", tab, "UIPanelButtonTemplate")
+    scan:SetSize(80, BUTTON_HEIGHT)
+    scan:SetPoint("TOPRIGHT", tab.scanAgeText, "BOTTOMRIGHT", 0, -TAB_GAP)
+    scan:SetText("Scan")
+    scan:SetScript("OnClick", function()
+        MarketScanner.RequestScan()
+        -- ADR 0323 R6 -- a press renders "Scanning, 0s" and disables this button
+        -- IMMEDIATELY, not up to a second late waiting on the 1s ticker.
+        AuctionFlipper.RepaintScanAge()
+    end)
+    tab.scanButton = scan
+
+    -- ADR 0306 D6 -- the state line.
+    tab.stateText = tabText(tab, GameFontNormalSmall)
+    tab.stateText:SetPoint("LEFT", buy, "RIGHT", TAB_GAP, 0)
+    tab.stateText:SetPoint("RIGHT", scan, "LEFT", -TAB_GAP, 0)
+    tab.stateText:SetJustifyH("CENTER")
+
+    -- ADR 0472 -- the "Can't afford" section: a heading over a display-only list that is
+    -- shown only while it has rows. A list with no selection callback is one Blizzard
+    -- disables the lines of.
+    unaffList = CreateFrame("Frame", "AuctionFlipperCantAffordList", tab, "AuctionHouseItemListTemplate")
+    unaffList:SetPoint("BOTTOMLEFT", tab, "BOTTOMLEFT", 0, 0)
+    unaffList:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", 0, 0)
+    unaffList:SetHeight(1)
+    setBoardProvider(unaffList, unaffordableRows, "")
+    unaffList:SetTableBuilderLayout(boardLayout(unaffList, tab, true))
+    unaffList:Hide()
+
+    tab.cantAffordHeading = tabText(tab, GameFontNormal)
+    tab.cantAffordHeading:SetPoint("BOTTOMLEFT", unaffList, "TOPLEFT", 0, TAB_GAP / 2)
+    tab.cantAffordHeading:SetText("Can't afford")
+    tab.cantAffordHeading:Hide()
+
+    -- ADR 0613 D3 -- the flips list: Blizzard's Browse list itself. A left click on one of
+    -- its lines is the row click (right-click is dropped, D2), and the line Blizzard
+    -- highlights is the flipper's selected row.
+    flipsList = CreateFrame("Frame", "AuctionFlipperFlipsList", tab, "AuctionHouseItemListTemplate")
+    setBoardProvider(flipsList, flipRows, NO_FLIP_MESSAGE)
+    flipsList:SetTableBuilderLayout(boardLayout(flipsList, tab, false))
+    flipsList:SetSelectionCallback(function(rowData)
+        local idx = boardIndexOf(rowData.rowKey)
+        if idx then AuctionFlipper.OnRowClick(idx) end
+        return true
+    end)
+    flipsList:SetHighlightCallback(function(rowData)
+        return modern.selectedKey ~= nil and rowData.rowKey == modern.selectedKey
+    end)
+
+    -- The Can't afford list's height follows the tab's (a share of it).
+    tab:SetScript("OnSizeChanged", function(_, _, height)
+        if height and height > 0 then unaffList:SetHeight(height * UNAFFORDABLE_HEIGHT_SHARE) end
+    end)
+
+    anchorFlips(false)
+
+    return tab
+end
+
+-- ADR 0613 D1 -- the tab is created once, on the first auction house show of the session,
+-- through LibAHTab (embedded in this addon), which chains it after the last tab of every
+-- addon that embeds it. LibAHTab asserts the auction house frame exists, so nothing is
+-- built without it.
+local function ensureTab()
+    if tab then return tab end
+    if AuctionHouseFrame == nil then return nil end
+    buildTab()
+    LibStub("LibAHTab-1-0"):CreateTab(TAB_ID, tab, TAB_LABEL, TAB_LABEL)
+    return tab
+end
+
+-- Which frame holds the board's scan age, summary, state line and buttons on this client.
+local function board()
+    return tab or window
+end
+
+-- Repaint the tab from AuctionFlipper.candidates / .unaffordable and the modern click state.
+-- Called after every board or state change (via refreshWindow).
+local function refreshTab()
+    if not tab then return end
+    flipsList:RefreshScrollFrame()
+    unaffList:RefreshScrollFrame()
+
+    local showUnaffordable = #unaffordableRows() > 0
+    if showUnaffordable ~= unaffShown then
+        unaffShown = showUnaffordable
+        if showUnaffordable then
+            unaffList:Show()
+            tab.cantAffordHeading:Show()
+        else
+            unaffList:Hide()
+            tab.cantAffordHeading:Hide()
+        end
+        anchorFlips(showUnaffordable)
+    end
+
+    tab.stateText:SetText(computeModernStateLine())
+    local enabled, label = computeModernBuyButton()
+    tab.buyButton:SetText(label)
+    if enabled then tab.buyButton:Enable() else tab.buyButton:Disable() end
+end
+
+-- Forward-declared: RepaintScanAge (below) needs setScanSummaryText to write the "No
+-- answer" summary wording, but setScanSummaryText's own definition sits later in the file,
+-- next to the other summary-line helpers it belongs with
+-- (formatThousands/pluralize/formatScanSummary).
+local setScanSummaryText
 
 -- ADR 0323 R6 -- the on-screen Scan button's own request/timeout rendering state.
 -- `pendingScanStartedAt` mirrors the foundation's own `requestStartedAt` (D5's
@@ -679,12 +852,9 @@ local pendingScanAutomatic = false
 -- rendered line so the per-second repaint never destroys it.
 local scanSummaryBase = ""
 
--- Forward-declared: RepaintScanAge (immediately below) needs setScanSummaryText to
--- write the "No answer" summary wording, but setScanSummaryText's own definition
--- sits later in the file, next to the other summary-line helpers it belongs with
--- (formatThousands/pluralize/formatScanSummary) -- same reasoning as findLiveIndex's
--- own forward declaration below.
-local setScanSummaryText
+-- ADR 0291 D15 -- the one-second repaint ticker for the scan-age indicator, started
+-- (idempotently) by ShowWindow() and cancelled by HideWindow().
+local scanAgeTicker = nil
 
 -- ADR 0388 R5: "Next scan in 4m 12s." At or under 60 seconds seconds only, above that
 -- minutes and seconds, seconds always shown.
@@ -701,9 +871,10 @@ end
 -- auction house is open and nothing is outstanding and a next attempt is due, the
 -- countdown sentence.
 local function renderScanSummary()
-    if not window or not window.scanSummaryText then return end
+    local surface = board()
+    if not surface or not surface.scanSummaryText then return end
     if scanRequestTimedOut then
-        window.scanSummaryText:SetText(NO_ANSWER_SUMMARY)
+        surface.scanSummaryText:SetText(NO_ANSWER_SUMMARY)
         return
     end
     local text = scanSummaryBase
@@ -712,15 +883,14 @@ local function renderScanSummary()
         local sentence = formatNextScanSentence(sched.nextDue - GetServerTime())
         text = (text ~= "") and (text .. " " .. sentence) or sentence
     end
-    window.scanSummaryText:SetText(text)
+    surface.scanSummaryText:SetText(text)
 end
 
--- Forward-declared: refreshWindow() (immediately below) needs findLiveIndex() to
--- gate the Buy button on a SELECTED row's live state (ADR 0306 D4), but
--- findLiveIndex()'s own definition sits later in the file, next to the other live-
--- browse helpers it belongs with (findBuyableIndex/recomputeBuyable). A forward
--- declaration keeps that grouping intact instead of hoisting the whole helper up
--- here out of its natural home.
+-- Forward-declared: refreshLegacyWindow() (below) needs findLiveIndex() to gate the Buy
+-- button on a SELECTED row's live state (ADR 0306 D4), but findLiveIndex()'s own definition
+-- sits later in the file, next to the other live-browse helpers it belongs with
+-- (findBuyableIndex/recomputeBuyable). A forward declaration keeps that grouping intact
+-- instead of hoisting the whole helper up here out of its natural home.
 local findLiveIndex
 
 local function buildWindow()
@@ -728,11 +898,7 @@ local function buildWindow()
 
     window = CreateFrame("Frame", "AuctionFlipperWindow", UIParent,
                          "BasicFrameTemplateWithInset")
-    -- ADR 0453 -- the height follows the grid: the last row's bottom plus a 16px
-    -- margin (448), so nothing below the rows needs room for the old bottom strip.
-    -- The width is the modern arm's fixed column grid (ADR 0323 R13); Era stays 360.
-    local windowWidth = C_AuctionHouse and WINDOW_WIDTH_MODERN or WINDOW_WIDTH_ERA
-    window:SetSize(windowWidth, WINDOW_BASE_HEIGHT)
+    window:SetSize(WINDOW_WIDTH_ERA, WINDOW_BASE_HEIGHT)
     window:SetPoint("CENTER", UIParent, "CENTER", 300, 0)
     window:SetFrameStrata("HIGH")
     window:SetMovable(true)
@@ -753,13 +919,7 @@ local function buildWindow()
     window.scanAgeText:SetPoint("TOPRIGHT", window, "TOPRIGHT", -34, -6)
 
     emptyText = window:CreateFontString(nil, "ARTWORK", "GameFontDisableLarge")
-    if C_AuctionHouse then
-        -- ADR 0472 D3 -- centred in the flips list's area (the base height), not the
-        -- window, which grows downward when the "Can't afford" section is shown.
-        emptyText:SetPoint("CENTER", window, "TOP", 0, -WINDOW_BASE_HEIGHT / 2)
-    else
-        emptyText:SetPoint("CENTER", window, "CENTER", 0, 0)
-    end
+    emptyText:SetPoint("CENTER", window, "CENTER", 0, 0)
     emptyText:SetText(NO_FLIP_MESSAGE)
     -- ADR 0306 D6 amendment -- an ADDITIONAL field reference onto this SAME
     -- FontString, exactly like window.scanAgeText/window.stateText: the private
@@ -769,8 +929,8 @@ local function buildWindow()
     window.emptyText = emptyText
 
     -- ADR 0306 D6 -- the state-line FontString, small face since it is a status line,
-    -- not the window's primary content. ADR 0453 anchors it between the Buy and Scan
-    -- buttons once those exist (below).
+    -- not the window's primary content. ADR 0453 anchors it right of the Buy button
+    -- (below).
     window.stateText = window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
     window.stateText:SetJustifyH("CENTER")
 
@@ -779,7 +939,7 @@ local function buildWindow()
         -- take a click at all): 0305 left rows as plain text because nothing but a
         -- press ever acted on the board, but 0306 makes a CLICK search, so every row
         -- slot needs its own hardware-event target. `.boardIndex` is reassigned every
-        -- refreshWindow() below (nil for a currently-empty slot) and read fresh off
+        -- refreshLegacyWindow() below (nil for a currently-empty slot) and read fresh off
         -- `self` in OnClick, exactly the same single-source-of-truth discipline
         -- buyableIndex/ready already follow above. A PLAIN button with no template
         -- (same reasoning as AuctionFlipperExecuteButton near the bottom of this
@@ -788,14 +948,7 @@ local function buildWindow()
         -- later in Execute().
         local row = CreateFrame("Button", "AuctionFlipperRow" .. i, window)
         row:SetPoint("TOPLEFT", window, "TOPLEFT", GRID_LEFT_MARGIN, ROW_START_Y - (i - 1) * ROW_PITCH)
-        -- ADR 0323 R13 -- grown from 328 to 368 on the modern arm (400 - 16 - 16),
-        -- ADR 0452 R3 to 440 (472 - 16 - 16), so the row frame's own right edge lands
-        -- exactly on TOTAL_EDGE below and the margins either side of the whole grid
-        -- stay even. Era's 328 (360 - 32)
-        -- is unchanged.
-        local rowWidth = C_AuctionHouse and (WINDOW_WIDTH_MODERN - 2 * GRID_LEFT_MARGIN)
-            or (WINDOW_WIDTH_ERA - 2 * GRID_LEFT_MARGIN)
-        row:SetSize(rowWidth, 20)
+        row:SetSize(WINDOW_WIDTH_ERA - 2 * GRID_LEFT_MARGIN, 20)
         -- "AnyUp" already covers BOTH mouse buttons (ADR 0318 D2 -- right-click
         -- clears a selection, so every row must hear it too, not just the left
         -- click 0306 registered for).
@@ -805,34 +958,13 @@ local function buildWindow()
         row:SetScript("OnClick", function(self, button) AuctionFlipper.OnRowClick(self.boardIndex, button) end)
         rowButton[i] = row
 
-        -- ADR 0323 R13 -- the selection tint, modern arm only: one solid-colour
-        -- BACKGROUND-layer texture per row, sized to the row itself (so its text
-        -- stays readable on top), hidden until refreshWindow() below finds a
-        -- colour for it via computeRowTintColor(). Created before the row's text
-        -- (also ARTWORK-layer) so it never draws over it.
-        if C_AuctionHouse then
-            local tint = row:CreateTexture(nil, "BACKGROUND")
-            tint:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
-            tint:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 0)
-            tint:Hide()
-            rowTint[i] = tint
-            row.tintTexture = tint
-        end
-
-        -- The row's own text is parented to the CLICKABLE frame now (rather than the
+        -- The row's own text is parented to the CLICKABLE frame (rather than the
         -- window directly), so the click region and the text it labels are literally
         -- the same object -- the text still renders in the exact same place, since the
         -- row itself sits at the position the text used to be anchored to directly.
-        -- ADR 0323 R13 -- "every row uses one font, the small row font" on the
-        -- modern arm, dropping R12's larger first-row emphasis there; Era keeps
-        -- its existing row-1-is-bigger face, untouched.
-        local nameFace
-        if C_AuctionHouse then
-            nameFace = "GameFontHighlightSmall"
-        else
-            nameFace = (i == 1) and "GameFontNormal" or "GameFontHighlightSmall"
-        end
-        local name = row:CreateFontString(nil, "ARTWORK", nameFace)
+        -- Row 1 is the bigger face.
+        local name = row:CreateFontString(nil, "ARTWORK",
+                                          (i == 1) and "GameFontNormal" or "GameFontHighlightSmall")
         name:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
         name:SetJustifyH("LEFT")
         name:SetWidth(ITEM_COLUMN_WIDTH)
@@ -845,65 +977,22 @@ local function buildWindow()
         -- ADR 0478 -- an item name stays on one line; the column's width clips it.
         name:SetWordWrap(false)
 
-        if C_AuctionHouse then
-            -- ADR 0323 R12/R13 -- the row's own Count/Price each/Profit each
-            -- columns, modern arm only (Era keeps its existing per-listing board,
-            -- name suffix and combined info field, untouched). Each is anchored
-            -- TOPRIGHT off the ROW ITSELF (never a hand-computed TOPLEFT+width),
-            -- so its absolute right edge always lands on the fixed grid constant
-            -- above regardless of the row's own width: the row's own right edge is
-            -- TOTAL_EDGE by construction (see rowWidth above), so each offset
-            -- below is simply `columnEdge - TOTAL_EDGE`.
-            local count = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-            count:SetPoint("TOPRIGHT", row, "TOPRIGHT", COUNT_EDGE - TOTAL_EDGE, 0)
-            count:SetWidth(40)
-            count:SetJustifyH("RIGHT")
-            rowCount[i] = count
-            row.countText = count
-
-            -- ADR 0323 R13 -- "Price and profit are separate texts", retiring
-            -- R12's own design pin that kept them combined in `row.infoText`.
-            local price = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-            price:SetPoint("TOPRIGHT", row, "TOPRIGHT", PRICE_EDGE - TOTAL_EDGE, 0)
-            price:SetWidth(56)
-            price:SetJustifyH("RIGHT")
-            rowPrice[i] = price
-            row.priceText = price
-
-            local profit = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-            profit:SetPoint("TOPRIGHT", row, "TOPRIGHT", PROFIT_EDGE - TOTAL_EDGE, 0)
-            profit:SetWidth(56)
-            profit:SetJustifyH("RIGHT")
-            rowProfit[i] = profit
-            row.profitText = profit
-
-            -- ADR 0452 R1 -- the fifth column, Total profit, right-aligned on the
-            -- row's own right edge (TOTAL_EDGE).
-            local total = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-            total:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
-            total:SetWidth(64)
-            total:SetJustifyH("RIGHT")
-            rowTotal[i] = total
-            row.totalProfitText = total
-        else
-            -- Era, unchanged: the combined price+margin field.
-            local info = row:CreateFontString(nil, "ARTWORK",
-                                                 (i == 1) and "GameFontNormal" or "GameFontHighlightSmall")
-            info:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
-            info:SetJustifyH("RIGHT")
-            rowInfo[i] = info
-            -- ADR 0323 R7 -- an ADDITIONAL field reference onto this SAME FontString,
-            -- the info-half counterpart to row.nameText above: makes a row's rendered
-            -- price/margin text reachable from outside the file.
-            row.infoText = info
-        end
+        local info = row:CreateFontString(nil, "ARTWORK",
+                                             (i == 1) and "GameFontNormal" or "GameFontHighlightSmall")
+        info:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
+        info:SetJustifyH("RIGHT")
+        rowInfo[i] = info
+        -- ADR 0323 R7 -- an ADDITIONAL field reference onto this SAME FontString,
+        -- the info-half counterpart to row.nameText above: makes a row's rendered
+        -- price/margin text reachable from outside the file.
+        row.infoText = info
     end
 
     local buy = CreateFrame("Button", "AuctionFlipperBuyButton", window,
                             "UIPanelButtonTemplate")
     buy:SetSize(160, BUTTON_HEIGHT)
-    -- ADR 0453 -- the strip: Buy at the grid's left margin, between the summary line
-    -- and the header row.
+    -- ADR 0453 -- the strip: Buy at the grid's left margin, between the title and the
+    -- grid.
     buy:SetPoint("TOPLEFT", window, "TOPLEFT", GRID_LEFT_MARGIN, STRIP_Y)
     -- ADR 0306 D7/Ruling 4 -- "Buy top listing" stopped being true at 0305 D2 (a press
     -- buys the best LIVE-matching row, not necessarily the top one) and is now doubly
@@ -914,177 +1003,20 @@ local function buildWindow()
     buy:SetScript("OnClick", function() AuctionFlipper.Execute() end)
     window.buyButton = buy
 
-    -- ADR 0323 R4 -- the modern arm's on-screen Scan button, calling the SAME
-    -- `MarketScanner.RequestScan()` the (now-removed) binding used to reach. Absent
-    -- entirely on Era: that client's own scan is AHDB's, not something this window's
-    -- button can trigger. ADR 0453 puts it on the Buy button's strip row, its right
-    -- edge on the grid's right margin.
-    local scan
-    if C_AuctionHouse then
-        scan = CreateFrame("Button", "AuctionFlipperScanButton", window,
-                           "UIPanelButtonTemplate")
-        scan:SetSize(80, BUTTON_HEIGHT)
-        scan:SetPoint("TOPRIGHT", window, "TOPRIGHT", -GRID_LEFT_MARGIN, STRIP_Y)
-        scan:SetText("Scan")
-        scan:SetScript("OnClick", function()
-            MarketScanner.RequestScan()
-            -- ADR 0323 R6 -- a press renders "Scanning, 0s" and disables this
-            -- button IMMEDIATELY, not up to a second late waiting on the 1s
-            -- ticker (same synchronous-first-paint reasoning as ShowWindow()'s
-            -- own call below).
-            AuctionFlipper.RepaintScanAge()
-        end)
-        window.scanButton = scan
-
-        -- ADR 0323 R6/R7 -- the scan-progress summary line, modern arm only (Era's
-        -- own scan is AHDB's -- this window drives no request there, so it has no
-        -- progress to summarize). Left-aligned under the title bar (matching the
-        -- rows' own 16px left margin) and WHOLLY below it, never under its border
-        -- art (R7): the title bar's own text/close button sit above y=-24, and R6's
-        -- original -22 landed only 2px past that boundary, too shallow to count as
-        -- clear of it. -32 keeps the SAME established 8px of clearance below that
-        -- y=-24 boundary this file already reasons from elsewhere. Wide enough to
-        -- wrap within the window (440px since ADR 0452, matching a row's own width, ADR 0323 R13)
-        -- rather than run under the rows that start at ROW_START_Y below -- the
-        -- longest message this line ever prints (the 30s-timeout sentence) wraps
-        -- to at most three lines at this face/width, comfortably inside the 42px
-        -- gap between this anchor and ROW_START_Y.
-        window.scanSummaryText =
-            window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-        window.scanSummaryText:SetPoint("TOPLEFT", window, "TOPLEFT", GRID_LEFT_MARGIN, -32)
-        window.scanSummaryText:SetWidth(WINDOW_WIDTH_MODERN - 2 * GRID_LEFT_MARGIN)
-        window.scanSummaryText:SetJustifyH("LEFT")
-        window.scanSummaryText:SetText("")
-
-        -- ADR 0323 R12, re-anchored to R13's own fixed grid -- the labelled header
-        -- row, modern arm only (Era keeps its existing headerless, per-listing
-        -- board untouched). Sits at HEADER_Y, the slot ROW_START_Y just vacated:
-        -- below the scan summary line (-32) and above the first row (ROW_START_Y)
-        -- -- see the module-level comment on HEADER_Y/ROW_START_Y above. Each
-        -- column is anchored TOPRIGHT off the WINDOW ITSELF at `edge - windowWidth`
-        -- (the "TOPRIGHT at the stated x" method), so every header shares the EXACT
-        -- same right edge its own column's rows share (COUNT_EDGE/PRICE_EDGE/
-        -- PROFIT_EDGE), independent of each other -- never one header anchored off
-        -- another's position, which is what let the original header row overlap
-        -- "Count" and "Price each" in the first place. Small gold label font, the
-        -- window's existing face for a secondary label line.
-        window.headerItem = window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-        window.headerItem:SetPoint("TOPLEFT", window, "TOPLEFT", GRID_LEFT_MARGIN, HEADER_Y)
-        window.headerItem:SetWidth(ITEM_COLUMN_WIDTH)
-        window.headerItem:SetJustifyH("LEFT")
-        window.headerItem:SetText("Item")
-
-        window.headerCount = window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-        window.headerCount:SetPoint("TOPRIGHT", window, "TOPRIGHT", COUNT_EDGE - windowWidth, HEADER_Y)
-        window.headerCount:SetWidth(40)
-        window.headerCount:SetJustifyH("RIGHT")
-        window.headerCount:SetText("Count")
-
-        window.headerPrice = window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-        window.headerPrice:SetPoint("TOPRIGHT", window, "TOPRIGHT", PRICE_EDGE - windowWidth, HEADER_Y)
-        window.headerPrice:SetWidth(56)
-        window.headerPrice:SetJustifyH("RIGHT")
-        window.headerPrice:SetText("Price each")
-
-        window.headerProfit = window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-        window.headerProfit:SetPoint("TOPRIGHT", window, "TOPRIGHT", PROFIT_EDGE - windowWidth, HEADER_Y)
-        window.headerProfit:SetWidth(56)
-        window.headerProfit:SetJustifyH("RIGHT")
-        window.headerProfit:SetText("Profit each")
-
-        -- ADR 0452 R1/R3 -- Total profit, right edge TOTAL_EDGE like its rows.
-        window.headerTotalProfit = window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-        window.headerTotalProfit:SetPoint("TOPRIGHT", window, "TOPRIGHT", TOTAL_EDGE - windowWidth, HEADER_Y)
-        window.headerTotalProfit:SetWidth(64)
-        window.headerTotalProfit:SetJustifyH("RIGHT")
-        window.headerTotalProfit:SetText("Total profit")
-
-        -- ADR 0472 D3/D4/R5 -- the "Can't afford" section: a heading, a header row
-        -- sharing the flips list's column edges (Gold short in space taken from the
-        -- Item column) and WINDOW_ROWS read-only row frames. Plain Frames, never Buttons:
-        -- no click, no selection, no tint. Hidden until refreshWindow() has rows for it.
-        window.unaffordableHeading =
-            window:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-        window.unaffordableHeading:SetPoint("TOPLEFT", window, "TOPLEFT",
-                                            GRID_LEFT_MARGIN, UNAFF_HEADING_Y)
-        window.unaffordableHeading:SetHeight(UNAFF_HEADING_HEIGHT)
-        window.unaffordableHeading:SetJustifyH("LEFT")
-        window.unaffordableHeading:SetText("Can't afford")
-        window.unaffordableHeading:Hide()
-
-        local function uHeader(field, text, edge, width)
-            local fs = window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-            if edge then
-                fs:SetPoint("TOPRIGHT", window, "TOPRIGHT", edge - windowWidth, UNAFF_HEADER_Y)
-            else
-                fs:SetPoint("TOPLEFT", window, "TOPLEFT", GRID_LEFT_MARGIN, UNAFF_HEADER_Y)
-            end
-            fs:SetWidth(width)
-            fs:SetJustifyH(edge and "RIGHT" or "LEFT")
-            fs:SetText(text)
-            fs:Hide()
-            window[field] = fs
-        end
-        uHeader("unaffordableHeaderItem", "Item", nil, UNAFF_NAME_WIDTH)
-        uHeader("unaffordableHeaderGoldShort", "Gold short", UNAFF_GOLD_SHORT_EDGE,
-                UNAFF_GOLD_SHORT_WIDTH)
-        uHeader("unaffordableHeaderCount", "Count", COUNT_EDGE, 40)
-        uHeader("unaffordableHeaderPrice", "Price each", PRICE_EDGE, 56)
-        uHeader("unaffordableHeaderProfit", "Profit each", PROFIT_EDGE, 56)
-        uHeader("unaffordableHeaderTotalProfit", "Total profit", TOTAL_EDGE, 64)
-
-        window.unaffordableRows = unaffRows
-        for i = 1, WINDOW_ROWS do
-            local urow = CreateFrame("Frame", "AuctionFlipperUnaffordableRow" .. i, window)
-            urow:SetPoint("TOPLEFT", window, "TOPLEFT", GRID_LEFT_MARGIN,
-                          UNAFF_ROW_START_Y - (i - 1) * ROW_PITCH)
-            urow:SetSize(WINDOW_WIDTH_MODERN - 2 * GRID_LEFT_MARGIN, ROW_HEIGHT)
-            urow:Hide()
-            local function uField(field, edge, width)
-                local fs = urow:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-                if edge then
-                    fs:SetPoint("TOPRIGHT", urow, "TOPRIGHT", edge - TOTAL_EDGE, 0)
-                    fs:SetJustifyH("RIGHT")
-                else
-                    fs:SetPoint("TOPLEFT", urow, "TOPLEFT", 0, 0)
-                    fs:SetJustifyH("LEFT")
-                end
-                fs:SetWidth(width)
-                urow[field] = fs
-                return fs
-            end
-            uField("nameText", nil, UNAFF_NAME_WIDTH)
-            -- ADR 0478 -- an item name stays on one line; the column's width clips it.
-            urow.nameText:SetWordWrap(false)
-            uField("goldShortText", UNAFF_GOLD_SHORT_EDGE, UNAFF_GOLD_SHORT_WIDTH)
-                :SetTextColor(UNAFF_RED[1], UNAFF_RED[2], UNAFF_RED[3])
-            uField("countText", COUNT_EDGE, 40)
-            uField("priceText", PRICE_EDGE, 56)
-            uField("profitText", PROFIT_EDGE, 56)
-            uField("totalProfitText", TOTAL_EDGE, 64)
-            unaffRows[i] = urow
-        end
-    end
-
-    -- ADR 0453 -- the state line fills the strip between the two buttons: Buy's right
-    -- edge + 8 to Scan's left edge - 8 (or the grid's right margin when Era has no Scan
-    -- button), centre-justified and vertically centred on them.
+    -- ADR 0453 -- the state line fills the strip right of the Buy button to the grid's
+    -- right margin, centre-justified and vertically centred on the button.
     window.stateText:SetPoint("LEFT", buy, "RIGHT", STRIP_GAP, 0)
-    if scan then
-        window.stateText:SetPoint("RIGHT", scan, "LEFT", -STRIP_GAP, 0)
-    else
-        window.stateText:SetPoint("RIGHT", window, "TOPRIGHT", -GRID_LEFT_MARGIN,
-                                  STRIP_Y - BUTTON_HEIGHT / 2)
-    end
+    window.stateText:SetPoint("RIGHT", window, "TOPRIGHT", -GRID_LEFT_MARGIN,
+                              STRIP_Y - BUTTON_HEIGHT / 2)
 
     return window
 end
 
--- computeStateLine() (ADR 0306 D6, extended by ADR 0318 D9) -- derives the state-line
--- text/colour from SelectionState() (the ALREADY-tested single definition of which of
--- the five selection states the window is in) rather than re-deriving that judgment
--- inline: duplicating "is the selection refused/ready/searching/exhausted" here would
--- be exactly the kind of second copy this project treats as a bug. Returns `text,
+-- computeStateLine() (ADR 0306 D6, extended by ADR 0318 D9) -- the legacy window's state
+-- line: derives the text/colour from SelectionState() (the ALREADY-tested single definition
+-- of which of the five selection states the window is in) rather than re-deriving that
+-- judgment inline: duplicating "is the selection refused/ready/searching/exhausted" here
+-- would be exactly the kind of second copy this project treats as a bug. Returns `text,
 -- colorTable` where `colorTable` is `nil` ONLY for the empty-board case (SetTextColor
 -- is not called at all then; see the ORCHESTRATOR RULING in the red plan for why an
 -- empty board renders no text and needs no colour judgment).
@@ -1097,25 +1029,8 @@ end
 -- it: `emptyText` already reports "Nothing to flip.", and instructing a click on a
 -- board with no rows is nonsense.
 local function computeStateLine()
-    -- ADR 0322 -- on the modern client the WHOLE state line is this arm's own
-    -- (buying exists there; STATE_LINE_UNAVAILABLE below is retired for it).
-    -- Returned with no colour: no spec pins one, and every modern-arm caller of
-    -- this function (refreshWindow) already tolerates a nil colour (the existing
-    -- empty-board case already returns one).
-    if C_AuctionHouse ~= nil then
-        return computeModernStateLine(), nil
-    end
-
     local rows = AuctionFlipper.candidates or {}
     local state = AuctionFlipper.SelectionState()
-    -- ADR 0323 D7 -- same arm selection as the capability guards above (existence of
-    -- `C_AuctionHouse`, ADR 0322 D1): on that client the legacy search/buy calls are
-    -- absent, so neither "ready to buy" nor "click a row to search" is a true
-    -- statement there. Substituted in below at the two returns that would otherwise
-    -- invite one. Dead on the modern client (the early return above already
-    -- handles it), kept only because removing it would ripple into every return
-    -- below for no behavioural gain.
-    local buyingUnavailable = C_AuctionHouse ~= nil
 
     if state == "refused" then
         return STATE_LINE_REFUSED, STATE_LINE_COLOR_RED
@@ -1124,9 +1039,6 @@ local function computeStateLine()
         return "", nil
     end
     if state == "ready" then
-        if buyingUnavailable then
-            return STATE_LINE_UNAVAILABLE, STATE_LINE_COLOR_GREY
-        end
         return STATE_LINE_READY, STATE_LINE_COLOR_GOLD
     end
     -- ADR 0318 D5 -- exhausted is grey, not red: it is not an error (a refusal is the
@@ -1159,62 +1071,14 @@ local function computeStateLine()
     -- buys the marked row") -- the deliberate four-distinct-strings-across-five-
     -- conditions collapse the ADR's own red plan calls out by name.
     if AuctionFlipper.buyableIndex ~= nil then
-        if buyingUnavailable then
-            return STATE_LINE_UNAVAILABLE, STATE_LINE_COLOR_GREY
-        end
         return STATE_LINE_READY, STATE_LINE_COLOR_GOLD
-    end
-    if buyingUnavailable then
-        return STATE_LINE_UNAVAILABLE, STATE_LINE_COLOR_GREY
     end
     return STATE_LINE_NO_MATCH, STATE_LINE_COLOR_GREY
 end
 
--- ADR 0472 D2/D4 -- paint the "Can't afford" section from AuctionFlipper.unaffordable
--- (the first WINDOW_ROWS rows) and size the window from its base height: no rows hides the
--- whole section at exactly the base height. Modern arm only (the widgets exist only there).
-local function refreshUnaffordableSection()
-    if not window or not C_AuctionHouse or not window.unaffordableHeading then return end
-    local rows = AuctionFlipper.unaffordable or {}
-    local shown = math.min(#rows, WINDOW_ROWS)
-    for i = 1, WINDOW_ROWS do
-        local urow, c = unaffRows[i], rows[i]
-        if c then
-            urow.nameText:SetText(c.name or "")
-            urow.goldShortText:SetText(moneyString(c.goldShort))
-            urow.countText:SetText(tostring(c.quantity or 0))
-            urow.priceText:SetText(moneyString(c.buyoutTotal))
-            urow.profitText:SetText("+" .. moneyString(c.listingMargin))
-            urow.totalProfitText:SetText("+" .. moneyString(c.totalMargin or 0))
-            urow:Show()
-        else
-            urow.nameText:SetText("")
-            urow.goldShortText:SetText("")
-            urow.countText:SetText("")
-            urow.priceText:SetText("")
-            urow.profitText:SetText("")
-            urow.totalProfitText:SetText("")
-            urow:Hide()
-        end
-    end
-    local headers = { "unaffordableHeading", "unaffordableHeaderItem",
-        "unaffordableHeaderGoldShort", "unaffordableHeaderCount",
-        "unaffordableHeaderPrice", "unaffordableHeaderProfit",
-        "unaffordableHeaderTotalProfit" }
-    for _, field in ipairs(headers) do
-        if shown > 0 then window[field]:Show() else window[field]:Hide() end
-    end
-    if shown > 0 then
-        window:SetHeight(-UNAFF_ROW_START_Y + (shown - 1) * ROW_PITCH + ROW_HEIGHT
-                         + WINDOW_BOTTOM_MARGIN)
-    else
-        window:SetHeight(WINDOW_BASE_HEIGHT)
-    end
-end
-
--- Repaint from AuctionFlipper.candidates. Called at the end of every Stage() and
--- AUCTION_ITEM_LIST_UPDATE, so the panel always shows what a press would actually buy
--- right now.
+-- Repaint the legacy window from AuctionFlipper.candidates. Called at the end of every
+-- Stage() and AUCTION_ITEM_LIST_UPDATE, so the panel always shows what a press would
+-- actually buy right now.
 --
 -- ADR 0305 D3 -- under D2's walk the buyable row need not be row 1, so the emphasis
 -- (the "> " prefix and the gold highlight) moves to `AuctionFlipper.buyableIndex`
@@ -1222,24 +1086,21 @@ end
 -- `#rows == 0`: a non-empty board with every row unmatched must still disable the
 -- button (D3: "the window never invites a press that cannot succeed"), which the old
 -- "any candidates at all" test could not express.
-local function refreshWindow()
+local function refreshLegacyWindow()
     if not window then return end
-    refreshUnaffordableSection()
     local rows = AuctionFlipper.candidates or {}
     local buyableIndex = AuctionFlipper.buyableIndex
     -- ADR 0306 D4/D6 -- read ONCE and shared by the row-marker loop below and the Buy
     -- button gate further down, so the two can never read a different selection mid-
     -- repaint.
-    -- ADR 0607: the modern arm's selection (a row key) never drives the legacy row
-    -- marker or the legacy Buy gate.
-    local selIdx = (not C_AuctionHouse) and AuctionFlipper.selectedIndex or nil
+    local selIdx = AuctionFlipper.selectedIndex
 
     for i = 1, WINDOW_ROWS do
         local c = rows[i]
         -- ADR 0306 D1 -- reassigned on EVERY repaint, nil for a currently-empty slot:
         -- this is what OnRowClick(self.boardIndex) reads, so a stale index from a
         -- board that has since shrunk (a purchase, a restage) can never survive past
-        -- the very next refreshWindow() call.
+        -- the very next refreshLegacyWindow() call.
         if rowButton[i] then rowButton[i].boardIndex = c and i or nil end
         if c then
             -- MARK_POSITION (ADR 0306 Ruling 3) -- POSITION and COLOUR are computed
@@ -1255,37 +1116,10 @@ local function refreshWindow()
                 marked = (i == buyableIndex)
             end
 
-            -- ADR 0323 R12 -- modern arm only: the count no longer lives in the
-            -- name's own text (the old " x<count>" suffix); it moves into its own
-            -- `rowCount[i]` column, right-aligned under the header's "Count"
-            -- label. Era keeps its existing combined "name x<count>" rendering,
-            -- untouched.
-            if C_AuctionHouse then
-                rowName[i]:SetText((marked and "> " or "   ") .. (c.name or ""))
-                if rowCount[i] then rowCount[i]:SetText(tostring(c.quantity or 0)) end
-                -- ADR 0323 R13 -- "Price and profit are separate texts": the
-                -- combined `row.infoText` rendering below is Era-only now.
-                if rowPrice[i] then rowPrice[i]:SetText(moneyString(c.buyoutTotal)) end
-                if rowProfit[i] then
-                    rowProfit[i]:SetText("+" .. moneyString(c.listingMargin))
-                    -- R12's own "the profit keeps its green '+'", reusing the
-                    -- SAME green the selection tint uses (TINT_COLOR_GREEN), never
-                    -- a second copy of that triple.
-                    rowProfit[i]:SetTextColor(TINT_COLOR_GREEN[1], TINT_COLOR_GREEN[2],
-                                               TINT_COLOR_GREEN[3])
-                end
-                -- ADR 0452 R1 -- the row's total profit, the same green "+" money text.
-                if rowTotal[i] then
-                    rowTotal[i]:SetText("+" .. moneyString(c.totalMargin or 0))
-                    rowTotal[i]:SetTextColor(TINT_COLOR_GREEN[1], TINT_COLOR_GREEN[2],
-                                              TINT_COLOR_GREEN[3])
-                end
-            else
-                rowName[i]:SetText((marked and "> " or "   ") .. (c.name or "")
-                                    .. (c.quantity > 1 and (" x" .. c.quantity) or ""))
-                rowInfo[i]:SetText(moneyString(c.buyoutTotal) .. "   |cff40ff40+"
-                                    .. moneyString(c.listingMargin) .. "|r")
-            end
+            rowName[i]:SetText((marked and "> " or "   ") .. (c.name or "")
+                                .. (c.quantity > 1 and (" x" .. c.quantity) or ""))
+            rowInfo[i]:SetText(moneyString(c.buyoutTotal) .. "   |cff40ff40+"
+                                .. moneyString(c.listingMargin) .. "|r")
 
             -- MARK_COLOUR -- only consulted when `marked` is true. The walk's own
             -- buyableIndex is gold by definition (findBuyableIndex() only ever
@@ -1313,30 +1147,9 @@ local function refreshWindow()
             else
                 rowName[i]:SetTextColor(1, 1, 1)
             end
-
-            -- ADR 0323 R13 -- the selection tint, modern arm only: ONE function
-            -- (computeRowTintColor() above) names the colour, if any, this row's
-            -- own item currently carries; this is the only place that colour is
-            -- ever painted onto the texture. "No other row is tinted" falls
-            -- straight out of computeRowTintColor()'s own `modern.itemId ==
-            -- itemId` check, so no further guard is needed here.
-            if rowTint[i] then
-                local tintColor = computeRowTintColor(c.rowKey)
-                if tintColor then
-                    rowTint[i]:SetColorTexture(tintColor[1], tintColor[2], tintColor[3], TINT_ALPHA)
-                    rowTint[i]:Show()
-                else
-                    rowTint[i]:Hide()
-                end
-            end
         else
             rowName[i]:SetText("")
-            if rowCount[i] then rowCount[i]:SetText("") end
-            if rowPrice[i] then rowPrice[i]:SetText("") end
-            if rowTotal[i] then rowTotal[i]:SetText("") end
-            if rowProfit[i] then rowProfit[i]:SetText("") end
             if rowInfo[i] then rowInfo[i]:SetText("") end
-            if rowTint[i] then rowTint[i]:Hide() end
         end
     end
 
@@ -1359,54 +1172,68 @@ local function refreshWindow()
     end
 
     if window.buyButton then
-        -- ADR 0322 R5 -- on the modern arm the button's label AND its enable rule
-        -- both come from the modern state machine (computeModernBuyButton() above),
-        -- never from selectedIndex/buyableIndex (the legacy click/walk machinery that
-        -- arm never touches). Era keeps its existing text ("Buy marked listing", set
-        -- once at buildWindow()) and enable rule below, completely unchanged.
-        if C_AuctionHouse then
-            local enabled, label = computeModernBuyButton()
-            window.buyButton:SetText(label)
-            if enabled then
-                window.buyButton:Enable()
-            else
-                window.buyButton:Disable()
-            end
+        -- ADR 0306 D4 -- with a selection, the button is gated on THAT row's live
+        -- index, never on buyableIndex/the walk: a selection pins Execute() to one
+        -- row, so the button must promise exactly what a press will actually do
+        -- (Ruling 3 -- never a substitute row, so never a substitute enable signal
+        -- either). With no selection, 0305 D3's rule stands unchanged: gated on
+        -- buyableIndex, the walk's own best live match.
+        local enabled
+        if selIdx ~= nil then
+            local selected = rows[selIdx]
+            enabled = selected ~= nil and findLiveIndex(selected) ~= nil
         else
-            -- ADR 0306 D4 -- with a selection, the button is gated on THAT row's live
-            -- index, never on buyableIndex/the walk: a selection pins Execute() to one
-            -- row, so the button must promise exactly what a press will actually do
-            -- (Ruling 3 -- never a substitute row, so never a substitute enable signal
-            -- either). With no selection, 0305 D3's rule stands unchanged: gated on
-            -- buyableIndex, the walk's own best live match.
-            local enabled
-            if selIdx ~= nil then
-                local selected = rows[selIdx]
-                enabled = selected ~= nil and findLiveIndex(selected) ~= nil
-            else
-                enabled = buyableIndex ~= nil
-            end
-            if enabled then
-                window.buyButton:Enable()
-            else
-                window.buyButton:Disable()
-            end
+            enabled = buyableIndex ~= nil
         end
+        if enabled then
+            window.buyButton:Enable()
+        else
+            window.buyButton:Disable()
+        end
+    end
+end
+
+-- Repaint whichever surface this client has.
+local function refreshWindow()
+    if tab then
+        refreshTab()
+    else
+        refreshLegacyWindow()
     end
 end
 
 -- ADR 0323 R6 -- the Scan button's own "Scanning"/"Scan" label + enabled state,
 -- read back nowhere but this one function (and the guard it already shares with
--- RepaintScanAge below: no window, or no button on Era, is a silent no-op).
+-- RepaintScanAge below: no surface, or no button on Era, is a silent no-op).
 local function setScanButtonState(scanning)
-    if not window or not window.scanButton then return end
+    local surface = board()
+    if not surface or not surface.scanButton then return end
     if scanning then
-        window.scanButton:SetText("Scanning")
-        window.scanButton:Disable()
+        surface.scanButton:SetText("Scanning")
+        surface.scanButton:Disable()
     else
-        window.scanButton:SetText("Scan")
-        window.scanButton:Enable()
+        surface.scanButton:SetText("Scan")
+        surface.scanButton:Enable()
     end
+end
+
+-- The scan age's colour. The tab takes it from Blizzard's own colour constants (ADR 0613
+-- D3: no colour of our own); the legacy window keeps its escapes.
+local function ageMarkup(band, text)
+    if tab then
+        local color
+        if band == "fresh" then
+            color = GREEN_FONT_COLOR
+        elseif band == "aging" then
+            color = NORMAL_FONT_COLOR
+        elseif band == "stale" then
+            color = RED_FONT_COLOR
+        else
+            color = GRAY_FONT_COLOR
+        end
+        return color:WrapTextInColorCode(text)
+    end
+    return SCAN_AGE_COLOR[band] .. text .. "|r"
 end
 
 -- RepaintScanAge (ADR 0291 D15, re-plumbed onto the foundation by ADR 0323, extended
@@ -1416,7 +1243,7 @@ end
 -- staging time" to the timestamp only and treats the cadence as an ongoing property
 -- of the scanner's own configuration (D6: on Era this already reads straight through
 -- to AHDB's own `tickerInterval`, unchanged). Public so a spec (or the ticker below)
--- can force a repaint without touching event plumbing. No-ops before the window/
+-- can force a repaint without touching event plumbing. No-ops before the surface/
 -- FontString exists.
 --
 -- R6: while the foundation reports a request outstanding, this label and the Scan
@@ -1429,7 +1256,8 @@ end
 -- abandoned with nothing to show (timed out, or the auction house closed)? The
 -- latter renders "No answer" and stays that way until the next request.
 function AuctionFlipper.RepaintScanAge()
-    if not window or not window.scanAgeText then return end
+    local surface = board()
+    if not surface or not surface.scanAgeText then return end
     local now = GetServerTime()
 
     local reqState = MarketScanner.GetRequestState and MarketScanner.GetRequestState()
@@ -1441,8 +1269,7 @@ function AuctionFlipper.RepaintScanAge()
         local elapsed = pendingScanStartedAt and (now - pendingScanStartedAt) or 0
         if elapsed < 0 then elapsed = 0 end
         setScanButtonState(true)
-        window.scanAgeText:SetText(
-            SCAN_AGE_COLOR_AGING .. "Scanning, " .. elapsed .. "s|r")
+        surface.scanAgeText:SetText(ageMarkup("aging", "Scanning, " .. elapsed .. "s"))
         renderScanSummary()
         return
     end
@@ -1464,32 +1291,43 @@ function AuctionFlipper.RepaintScanAge()
     setScanButtonState(false)
 
     if scanRequestTimedOut then
-        window.scanAgeText:SetText(SCAN_AGE_COLOR_STALE .. "No answer|r")
+        surface.scanAgeText:SetText(ageMarkup("stale", "No answer"))
         renderScanSummary()
         return
     end
 
     local tickerInterval = MarketScanner.GetIntervalSeconds()
-    local text, color = AuctionFlipper.FormatScanAge(
+    local text, band = scanAgeBand(
         AuctionFlipper.stagedScanState, AuctionFlipper.stagedScanTs, now, tickerInterval)
-    window.scanAgeText:SetText(color .. text .. "|r")
+    surface.scanAgeText:SetText(ageMarkup(band, text))
     renderScanSummary()
 end
 
-function AuctionFlipper.ShowWindow()
-    buildWindow()
-    refreshWindow()
-    window:Show()
-    -- Synchronous first paint (ADR 0291 D15): an alt-tab back in must read the true
-    -- age immediately, not up to a second stale while waiting on the ticker below.
-    AuctionFlipper.RepaintScanAge()
-    -- Idempotent: a second ShowWindow() while a live ticker handle already exists
-    -- (e.g. /flip while the auction house is already open) must not stack a second
-    -- one -- same non-stacking rule as the AHendOfScanCB wrap below, for the same
-    -- reason (a leaked repeating timer, not a visible behaviour change).
+-- Start the once-a-second scan-age repaint. Idempotent: a second call while a live ticker
+-- handle already exists (e.g. /flip while the auction house is already open) must not stack
+-- a second one -- same non-stacking rule as the AHendOfScanCB wrap below, for the same
+-- reason (a leaked repeating timer, not a visible behaviour change).
+local function startScanAgeTicker()
     if not scanAgeTicker and C_Timer and C_Timer.NewTicker then
         scanAgeTicker = C_Timer.NewTicker(1, AuctionFlipper.RepaintScanAge)
     end
+end
+
+-- The legacy client shows its window; the modern client makes sure its tab exists (the tab
+-- itself is shown by the operator's click on it, or by /flip, ADR 0613 D1/D2).
+function AuctionFlipper.ShowWindow()
+    if C_AuctionHouse then
+        if not ensureTab() then return end
+        refreshWindow()
+    else
+        buildWindow()
+        refreshWindow()
+        window:Show()
+    end
+    -- Synchronous first paint (ADR 0291 D15): an alt-tab back in must read the true
+    -- age immediately, not up to a second stale while waiting on the ticker below.
+    AuctionFlipper.RepaintScanAge()
+    startScanAgeTicker()
 end
 
 function AuctionFlipper.HideWindow()
@@ -1931,10 +1769,9 @@ end
 -- final until the operator clicks again. The self-rescheduling retry that turned
 -- this exact race into a certainty must never return in any form.
 local function sendSearchQuery(c, i, page)
-    -- ADR 0323 D7 capability guard: the legacy search arm (`QueryAuctionItems`,
-    -- `CanSendAuctionQuery`, `SortAuctionSetSort`) is simply absent on the modern
-    -- client -- the modern search/buy arm is 0322's, not this file's. Arm nothing,
-    -- never error reaching for a nil global.
+    -- ADR 0323 D7 capability guard: the legacy search calls (`QueryAuctionItems`,
+    -- `CanSendAuctionQuery`, `SortAuctionSetSort`) are absent on a client without them.
+    -- Arm nothing, never error reaching for a nil global.
     if type(QueryAuctionItems) ~= "function" then return end
 
     local normalQueryOk = CanSendAuctionQuery()   -- dumpOk (2nd return) unused: D7
@@ -2187,76 +2024,210 @@ local function clearCurrentRow()
     modern.row = nil
 end
 
--- Shared by a live click and the queued click's own flush on
--- AUCTION_HOUSE_THROTTLED_SYSTEM_READY (ADR 0322 R8) -- arms the row `desc` and sends
--- its search. R9: separateOwnerItems is ALWAYS false, the value the client's own UI
--- sends -- a row's kind (commodity/item) is unknown until the answer names it, so
--- the argument can never differ by kind.
-local function startModernSearch(desc)
-    modern.notReady = false
-    modern.searchTimedOut = false
-    modern.priceChangedNotice = false
-    modern.removedNotice = nil
-    setCurrentRow(desc)
-    setModernSelection(desc.rowKey)
+-- ADR 0607 D5 / ADR 0613 D4 -- do two auction house item keys name the same item? All four
+-- fields must be equal, an absent one counting as 0. The one comparison the browse match and
+-- the item search answer both use.
+local function sameItemKey(a, b)
+    return (a.itemID or 0) == (b.itemID or 0)
+        and (a.itemLevel or 0) == (b.itemLevel or 0)
+        and (a.itemSuffix or 0) == (b.itemSuffix or 0)
+        and (a.battlePetSpeciesID or 0) == (b.battlePetSpeciesID or 0)
+end
+
+-- ── the lookup: a click's browse, further pages and item search (ADR 0613 D4-D6) ──────────
+-- `modern.lookup` is the row being looked up, `{ desc, step, matchKey }`, where `step` is the
+-- request last made for it: "browse" (the base name), "more" (the next browse page) or
+-- "search" (the item search with `matchKey`, the browse result's own item key). Each request
+-- goes out only when the client's throttle is ready (otherwise it waits in `modern.queued`,
+-- which holds only the newest click's next request) and each one sent has its own deadline.
+local LOOKUP_DEADLINE_SECONDS = 10
+
+-- The last answer's outcome (kind, tiers, armed result and its reason), dropped so the next
+-- paint reads no verdict. The item key and the current row are the caller's to keep or drop.
+local function clearOutcome()
     modern.kind = nil
     modern.tiers = nil
     modern.itemArmed = nil
     modern.itemReason = nil
-    -- ADR 0607 D5 -- the search is for the row's own item key, the one the auction house
-    -- itself hands back from a browse.
-    modern.itemKey = C_AuctionHouse.MakeItemKey(desc.itemId, desc.itemLevel, desc.itemSuffix)
-    modern.searchInFlight = true
-    C_AuctionHouse.SendSearchQuery(modern.itemKey, {}, false)
-    -- ADR 0477 -- a search with no answer in 10 seconds is dropped, so the row can
-    -- be clicked again. The timer drops only the search it was armed for.
+end
+
+-- The request waiting for the throttle, forgotten.
+local function clearQueued()
+    modern.queued = nil
+    modern.queuedStep = nil
+end
+
+-- The lookup ended without an answer (ADR 0477): the 10 second deadline passed, the browse
+-- failed, or the item's name was not available to browse for. The row stays on the board and
+-- can be clicked again.
+local function endLookupUnanswered()
+    modern.searchInFlight = false
+    modern.lookup = nil
+    clearQueued()
+    modern.staleBrowse = 0
+    modern.searchSeq = modern.searchSeq + 1
+    clearCurrentRow()
+    clearSelection()
+    modern.itemKey = nil
+    clearOutcome()
+    modern.searchTimedOut = true
+    refreshWindow()
+end
+
+-- A request was just sent: its answer has this long to arrive. The deadline drops only the
+-- request it was armed for; a later send makes it stale.
+local function armLookupDeadline()
     modern.searchSeq = modern.searchSeq + 1
     local seq = modern.searchSeq
-    C_Timer.After(10, function()
+    C_Timer.After(LOOKUP_DEADLINE_SECONDS, function()
         if not modern.searchInFlight or modern.searchSeq ~= seq then return end
-        modern.searchInFlight = false
-        clearCurrentRow()
-        clearSelection()
-        modern.itemKey = nil
-        modern.kind = nil
-        modern.tiers = nil
-        modern.itemArmed = nil
-        modern.itemReason = nil
-        modern.notReady = false  -- a refused second click's report yields to the timeout's
-        modern.searchTimedOut = true
-        refreshWindow()
+        endLookupUnanswered()
     end)
+end
+
+-- Forget the lookup and everything waiting on it, silently (a close, a new click). A browse
+-- or page request already sent still answers later, and that answer is for the row being
+-- dropped: `staleBrowse` counts those so they are not read for the next row.
+local function abandonLookup()
+    local lk = modern.lookup
+    if lk ~= nil and modern.searchInFlight and (lk.step == "browse" or lk.step == "more") then
+        modern.staleBrowse = modern.staleBrowse + 1
+    end
+    modern.lookup = nil
+    modern.searchInFlight = false
+    clearQueued()
+    modern.searchSeq = modern.searchSeq + 1
+end
+
+-- Send the lookup's next request now.
+local function sendLookup(step)
+    local lk = modern.lookup
+    if step == "browse" then
+        -- D4: the item's base name; a variant's suffix is not part of it. The client's own
+        -- answer is nil for an item it has not cached, and then there is nothing to browse for.
+        local name = C_Item.GetItemInfo(lk.desc.itemId)
+        if type(name) ~= "string" or name == "" then
+            endLookupUnanswered()
+            return
+        end
+        C_AuctionHouse.SendBrowseQuery(
+            { searchString = name, sorts = {}, filters = {}, itemClassFilters = {} })
+    elseif step == "more" then
+        C_AuctionHouse.RequestMoreBrowseResults()
+    else
+        -- The very item key table the browse listed (ADR 0613 D4), read back by
+        -- onItemSearchResultsUpdated. R9: separateOwnerItems is ALWAYS false, the value the
+        -- client's own UI sends.
+        modern.itemKey = lk.matchKey
+        C_AuctionHouse.SendSearchQuery(modern.itemKey, {}, false)
+    end
+    lk.step = step
+    modern.searchInFlight = true
+    armLookupDeadline()
+end
+
+-- The lookup's next request, sent now when the throttle is ready and otherwise queued
+-- (ADR 0322 R8): a queued request has no deadline.
+local function requestLookup(step)
+    local lk = modern.lookup
+    if not C_AuctionHouse.IsThrottledMessageSystemReady() then
+        lk.step = step
+        modern.queued = lk.desc
+        modern.queuedStep = step
+        modern.searchInFlight = false
+        modern.searchSeq = modern.searchSeq + 1
+        return
+    end
+    clearQueued()
+    sendLookup(step)
+end
+
+-- A click on an item row (ADR 0613 D4/D6): the clicked row becomes the row being looked up,
+-- whatever lookup was running, and its first request is the browse for its base name.
+local function beginLookup(desc)
+    modern.priceChangedNotice = false
+    modern.removedNotice = nil
+    modern.searchTimedOut = false
+    abandonLookup()
+    setCurrentRow(desc)
+    setModernSelection(desc.rowKey)
+    clearOutcome()
+    modern.itemKey = nil
+    modern.lookup = { desc = desc, step = "browse" }
+    requestLookup("browse")
+end
+
+-- Is a browse or page request of the current lookup sent and unanswered?
+local function awaitingBrowse()
+    local lk = modern.lookup
+    return lk ~= nil and modern.searchInFlight and (lk.step == "browse" or lk.step == "more")
+end
+
+-- An answer to a request of a row since replaced is not for the current row.
+local function consumeStaleBrowse()
+    if modern.staleBrowse > 0 then
+        modern.staleBrowse = modern.staleBrowse - 1
+        return true
+    end
+    return false
+end
+
+-- ADR 0613 D4/D5 -- a browse answer while a click waits on one. `added` is the results of an
+-- `AUCTION_HOUSE_BROWSE_RESULTS_ADDED` event; for `..._UPDATED` it is nil and the browse
+-- results the client holds are read. A result naming the row's key sends the item search
+-- with that result's own key. With none, the next page is requested while the results are
+-- not full, and once they are full the row's auctions are gone (as an empty search answer
+-- says, ADR 0456).
+local function onBrowseResults(added)
+    if consumeStaleBrowse() then return end
+    if not awaitingBrowse() then return end
+    local lk = modern.lookup
+    local want = { itemID = lk.desc.itemId, itemLevel = lk.desc.itemLevel,
+                   itemSuffix = lk.desc.itemSuffix }
+    local results = added or C_AuctionHouse.GetBrowseResults() or {}
+    for _, result in ipairs(results) do
+        if type(result) == "table" and type(result.itemKey) == "table"
+                and sameItemKey(result.itemKey, want) then
+            lk.matchKey = result.itemKey
+            requestLookup("search")
+            refreshWindow()
+            return
+        end
+    end
+    if not C_AuctionHouse.HasFullBrowseResults() then
+        requestLookup("more")
+        refreshWindow()
+        return
+    end
+    local rowKey = lk.desc.rowKey
+    modern.lookup = nil
+    modern.searchInFlight = false
+    modern.searchSeq = modern.searchSeq + 1
+    modern.kind = "item"
+    modern.itemArmed = nil
+    modern.itemReason = nil
+    removeModernRow(rowKey)
+    recordGone(rowKey)
+    refreshWindow()
+end
+
+-- ADR 0613 D5 -- the browse failed: the click ends as an unanswered search does.
+local function onBrowseFailure()
+    if consumeStaleBrowse() then return end
+    if not awaitingBrowse() then return end
+    endLookupUnanswered()
 end
 
 -- R10 -- "the row is the button: click, buy, click, buy". A row's FIRST click
 -- (or any click while its row is not yet current) takes that row's own first step
--- (a search, or -- R10 item 4 -- a direct commodity Start for a KNOWN commodity
--- kind); every FURTHER click on the SAME row, once its results are current, buys
+-- (a browse then a search, or -- R10 item 4 -- a direct commodity Start for a KNOWN
+-- commodity kind); every FURTHER click on the SAME row, once its results are current, buys
 -- or advances the quote directly through executeModern() -- the SAME judgment
 -- Execute()/the Buy button already perform, never a second copy of it. Clicking a
 -- DIFFERENT row retargets this arm onto it, cancelling a pending quote exactly
--- once first.
-local function onRowClickModern(i, button)
-    if button == "RightButton" then
-        cancelOutstandingQuote()
-        clearCurrentRow()
-        clearSelection()
-        modern.kind = nil
-        modern.tiers = nil
-        modern.itemArmed = nil
-        modern.itemReason = nil
-        modern.itemKey = nil
-        modern.searchInFlight = false
-        modern.searchSeq = modern.searchSeq + 1
-        modern.searchTimedOut = false
-        modern.notReady = false
-        modern.priceChangedNotice = false
-        modern.removedNotice = nil
-        modern.queued = nil
-        refreshWindow()
-        return
-    end
-
+-- once first, and is never refused for a lookup in progress (ADR 0613 D6): the newest
+-- click wins.
+local function onRowClickModern(i)
     local c = AuctionFlipper.candidates and AuctionFlipper.candidates[i]
     if not c then
         cancelOutstandingQuote()
@@ -2264,7 +2235,7 @@ local function onRowClickModern(i, button)
     end
 
     -- R10 bullets 1-3: the SAME row, already current (a resolved kind, not
-    -- mid-search, nothing queued) -- a further click buys/advances the quote
+    -- mid-lookup, nothing queued) -- a further click buys/advances the quote
     -- directly, never searching again and never cancelling the very quote this
     -- click means to advance.
     if modern.rowKey == c.rowKey and modern.kind ~= nil
@@ -2273,68 +2244,50 @@ local function onRowClickModern(i, button)
         return
     end
 
-    -- Any other click (a different row, or this one still mid-search/queued)
-    -- retargets this arm: a pending quote cancels exactly once (D4b) before the
-    -- row takes its own first step.
-    cancelOutstandingQuote()
-
-    -- R4 (unchanged): a search already in flight refuses a further click outright
-    -- -- there is no later event to flush a QUEUED click against here, only the
-    -- in-flight search's own answer, so queuing would never be flushed.
-    if modern.searchInFlight then
-        modern.notReady = true
-        refreshWindow()
+    -- The SAME row whose lookup is still pending: nothing new to send.
+    if modern.lookup ~= nil and modern.lookup.desc.rowKey == c.rowKey then
         return
     end
 
-    -- R10 item 4: a row with a KNOWN commodity kind skips the search entirely and
+    -- Any other click (a different row, or this one with no lookup standing) retargets this
+    -- arm: a pending quote cancels exactly once (D4b) before the row takes its own first
+    -- step.
+    cancelOutstandingQuote()
+
+    -- R10 item 4: a row with a KNOWN commodity kind skips the lookup entirely and
     -- starts the purchase straight from the scan's own profitable units (D4a),
     -- through the SAME commodity-start step executeModern() already performs --
     -- the single staged listing's own (per-unit price, unit count) stands in for
     -- the live price tiers a search answer would otherwise carry.
     if itemKind[c.itemId] == true then
-        modern.notReady = false
         modern.priceChangedNotice = false
         modern.removedNotice = nil
-        modern.queued = nil
+        abandonLookup()
         setCurrentRow(rowDescriptor(c))
         setModernSelection(c.rowKey)
+        clearOutcome()
         modern.kind = "commodity"
         modern.tiers = { { unitPrice = c.buyoutTotal, quantity = c.quantity } }
-        modern.itemArmed = nil
-        modern.itemReason = nil
         modern.itemKey = nil
-        modern.searchInFlight = false
         executeModern()
         return
     end
 
-    -- Every other row (a known-false kind, or still unknown) takes the item
-    -- path's first step: search, exactly as R1/R4/R8 already provide. A row whose
-    -- kind is still unknown learns it from this very search's own answer.
-    if not C_AuctionHouse.IsThrottledMessageSystemReady() then
-        modern.notReady = false
-        modern.queued = rowDescriptor(c)
-        setModernSelection(c.rowKey)
-        refreshWindow()
-        return
-    end
-
-    modern.queued = nil
-    startModernSearch(rowDescriptor(c))
+    -- Every other row (a known-false kind, or still unknown) takes the item path's first
+    -- step: browse for it, exactly as D4-D6 provide. A row whose kind is still unknown
+    -- learns it from the item search's own answer.
+    beginLookup(rowDescriptor(c))
     refreshWindow()
 end
 
--- ADR 0322 R8 -- flush a queued click's search once the throttle reports ready. A
--- stray/duplicate READY event with nothing queued (or a search already somehow in
--- flight) is a no-op.
+-- ADR 0322 R8 -- flush a queued request once the throttle reports ready. A stray/duplicate
+-- READY event with nothing queued is a no-op.
 local function onThrottleReady()
-    if modern.queued == nil then return end
-    if modern.searchInFlight then return end
+    if modern.queued == nil or modern.lookup == nil then return end
     if not C_AuctionHouse.IsThrottledMessageSystemReady() then return end
-    local desc = modern.queued
-    modern.queued = nil
-    startModernSearch(desc)
+    local step = modern.queuedStep
+    clearQueued()
+    sendLookup(step)
     refreshWindow()
 end
 
@@ -2362,6 +2315,7 @@ local function beginModernAnswer(itemID, kind)
     if itemID ~= modern.itemId then return false end
     if modern.kind ~= nil and not modern.searchInFlight then return false end
     modern.searchInFlight = false
+    modern.lookup = nil
     modern.kind = kind
     return true
 end
@@ -2412,12 +2366,8 @@ end
 local function onItemSearchResultsUpdated(itemKey)
     -- ADR 0607 D5 -- read only when the answer names the row's own item key in all four
     -- fields (an absent species counts as 0); any other answer is ignored.
-    if type(itemKey) ~= "table" or type(modern.itemKey) ~= "table" then return end
-    local want = modern.itemKey
-    if (itemKey.itemID or 0) ~= (want.itemID or 0)
-            or (itemKey.itemLevel or 0) ~= (want.itemLevel or 0)
-            or (itemKey.itemSuffix or 0) ~= (want.itemSuffix or 0)
-            or (itemKey.battlePetSpeciesID or 0) ~= (want.battlePetSpeciesID or 0) then
+    if type(itemKey) ~= "table" or type(modern.itemKey) ~= "table"
+            or not sameItemKey(itemKey, modern.itemKey) then
         return
     end
     local itemID = itemKey.itemID
@@ -2618,7 +2568,7 @@ executeModern = function()
         -- client's own search for this item is still open, and a further live
         -- answer for it (no addon-sent SendSearchQuery) must still be readable by
         -- beginModernAnswer()/onItemSearchResultsUpdated. Cleared only by a click
-        -- on a different row (startModernSearch overwrites it) or a right-click.
+        -- on a different row (beginLookup overwrites it).
         refreshWindow()
         return
     end
@@ -2702,9 +2652,11 @@ function AuctionFlipper.OnRowClick(i, button)
 
     -- ADR 0322 D1 -- arm selection by existence of `C_AuctionHouse`: the modern arm
     -- owns row clicks entirely on that client (R1/R4), never falling through to any
-    -- of the legacy branches below.
+    -- of the legacy branches below. ADR 0613 D2: a right-click on a row is nothing of
+    -- ours there (Blizzard's list line reacts to the left button only), so the button is
+    -- not read.
     if C_AuctionHouse then
-        onRowClickModern(i, button)
+        onRowClickModern(i)
         return
     end
 
@@ -2879,10 +2831,7 @@ function AuctionFlipper.Stage(quiet)
     -- a verdict from before it landed. `itemId`/`itemKey`/`searchInFlight` are left
     -- alone -- a search still in flight when a restage lands must still be matched
     -- to its own answer by beginModernAnswer() when it arrives.
-    modern.kind = nil
-    modern.tiers = nil
-    modern.itemArmed = nil
-    modern.itemReason = nil
+    clearOutcome()
     modern.priceChangedNotice = false
     modern.searchTimedOut = false
     modern.removedNotice = nil
@@ -2907,7 +2856,7 @@ function AuctionFlipper.Stage(quiet)
             addMessage("AuctionFlipper: no AHDB scan available to stage from.")
         end
         setScanSummaryText("")
-        refreshUnaffordableSection()
+        refreshTab()
         return
     end
 
@@ -3160,10 +3109,8 @@ function AuctionFlipper.Execute()
         return
     end
 
-    -- ADR 0323 D7 capability guard: on the modern client, buying from the legacy
-    -- browse list is 0322's arm, not this file's -- `PlaceAuctionBid` is simply absent
-    -- there. Refuse up front with a distinct reason, never reaching for it. Dead on
-    -- the modern client (the early return above already handles it).
+    -- ADR 0323 D7 capability guard: `PlaceAuctionBid` is absent on a client without the
+    -- legacy buy call. Refuse up front with a distinct reason, never reaching for it.
     if type(PlaceAuctionBid) ~= "function" then
         AuctionFlipper.lastAction = { ok = false, reason = "buying unavailable on this client" }
         addMessage("AuctionFlipper: buying from the list is not available on this client.")
@@ -3302,9 +3249,15 @@ else
     -- ADR 0322 R10 item 4 -- fills in a row's kind once its item info, absent at
     -- the last restage, arrives.
     button:RegisterEvent("ITEM_KEY_ITEM_INFO_RECEIVED")
+    -- ADR 0613 D4/D5 -- the answers to the click's browse: its results (the first page
+    -- and each further page) and its failure.
+    button:RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    button:RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
+    button:RegisterEvent("AUCTION_HOUSE_BROWSE_FAILURE")
 end
 button:SetScript("OnEvent", function(self, event, ...)
     if event == "AUCTION_HOUSE_SHOW" then
+        ahOpen = true
         AuctionFlipper.Stage(true)
         AuctionFlipper.ShowWindow()
     elseif event == "AUCTION_HOUSE_CLOSED" then
@@ -3319,19 +3272,17 @@ button:SetScript("OnEvent", function(self, event, ...)
         cancelOutstandingQuote()
         -- ADR 0322 R8 -- a click queued against the throttle cannot survive the
         -- auction house closing either; nothing is left to send it to.
-        modern.queued = nil
-        -- ADR 0477 -- a search still in flight cannot be answered once the auction
-        -- house is closed: drop it silently and make its timer stale.
-        modern.searchInFlight = false
+        -- ADR 0477 / 0613 D6 -- a lookup (browse, page or search) still in flight cannot
+        -- be answered once the auction house is closed: drop it silently, with whatever
+        -- waits on it, and make its timer stale. A late answer after the reopening is
+        -- then nobody's.
+        abandonLookup()
+        modern.staleBrowse = 0
+        ahOpen = false
         clearCurrentRow()
         modern.itemKey = nil
-        modern.kind = nil
-        modern.tiers = nil
-        modern.itemArmed = nil
-        modern.itemReason = nil
-        modern.notReady = false
+        clearOutcome()
         modern.searchTimedOut = false
-        modern.searchSeq = modern.searchSeq + 1
         -- ADR 0456 R3 -- a buyout still unconfirmed at the close is forgotten.
         modern.pending = {}
         -- ADR 0323 R6 -- closing the auction house abandons an outstanding scan
@@ -3366,6 +3317,12 @@ button:SetScript("OnEvent", function(self, event, ...)
         onThrottleReady()
     elseif event == "ITEM_KEY_ITEM_INFO_RECEIVED" then
         onItemKeyItemInfoReceived(...)
+    elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" then
+        onBrowseResults()
+    elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
+        onBrowseResults(...)
+    elseif event == "AUCTION_HOUSE_BROWSE_FAILURE" then
+        onBrowseFailure()
     end
 end)
 button:SetScript("OnClick", function() AuctionFlipper.Execute() end)
@@ -3375,5 +3332,13 @@ button:SetScript("OnClick", function() AuctionFlipper.Execute() end)
 SLASH_AUCTIONFLIPPER1 = "/flip"
 SlashCmdList["AUCTIONFLIPPER"] = function()
     AuctionFlipper.Stage()
+    if C_AuctionHouse then
+        -- ADR 0613 D2 -- with the auction house open, /flip selects the tab; closed, it
+        -- has staged and there is nothing to show.
+        if ahOpen and tab then
+            LibStub("LibAHTab-1-0"):SetSelected(TAB_ID)
+        end
+        return
+    end
     AuctionFlipper.ShowWindow()
 end

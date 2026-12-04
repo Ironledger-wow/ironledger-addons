@@ -1545,7 +1545,7 @@ def buyable_index(a: Addon) -> int | None:
     return int(val) if isinstance(val, (int, float)) else None
 
 
-def buy_button_enabled(a: Addon) -> bool:
+def _legacy_buy_button_enabled(a: Addon) -> bool:
     """Whether `AuctionFlipperWindow.buyButton` reads enabled (ADR 0305 D3) -- reads the
     mock frame's OWN `Enable`/`Disable`/`IsEnabled` (harness addition), so this proves a
     genuine `:Disable()`/`:Enable()` call reached the button, not merely that
@@ -1554,7 +1554,7 @@ def buy_button_enabled(a: Addon) -> bool:
     return bool(a.g.MOCK_FLIPPER_BUY_BUTTON_ENABLED())
 
 
-def click_row(a: Addon, visual_row: int) -> bool:
+def _legacy_click_row(a: Addon, visual_row: int) -> bool:
     """Click row `visual_row` (1-based, the same position `refreshWindow()` paints it
     at) through the REAL registered OnClick on `AuctionFlipperRow<visual_row>` (ADR
     0306 D1) -- never a direct call to `AuctionFlipper.OnRowClick`. Returns `False`
@@ -1562,7 +1562,7 @@ def click_row(a: Addon, visual_row: int) -> bool:
     return bool(a.g.MOCK_FLIPPER_CLICK_ROW(visual_row))
 
 
-def row_is_clickable(a: Addon, visual_row: int) -> bool:
+def _legacy_row_is_clickable(a: Addon, visual_row: int) -> bool:
     """Whether `AuctionFlipperRow<visual_row>` is a REAL clickable widget -- a
     `CreateFrame("Button", ...)` with a registered OnClick script (ADR 0306's row
     widgets, replacing today's unclickable `FontString`s) -- proving A6's "driven
@@ -1595,7 +1595,7 @@ def selection_state(a: Addon) -> str:
     return a.g.AuctionFlipper.SelectionState()
 
 
-def buy_button_label(a: Addon) -> str | None:
+def _legacy_buy_button_label(a: Addon) -> str | None:
     """The Buy button's REAL rendered text (ADR 0306 D7/Ruling 4), or `None` when the
     window/button doesn't exist yet."""
     text = a.g.MOCK_FLIPPER_BUY_BUTTON_TEXT()
@@ -1612,7 +1612,7 @@ def _color3(raw) -> tuple[float, float, float] | None:
     return tuple(raw[k] for k in sorted(raw))
 
 
-def state_line_text(a: Addon) -> str | None:
+def _legacy_state_line_text(a: Addon) -> str | None:
     """`window.stateText`'s REAL rendered text (ADR 0306 D6), or `None` when the window
     doesn't exist yet, the field was never assigned (today, RED), or it resolved to the
     harness's `_noop` widget stand-in."""
@@ -1620,14 +1620,14 @@ def state_line_text(a: Addon) -> str | None:
     return text if isinstance(text, str) else None
 
 
-def state_line_color(a: Addon) -> tuple[float, float, float] | None:
+def _legacy_state_line_color(a: Addon) -> tuple[float, float, float] | None:
     """`window.stateText`'s REAL colour (ADR 0306 D6), or `None` when `SetTextColor` was
     never called on it -- distinct from an explicit white `(1, 1, 1)` (harness addition:
     `SetTextColor`/`GetTextColor` on `CreateFrame`'s mock frame, `tests/wow_addon_harness.py`)."""
     return _color3(_to_py(a.g.MOCK_FLIPPER_STATE_LINE_COLOR()))
 
 
-def row_name_text(a: Addon, visual_row: int) -> str | None:
+def _legacy_row_name_text(a: Addon, visual_row: int) -> str | None:
     """Row `visual_row`'s name FontString's REAL rendered text via `row.nameText` (ADR
     0306 D6's new field reference onto the SAME object the addon's private `rowName[i]`
     already holds), or `None` when the row/field doesn't exist."""
@@ -1635,7 +1635,7 @@ def row_name_text(a: Addon, visual_row: int) -> str | None:
     return text if isinstance(text, str) else None
 
 
-def row_name_color(a: Addon, visual_row: int) -> tuple[float, float, float] | None:
+def _legacy_row_name_color(a: Addon, visual_row: int) -> tuple[float, float, float] | None:
     """Row `visual_row`'s name FontString's REAL colour, or `None` when `SetTextColor`
     was never called on it -- an EMPTY slot's name text is never coloured at all (only
     `SetText("")`), which is what lets a spec prove the accessor genuinely distinguishes
@@ -1643,7 +1643,7 @@ def row_name_color(a: Addon, visual_row: int) -> tuple[float, float, float] | No
     return _color3(_to_py(a.g.MOCK_FLIPPER_ROW_NAME_COLOR(visual_row)))
 
 
-def empty_text(a: Addon) -> str | None:
+def _legacy_empty_text(a: Addon) -> str | None:
     """`window.emptyText`'s REAL rendered text (ADR 0306 D6 amendment), or `None` when
     the window doesn't exist yet, the field was never assigned (today, RED), or it
     resolved to the harness's `_noop` widget stand-in."""
@@ -1651,7 +1651,7 @@ def empty_text(a: Addon) -> str | None:
     return text if isinstance(text, str) else None
 
 
-def empty_text_shown(a: Addon) -> bool | None:
+def _legacy_empty_text_shown(a: Addon) -> bool | None:
     """Whether `window.emptyText` is genuinely SHOWN (ADR 0306 D6 amendment) -- `None`
     when the window/field doesn't exist yet (today, RED)."""
     val = a.g.MOCK_FLIPPER_EMPTY_SHOWN()
@@ -1674,7 +1674,7 @@ def staged_scan_ts(a: Addon):
     return flipper_state(a).get("stagedScanTs")
 
 
-def scan_age_text(a: Addon) -> str | None:
+def _legacy_scan_age_text(a: Addon) -> str | None:
     """The composed `colorCode .. text .. "|r"` `RepaintScanAge` writes into the window's
     `scanAgeText` FontString (ADR 0291 D15), or `None` when the window isn't built yet OR
     the field hasn't been assigned. The Lua-side helper (`MOCK_FLIPPER_SCAN_AGE_TEXT`)
@@ -1685,7 +1685,7 @@ def scan_age_text(a: Addon) -> str | None:
     return text if isinstance(text, str) else None
 
 
-def scan_summary_text(a: Addon) -> str | None:
+def _legacy_scan_summary_text(a: Addon) -> str | None:
     """The new summary line's REAL rendered text (ADR 0323 R6), read via
     `window.scanSummaryText` -- `None` when the window isn't built yet, the field
     was never assigned (today, RED), or it resolved to the harness's `_noop` widget
@@ -1694,7 +1694,7 @@ def scan_summary_text(a: Addon) -> str | None:
     return text if isinstance(text, str) else None
 
 
-def row_info_text(a: Addon, visual_row: int) -> str | None:
+def _legacy_row_info_text(a: Addon, visual_row: int) -> str | None:
     """Row `visual_row`'s info FontString's REAL rendered text via `row.infoText` (ADR
     0323 R7's new field reference onto the SAME object the addon's private
     `rowInfo[i]` already holds, mirroring `row_name_text`'s `row.nameText`), or `None`
@@ -1711,7 +1711,7 @@ def scan_summary_anchor_y(a: Addon) -> float | None:
     return float(val) if isinstance(val, (int, float)) else None
 
 
-def header_item_text(a: Addon) -> str | None:
+def _legacy_header_item_text(a: Addon) -> str | None:
     """`window.headerItem`'s REAL rendered text (ADR 0323 R12), or `None` when the
     window isn't built yet, the field was never assigned (today, RED -- R12's header
     row doesn't exist yet), or it resolved to the harness's `_noop` widget stand-in."""
@@ -1719,21 +1719,21 @@ def header_item_text(a: Addon) -> str | None:
     return text if isinstance(text, str) else None
 
 
-def header_count_text(a: Addon) -> str | None:
+def _legacy_header_count_text(a: Addon) -> str | None:
     """`window.headerCount`'s REAL rendered text (ADR 0323 R12), same idiom as
     `header_item_text` above."""
     text = a.g.MOCK_FLIPPER_HEADER_COUNT_TEXT()
     return text if isinstance(text, str) else None
 
 
-def header_price_text(a: Addon) -> str | None:
+def _legacy_header_price_text(a: Addon) -> str | None:
     """`window.headerPrice`'s REAL rendered text (ADR 0323 R12), same idiom as
     `header_item_text` above."""
     text = a.g.MOCK_FLIPPER_HEADER_PRICE_TEXT()
     return text if isinstance(text, str) else None
 
 
-def header_profit_text(a: Addon) -> str | None:
+def _legacy_header_profit_text(a: Addon) -> str | None:
     """`window.headerProfit`'s REAL rendered text (ADR 0323 R12), same idiom as
     `header_item_text` above."""
     text = a.g.MOCK_FLIPPER_HEADER_PROFIT_TEXT()
@@ -1748,7 +1748,7 @@ def header_anchor_y(a: Addon) -> float | None:
     return float(val) if isinstance(val, (int, float)) else None
 
 
-def row_count_text(a: Addon, visual_row: int) -> str | None:
+def _legacy_row_count_text(a: Addon, visual_row: int) -> str | None:
     """Row `visual_row`'s own COUNT FontString via `row.countText` (ADR 0323 R12 --
     the count moves out of the name text's " x<count>" suffix into its own field), or
     `None` when the row/field doesn't exist."""
@@ -2064,7 +2064,7 @@ def row_field_edges(a: Addon, visual_row: int, field: str) -> tuple[float, float
     return (raw["left"], raw["right"])
 
 
-def row_price_text(a: Addon, visual_row: int) -> str | None:
+def _legacy_row_price_text(a: Addon, visual_row: int) -> str | None:
     """Row `visual_row`'s own PRICE FontString via `row.priceText` (ADR 0323 R13 --
     price and profit split off the combined `row.infoText`), or `None` when the
     row/field doesn't exist (today, RED)."""
@@ -2072,7 +2072,7 @@ def row_price_text(a: Addon, visual_row: int) -> str | None:
     return text if isinstance(text, str) else None
 
 
-def row_profit_text(a: Addon, visual_row: int) -> str | None:
+def _legacy_row_profit_text(a: Addon, visual_row: int) -> str | None:
     """Row `visual_row`'s own PROFIT FontString via `row.profitText`, same idiom as
     `row_price_text` above."""
     text = a.g.MOCK_FLIPPER_ROW_PROFIT_TEXT(visual_row)
@@ -2114,13 +2114,13 @@ def row_tint(a: Addon, visual_row: int) -> tuple[float, float, float, float] | N
 
 # ── ADR 0452 -- the Total profit column ──────────────────────────────────────────
 
-def header_total_profit_text(a: Addon) -> str | None:
+def _legacy_header_total_profit_text(a: Addon) -> str | None:
     """`window.headerTotalProfit`'s text (ADR 0452 R1), or `None` when absent."""
     text = a.g.MOCK_FLIPPER_HEADER_TOTAL_PROFIT_TEXT()
     return text if isinstance(text, str) else None
 
 
-def row_total_profit_text(a: Addon, visual_row: int) -> str | None:
+def _legacy_row_total_profit_text(a: Addon, visual_row: int) -> str | None:
     """Row `visual_row`'s `row.totalProfitText` text (ADR 0452 R1), or `None` when the
     row/field doesn't exist; `""` on an empty slot."""
     text = a.g.MOCK_FLIPPER_ROW_TOTAL_PROFIT_TEXT(visual_row)
@@ -2169,7 +2169,7 @@ def unaffordable_ids(a: Addon) -> list:
     return [r.get("itemId") for r in unaffordable_rows(a)]
 
 
-def urow_text(a: Addon, i: int, field: str) -> str | None:
+def _legacy_urow_text(a: Addon, i: int, field: str) -> str | None:
     """Section row `i`'s `<field>` text; `None` when the frame/field is absent, `""` empty."""
     text = a.g.MOCK_FLIPPER_UROW_TEXT(i, field)
     return text if isinstance(text, str) else None
@@ -2192,20 +2192,20 @@ def urow_edges(a: Addon, i: int, field: str) -> tuple[float, float] | None:
     return (raw["left"], raw["right"])
 
 
-def urow_shown(a: Addon, i: int) -> bool | None:
+def _legacy_urow_shown(a: Addon, i: int) -> bool | None:
     val = a.g.MOCK_FLIPPER_UROW_SHOWN(i)
     return bool(val) if isinstance(val, bool) else None
 
 
-def urow_has_click_script(a: Addon, i: int) -> bool:
+def _legacy_urow_has_click_script(a: Addon, i: int) -> bool:
     return bool(a.g.MOCK_FLIPPER_UROW_HAS_CLICK_SCRIPT(i))
 
 
-def urow_has_field(a: Addon, i: int, name: str) -> bool:
+def _legacy_urow_has_field(a: Addon, i: int, name: str) -> bool:
     return bool(a.g.MOCK_FLIPPER_UROW_HAS_FIELD(i, name))
 
 
-def click_urow(a: Addon, i: int) -> bool:
+def _legacy_click_urow(a: Addon, i: int) -> bool:
     """Run a registered click script on section row `i`; `False` if there is none."""
     return bool(a.g.MOCK_FLIPPER_CLICK_UROW(i))
 
@@ -2233,3 +2233,288 @@ def widget_shown(a: Addon, target: str) -> bool | None:
     """IsShown of a window field, `"row:<i>"` or `"urow:<i>"`; `None` when absent."""
     val = a.g.MOCK_FLIPPER_WIDGET_SHOWN(target)
     return bool(val) if isinstance(val, bool) else None
+
+
+# ═══ ADR 0613: the modern client shows the board in a TAB of the auction house ══════════════
+# The window accessors above read `AuctionFlipperWindow`, which the modern client no longer
+# builds. Each helper named here keeps its signature and answers from the tab on a modern boot
+# (a client with `C_AuctionHouse`); an Era boot (the window) answers exactly as before.
+
+from tests.auctionflipper_tab import (  # noqa: E402
+    browse_more_calls, browse_query_calls, browse_result, button_template, close_ah,
+    fire_ah_close, fire_ah_show, fire_browse_failure, fire_browse_results_added,
+    fire_browse_results_updated, flip_slash, flipper_tab_created, frame as _frame,
+    gsc, list_click, list_columns, list_entries, list_highlighted, list_state,
+    select_flipper_tab, show_ah, stage_browse_results, stage_item_name,
+    tab_fontstring_text,
+)
+
+_EMPTY_SLOTS = 14   # a row slot with no entry reads empty, like an unused slot of the old window
+
+
+def _modern(a: Addon) -> bool:
+    return lua_type(a.g.C_AuctionHouse) == "table"
+
+
+def _entry(a: Addon, which: str, n: int):
+    entries = list_entries(a, which)
+    return entries[n - 1] if 1 <= n <= len(entries) else None
+
+
+def _candidate_of(a: Addon, entry: dict) -> dict:
+    """The board row (`AuctionFlipper.candidates` / `.unaffordable`) an entry stands for."""
+    for pool in (candidates(a), unaffordable_rows(a)):
+        for c in pool:
+            if c.get("rowKey") == entry.get("rowKey"):
+                return c
+    return {}
+
+
+def _slot_text(a: Addon, which: str, n: int, fmt):
+    entry = _entry(a, which, n)
+    if entry is None:
+        return "" if 1 <= n <= _EMPTY_SLOTS else None
+    return fmt(entry)
+
+
+def _header_for(a: Addon, which: str, *, field: str | None = None, template: str | None = None):
+    for col in list_columns(a, which):
+        if field is not None and col.get("extra") == [field]:
+            return col.get("headerText")
+        if template is not None and template in str(col.get("cellTemplate")):
+            return col.get("headerText")
+    return None
+
+
+def click_row(a: Addon, visual_row: int) -> bool:
+    """Click row `visual_row`. On the modern client that is Blizzard's left click on the
+    list line, and a click on an item row sends a browse first (ADR 0613 D4): this helper then
+    answers that browse the way the auction house does, with the clicked row's item listed, so
+    a spec about what follows the click (the search, the arming, the buy) starts from a
+    cooperative auction house. A spec about the browse step itself clicks with `click_line`,
+    which answers nothing."""
+    if _modern(a):
+        before = len(browse_query_calls(a))
+        entry = _entry(a, "flips", visual_row)
+        ok = list_click(a, "flips", visual_row)
+        if ok and entry is not None and len(browse_query_calls(a)) > before:
+            resolve_browse(a, entry["itemKey"])
+        return ok
+    return _legacy_click_row(a, visual_row)
+
+
+def click_line(a: Addon, visual_row: int) -> bool:
+    """Blizzard's left click on the flips list's line `visual_row`, and nothing more."""
+    return list_click(a, "flips", visual_row)
+
+
+def row_is_clickable(a: Addon, visual_row: int) -> bool:
+    if _modern(a):
+        from tests.auctionflipper_tab import list_has_selection_callback
+        return list_has_selection_callback(a, "flips") and _entry(a, "flips", visual_row) is not None
+    return _legacy_row_is_clickable(a, visual_row)
+
+
+def buy_button_enabled(a: Addon) -> bool:
+    if _modern(a):
+        btn = _frame(a, "AuctionFlipperBuyButton")
+        return True if btn is None else bool(btn.IsEnabled(btn))
+    return _legacy_buy_button_enabled(a)
+
+
+def buy_button_label(a: Addon) -> str | None:
+    if _modern(a):
+        btn = _frame(a, "AuctionFlipperBuyButton")
+        text = None if btn is None else btn.GetText(btn)
+        return text if isinstance(text, str) else None
+    return _legacy_buy_button_label(a)
+
+
+def state_line_text(a: Addon) -> str | None:
+    if _modern(a):
+        return tab_fontstring_text(a, "stateText")
+    return _legacy_state_line_text(a)
+
+
+def state_line_color(a: Addon):
+    """On the modern client the tab sets no colour of its own (a Blizzard font object carries
+    it), so there is never one to read."""
+    if _modern(a):
+        return None
+    return _legacy_state_line_color(a)
+
+
+def row_name_text(a: Addon, visual_row: int) -> str | None:
+    if _modern(a):
+        return _slot_text(a, "flips", visual_row, lambda e: _candidate_of(a, e).get("name"))
+    return _legacy_row_name_text(a, visual_row)
+
+
+def row_name_color(a: Addon, visual_row: int):
+    if _modern(a):
+        return None
+    return _legacy_row_name_color(a, visual_row)
+
+
+def empty_text(a: Addon) -> str | None:
+    if _modern(a):
+        st = list_state(a, "flips")
+        text = None if st is None else st.get("text")
+        return text if isinstance(text, str) else None
+    return _legacy_empty_text(a)
+
+
+def empty_text_shown(a: Addon) -> bool | None:
+    if _modern(a):
+        st = list_state(a, "flips")
+        return None if st is None else st.get("state") == "nosearch"
+    return _legacy_empty_text_shown(a)
+
+
+def scan_age_text(a: Addon) -> str | None:
+    if _modern(a):
+        return tab_fontstring_text(a, "scanAgeText")
+    return _legacy_scan_age_text(a)
+
+
+def scan_summary_text(a: Addon) -> str | None:
+    if _modern(a):
+        return tab_fontstring_text(a, "scanSummaryText")
+    return _legacy_scan_summary_text(a)
+
+
+def row_info_text(a: Addon, visual_row: int) -> str | None:
+    if _modern(a):
+        return None   # the combined info text is gone: price and profit are their own columns
+    return _legacy_row_info_text(a, visual_row)
+
+
+def header_item_text(a: Addon) -> str | None:
+    if _modern(a):
+        return _header_for(a, "flips", template="ItemDisplay")
+    return _legacy_header_item_text(a)
+
+
+def header_count_text(a: Addon) -> str | None:
+    if _modern(a):
+        return _header_for(a, "flips", template="Quantity")
+    return _legacy_header_count_text(a)
+
+
+def header_price_text(a: Addon) -> str | None:
+    if _modern(a):
+        return _header_for(a, "flips", field="priceEach")
+    return _legacy_header_price_text(a)
+
+
+def header_profit_text(a: Addon) -> str | None:
+    if _modern(a):
+        return _header_for(a, "flips", field="profitEach")
+    return _legacy_header_profit_text(a)
+
+
+def header_total_profit_text(a: Addon) -> str | None:
+    if _modern(a):
+        return _header_for(a, "flips", field="totalProfit")
+    return _legacy_header_total_profit_text(a)
+
+
+def row_count_text(a: Addon, visual_row: int) -> str | None:
+    if _modern(a):
+        return _slot_text(a, "flips", visual_row, lambda e: str(e.get("totalQuantity")))
+    return _legacy_row_count_text(a, visual_row)
+
+
+def row_price_text(a: Addon, visual_row: int) -> str | None:
+    if _modern(a):
+        return _slot_text(a, "flips", visual_row, lambda e: gsc(e["priceEach"]))
+    return _legacy_row_price_text(a, visual_row)
+
+
+def row_profit_text(a: Addon, visual_row: int) -> str | None:
+    if _modern(a):
+        return _slot_text(a, "flips", visual_row, lambda e: "+" + gsc(e["profitEach"]))
+    return _legacy_row_profit_text(a, visual_row)
+
+
+def row_total_profit_text(a: Addon, visual_row: int) -> str | None:
+    if _modern(a):
+        return _slot_text(a, "flips", visual_row, lambda e: "+" + gsc(e["totalProfit"]))
+    return _legacy_row_total_profit_text(a, visual_row)
+
+
+_UROW_FIELDS = {
+    "nameText": lambda a, e: _candidate_of(a, e).get("name"),
+    "goldShortText": lambda a, e: gsc(e["goldShort"]),
+    "countText": lambda a, e: str(e.get("totalQuantity")),
+    "priceText": lambda a, e: gsc(e["priceEach"]),
+    "profitText": lambda a, e: "+" + gsc(e["profitEach"]),
+    "totalProfitText": lambda a, e: "+" + gsc(e["totalProfit"]),
+}
+
+
+def urow_text(a: Addon, i: int, field: str) -> str | None:
+    if _modern(a):
+        if field not in _UROW_FIELDS:
+            return None
+        return _slot_text(a, "cant_afford", i, lambda e: _UROW_FIELDS[field](a, e))
+    return _legacy_urow_text(a, i, field)
+
+
+def urow_shown(a: Addon, i: int) -> bool | None:
+    if _modern(a):
+        if _frame(a, "AuctionFlipperCantAffordList") is None:
+            return None
+        return _entry(a, "cant_afford", i) is not None
+    return _legacy_urow_shown(a, i)
+
+
+def row_highlighted(a: Addon, visual_row: int) -> bool | None:
+    """Does the flips list's highlight callback mark row `visual_row` (the flipper's selected
+    row)? `None` when there is no such entry."""
+    marks = list_highlighted(a, "flips")
+    return marks[visual_row - 1] if 1 <= visual_row <= len(marks) else None
+
+
+# ── the browse step of a row click (ADR 0613 D4) ────────────────────────────────────────────
+
+def resolve_browse(a: Addon, key: dict) -> None:
+    """Answer a pending click's browse with a result whose key is `key` (all four fields).
+    With no browse pending the flipper ignores the event, so this is safe to call on any
+    modern click path (a commodity row, a search already sent)."""
+    row = browse_result(key["itemID"], key["itemLevel"], key["itemSuffix"],
+                        species=key.get("battlePetSpeciesID", 0))
+    stage_browse_results(a, [row], full=True)
+    fire_browse_results_updated(a)
+
+
+def resolve_browse_for_item(a: Addon, item_id: int) -> None:
+    """`resolve_browse` for the flips-list entry of `item_id`: the auction house answers the
+    browse a click sent (for instance one that waited for the throttle). Legacy: nothing."""
+    if not _modern(a):
+        return
+    for entry in list_entries(a, "flips"):
+        if entry["itemKey"]["itemID"] == item_id:
+            resolve_browse(a, entry["itemKey"])
+            return
+
+
+def click_urow(a: Addon, i: int) -> bool:
+    """Click the Can't afford list's row `i`: that list has no selection callback, so
+    Blizzard disables its lines and a click does nothing (ADR 0613 D3)."""
+    if _modern(a):
+        return list_click(a, "cant_afford", i)
+    return _legacy_click_urow(a, i)
+
+
+def urow_has_click_script(a: Addon, i: int) -> bool:
+    if _modern(a):
+        from tests.auctionflipper_tab import list_has_selection_callback
+        return list_has_selection_callback(a, "cant_afford")
+    return _legacy_urow_has_click_script(a, i)
+
+
+def urow_has_field(a: Addon, i: int, name: str) -> bool:
+    if _modern(a):
+        return False
+    return _legacy_urow_has_field(a, i, name)

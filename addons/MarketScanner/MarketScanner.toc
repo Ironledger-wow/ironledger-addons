@@ -9,3 +9,4 @@ Libs/LibAHTab/LibAHTab.lua
 BonusSuffix.lua
 MarketScanner.lua
 Features/AuctionFlipper.lua
+Features/AuctionFlipperTemplates.xml
