@@ -28,3 +28,4 @@ Exploration.lua
 LootRolls.lua
 DisenchantLedger.lua
 XpBuffProbe.lua
+EncounterProbe.lua
