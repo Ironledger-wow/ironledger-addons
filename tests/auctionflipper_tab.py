@@ -63,6 +63,7 @@ __all__ = [
     "fire_ah_close", "show_ah", "close_ah", "flip_slash", "gsc", "tab_button",
     "button_template", "tab_texts_under_tab", "frame_points", "frame_size_calls", "list_shown",
     "mini_tab_state", "click_mini_tab", "tab_field_is_frame", "cell_text", "cell_justify_h", "cell_style_calls",
+    "list_headers", "header_click", "rows_order", "frame_shown", "rebuild_list_layout", "owner_contract",
     "money_string", "set_quality_colour", "tooltip_log", "line_log", "NameCell", "set_money",
 ]
 
@@ -165,9 +166,19 @@ local function applyItemList(f)
             searchStarted, getEntry, getNumEntries, hasFull
         self._list.providerSets = self._list.providerSets + 1
     end
+    -- Blizzard_AuctionHouseItemList.lua:90-110: the layout function runs ONCE per set, when the
+    -- list is next painted (the table builder is reset first, then the function fills it).
     f.SetTableBuilderLayout = function(self, fn)
         self.tableBuilderLayoutFunction = fn
+        self._layoutDirty = true
         self._list.layoutSets = self._list.layoutSets + 1
+    end
+    f.UpdateTableBuilderLayout = function(self)
+        if not rawget(self, "_layoutDirty") or type(rawget(self, "tableBuilderLayoutFunction")) ~= "function" then return end
+        if not rawget(self, "tableBuilder") then self.tableBuilder = MOCK_NEW_TABLE_BUILDER(self) end
+        self.tableBuilder:Reset()
+        self.tableBuilderLayoutFunction(self.tableBuilder)
+        self._layoutDirty = false
     end
     f.SetSelectionCallback = function(self, fn)
         self.selectionCallback = fn
@@ -186,7 +197,10 @@ local function applyItemList(f)
     end
     f.GetSelectedEntry = function(self) return self.selectedRowData end
     f.DirtyScrollFrame = function(self) self._list.dirty = self._list.dirty + 1 end
-    f.RefreshScrollFrame = function(self) self._list.refresh = self._list.refresh + 1 end
+    f.RefreshScrollFrame = function(self)
+        self._list.refresh = self._list.refresh + 1
+        self:UpdateTableBuilderLayout()
+    end
 end
 
 MOCK_TAB.tpl["AuctionHouseItemListTemplate"] = { apply = applyItemList }
@@ -310,6 +324,16 @@ function CreateFrame(kind, name, parent, template)
             MOCK_TAB.styleLog[#MOCK_TAB.styleLog + 1] = { frame = self, method = m }
             if base then return base(self, ...) end
         end
+    end
+    -- The client keeps ONE anchor per point: a SetPoint naming a point the frame already has
+    -- replaces it (the base mock appends). A frame re-anchored by a later SetPoint therefore
+    -- reads as the client's would.
+    f.SetPoint = function(self, point, relativeTo, relativePoint, x, y)
+        local entry = { point = point, relativeTo = relativeTo, relativePoint = relativePoint, x = x, y = y }
+        for i, p in ipairs(self._points) do
+            if p.point == point then self._points[i] = entry; return end
+        end
+        self._points[#self._points + 1] = entry
     end
     f._sizeLog = { width = {}, height = {} }
     local baseSetSize, baseSetWidth, baseSetHeight = rawget(f, "SetSize"), rawget(f, "SetWidth"), rawget(f, "SetHeight")
@@ -504,33 +528,244 @@ function MOCK_LIST_ENTRIES(list)
     return out
 end
 
+-- ── the table builder, as Blizzard builds it ─────────────────────────────────────────────────
+-- Blizzard_SharedXML/TableBuilder.lua:59-115 (a column: ConstructHeader runs the header's Init
+-- with the extra args and shows it; ConstructCells keeps template + args, `Init(owner, ...)`
+-- runs per cell) and Blizzard_AuctionHouseUI/Shared/Blizzard_AuctionHouseTableBuilder.lua:915-964
+-- (AddColumnInternal takes the header text from `AuctionHouseUtil.GetHeaderNameFromSortOrder`,
+-- which knows only Enum.AuctionHouseSortOrder, so a custom sort token through an Add*Column
+-- builds a BLANK header; AddUnsortableColumnInternal builds the same header with the given text
+-- and no sort order: a disabled button with no arrow).
+AuctionHouseSortOrderState = { None = 1, PrimarySorted = 2, PrimaryReversed = 3, Sorted = 4, Reversed = 5 }
+Enum = Enum or {}
+Enum.AuctionHouseSortOrder = { Price = 0, Name = 1, Level = 2, Bid = 3, Buyout = 4, TimeRemaining = 5 }
+AuctionHouseUtil = AuctionHouseUtil or {}
+function AuctionHouseUtil.GetHeaderNameFromSortOrder(sortOrder)
+    local E = Enum.AuctionHouseSortOrder
+    if sortOrder == E.Price then return "Price"
+    elseif sortOrder == E.Name then return "Item"
+    elseif sortOrder == E.Bid then return "Bid"
+    elseif sortOrder == E.Buyout then return "Buyout"
+    end
+    return ""
+end
+
+-- Blizzard_AuctionHouseTableBuilder.lua:877-913 (OnClick/Init/UpdateArrow/SetArrowState).
+AuctionHouseTableHeaderStringMixin = {}
+function AuctionHouseTableHeaderStringMixin:OnClick()
+    self.owner:SetSortOrder(self.sortOrder)
+    self:UpdateArrow()
+end
+function AuctionHouseTableHeaderStringMixin:Init(owner, headerText, sortOrder)
+    self:SetText(headerText)
+    local interactiveHeader = owner.RegisterHeader and sortOrder ~= nil
+    self:SetEnabled(interactiveHeader and true or false)
+    self.owner = owner
+    self.sortOrder = sortOrder
+    if interactiveHeader then
+        owner:RegisterHeader(self)
+        self:UpdateArrow()
+    else
+        self.Arrow:Hide()
+    end
+end
+function AuctionHouseTableHeaderStringMixin:UpdateArrow()
+    local state = self.owner:GetSortOrderState(self.sortOrder)
+    self:SetArrowState(state)
+end
+function AuctionHouseTableHeaderStringMixin:SetArrowState(state)
+    local S = AuctionHouseSortOrderState
+    self.Arrow:SetShown(state == S.PrimarySorted or state == S.PrimaryReversed)
+    if state == S.PrimarySorted then
+        self.Arrow:SetTexCoord(0, 1, 1, 0)
+    elseif state == S.PrimaryReversed then
+        self.Arrow:SetTexCoord(0, 1, 0, 1)
+    end
+end
+MOCK_TAB.tpl["AuctionHouseTableHeaderStringTemplate"] = {
+    mixin = "AuctionHouseTableHeaderStringMixin",
+    apply = function(f)
+        local arrow = newTexture()
+        arrow.SetShown = function(self, v) self._shown = v and true or false end
+        arrow.SetTexCoord = function(self, ...) self._texCoord = { ... } end
+        f.Arrow = arrow
+        f:SetScript("OnClick", function(self) self:OnClick() end)
+        -- a disabled button swallows the click, as the client's does
+        f.Click = function(self, button)
+            if not self._enabled then return end
+            if self._onclick then self._onclick(self, button or "LeftButton") end
+        end
+    end,
+}
+
+MOCK_TAB.ownerIds, MOCK_TAB.nextOwnerId = {}, 0
+local function ownerId(owner)
+    if type(owner) ~= "table" then return nil end
+    if not MOCK_TAB.ownerIds[owner] then
+        MOCK_TAB.nextOwnerId = MOCK_TAB.nextOwnerId + 1
+        MOCK_TAB.ownerIds[owner] = MOCK_TAB.nextOwnerId
+    end
+    return MOCK_TAB.ownerIds[owner]
+end
+
+local function newColumn(builder)
+    local col = { kind = "AddColumn" }
+    function col:ConstructHeader(kind, template, ...)
+        -- the client's frame types are case-insensitive ("BUTTON"); the mock keys on "Button"
+        local h = CreateFrame(kind:sub(1, 1):upper() .. kind:sub(2):lower(), nil, builder.headerContainer, template)
+        self.headerFrame = h
+        if h.Init then h:Init(...) end
+        h:Show()
+        builder.headers[#builder.headers + 1] = h
+    end
+    function col:ConstructCells(kind, template, ...)
+        self.cellTemplate = template
+        self.cellArgs = { n = select("#", ...), ... }
+    end
+    function col:GetHeaderFrame() return self.headerFrame end
+    function col:SetFixedConstraints(width, padding) self.constraint, self.width, self.padding = "fixed", width, padding end
+    function col:SetFillConstraints(coef, padding) self.constraint, self.fill, self.padding = "fill", coef, padding end
+    function col:SetCellPadding(l, r) self.leftPad, self.rightPad = l, r end
+    return col
+end
+
+-- Blizzard_AuctionHouseTableBuilder.lua:915-964.
+function MOCK_NEW_TABLE_BUILDER(list)
+    local b = { columns = {}, headers = {}, headerContainer = list:GetHeaderContainer() }
+    local noop = function() end
+    function b:AddColumn()
+        local c = newColumn(self)
+        self.columns[#self.columns + 1] = c
+        return c
+    end
+    function b:Reset()
+        for _, h in ipairs(self.headers) do h:Hide() end
+        self.columns, self.headers = {}, {}
+    end
+    function b:SetHeaderContainer(c) self.headerContainer = c end
+    function b:GetColumns() return self.columns end
+    function b:AddColumnInternal(owner, sortOrder, cellTemplate, ...)
+        local column = self:AddColumn()
+        if sortOrder then
+            local headerName = AuctionHouseUtil.GetHeaderNameFromSortOrder(sortOrder)
+            column:ConstructHeader("BUTTON", "AuctionHouseTableHeaderStringTemplate", owner, headerName, sortOrder)
+        end
+        column:ConstructCells("FRAME", cellTemplate, owner, ...)
+        return column
+    end
+    function b:AddUnsortableColumnInternal(owner, headerText, cellTemplate, ...)
+        local column = self:AddColumn()
+        column:ConstructHeader("BUTTON", "AuctionHouseTableHeaderStringTemplate", owner, headerText, nil)
+        column:ConstructCells("FRAME", cellTemplate, owner, ...)
+        return column
+    end
+    function b:AddFixedWidthColumn(owner, padding, width, l, r, sortOrder, cellTemplate, ...)
+        local c = self:AddColumnInternal(owner, sortOrder, cellTemplate, ...)
+        c.kind = "AddFixedWidthColumn"
+        c:SetFixedConstraints(width, padding); c:SetCellPadding(l, r)
+        return c
+    end
+    function b:AddFillColumn(owner, padding, coef, l, r, sortOrder, cellTemplate, ...)
+        local c = self:AddColumnInternal(owner, sortOrder, cellTemplate, ...)
+        c.kind = "AddFillColumn"
+        c:SetFillConstraints(coef, padding); c:SetCellPadding(l, r)
+        return c
+    end
+    function b:AddUnsortableFixedWidthColumn(owner, padding, width, l, r, headerText, cellTemplate, ...)
+        local c = self:AddUnsortableColumnInternal(owner, headerText, cellTemplate, ...)
+        c.kind = "AddUnsortableFixedWidthColumn"
+        c:SetFixedConstraints(width, padding); c:SetCellPadding(l, r)
+        return c
+    end
+    function b:AddUnsortableFillColumn(owner, padding, coef, l, r, headerText, cellTemplate, ...)
+        local c = self:AddUnsortableColumnInternal(owner, headerText, cellTemplate, ...)
+        c.kind = "AddUnsortableFillColumn"
+        c:SetFillConstraints(coef, padding); c:SetCellPadding(l, r)
+        return c
+    end
+    -- layout configuration the real builder takes and the harness does not model
+    return setmetatable(b, { __index = function(_, k)
+        if type(k) == "string" and (k:match("^Set") or k == "Arrange") then return noop end
+        return nil
+    end })
+end
+
+-- The list's columns as the builder holds them now (built, once, on first need), as plain data.
 function MOCK_LIST_LAYOUT(list)
-    local cols = {}
-    if not list or type(list.tableBuilderLayoutFunction) ~= "function" then return cols end
-    local function stub() return setmetatable({}, { __index = function() return function() end end }) end
-    local function rec(kind, unsortable)
-        return function(self, owner, padding, size, leftPad, rightPad, headerOrSort, cellTemplate, ...)
-            local extra = {}
-            for i = 1, select("#", ...) do extra[i] = (select(i, ...)) end
-            cols[#cols + 1] = {
-                kind = kind, headerText = unsortable and headerOrSort or nil,
-                sortOrder = (not unsortable) and headerOrSort or nil,
-                cellTemplate = cellTemplate, extra = extra, padding = padding, size = size,
-                leftPad = leftPad, rightPad = rightPad,
-            }
-            return stub()
+    local out = {}
+    if not list or type(list.tableBuilderLayoutFunction) ~= "function" then return out end
+    list:UpdateTableBuilderLayout()
+    local tab = MOCK_FRAME_BY_NAME("AuctionFlipperTab")
+    for i, c in ipairs(list.tableBuilder.columns) do
+        local h = c.headerFrame
+        local extra = {}
+        local args = c.cellArgs or { n = 0 }
+        for j = 2, args.n do extra[j - 1] = args[j] end
+        local owner = h and h.owner
+        out[i] = {
+            kind = c.kind, constraint = c.constraint, padding = c.padding, size = c.width,
+            leftPad = c.leftPad, rightPad = c.rightPad, cellTemplate = c.cellTemplate, extra = extra,
+            headerText = h and h:GetText() or nil, sortOrder = h and h.sortOrder or nil,
+            ownerId = ownerId(owner), cellOwnerId = ownerId(args[1]),
+            ownerIsTab = owner ~= nil and tab ~= nil and rawequal(owner, tab),
+        }
+    end
+    return out
+end
+
+-- Each column's header as a client user sees it: its text, whether it takes a click, its arrow.
+function MOCK_LIST_HEADERS(list)
+    local out = {}
+    if not list or type(list.tableBuilderLayoutFunction) ~= "function" then return out end
+    list:UpdateTableBuilderLayout()
+    for i, c in ipairs(list.tableBuilder.columns) do
+        local h = c.headerFrame
+        local arrow = "none"
+        if h.Arrow:IsShown() then
+            local tc = h.Arrow._texCoord
+            arrow = (tc and tc[3] == 1 and tc[4] == 0) and "sorted" or "reversed"
+        end
+        out[i] = { headerText = h:GetText(), enabled = h:IsEnabled() and true or false, arrow = arrow,
+                   ownerId = ownerId(h.owner), sortOrder = h.sortOrder }
+    end
+    return out
+end
+
+-- The header whose text is `text`: its registered click (inert while disabled).
+function MOCK_LIST_HEADER_CLICK(list, text)
+    list:UpdateTableBuilderLayout()
+    for _, c in ipairs(list.tableBuilder.columns) do
+        local h = c.headerFrame
+        if h and h:GetText() == text then
+            local fired = h._enabled and true or false
+            h:Click(h)
+            return fired
         end
     end
-    local tb = {
-        AddUnsortableFixedWidthColumn = rec("AddUnsortableFixedWidthColumn", true),
-        AddUnsortableFillColumn = rec("AddUnsortableFillColumn", true),
-        AddFixedWidthColumn = rec("AddFixedWidthColumn", false),
-        AddFillColumn = rec("AddFillColumn", false),
-        Reset = function() end, SetTableWidth = function() end, Arrange = function() end,
-        SetColumnHeaderOverlap = function() end, SetHeaderContainer = function() end,
-    }
-    list.tableBuilderLayoutFunction(tb)
-    return cols
+    return nil
+end
+
+-- What the tab's owner of a list hands the cells and headers (Blizzard's cells ask their owner
+-- for `GetAuctionHouseFrame`, its headers for RegisterHeader/SetSortOrder/GetSortOrderState).
+function MOCK_LIST_OWNER_CONTRACT(list)
+    list:UpdateTableBuilderLayout()
+    local out = {}
+    for i, c in ipairs(list.tableBuilder.columns) do
+        local owner = c.headerFrame and c.headerFrame.owner
+        local function isFn(k) return type(owner) == "table" and type(owner[k]) == "function" end
+        out[i] = {
+            registerHeader = isFn("RegisterHeader"), setSortOrder = isFn("SetSortOrder"),
+            getSortOrderState = isFn("GetSortOrderState"), getAuctionHouseFrame = isFn("GetAuctionHouseFrame"),
+            frameOk = isFn("GetAuctionHouseFrame") and rawequal(owner:GetAuctionHouseFrame(), AuctionHouseFrame) or false,
+        }
+    end
+    return out
+end
+
+-- A /reload-less repaint of the layout, as `SetTableBuilderLayout` does on a shown list.
+function MOCK_LIST_REBUILD(list)
+    list._layoutDirty = true
+    list:UpdateTableBuilderLayout()
 end
 
 -- A Blizzard line's left click: SetSelectedEntry(rowData), but only on an enabled line
@@ -998,6 +1233,67 @@ def list_columns(a: Addon, which: str = "flips") -> list:
     for c in cols:
         c["extra"] = _rows(c.get("extra"))
     return cols
+
+
+def list_headers(a: Addon, which: str = "flips") -> list:
+    """Each column's header as the client shows it, in order: `{"headerText", "enabled",
+    "arrow" (None | "sorted" | "reversed": Blizzard's arrow shown for PrimarySorted /
+    PrimaryReversed only), "owner_id" (one id per distinct sort owner), "sortOrder"}`."""
+    lst = _list(a, which)
+    if lst is None:
+        return []
+    out = []
+    for h in _rows(_to_py(a.g.MOCK_LIST_HEADERS(lst))):
+        out.append({"headerText": h.get("headerText"), "enabled": bool(h.get("enabled")),
+                    "arrow": None if h.get("arrow") == "none" else h.get("arrow"),
+                    "owner_id": h.get("ownerId"), "sortOrder": h.get("sortOrder")})
+    return out
+
+
+def header_click(a: Addon, which: str, text: str, *, allow_disabled: bool = False) -> bool:
+    """Click the column header reading `text`: its registered OnClick (the header mixin's
+    `owner:SetSortOrder(sortOrder)` then its own arrow update). A disabled header swallows the
+    click, as the client's does; unless `allow_disabled`, this asserts the header is enabled."""
+    lst = _list(a, which)
+    assert lst is not None, f"the {which} list was never created"
+    fired = a.g.MOCK_LIST_HEADER_CLICK(lst, text)
+    assert fired is not None, f"no {text!r} header on the {which} list"
+    if not allow_disabled:
+        assert fired, f"the {text!r} header on the {which} list is disabled"
+    return bool(fired)
+
+
+def rows_order(a: Addon, which: str = "flips") -> list:
+    """The list's row keys, in list order."""
+    return [e["rowKey"] for e in list_entries(a, which)]
+
+
+def frame_shown(a: Addon, name: str):
+    """Is the named frame shown (`IsShown`)? `name` is a frame's global name, or `"tab.<field>"` for
+    a FontString held on the tab (`stateText`, ...). `None` when it does not exist."""
+    if name.startswith("tab."):
+        t = tab_frame(a)
+        v = None if t is None else a.g.rawget(t, name[4:])
+        return None if lua_type(v) != "table" or a.g.getmetatable(v) is not None and a.lua.eval(
+            "function(v) local mt = getmetatable(v); return mt ~= nil and mt.__call ~= nil end")(v) else bool(v.IsShown(v))
+    f = frame(a, name)
+    return None if f is None else bool(f.IsShown(f))
+
+
+def rebuild_list_layout(a: Addon, which: str) -> None:
+    """Run the list's layout function again on a fresh builder (what `SetTableBuilderLayout`
+    does on a shown list): the headers are rebuilt and re-read their sort state."""
+    lst = _list(a, which)
+    assert lst is not None
+    a.g.MOCK_LIST_REBUILD(lst)
+
+
+def owner_contract(a: Addon, which: str) -> list:
+    """Per column: what the header's owner provides (`registerHeader`, `setSortOrder`,
+    `getSortOrderState`, `getAuctionHouseFrame`) and whether its `GetAuctionHouseFrame()` answers
+    the auction house frame (`frameOk`)."""
+    lst = _list(a, which)
+    return _rows(_to_py(a.g.MOCK_LIST_OWNER_CONTRACT(lst))) if lst is not None else []
 
 
 def list_click(a: Addon, which: str, i: int) -> bool:

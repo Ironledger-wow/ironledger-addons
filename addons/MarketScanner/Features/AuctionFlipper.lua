@@ -604,6 +604,9 @@ local CLICK_A_FLIP = "Click a flip to see its auctions."
 local PANE_FLIPS, PANE_UNAFFORDABLE = 1, 2
 
 local tab, flipsList, unaffList, auctionsList = nil, nil, nil, nil
+-- Defined further down (they need the selection and repaint helpers); the sort owners'
+-- header clicks reach them from here.
+local syncModernSelection, sortBoardList
 local flipsMiniTab, unaffMiniTab = nil, nil
 -- Which of the two left lists is showing (a PANE_ constant): the operator's own choice, kept
 -- across every board refresh.
@@ -801,6 +804,62 @@ end
 local function flipRows() return AuctionFlipper.candidates or {} end
 local function unaffordableRows() return AuctionFlipper.unaffordable or {} end
 
+-- ADR 0617 -- the sortable columns of each left list, by the entry field each shows. The list
+-- names are the keys of `AuctionFlipperDB.sort`.
+local LIST_FLIPS, LIST_CANT_AFFORD = "flips", "cantAfford"
+local SORT_COLUMNS = {
+    [LIST_FLIPS] = { name = true, profitPerRun = true, totalProfit = true },
+    [LIST_CANT_AFFORD] = { name = true, totalProfit = true, goldShort = true },
+}
+
+-- A row's first-seen position in its scan (a put-back row has none: it sorts after every
+-- scanned row).
+local scanSeq = setmetatable({}, { __mode = "k" })
+
+-- A remembered partly bought row's keys from before the take (ADR 0616 D4, 0617 D3): total
+-- profit, profit per run and gold short. Reset at each Stage(); a header click reads them too,
+-- so a click and a restage place the row alike.
+local function weakTable() return setmetatable({}, { __mode = "k" }) end
+local preTotal, preRun, preShort = weakTable(), weakTable(), weakTable()
+
+-- The list's saved sort, `column, reverse`, or nil when nothing valid is saved for it: the
+-- saved value is read where it is used and never rewritten here, so an unusable one stays as
+-- it is until the list's next header click (ADR 0617 D4).
+local function savedSort(which)
+    local all = type(AuctionFlipperDB) == "table" and AuctionFlipperDB.sort or nil
+    local s = type(all) == "table" and all[which] or nil
+    if type(s) ~= "table" then return nil end
+    if type(s.column) ~= "string" or not SORT_COLUMNS[which][s.column] then return nil end
+    if type(s.reverse) ~= "boolean" then return nil end
+    return s.column, s.reverse
+end
+
+-- Sort `rows` in place: the chosen column first (money columns highest first, Name A to Z,
+-- each reversed when `reverse`), then the list's default keys, always highest first, then scan
+-- order (ADR 0617 D2). `keyOf[column](row)` is the column's key; `defaults` its default keys.
+local function sortBoardRows(rows, column, reverse, keyOf, defaults)
+    local pos = {}
+    for i, row in ipairs(rows) do pos[row] = i end
+    local function seqOf(row) return scanSeq[row] or (1e9 + pos[row]) end
+    local chosen = column and keyOf[column]
+    table.sort(rows, function(x, y)
+        if chosen then
+            local kx, ky = chosen(x), chosen(y)
+            if kx ~= ky then
+                if (column == "name") ~= (reverse == true) then return kx < ky end
+                return kx > ky
+            end
+        end
+        for _, key in ipairs(defaults) do
+            local kx, ky = key(x), key(y)
+            if kx ~= ky then return kx > ky end
+        end
+        return seqOf(x) < seqOf(y)
+    end)
+end
+
+local function plainRowName(c) return string.lower(c.name or "") end
+
 -- The data provider Blizzard's list reads (`SetDataProvider`): the board rows themselves, no
 -- cap, with `emptyMessage` as the text the list shows while it has none.
 local function setBoardProvider(list, rowsOf, emptyMessage)
@@ -817,17 +876,56 @@ local function setBoardProvider(list, rowsOf, emptyMessage)
         function() return true end)
 end
 
+-- ADR 0617 D1 -- a left list's sort owner: the object Blizzard's header buttons call
+-- (`Blizzard_AuctionHouseTableBuilder.lua:877-913`). A header click asks it to sort, its arrow
+-- reads the state in force from it, and Blizzard's cells ask it for the auction house frame.
+local function makeSortOwner(which)
+    local owner = { headers = {} }
+    function owner:RegisterHeader(header)
+        for _, h in ipairs(self.headers) do
+            if h == header then return end
+        end
+        self.headers[#self.headers + 1] = header
+    end
+    function owner:GetSortOrderState(token)
+        local column, reverse = savedSort(which)
+        if column ~= nil and column == token then
+            return reverse and AuctionHouseSortOrderState.PrimaryReversed
+                or AuctionHouseSortOrderState.PrimarySorted
+        end
+        return AuctionHouseSortOrderState.None
+    end
+    function owner:SetSortOrder(token) sortBoardList(which, token) end
+    function owner:GetAuctionHouseFrame() return AuctionHouseFrame end
+    return owner
+end
+
+-- A column whose header carries OUR text and a sort token. Blizzard's own `AddFixedWidthColumn`
+-- takes the header text from the client's sort order names, which know nothing of ours and
+-- would leave it blank (`AddColumnInternal`, `Blizzard_AuctionHouseTableBuilder.lua:915-924`),
+-- so the column is built the way it builds one, with the text and token given directly.
+local function addSortableColumn(tableBuilder, owner, header, token, cellTemplate, field)
+    local column = tableBuilder:AddColumn()
+    column:ConstructHeader("BUTTON", "AuctionHouseTableHeaderStringTemplate", owner, header, token)
+    column:ConstructCells("FRAME", cellTemplate, owner, field)
+    return column
+end
+
 -- The layout function Blizzard's list builds its columns from (`SetTableBuilderLayout`): the
--- row's name fills the pane, then its money columns, each `{header, field}`.
+-- row's name fills the pane, then its money columns, each `{header, field}`; every header sorts
+-- its list by that field.
 local function boardLayout(list, owner, moneyColumns)
     return function(tableBuilder)
         tableBuilder:SetColumnHeaderOverlap(2)
         tableBuilder:SetHeaderContainer(list:GetHeaderContainer())
-        tableBuilder:AddUnsortableFillColumn(owner, 0, 1.0, CELL_PADDING, 0, "Name",
-            NAME_CELL_TEMPLATE, "name")
+        local name = addSortableColumn(tableBuilder, owner, "Name", "name", NAME_CELL_TEMPLATE, "name")
+        name:SetFillConstraints(1.0, 0)
+        name:SetCellPadding(CELL_PADDING, 0)
         for _, col in ipairs(moneyColumns) do
-            tableBuilder:AddUnsortableFixedWidthColumn(owner, 0, MONEY_COLUMN_WIDTH, CELL_PADDING,
-                0, col[1], MONEY_CELL_TEMPLATE, col[2])
+            local column = addSortableColumn(tableBuilder, owner, col[1], col[2],
+                MONEY_CELL_TEMPLATE, col[2])
+            column:SetFixedConstraints(MONEY_COLUMN_WIDTH, 0)
+            column:SetCellPadding(CELL_PADDING, 0)
         end
     end
 end
@@ -906,11 +1004,21 @@ local function showLeftPane(which)
         PanelTemplates_SelectTab(flipsMiniTab)
         PanelTemplates_DeselectTab(unaffMiniTab)
         unaffList:Hide()
+        unaffList:SetPoint("RIGHT", tab, "CENTER", 0, 0)
+        tab.stateText:SetPoint("RIGHT", tab.buyButton, "LEFT", -TAB_GAP, 0)
         flipsList:Show()
+        auctionsList:Show()
+        tab.buyButton:Show()
     else
+        -- ADR 0617 D5 -- the Can't afford list stands alone across the tab: the auctions
+        -- list and Buy go, and the state line reaches the tab's right edge.
         PanelTemplates_SelectTab(unaffMiniTab)
         PanelTemplates_DeselectTab(flipsMiniTab)
         flipsList:Hide()
+        auctionsList:Hide()
+        tab.buyButton:Hide()
+        unaffList:SetPoint("RIGHT", tab, "RIGHT", 0, 0)
+        tab.stateText:SetPoint("RIGHT", tab, "RIGHT", 0, 0)
         unaffList:Show()
     end
 end
@@ -992,7 +1100,9 @@ local function buildTab()
     unaffList = CreateFrame("Frame", "AuctionFlipperCantAffordList", tab, "AuctionHouseItemListTemplate")
     placeLeftList(unaffList)
     setBoardProvider(unaffList, unaffordableRows, "")
-    unaffList:SetTableBuilderLayout(boardLayout(unaffList, tab, { { "Gold short", "goldShort" } }))
+    tab.cantAffordSortOwner = makeSortOwner(LIST_CANT_AFFORD)
+    unaffList:SetTableBuilderLayout(boardLayout(unaffList, tab.cantAffordSortOwner,
+        { { "Total profit", "totalProfit" }, { "Gold short", "goldShort" } }))
 
     -- ADR 0613 D3 -- the flips list: Blizzard's Browse list itself. A left click on one of
     -- its lines is the row click, and the line Blizzard highlights is the flipper's selected
@@ -1000,7 +1110,8 @@ local function buildTab()
     flipsList = CreateFrame("Frame", "AuctionFlipperFlipsList", tab, "AuctionHouseItemListTemplate")
     placeLeftList(flipsList)
     setBoardProvider(flipsList, flipRows, NO_FLIP_MESSAGE)
-    flipsList:SetTableBuilderLayout(boardLayout(flipsList, tab,
+    tab.flipsSortOwner = makeSortOwner(LIST_FLIPS)
+    flipsList:SetTableBuilderLayout(boardLayout(flipsList, tab.flipsSortOwner,
         { { "Profit / run", "profitPerRun" }, { "Total profit", "totalProfit" } }))
     flipsList:SetSelectionCallback(function(rowData)
         local idx = boardIndexOf(rowData.rowKey)
@@ -1944,7 +2055,7 @@ end
 -- ADR 0607 D6 -- the modern arm's selection is a ROW KEY (`modern.selectedKey`); the board
 -- index `AuctionFlipper.selectedIndex` is derived from it, so it keeps naming the same row
 -- when a purchase or a removal shifts the board, and drops with the row.
-local function syncModernSelection()
+syncModernSelection = function()
     AuctionFlipper.selectedIndex = nil
     if modern.selectedKey == nil then return end
     for idx, row in ipairs(AuctionFlipper.candidates or {}) do
@@ -1959,6 +2070,54 @@ end
 local function setModernSelection(rowKey)
     modern.selectedKey = rowKey
     syncModernSelection()
+end
+
+-- ADR 0617 D2/D3 -- sort one left list's rows in place, by the saved column (or `column`
+-- when given) first, then the list's default keys; the one builder a click and Stage() share.
+-- Profit per run reads the gold at `money`, except a remembered row's stored pre-take value.
+local function sortListRows(which, rows, column, reverse, money)
+    if which == LIST_FLIPS then
+        local runOf, totalOf = {}, {}
+        for _, c in ipairs(rows) do
+            runOf[c] = preRun[c] or profitPerRun(c, money)
+            totalOf[c] = preTotal[c] or c.totalMargin or c.listingMargin
+        end
+        sortBoardRows(rows, column, reverse, {
+            name = plainRowName,
+            profitPerRun = function(c) return runOf[c] end,
+            totalProfit = function(c) return totalOf[c] end,
+        }, { function(c) return runOf[c] end, function(c) return totalOf[c] end })
+    else
+        local function total(c) return preTotal[c] or c.totalMargin end
+        sortBoardRows(rows, column, reverse, {
+            name = plainRowName,
+            totalProfit = total,
+            goldShort = function(c) return preShort[c] or c.goldShort end,
+        }, { total })
+    end
+end
+
+-- ADR 0617 D1 -- a header click: the list's own sort changes to `column` (the same column again
+-- reverses it), is saved, and only that list's rows move; the selection follows its row.
+sortBoardList = function(which, column)
+    local current, reverse = savedSort(which)
+    local nextReverse = (current == column) and not reverse or false
+    if type(AuctionFlipperDB) ~= "table" then AuctionFlipperDB = {} end
+    if type(AuctionFlipperDB.sort) ~= "table" then AuctionFlipperDB.sort = {} end
+    AuctionFlipperDB.sort[which] = { column = column, reverse = nextReverse }
+
+    if which == LIST_FLIPS then
+        sortListRows(which, flipRows(), column, nextReverse, GetMoney and GetMoney() or 0)
+        syncModernSelection()
+    else
+        sortListRows(which, unaffordableRows(), column, nextReverse)
+    end
+
+    if tab then
+        local owner = (which == LIST_FLIPS) and tab.flipsSortOwner or tab.cantAffordSortOwner
+        for _, header in ipairs(owner.headers) do header:UpdateArrow() end
+        ((which == LIST_FLIPS) and flipsList or unaffList):RefreshScrollFrame()
+    end
 end
 
 -- armSelection() (ADR 0318 D1/D8/D9) -- the ONE place selectedIndex/searchRefused/
@@ -3195,11 +3354,10 @@ function AuctionFlipper.Stage(quiet)
 
     local money = GetMoney and GetMoney() or 0
     local staged = {}
-    local sortMargin, runKey = {}, {}   -- ADR 0616 D4: pre-take keys of a remembered partly bought row
-    local stagedSeq = {}   -- ADR 0607 I3: equal total margins keep first-seen order
+    preTotal, preRun, preShort = weakTable(), weakTable(), weakTable()
     -- ADR 0472 -- the "Can't afford" rows, their sort keys and first-seen catalog order
     -- (R3: equal totals keep scan order), all from this same pass and the same `money`.
-    local unaffordable, unaffordSort, unaffordSeq = {}, {}, {}
+    local unaffordable = {}
     -- ADR 0323 R6 -- the summary line's raw counts, tallied in this SAME pass (never a
     -- second walk over the catalog): every listing the latest scan actually holds for
     -- an item, and how many distinct items hold at least one.
@@ -3249,10 +3407,10 @@ function AuctionFlipper.Stage(quiet)
                             for _, group in ipairs(splitRowsByKey(itemRows)) do
                                 local row = applyRememberedVerdicts(
                                     groupItemRowsForModernBoard(group), group[1].rowKey,
-                                    rememberedGone, rememberedBought, sortMargin, runKey, money)
+                                    rememberedGone, rememberedBought, preTotal, preRun, money)
                                 if row then
                                     staged[#staged + 1] = row
-                                    stagedSeq[row] = #staged
+                                    scanSeq[row] = #staged
                                 end
                             end
                         else
@@ -3268,13 +3426,20 @@ function AuctionFlipper.Stage(quiet)
                         -- built as a flips row is, with the same remembered verdicts.
                         for _, group in ipairs(splitRowsByKey(shortRows or {})) do
                             unaffordableCount = unaffordableCount + 1
+                            local built = groupItemRowsForModernBoard(group)
+                            -- ADR 0617 D3 -- a partly bought row keeps its gold short from
+                            -- before the remembered take, as it keeps its total profit.
+                            local preTake = cheapestHeldListing(built)
                             local row = applyRememberedVerdicts(
-                                groupItemRowsForModernBoard(group), group[1].rowKey,
-                                rememberedGone, rememberedBought, unaffordSort)
+                                built, group[1].rowKey,
+                                rememberedGone, rememberedBought, preTotal)
                             if row then
+                                if preTake and preTotal[row] ~= nil then
+                                    preShort[row] = preTake.buyoutTotal - money
+                                end
                                 row.goldShort = cheapestHeldListing(row).buyoutTotal - money
                                 unaffordable[#unaffordable + 1] = row
-                                unaffordSeq[row] = #unaffordable
+                                scanSeq[row] = #unaffordable
                             end
                         end
                     elseif reason == "unaffordable" then
@@ -3291,25 +3456,12 @@ function AuctionFlipper.Stage(quiet)
     if C_AuctionHouse then
         for _, c in ipairs(staged) do resolveItemKind(c) end
     end
-    local runOf, totalOf = {}, {}
-    for _, c in ipairs(staged) do
-        runOf[c] = runKey[c] or profitPerRun(c, money)
-        totalOf[c] = sortMargin[c] or c.totalMargin or c.listingMargin
-    end
-    table.sort(staged, function(x, y)
-        if runOf[x] ~= runOf[y] then return runOf[x] > runOf[y] end
-        if totalOf[x] ~= totalOf[y] then return totalOf[x] > totalOf[y] end
-        return (stagedSeq[x] or 0) < (stagedSeq[y] or 0)
-    end)
+    -- ADR 0617 D2/D3 -- the saved column (if any) first, the default keys after it.
+    local column, reverse = savedSort(LIST_FLIPS)
+    sortListRows(LIST_FLIPS, staged, column, reverse, money)
     AuctionFlipper.candidates = staged
-    table.sort(unaffordable, function(x, y)
-        local kx = unaffordSort[x] or x.totalMargin
-        local ky = unaffordSort[y] or y.totalMargin
-        if kx ~= ky then
-            return kx > ky
-        end
-        return unaffordSeq[x] < unaffordSeq[y]
-    end)
+    column, reverse = savedSort(LIST_CANT_AFFORD)
+    sortListRows(LIST_CANT_AFFORD, unaffordable, column, reverse, money)
     AuctionFlipper.unaffordable = unaffordable
 
     addMessage(string.format(
