@@ -192,7 +192,44 @@ end
 MOCK_TAB.tpl["AuctionHouseItemListTemplate"] = { apply = applyItemList }
 MOCK_TAB.tpl["AuctionHouseFrameDisplayModeTabTemplate"] = {}
 MOCK_TAB.tpl["UIPanelButtonTemplate"] = {}
-MOCK_TAB.tpl["AuctionHouseTableCellItemDisplayTemplate"] = {}
+-- Blizzard_AuctionHouseTableBuilder.xml:124-170 and .lua:24-72, 687-735: the item display cell is
+-- a Frame holding the textures `Icon` and `IconBorder` and the FontStrings `Text` and `ExtraInfo`,
+-- its mixin deriving from `AuctionHouseTableCellItemKeyMixin`, whose own `Populate` fills the cell
+-- in from `C_AuctionHouse.GetItemKeyInfo(rowData.itemKey)`. `HandleItemNameTruncation` is the
+-- OnShow/OnSizeChanged script. The Icon records every `SetTexture` argument and its shown state;
+-- any other call on a texture (colour, vertex colour, alpha ...) is a recorded style call.
+local function newTexture()
+    local t = { _shown = true, _texCalls = {} }
+    t.SetTexture = function(self, v) self._texCalls[#self._texCalls + 1] = { v } end
+    t.Show = function(self) self._shown = true end
+    t.Hide = function(self) self._shown = false end
+    t.IsShown = function(self) return self._shown end
+    return setmetatable(t, { __index = function(_, m)
+        if type(m) == "string" and m:match("^Set") then
+            return function(self, ...)
+                MOCK_TAB.styleLog[#MOCK_TAB.styleLog + 1] = { frame = self, method = m }
+            end
+        end
+    end })
+end
+AuctionHouseTableCellItemKeyMixin = {}
+function AuctionHouseTableCellItemKeyMixin:Populate(rowData, dataIndex)
+    self.rowData = rowData
+    local info = C_AuctionHouse.GetItemKeyInfo(rowData.itemKey)
+    if info then self.Text:SetText(tostring(info.itemName)) else self.Text:SetText("") end
+end
+AuctionHouseTableCellItemDisplayMixin = CreateFromMixins and CreateFromMixins(AuctionHouseTableCellItemKeyMixin) or {}
+for k, v in pairs(AuctionHouseTableCellItemKeyMixin) do AuctionHouseTableCellItemDisplayMixin[k] = v end
+function AuctionHouseTableCellItemDisplayMixin:HandleItemNameTruncation() end
+MOCK_TAB.tpl["AuctionHouseTableCellItemDisplayTemplate"] = {
+    mixin = "AuctionHouseTableCellItemDisplayMixin",
+    apply = function(f)
+        f.Icon = newTexture()
+        f.IconBorder = newTexture()
+        f.Text = f:CreateFontString()
+        f.ExtraInfo = f:CreateFontString()
+    end,
+}
 MOCK_TAB.tpl["AuctionHouseTableCellQuantityTemplate"] = {}
 -- Blizzard_AuctionHouseUI/Shared/Blizzard_AuctionHouseTableBuilder.xml: a text cell is a Frame
 -- holding one FontString child `Text` (parentKey), no mixin of its own.
@@ -549,6 +586,46 @@ function MOCK_CELL_TEXT(template, field, rowData)
     local text = rawget(cell, "Text")
     return { text = (type(text) == "table" and rawget(text, "_text")) or nil,
              styleCalls = #MOCK_TAB.styleLog - before }
+end
+
+-- A persistent cell, so a spec can repopulate it as the list does on a repaint.
+MOCK_TAB.cells = {}
+function MOCK_CELL_MAKE(template, field)
+    local cell = CreateFrame("Frame", nil, nil, template)
+    cell:Init({}, field)
+    MOCK_TAB.cells[#MOCK_TAB.cells + 1] = cell
+    return #MOCK_TAB.cells
+end
+-- Populate; answers how many times `C_AuctionHouse.GetItemKeyInfo` was called by it.
+function MOCK_CELL_POPULATE(id, rowData)
+    local cell = MOCK_TAB.cells[id]
+    local calls = 0
+    local base = C_AuctionHouse and C_AuctionHouse.GetItemKeyInfo
+    if C_AuctionHouse then
+        C_AuctionHouse.GetItemKeyInfo = function(...) calls = calls + 1; return base and base(...) end
+    end
+    cell:Populate(rowData)
+    if C_AuctionHouse then C_AuctionHouse.GetItemKeyInfo = base end
+    return calls
+end
+function MOCK_CELL_STATE(id)
+    local cell = MOCK_TAB.cells[id]
+    local text = rawget(cell, "Text")
+    local icon = rawget(cell, "Icon")
+    local out = { text = type(text) == "table" and rawget(text, "_text") or nil, hasIcon = icon ~= nil }
+    if icon then
+        out.shown = icon:IsShown() and true or false
+        local calls = {}
+        for i, c in ipairs(icon._texCalls) do calls[i] = c[1] end
+        out.textures = calls
+    end
+    local n = 0
+    for _, e in ipairs(MOCK_TAB.styleLog) do
+        if rawequal(rawget(e.frame, "_parent") or e.frame, cell) or rawequal(e.frame, cell.Icon)
+           or rawequal(e.frame, cell.Text) then n = n + 1 end
+    end
+    out.styleCalls = n
+    return out
 end
 
 -- ── anchors and sizes ────────────────────────────────────────────────────────────────────────
@@ -913,6 +990,23 @@ def cell_style_calls(a: Addon, template: str, field: str, row_data: dict) -> int
     populating that cell made."""
     raw = _to_py(a.g.MOCK_CELL_TEXT(template, field, a._py_to_lua(row_data)))
     return int(raw.get("styleCalls", 0)) if isinstance(raw, dict) else 0
+
+
+class NameCell:
+    """A cell made from a registered template, `Init(owner, field)`-ed once, repopulated at will."""
+
+    def __init__(self, a: Addon, template: str, field: str):
+        self._a = a
+        self._id = a.g.MOCK_CELL_MAKE(template, field)
+
+    def populate(self, row_data: dict) -> int:
+        """`Populate(row_data)`; answers how many times `C_AuctionHouse.GetItemKeyInfo` ran."""
+        return int(self._a.g.MOCK_CELL_POPULATE(self._id, self._a._py_to_lua(row_data)))
+
+    def state(self) -> dict:
+        raw = _to_py(self._a.g.MOCK_CELL_STATE(self._id))
+        raw["textures"] = _rows(raw.get("textures"))
+        return raw
 
 
 def set_quality_colour(a: Addon, quality: int, hex_argb: str) -> None:

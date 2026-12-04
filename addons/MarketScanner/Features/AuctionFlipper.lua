@@ -624,17 +624,40 @@ function AuctionFlipperMoneyCellMixin:Populate(rowData)
     self.MoneyDisplay:SetAmount(rowData[self.field])
 end
 
--- A text cell (`AuctionHouseTableCellTextTemplate`, whose FontString child is `Text`) that
--- shows one field of the row as it stands.
-AuctionFlipperNameCellMixin = {}
+-- Items a name has asked the client to load, each asked once; GET_ITEM_INFO_RECEIVED repaints
+-- the left lists (`onItemInfoReceived`) and clears the entry.
+local qualityPending = {}
 
-function AuctionFlipperNameCellMixin:Init(owner, field)
+local function requestItemLoad(itemID)
+    if not qualityPending[itemID] and C_Item.RequestLoadItemDataByID then
+        qualityPending[itemID] = true
+        C_Item.RequestLoadItemDataByID(itemID)
+    end
+end
+
+-- A cell sharing the field it shows (the profit cell takes this Init too).
+local function initFieldCell(self, owner, field)
     self.owner = owner
     self.field = field
 end
 
+-- The name cell: `AuctionHouseTableCellItemDisplayTemplate` (`Icon`, `Text`;
+-- `Blizzard_AuctionHouseTableBuilder.xml:124-170`) showing the row's name and the item's icon.
+-- Blizzard's own `Populate` (`Blizzard_AuctionHouseTableBuilder.lua:687-735`) fills in from an
+-- item key through `GetItemKeyInfo`, which a row of ours must not trigger, so we write only
+-- `Text` and `Icon`. An icon the client has not loaded stays hidden and is requested once.
+AuctionFlipperNameCellMixin = { Init = initFieldCell }
+
 function AuctionFlipperNameCellMixin:Populate(rowData)
     self.Text:SetText(rowData[self.field])
+    local icon = C_Item.GetItemIconByID(rowData.itemKey.itemID)
+    if icon then
+        self.Icon:SetTexture(icon)
+        self.Icon:Show()
+    else
+        self.Icon:Hide()
+        requestItemLoad(rowData.itemKey.itemID)
+    end
 end
 
 -- ADR 0615 D4 -- a profit in Blizzard's own colour objects (`SharedColorConstants.lua`): green
@@ -648,7 +671,7 @@ local function profitText(copper)
 end
 
 -- Takes its field the way the name cell does.
-AuctionFlipperProfitCellMixin = { Init = AuctionFlipperNameCellMixin.Init }
+AuctionFlipperProfitCellMixin = { Init = initFieldCell }
 
 function AuctionFlipperProfitCellMixin:Populate(rowData)
     self.Text:SetText(profitText(rowData[self.field]))
@@ -661,8 +684,6 @@ end
 -- loaded yet (seen in game after a /reload: every name painted white and stayed so) asks the
 -- client for the item (`C_Item.RequestLoadItemDataByID`); its GET_ITEM_INFO_RECEIVED repaints
 -- the left lists (`onItemInfoReceived`), so the name comes back in colour.
-local qualityPending = {}
-
 local function boardName(c)
     local name = c.name or ""
     if itemKind[c.itemId] ~= true and type(c.itemLevel) == "number" and c.itemLevel > 0 then
@@ -670,10 +691,7 @@ local function boardName(c)
     end
     local quality = C_Item.GetItemQualityByID(c.itemId)
     if quality == nil then quality = select(3, C_Item.GetItemInfo(c.itemId)) end
-    if quality == nil and not qualityPending[c.itemId] and C_Item.RequestLoadItemDataByID then
-        qualityPending[c.itemId] = true
-        C_Item.RequestLoadItemDataByID(c.itemId)
-    end
+    if quality == nil then requestItemLoad(c.itemId) end
     local color = quality and ITEM_QUALITY_COLORS[quality]
     if color then return color.hex .. name .. "|r" end
     return name
