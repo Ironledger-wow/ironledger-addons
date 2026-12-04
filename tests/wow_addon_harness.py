@@ -1175,10 +1175,10 @@ function MOCK_GET_REPLICATE_ITEM_INFO_CALL_COUNT() return MOCK.getReplicateItemI
 -- `forever_beta_1.60.1.69913_ledger_pass.json` (`auction.commodity_purchase`,
 -- `auction.item_buyout`, `auction.post.GetOwnedAuctionInfo_row`).
 MOCK.aucThrottleReady = true
-MOCK.aucItemKeyLevel = {}              -- itemID -> itemLevel MakeItemKey should answer
 MOCK.aucSearchCalls = {}               -- recorded SendSearchQuery(itemKey, sorts, separateOwnerItems)
 MOCK.aucCommoditySearchResults = {}    -- itemID -> 1-indexed array of result tables
 MOCK.aucItemSearchResults = {}         -- itemID -> 1-indexed array of result tables
+MOCK.aucItemSearchResultsByKey = {}    -- "id:level:suffix" -> 1-indexed array (ADR 0607 H3)
 MOCK.aucStartCalls = {}                -- recorded StartCommoditiesPurchase(itemID, quantity, unitPrice)
 MOCK.aucConfirmCalls = {}              -- recorded ConfirmCommoditiesPurchase(itemID, quantity)
 MOCK.aucCancelCalls = 0                -- CancelCommoditiesPurchase() takes no args (measured)
@@ -1197,9 +1197,12 @@ MOCK.aucTimeLeftBandInfo = {
     [3] = { 43200, nil },     -- UNMEASURED default: VeryLong (unbounded)
 }
 
-C_AuctionHouse.MakeItemKey = function(itemID)
-    return { itemID = itemID, itemSuffix = 0,
-             itemLevel = MOCK.aucItemKeyLevel[itemID] or 1, battlePetSpeciesID = 0 }
+-- ADR 0607 H1: the real `MakeItemKey(itemID, itemLevel, itemSuffix, battlePetSpeciesID)` answers
+-- all four fields, each defaulting to 0 (AuctionHouseDocumentation.lua:825-827). The old mock
+-- answered itemLevel 1 for a bare `MakeItemKey(id)`, the lie that let the 0607 bug pass every spec.
+C_AuctionHouse.MakeItemKey = function(itemID, itemLevel, itemSuffix, battlePetSpeciesID)
+    return { itemID = itemID, itemLevel = itemLevel or 0, itemSuffix = itemSuffix or 0,
+             battlePetSpeciesID = battlePetSpeciesID or 0 }
 end
 C_AuctionHouse.IsThrottledMessageSystemReady = function() return MOCK.aucThrottleReady end
 C_AuctionHouse.SendSearchQuery = function(itemKey, sorts, separateOwnerItems)
@@ -1221,12 +1224,22 @@ local function _itemKeyId(itemKey)
     if type(itemKey) == "table" then return itemKey.itemID end
     return itemKey
 end
+-- ADR 0607 H3: a table key looks up its full "id:level:suffix" rows first, then falls back to the
+-- item-id table every pre-0607 spec stages.
+local function _itemSearchRows(itemKey)
+    if type(itemKey) == "table" then
+        local full = MOCK.aucItemSearchResultsByKey[
+            itemKey.itemID .. ":" .. (itemKey.itemLevel or 0) .. ":" .. (itemKey.itemSuffix or 0)]
+        if full then return full end
+    end
+    return MOCK.aucItemSearchResults[_itemKeyId(itemKey)]
+end
 C_AuctionHouse.GetNumItemSearchResults = function(itemKey)
-    local rows = MOCK.aucItemSearchResults[_itemKeyId(itemKey)]
+    local rows = _itemSearchRows(itemKey)
     return rows and #rows or 0
 end
 C_AuctionHouse.GetItemSearchResultInfo = function(itemKey, index)
-    local rows = MOCK.aucItemSearchResults[_itemKeyId(itemKey)]
+    local rows = _itemSearchRows(itemKey)
     return rows and rows[index] or nil
 end
 C_AuctionHouse.StartCommoditiesPurchase = function(itemID, quantity, unitPrice)
@@ -1253,9 +1266,9 @@ C_AuctionHouse.GetTimeLeftBandInfo = function(band)
 end
 
 function MOCK_SET_THROTTLE_READY(ready) MOCK.aucThrottleReady = ready and true or false end
-function MOCK_SET_ITEM_KEY_LEVEL(itemID, level) MOCK.aucItemKeyLevel[itemID] = level end
 function MOCK_SET_COMMODITY_SEARCH_RESULTS(itemID, rows) MOCK.aucCommoditySearchResults[itemID] = rows end
 function MOCK_SET_ITEM_SEARCH_RESULTS(itemID, rows) MOCK.aucItemSearchResults[itemID] = rows end
+function MOCK_SET_ITEM_SEARCH_RESULTS_BY_KEY(key, rows) MOCK.aucItemSearchResultsByKey[key] = rows end
 function MOCK_AUC_SEARCH_CALLS() return MOCK.aucSearchCalls end
 function MOCK_AUC_START_CALLS() return MOCK.aucStartCalls end
 function MOCK_AUC_CONFIRM_CALLS() return MOCK.aucConfirmCalls end
@@ -1455,6 +1468,21 @@ C_Item.GetItemQualityByID = function(id)
 end
 C_Item.GetItemIconByID = function(id)
     local m = MOCK.itemMeta[id]; return m and m.icon or nil
+end
+-- ADR 0607 H2: `C_Item.GetDetailedItemLevelInfo(linkOrId)` answers the level staged for that exact
+-- argument; an unstaged argument answers `MOCK.defaultDetailedItemLevel` (the mock's stand-in for "the
+-- client answers this item's level"); staging nil (false here) answers nil. Togglable (forever lists it).
+MOCK.detailedItemLevel = {}
+MOCK.defaultDetailedItemLevel = 1
+C_Item.GetDetailedItemLevelInfo = function(linkOrId)
+    local v = MOCK.detailedItemLevel[linkOrId]
+    if v == false then return nil end
+    if v == nil then return MOCK.defaultDetailedItemLevel end
+    return v
+end
+function MOCK_SET_DETAILED_ITEM_LEVEL(linkOrId, level)
+    if level == nil then MOCK.detailedItemLevel[linkOrId] = false
+    else MOCK.detailedItemLevel[linkOrId] = level end
 end
 -- ADR 0487 probe: C_Item.GetItemLinkByGUID / GetItemIDByGUID (Blizzard_APIDocumentationGenerated/
 -- ItemDocumentation.lua), keyed by the item GUID string; nil for an unstaged GUID.
@@ -5896,6 +5924,7 @@ local _TOGGLABLE_API = {
     -- ADR 0374: measured present on the Forever beta (forever_beta_1.60.1.69913.json), absent
     -- from every classic_era* profile.
     "C_Item.GetItemNameByID", "C_Item.GetItemQualityByID", "C_Item.GetItemIconByID",
+    "C_Item.GetDetailedItemLevelInfo",   -- ADR 0607 H2: present on Forever, absent on Era
     "C_Spell.IsSpellDataCached", "C_Spell.RequestLoadSpellData", "C_TooltipInfo.GetHyperlink",
     -- ADR 0352 H1: measured PRESENT on the Forever beta (forever_beta_1.60.1.70205_capture_probe.json
     -- `item_spells`), absent on Era (unmeasured, out of scope): the item -> use-spell modern arm.

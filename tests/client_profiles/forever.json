@@ -49,6 +49,7 @@
     "C_Item.GetItemNameByID",
     "C_Item.GetItemQualityByID",
     "C_Item.GetItemIconByID",
+    "C_Item.GetDetailedItemLevelInfo",
     "C_Spell.IsSpellDataCached",
     "C_Spell.RequestLoadSpellData",
     "C_TooltipInfo.GetHyperlink",

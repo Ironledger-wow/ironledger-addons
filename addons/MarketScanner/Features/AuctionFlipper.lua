@@ -203,7 +203,7 @@ AuctionFlipper = {
 --   tiers           -- commodity: the answer's own price tiers (cheapest first),
 --                      re-walked LIVE at every state-line render and at every press
 --                      (D4a: money can move between the answer and a press)
---   itemKey         -- the MakeItemKey(itemId) table the in-flight search was sent
+--   itemKey         -- the MakeItemKey(itemId, itemLevel, itemSuffix) table (ADR 0607 D6) the in-flight search was sent
 --                      with, reused to read the item arm's own results back
 --   itemArmed       -- item: {auctionID, buyoutAmount, quantity} of the best live
 --                      buyable result, or nil ("no profitable listing is up now")
@@ -235,7 +235,10 @@ AuctionFlipper = {
 --                      search got no answer in 10 seconds and was dropped. Read by the
 --                      state line, cleared by the next click, a restage, a right-click
 --                      or AUCTION_HOUSE_CLOSED.
---   queuedItemId    -- ADR 0322 R8 -- a click's item id while the throttle was not
+--   rowKey / row    -- ADR 0607 D6 -- the current row's key ("<id>:<level>:<suffix>") and
+--                      its descriptor {itemId, itemLevel, itemSuffix, rowKey, link}.
+--                      `itemId` alone still names the commodity a purchase starts from.
+--   queued          -- ADR 0322 R8 / 0607 D6 -- a click's row descriptor while the throttle was not
 --                      ready, waiting to be searched on the next
 --                      AUCTION_HOUSE_THROTTLED_SYSTEM_READY. Only the LATEST click
 --                      survives: a further click (on any row) overwrites this
@@ -248,7 +251,8 @@ local modern = {
     kind = nil, tiers = nil, itemKey = nil, itemArmed = nil, itemReason = nil,
     quoteState = "none", quoteItemId = nil, quoteQty = nil,
     quoteUnitPrice = nil, quoteTotal = nil, priceChangedNotice = false,
-    queuedItemId = nil,
+    queued = nil,
+    rowKey = nil, row = nil, quoteRowKey = nil, selectedKey = nil,
     quoteScanTs = nil,  -- ADR 0456 R4 -- the staged scan a quote was started under
     -- ADR 0456 D1 -- a REPORT flag of the priceChangedNotice kind: {name, qty, total}
     -- of the quote that landed no longer profitable and whose row was removed.
@@ -380,7 +384,7 @@ local function computeModernStateLine()
     -- ADR 0322 R8 -- a queued click (the throttle was not ready) wins over every
     -- state below except nothing: the search has not been sent yet, so there is
     -- nothing else to report about it.
-    if modern.queuedItemId ~= nil then
+    if modern.queued ~= nil then
         return "Waiting for the auction house to be ready."
     end
     if modern.notReady then
@@ -448,7 +452,7 @@ end
 local function computeModernBuyButton()
     local rows = AuctionFlipper.candidates or {}
     if #rows == 0 then return false, "Buy" end
-    if modern.queuedItemId ~= nil then return false, "Buy" end
+    if modern.queued ~= nil then return false, "Buy" end
     if modern.notReady then return false, "Buy" end
     -- ADR 0456 R2 -- after D1 removes a row nothing is armed until the next click.
     if modern.removedNotice then return false, "Buy" end
@@ -492,12 +496,12 @@ end
 -- "no other row is tinted" falls out of that equality check, not a second guard.
 -- Returns `nil` for "no tint" (nothing tracked yet, a restage that cleared the
 -- pending kind, or a resolved-but-removed state no row survives to show).
-local function computeRowTintColor(itemId)
-    if itemId == nil then return nil end
+local function computeRowTintColor(rowKey)
+    if rowKey == nil then return nil end
     -- ADR 0322 R8 -- a click queued behind the throttle is blue ("loads") even
     -- though `modern.itemId` itself has not moved onto it yet.
-    if modern.queuedItemId == itemId then return TINT_COLOR_BLUE end
-    if modern.itemId ~= itemId then return nil end
+    if modern.queued ~= nil and modern.queued.rowKey == rowKey then return TINT_COLOR_BLUE end
+    if modern.rowKey ~= rowKey then return nil end
 
     if modern.quoteState == "quoted" then
         -- ADR 0456 R1 -- a held quote is always profitable.
@@ -1226,7 +1230,9 @@ local function refreshWindow()
     -- ADR 0306 D4/D6 -- read ONCE and shared by the row-marker loop below and the Buy
     -- button gate further down, so the two can never read a different selection mid-
     -- repaint.
-    local selIdx = AuctionFlipper.selectedIndex
+    -- ADR 0607: the modern arm's selection (a row key) never drives the legacy row
+    -- marker or the legacy Buy gate.
+    local selIdx = (not C_AuctionHouse) and AuctionFlipper.selectedIndex or nil
 
     for i = 1, WINDOW_ROWS do
         local c = rows[i]
@@ -1315,7 +1321,7 @@ local function refreshWindow()
             -- straight out of computeRowTintColor()'s own `modern.itemId ==
             -- itemId` check, so no further guard is needed here.
             if rowTint[i] then
-                local tintColor = computeRowTintColor(c.itemId)
+                local tintColor = computeRowTintColor(c.rowKey)
                 if tintColor then
                     rowTint[i]:SetColorTexture(tintColor[1], tintColor[2], tintColor[3], TINT_ALPHA)
                     rowTint[i]:Show()
@@ -1513,6 +1519,42 @@ end
 
 local consumed, consumedScanTs = {}, nil
 
+-- ADR 0607 D2 -- a listing's auction house item key beyond its item id, from the listing's
+-- own item link: (item level, suffix). The link's fields after the item id are enchant,
+-- gem1-4, suffixID, uniqueID, linkLevel, specID, modifiersMask, itemContext, numBonusIDs
+-- (the 12th), then that many bonus ids (the modifier pairs after them are not part of the
+-- key). The suffix is the name description id every bonus id maps to in
+-- `MarketScannerBonusSuffix` (read at call time); no bonus ids is suffix 0. The level is
+-- what `C_Item.GetDetailedItemLevelInfo(link)` answers. Returns nil for an unknown variant
+-- (no link, a bonus id the map lacks, bonus ids naming different suffixes, no level).
+local function variantKeyOf(link)
+    if type(link) ~= "string" then return nil end
+    local payload = link:match("|Hitem:([^|]*)|h")
+    if not payload then return nil end
+    local fields = {}
+    for field in (payload .. ":"):gmatch("([^:]*):") do fields[#fields + 1] = field end
+    local numBonus = tonumber(fields[13]) or 0
+    local suffix = 0
+    if numBonus >= 1 then
+        local map = MarketScannerBonusSuffix
+        if type(map) ~= "table" then return nil end
+        for k = 1, numBonus do
+            local bonusId = tonumber(fields[13 + k])
+            local named = bonusId and map[bonusId]
+            if not named then return nil end
+            if k == 1 then
+                suffix = named
+            elseif named ~= suffix then
+                return nil
+            end
+        end
+    end
+    local level = C_Item and C_Item.GetDetailedItemLevelInfo
+        and C_Item.GetDetailedItemLevelInfo(link)
+    if type(level) ~= "number" or level <= 0 then return nil end
+    return level, suffix
+end
+
 local function listingKey(itemId, quantity, buyoutTotal)
     if not itemId or not quantity or not buyoutTotal then return nil end
     return itemId .. ":" .. quantity .. ":" .. buyoutTotal
@@ -1529,7 +1571,7 @@ end
 -- over "no buyout"), so the item's reported reason is its MOST PROMISING
 -- listing's failure, never just the first listing to fail.
 local REASON_RANK = { ["unaffordable"] = 3, ["below margin"] = 2,
-                       ["no buyout"] = 1 }
+                       ["no buyout"] = 1, ["unknown variant"] = 0.5 }
 
 -- Evaluate every listing `MarketScanner.GetListings(itemId)` (D5) answers against the
 -- D6 predicate + D7 affordability, and keep the qualifying listing with the greatest
@@ -1547,6 +1589,10 @@ local function evaluateItemListings(itemId, itemLink, vendorPrice, money, budget
     -- ADR 0472 D1 -- the margin-passing listings the character cannot afford, kept in the
     -- same per-listing shape as `rows` so an item rejected as "unaffordable" can be rowed.
     local short = {}
+    -- ADR 0607 D1 -- the modern arm judges each listing's own variant (its auction house
+    -- item key); Era has no links and keeps one row set per item.
+    local modernArm = C_AuctionHouse ~= nil
+    local variantOf = {}
     for _, listing in ipairs(listings) do
         local itemCount = listing.quantity
         local buyoutPrice = listing.buyoutTotal
@@ -1557,7 +1603,27 @@ local function evaluateItemListings(itemId, itemLink, vendorPrice, money, budget
             -- budget so identical duplicates still come through.
             budget[key] = budget[key] - 1
         elseif itemCount and itemCount > 0 then
-            if not buyoutPrice or buyoutPrice <= 0 then
+            local listingLink, itemLevel, itemSuffix = itemLink, nil, nil
+            local unknownVariant = false
+            if modernArm then
+                listingLink = listing.link
+                local known = variantOf[listingLink]
+                if known == nil then
+                    local level, suffix = variantKeyOf(listingLink)
+                    known = level and { level, suffix } or false
+                    if listingLink ~= nil then variantOf[listingLink] = known end
+                end
+                if known then
+                    itemLevel, itemSuffix = known[1], known[2]
+                else
+                    unknownVariant = true
+                end
+            end
+            if unknownVariant then
+                if REASON_RANK["unknown variant"] > reasonRank then
+                    reason, reasonRank = "unknown variant", REASON_RANK["unknown variant"]
+                end
+            elseif not buyoutPrice or buyoutPrice <= 0 then
                 if REASON_RANK["no buyout"] > reasonRank then
                     reason, reasonRank = "no buyout", REASON_RANK["no buyout"]
                 end
@@ -1581,8 +1647,11 @@ local function evaluateItemListings(itemId, itemLink, vendorPrice, money, budget
                     local target = affordable and rows or short
                     target[#target + 1] = {
                             itemId = itemId,
-                            name = itemNameFromLink(itemLink) or "",
-                            link = itemLink,
+                            itemLevel = itemLevel,
+                            itemSuffix = itemSuffix,
+                            rowKey = itemLevel and (itemId .. ":" .. itemLevel .. ":" .. itemSuffix) or nil,
+                            name = itemNameFromLink(listingLink) or "",
+                            link = listingLink,
                             quantity = itemCount,
                             buyoutTotal = buyoutPrice,
                             buyoutPerUnit = math.floor(buyoutPrice / itemCount),
@@ -1595,8 +1664,19 @@ local function evaluateItemListings(itemId, itemLink, vendorPrice, money, budget
         end
     end
 
-    if #rows > 0 then return rows, nil end
-    -- A third return, only for "unaffordable" (ADR 0472): the margin-passing listings.
+    if modernArm then
+        -- ADR 0607 I6 -- a variant with an affordable margin-passing listing boards; one
+        -- whose margin-passing listings are all unaffordable is its own Can't afford row.
+        local boards = {}
+        for _, r in ipairs(rows) do boards[r.rowKey] = true end
+        local kept = {}
+        for _, r in ipairs(short) do
+            if not boards[r.rowKey] then kept[#kept + 1] = r end
+        end
+        short = kept
+    end
+    if #rows > 0 then return rows, nil, (modernArm and #short > 0) and short or nil end
+    -- A third return (ADR 0472): the margin-passing listings the character cannot afford.
     return nil, reason, (#short > 0) and short or nil
 end
 
@@ -1630,6 +1710,22 @@ local function cheapestHeldListing(row)
     return cheapest
 end
 
+-- ADR 0607 D1 -- split one item's per-listing rows into one group per row key, groups in
+-- first-seen scan order.
+local function splitRowsByKey(rows)
+    local groups, byKey = {}, {}
+    for _, r in ipairs(rows) do
+        local g = byKey[r.rowKey]
+        if not g then
+            g = {}
+            byKey[r.rowKey] = g
+            groups[#groups + 1] = g
+        end
+        g[#g + 1] = r
+    end
+    return groups
+end
+
 local function groupItemRowsForModernBoard(rows)
     local listings = {}
     for _, r in ipairs(rows) do
@@ -1645,6 +1741,9 @@ local function groupItemRowsForModernBoard(rows)
     end
     local row = {
         itemId = rows[1].itemId,
+        itemLevel = rows[1].itemLevel,
+        itemSuffix = rows[1].itemSuffix,
+        rowKey = rows[1].rowKey,
         name = rows[1].name,
         link = rows[1].link,
         vendorPrice = rows[1].vendorPrice,
@@ -1748,11 +1847,32 @@ end
 -- (Ruling 2 -- a selection outliving the board it indexes into is a stale pointer), a
 -- completed purchase, and AUCTION_HOUSE_CLOSED.
 local function clearSelection()
+    modern.selectedKey = nil
     AuctionFlipper.selectedIndex = nil
     AuctionFlipper.searchRefused = false
     AuctionFlipper.searchPage = nil
     AuctionFlipper.searchTotal = nil
     AuctionFlipper.searchExhausted = false
+end
+
+-- ADR 0607 D6 -- the modern arm's selection is a ROW KEY (`modern.selectedKey`); the board
+-- index `AuctionFlipper.selectedIndex` is derived from it, so it keeps naming the same row
+-- when a purchase or a removal shifts the board, and drops with the row.
+local function syncModernSelection()
+    AuctionFlipper.selectedIndex = nil
+    if modern.selectedKey == nil then return end
+    for idx, row in ipairs(AuctionFlipper.candidates or {}) do
+        if row.rowKey == modern.selectedKey then
+            AuctionFlipper.selectedIndex = idx
+            return
+        end
+    end
+    modern.selectedKey = nil
+end
+
+local function setModernSelection(rowKey)
+    modern.selectedKey = rowKey
+    syncModernSelection()
 end
 
 -- armSelection() (ADR 0318 D1/D8/D9) -- the ONE place selectedIndex/searchRefused/
@@ -1853,12 +1973,13 @@ end
 -- shared by retireModernRow below (a purchase that exhausts the row's units) and the
 -- two live no-profit branches in onCommoditySearchResultsUpdated/
 -- onItemSearchResultsUpdated further down.
-local function removeModernRow(itemId)
+local function removeModernRow(rowKey)
     local rows = AuctionFlipper.candidates
     if type(rows) ~= "table" then return end
     for idx = 1, #rows do
-        if rows[idx] and rows[idx].itemId == itemId then
+        if rows[idx] and rows[idx].rowKey == rowKey then
             table.remove(rows, idx)
+            syncModernSelection()
             return
         end
     end
@@ -1881,9 +2002,9 @@ end
 -- 0472 R2 for the "Can't afford" rows): a gone item, or a bought count covering the whole
 -- row, removes it (nil); a partly bought row has the units taken off. The row's pre-take
 -- total margin is stored in `sortKeys[row]` so a purchase never reorders it (0452 R2/R7).
-local function applyRememberedVerdicts(row, itemId, rememberedGone, rememberedBought, sortKeys)
-    local bought = rememberedBought[itemId]
-    if rememberedGone[itemId] then
+local function applyRememberedVerdicts(row, rowKey, rememberedGone, rememberedBought, sortKeys)
+    local bought = rememberedBought[rowKey]
+    if rememberedGone[rowKey] then
         return nil
     elseif bought then
         -- Bought units beyond what the scan holds remove the row and nothing else (R5).
@@ -1929,25 +2050,25 @@ local function ensureRecord(ts)
 end
 
 -- D2/D3: `units` of `itemId` were bought (server-confirmed) under scan `ts`.
-local function recordBought(itemId, units, ts)
+local function recordBought(rowKey, units, ts)
     local rec = ensureRecord(ts)
     if not rec then return end
-    local prior = rec.bought[itemId]
+    local prior = rec.bought[rowKey]
     if type(prior) ~= "number" or prior < 0 or prior ~= math.floor(prior) then prior = 0 end
-    rec.bought[itemId] = prior + units
+    rec.bought[rowKey] = prior + units
 end
 
 -- D3: a live answer found nothing profitable for `itemId` under the staged scan.
-local function recordGone(itemId)
+local function recordGone(rowKey)
     local rec = ensureRecord(AuctionFlipper.stagedScanTs)
-    if rec then rec.gone[itemId] = true end
+    if rec then rec.gone[rowKey] = true end
 end
 
 -- R6: a put-back clears only the item's gone mark, never its bought units. Never
 -- creates a record.
-local function clearGone(itemId)
+local function clearGone(rowKey)
     local rec = type(AuctionFlipperDB) == "table" and AuctionFlipperDB.record or nil
-    if type(rec) == "table" and type(rec.gone) == "table" then rec.gone[itemId] = nil end
+    if type(rec) == "table" and type(rec.gone) == "table" then rec.gone[rowKey] = nil end
 end
 
 -- Retire a LANDED purchase off `itemId`'s row, found BY IDENTITY (never by a
@@ -1959,17 +2080,18 @@ end
 -- by `unitsBought` -- a commodity buy's confirmed quantity, an item buy one
 -- auction's own units -- rather than always by one. The row disappears once its
 -- count reaches zero (or below, defensively), with no rescan either way.
-local function retireModernRow(itemId, unitsBought)
+local function retireModernRow(rowKey, unitsBought)
     local rows = AuctionFlipper.candidates
     if type(rows) ~= "table" then return end
     local bought = unitsBought or 1
     for idx = 1, #rows do
         local row = rows[idx]
-        if row and row.itemId == itemId then
+        if row and row.rowKey == rowKey then
             if type(row.quantity) == "number" and row.quantity - bought > 0 then
                 takeUnitsOffRow(row, bought)
             else
                 table.remove(rows, idx)
+                syncModernSelection()
             end
             return
         end
@@ -1985,20 +2107,24 @@ end
 -- armed a result) -- retireModernRow above remains the only thing that removes a
 -- row, so this never fights it, only reverses a removal the live auction house has
 -- since proven premature.
-local function ensureModernItemRow(itemId, best)
+local function ensureModernItemRow(desc, best)
     local rows = AuctionFlipper.candidates
-    if type(rows) ~= "table" or not best then return end
-    -- ADR 0456 R6 -- a profitable live answer overrules the item's remembered "gone".
-    clearGone(itemId)
+    if type(rows) ~= "table" or not best or not desc then return end
+    local itemId = desc.itemId
+    -- ADR 0456 R6 -- a profitable live answer overrules the row's remembered "gone".
+    clearGone(desc.rowKey)
     for idx = 1, #rows do
-        if rows[idx] and rows[idx].itemId == itemId then return end
+        if rows[idx] and rows[idx].rowKey == desc.rowKey then return end
     end
-    local itemLink = MarketScanner.GetItemLink(itemId)
+    local itemLink = desc.link or MarketScanner.GetItemLink(itemId)
     local vendorPrice = MarketScanner.GetLiveVendorPrice(itemId)
         or MarketScanner.GetVendorPrice(itemId) or 0
     local margin = vendorPrice - best.buyoutAmount
     rows[#rows + 1] = {
         itemId = itemId,
+        itemLevel = desc.itemLevel,
+        itemSuffix = desc.itemSuffix,
+        rowKey = desc.rowKey,
         name = itemNameFromLink(itemLink) or "",
         link = itemLink,
         quantity = 1,
@@ -2024,6 +2150,7 @@ end
 local function clearQuoteFields()
     modern.quoteState = "none"
     modern.quoteItemId = nil
+    modern.quoteRowKey = nil
     modern.quoteQty = nil
     modern.quoteUnitPrice = nil
     modern.quoteTotal = nil
@@ -2041,22 +2168,44 @@ local function cancelOutstandingQuote()
     clearQuoteFields()
 end
 
+-- ADR 0607 D6 -- the descriptor of a board row a click acts on (what the search, the
+-- queue, the answer and the put-back need), and the one place the current row is dropped.
+local function rowDescriptor(c)
+    return { itemId = c.itemId, itemLevel = c.itemLevel, itemSuffix = c.itemSuffix,
+             rowKey = c.rowKey, link = c.link }
+end
+
+local function setCurrentRow(desc)
+    modern.itemId = desc.itemId
+    modern.rowKey = desc.rowKey
+    modern.row = desc
+end
+
+local function clearCurrentRow()
+    modern.itemId = nil
+    modern.rowKey = nil
+    modern.row = nil
+end
+
 -- Shared by a live click and the queued click's own flush on
--- AUCTION_HOUSE_THROTTLED_SYSTEM_READY (ADR 0322 R8) -- arms `itemId` and sends its
--- search. R9: separateOwnerItems is ALWAYS false, the value the client's own UI
+-- AUCTION_HOUSE_THROTTLED_SYSTEM_READY (ADR 0322 R8) -- arms the row `desc` and sends
+-- its search. R9: separateOwnerItems is ALWAYS false, the value the client's own UI
 -- sends -- a row's kind (commodity/item) is unknown until the answer names it, so
 -- the argument can never differ by kind.
-local function startModernSearch(itemId)
+local function startModernSearch(desc)
     modern.notReady = false
     modern.searchTimedOut = false
     modern.priceChangedNotice = false
     modern.removedNotice = nil
-    modern.itemId = itemId
+    setCurrentRow(desc)
+    setModernSelection(desc.rowKey)
     modern.kind = nil
     modern.tiers = nil
     modern.itemArmed = nil
     modern.itemReason = nil
-    modern.itemKey = C_AuctionHouse.MakeItemKey(itemId)
+    -- ADR 0607 D5 -- the search is for the row's own item key, the one the auction house
+    -- itself hands back from a browse.
+    modern.itemKey = C_AuctionHouse.MakeItemKey(desc.itemId, desc.itemLevel, desc.itemSuffix)
     modern.searchInFlight = true
     C_AuctionHouse.SendSearchQuery(modern.itemKey, {}, false)
     -- ADR 0477 -- a search with no answer in 10 seconds is dropped, so the row can
@@ -2066,7 +2215,8 @@ local function startModernSearch(itemId)
     C_Timer.After(10, function()
         if not modern.searchInFlight or modern.searchSeq ~= seq then return end
         modern.searchInFlight = false
-        modern.itemId = nil
+        clearCurrentRow()
+        clearSelection()
         modern.itemKey = nil
         modern.kind = nil
         modern.tiers = nil
@@ -2089,7 +2239,8 @@ end
 local function onRowClickModern(i, button)
     if button == "RightButton" then
         cancelOutstandingQuote()
-        modern.itemId = nil
+        clearCurrentRow()
+        clearSelection()
         modern.kind = nil
         modern.tiers = nil
         modern.itemArmed = nil
@@ -2101,7 +2252,7 @@ local function onRowClickModern(i, button)
         modern.notReady = false
         modern.priceChangedNotice = false
         modern.removedNotice = nil
-        modern.queuedItemId = nil
+        modern.queued = nil
         refreshWindow()
         return
     end
@@ -2116,8 +2267,8 @@ local function onRowClickModern(i, button)
     -- mid-search, nothing queued) -- a further click buys/advances the quote
     -- directly, never searching again and never cancelling the very quote this
     -- click means to advance.
-    if modern.itemId == c.itemId and modern.kind ~= nil
-            and not modern.searchInFlight and modern.queuedItemId == nil then
+    if modern.rowKey == c.rowKey and modern.kind ~= nil
+            and not modern.searchInFlight and modern.queued == nil then
         executeModern()
         return
     end
@@ -2145,8 +2296,9 @@ local function onRowClickModern(i, button)
         modern.notReady = false
         modern.priceChangedNotice = false
         modern.removedNotice = nil
-        modern.queuedItemId = nil
-        modern.itemId = c.itemId
+        modern.queued = nil
+        setCurrentRow(rowDescriptor(c))
+        setModernSelection(c.rowKey)
         modern.kind = "commodity"
         modern.tiers = { { unitPrice = c.buyoutTotal, quantity = c.quantity } }
         modern.itemArmed = nil
@@ -2162,13 +2314,14 @@ local function onRowClickModern(i, button)
     -- kind is still unknown learns it from this very search's own answer.
     if not C_AuctionHouse.IsThrottledMessageSystemReady() then
         modern.notReady = false
-        modern.queuedItemId = c.itemId
+        modern.queued = rowDescriptor(c)
+        setModernSelection(c.rowKey)
         refreshWindow()
         return
     end
 
-    modern.queuedItemId = nil
-    startModernSearch(c.itemId)
+    modern.queued = nil
+    startModernSearch(rowDescriptor(c))
     refreshWindow()
 end
 
@@ -2176,12 +2329,12 @@ end
 -- stray/duplicate READY event with nothing queued (or a search already somehow in
 -- flight) is a no-op.
 local function onThrottleReady()
-    if modern.queuedItemId == nil then return end
+    if modern.queued == nil then return end
     if modern.searchInFlight then return end
     if not C_AuctionHouse.IsThrottledMessageSystemReady() then return end
-    local itemId = modern.queuedItemId
-    modern.queuedItemId = nil
-    startModernSearch(itemId)
+    local desc = modern.queued
+    modern.queued = nil
+    startModernSearch(desc)
     refreshWindow()
 end
 
@@ -2215,6 +2368,7 @@ end
 
 local function onCommoditySearchResultsUpdated(itemID)
     if not beginModernAnswer(itemID, "commodity") then return end
+    local rowKey = modern.rowKey
     modern.itemArmed = nil
     local n = C_AuctionHouse.GetNumCommoditySearchResults(itemID)
     local tiers = {}
@@ -2235,10 +2389,10 @@ local function onCommoditySearchResultsUpdated(itemID)
     -- its existing limit line.
     local _, _, reason = computeCommodityPlan(itemID, tiers)
     if reason == "no profit" then
-        removeModernRow(itemID)
-        recordGone(itemID)
+        removeModernRow(rowKey)
+        recordGone(rowKey)
     else
-        clearGone(itemID)
+        clearGone(rowKey)
     end
     refreshWindow()
 end
@@ -2256,8 +2410,19 @@ end
 -- rail; `nil` when none qualifies, with `itemReason` naming the closest-to-a-buy
 -- rail any result hit (R5's existing ranked-reason discipline, reused).
 local function onItemSearchResultsUpdated(itemKey)
-    local itemID = (type(itemKey) == "table") and itemKey.itemID or itemKey
+    -- ADR 0607 D5 -- read only when the answer names the row's own item key in all four
+    -- fields (an absent species counts as 0); any other answer is ignored.
+    if type(itemKey) ~= "table" or type(modern.itemKey) ~= "table" then return end
+    local want = modern.itemKey
+    if (itemKey.itemID or 0) ~= (want.itemID or 0)
+            or (itemKey.itemLevel or 0) ~= (want.itemLevel or 0)
+            or (itemKey.itemSuffix or 0) ~= (want.itemSuffix or 0)
+            or (itemKey.battlePetSpeciesID or 0) ~= (want.battlePetSpeciesID or 0) then
+        return
+    end
+    local itemID = itemKey.itemID
     if not beginModernAnswer(itemID, "item") then return end
+    local rowDesc = modern.row
     modern.tiers = nil
 
     local vendorPrice = MarketScanner.GetVendorPrice(itemID)
@@ -2299,12 +2464,12 @@ local function onItemSearchResultsUpdated(itemKey)
     -- listing failed on margin/no-buyout) retires the row outright; an answer whose
     -- only failure is gold ("unaffordable") leaves the row in place with its reason.
     if not best and reason ~= "unaffordable" then
-        removeModernRow(itemID)
-        recordGone(itemID)
+        removeModernRow(modern.rowKey)
+        recordGone(modern.rowKey)
     else
         -- ADR 0322 R10 -- a profitable live result puts the row back if an earlier
         -- click on this same (still current) item already retired it.
-        ensureModernItemRow(itemID, best)
+        ensureModernItemRow(rowDesc, best)
     end
     refreshWindow()
 end
@@ -2320,6 +2485,7 @@ end
 local function onCommodityPriceUpdated(unitPrice, totalPrice)
     if modern.quoteState ~= "awaiting" then return end
     local itemId, qty = modern.quoteItemId, modern.quoteQty
+    local rowKey = modern.quoteRowKey
     local live = MarketScanner.GetLiveVendorPrice(itemId)
     if live == nil then
         C_AuctionHouse.CancelCommoditiesPurchase()
@@ -2336,12 +2502,13 @@ local function onCommodityPriceUpdated(unitPrice, totalPrice)
     end
     C_AuctionHouse.CancelCommoditiesPurchase()
     clearQuoteFields()
-    removeModernRow(itemId)
-    recordGone(itemId)
+    removeModernRow(rowKey)
+    recordGone(rowKey)
     modern.removedNotice = {
-        name = itemNameFromLink(MarketScanner.GetItemLink(itemId)) or "",
+        name = itemNameFromLink(modern.row and modern.row.link
+            or MarketScanner.GetItemLink(itemId)) or "",
         qty = qty, total = totalPrice }
-    modern.itemId = nil
+    clearCurrentRow()
     modern.kind = nil
     modern.tiers = nil
     refreshWindow()
@@ -2357,11 +2524,11 @@ local function onCommodityPurchaseSucceeded()
     -- only under the scan the buy was sent under; a restage from another scan is
     -- ground truth and already reflects them.
     if modern.quoteScanTs == AuctionFlipper.stagedScanTs then
-        retireModernRow(modern.quoteItemId, modern.quoteQty)
-        recordBought(modern.quoteItemId, modern.quoteQty, modern.quoteScanTs)
+        retireModernRow(modern.quoteRowKey, modern.quoteQty)
+        recordBought(modern.quoteRowKey, modern.quoteQty, modern.quoteScanTs)
     end
     clearQuoteFields()
-    modern.itemId = nil
+    clearCurrentRow()
     modern.kind = nil
     modern.tiers = nil
     refreshWindow()
@@ -2377,8 +2544,8 @@ local function onItemPurchaseCompleted(auctionID)
         if p.auctionID == auctionID then
             table.remove(modern.pending, i)
             if p.scanTs == AuctionFlipper.stagedScanTs then
-                retireModernRow(p.itemId, 1)
-                recordBought(p.itemId, 1, p.scanTs)
+                retireModernRow(p.rowKey, 1)
+                recordBought(p.rowKey, 1, p.scanTs)
             end
             refreshWindow()
             return
@@ -2442,7 +2609,8 @@ executeModern = function()
         -- buyout (AUCTION_HOUSE_PURCHASE_COMPLETED, onItemPurchaseCompleted below),
         -- not at this call; the pending buyout is kept by auction id.
         modern.pending[#modern.pending + 1] = { auctionID = modern.itemArmed.auctionID,
-            itemId = modern.itemId, scanTs = AuctionFlipper.stagedScanTs }
+            itemId = modern.itemId, rowKey = modern.rowKey,
+            scanTs = AuctionFlipper.stagedScanTs }
         modern.kind = nil
         modern.itemArmed = nil
         modern.itemReason = nil
@@ -2469,6 +2637,7 @@ executeModern = function()
             C_AuctionHouse.StartCommoditiesPurchase(modern.itemId, q, unitPrice)
             modern.quoteState = "awaiting"
             modern.quoteItemId = modern.itemId
+            modern.quoteRowKey = modern.rowKey
             modern.quoteQty = q
             modern.quoteUnitPrice = unitPrice
             modern.quoteTotal = nil
@@ -2506,6 +2675,7 @@ executeModern = function()
                 if priceMoved then modern.priceChangedNotice = true end
                 modern.quoteState = "none"
                 modern.quoteItemId = nil
+                modern.quoteRowKey = nil
                 modern.quoteQty = nil
                 modern.quoteUnitPrice = nil
                 modern.quoteTotal = nil
@@ -2778,6 +2948,7 @@ function AuctionFlipper.Stage(quiet)
     local money = GetMoney and GetMoney() or 0
     local staged = {}
     local sortMargin = {}
+    local stagedSeq = {}   -- ADR 0607 I3: equal total margins keep first-seen order
     -- ADR 0472 -- the "Can't afford" rows, their sort keys and first-seen catalog order
     -- (R3: equal totals keep scan order), all from this same pass and the same `money`.
     local unaffordable, unaffordSort, unaffordSeq = {}, {}, {}
@@ -2823,35 +2994,43 @@ function AuctionFlipper.Stage(quiet)
                     local itemRows, reason, shortRows =
                         evaluateItemListings(itemId, itemLink, vendorPrice, money, budget)
                     if itemRows then
-                        -- ADR 0323 R7 -- the modern arm boards ONE row per item
-                        -- (never one per listing, the exact incident R7 names);
-                        -- Era keeps its existing per-listing rows unchanged.
+                        -- ADR 0607 D1 -- the modern arm boards ONE row per auction house
+                        -- item key (ADR 0323 R7's grouping, per variant); Era keeps its
+                        -- existing per-listing rows unchanged.
                         if C_AuctionHouse then
-                            local row = applyRememberedVerdicts(
-                                groupItemRowsForModernBoard(itemRows), itemId,
-                                rememberedGone, rememberedBought, sortMargin)
-                            if row then staged[#staged + 1] = row end
+                            for _, group in ipairs(splitRowsByKey(itemRows)) do
+                                local row = applyRememberedVerdicts(
+                                    groupItemRowsForModernBoard(group), group[1].rowKey,
+                                    rememberedGone, rememberedBought, sortMargin)
+                                if row then
+                                    staged[#staged + 1] = row
+                                    stagedSeq[row] = #staged
+                                end
+                            end
                         else
                             for _, row in ipairs(itemRows) do staged[#staged + 1] = row end
                         end
                     elseif reason then
                         AuctionFlipper.rejected[#AuctionFlipper.rejected + 1] =
                             { itemId = itemId, reason = reason }
-                        if reason == "unaffordable" then
+                    end
+                    if C_AuctionHouse then
+                        -- ADR 0472 D1/R1/R2 + 0607 I6 -- each variant whose margin-passing
+                        -- listings are all unaffordable is its own "Can't afford" row,
+                        -- built as a flips row is, with the same remembered verdicts.
+                        for _, group in ipairs(splitRowsByKey(shortRows or {})) do
                             unaffordableCount = unaffordableCount + 1
-                            if C_AuctionHouse and shortRows then
-                                -- ADR 0472 D1/R1/R2 -- built as a flips row is, with the
-                                -- same remembered verdicts applied.
-                                local row = applyRememberedVerdicts(
-                                    groupItemRowsForModernBoard(shortRows), itemId,
-                                    rememberedGone, rememberedBought, unaffordSort)
-                                if row then
-                                    row.goldShort = cheapestHeldListing(row).buyoutTotal - money
-                                    unaffordable[#unaffordable + 1] = row
-                                    unaffordSeq[row] = #unaffordable
-                                end
+                            local row = applyRememberedVerdicts(
+                                groupItemRowsForModernBoard(group), group[1].rowKey,
+                                rememberedGone, rememberedBought, unaffordSort)
+                            if row then
+                                row.goldShort = cheapestHeldListing(row).buyoutTotal - money
+                                unaffordable[#unaffordable + 1] = row
+                                unaffordSeq[row] = #unaffordable
                             end
                         end
+                    elseif reason == "unaffordable" then
+                        unaffordableCount = unaffordableCount + 1
                     end
                 end
             end
@@ -2863,8 +3042,10 @@ function AuctionFlipper.Stage(quiet)
     -- `totalMargin` at all, so it falls back to its own `listingMargin`, exactly
     -- the pre-R7 order.
     table.sort(staged, function(x, y)
-        return (sortMargin[x] or x.totalMargin or x.listingMargin)
-            > (sortMargin[y] or y.totalMargin or y.listingMargin)
+        local kx = sortMargin[x] or x.totalMargin or x.listingMargin
+        local ky = sortMargin[y] or y.totalMargin or y.listingMargin
+        if kx ~= ky then return kx > ky end
+        return (stagedSeq[x] or 0) < (stagedSeq[y] or 0)
     end)
     AuctionFlipper.candidates = staged
     table.sort(unaffordable, function(x, y)
@@ -2883,7 +3064,8 @@ function AuctionFlipper.Stage(quiet)
     -- here and filled in later by ITEM_KEY_ITEM_INFO_RECEIVED.
     if C_AuctionHouse then
         for _, c in ipairs(staged) do
-            local info = C_AuctionHouse.GetItemKeyInfo(C_AuctionHouse.MakeItemKey(c.itemId))
+            local info = C_AuctionHouse.GetItemKeyInfo(
+                C_AuctionHouse.MakeItemKey(c.itemId, c.itemLevel, c.itemSuffix))
             if info ~= nil then
                 itemKind[c.itemId] = info.isCommodity and true or false
             end
@@ -3137,11 +3319,11 @@ button:SetScript("OnEvent", function(self, event, ...)
         cancelOutstandingQuote()
         -- ADR 0322 R8 -- a click queued against the throttle cannot survive the
         -- auction house closing either; nothing is left to send it to.
-        modern.queuedItemId = nil
+        modern.queued = nil
         -- ADR 0477 -- a search still in flight cannot be answered once the auction
         -- house is closed: drop it silently and make its timer stale.
         modern.searchInFlight = false
-        modern.itemId = nil
+        clearCurrentRow()
         modern.itemKey = nil
         modern.kind = nil
         modern.tiers = nil

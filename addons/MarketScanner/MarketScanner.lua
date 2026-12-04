@@ -121,8 +121,10 @@ MarketScanner.ItemIdFromLink = itemIdFromLink
 -- modern arm's post-/reload decodeDataBlobToListings. A missing field defaults to 0
 -- rather than nil, matching AHDB's own zero-to-empty encoding (`ze`/`parse_auction`
 -- elsewhere in this pipeline treat an absent field as zero, never nil).
-local function listingRow(quantity, buyoutTotal, minBid, curBid, timeLeft)
+local function listingRow(quantity, buyoutTotal, minBid, curBid, timeLeft, link)
     return {
+        -- ADR 0607 D4: the link recorded for this listing's v4key (modern arm), else nil.
+        link = link,
         quantity = quantity or 0,
         buyoutTotal = buyoutTotal or 0,
         minBid = minBid or 0,
@@ -692,6 +694,11 @@ local function decodeDataBlobToListings(blob)
             local itemId = tonumber(v4key:match("^i(%d+)"))
             if itemId then
                 noteItemId(itemId)
+                -- ADR 0607 D4: the v4key's link comes back from the itemDB entry the
+                -- scan wrote (nil when none was recorded).
+                local itemDB = currentItemDB()
+                local _price, groupLink = parseItemDBEntry(
+                    type(itemDB) == "table" and itemDB[v4key] or nil)
                 for sellerGroup in rest:gmatch("[^!]+") do
                     local _seller, aucs = sellerGroup:match("^(.-)/(.*)$")
                     if aucs then
@@ -699,7 +706,7 @@ local function decodeDataBlobToListings(blob)
                             local tl, cnt, mb, bo, ba = auc:match("^(.*),(.*),(.*),(.*),(.*)$")
                             out[itemId] = out[itemId] or {}
                             out[itemId][#out[itemId] + 1] =
-                                listingRow(num(cnt), num(bo), num(mb), num(ba), num(tl))
+                                listingRow(num(cnt), num(bo), num(mb), num(ba), num(tl), groupLink)
                         end
                     end
                 end
@@ -736,7 +743,7 @@ local function recordReplicateRow(rs, i, itemID, count, buyoutPrice, minBid, bid
 
     rs.listingsByItemId[itemID] = rs.listingsByItemId[itemID] or {}
     rs.listingsByItemId[itemID][#rs.listingsByItemId[itemID] + 1] =
-        listingRow(count, buyoutPrice, minBid, bidAmount, legacyTimeLeft)
+        listingRow(count, buyoutPrice, minBid, bidAmount, legacyTimeLeft, link)
 
     noteItemId(itemID)
 end

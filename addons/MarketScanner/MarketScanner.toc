@@ -4,5 +4,6 @@
 ## Version: 1.0.0
 ## SavedVariables: MarketScannerDB, AuctionFlipperDB
 
+BonusSuffix.lua
 MarketScanner.lua
 Features/AuctionFlipper.lua

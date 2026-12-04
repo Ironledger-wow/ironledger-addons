@@ -1904,10 +1904,11 @@ def set_throttle_ready(a: Addon, ready: bool) -> None:
     a.g.MOCK_SET_THROTTLE_READY(ready)
 
 
-def stage_item_key_level(a: Addon, item_id: int, level: int) -> None:
-    """Stage the itemLevel C_AuctionHouse.MakeItemKey(item_id) answers -- defaults
-    to 1 (an arbitrary but stable placeholder) when never staged."""
-    a.g.MOCK_SET_ITEM_KEY_LEVEL(item_id, level)
+def stage_detailed_item_level(a: Addon, item_link, level) -> None:
+    """ADR 0607 H2: stage what `C_Item.GetDetailedItemLevelInfo(item_link)` answers for that
+    exact argument (a link string or an item id). `None` answers nil (the client does not
+    know the level). A link never staged answers the mock's default level, 1."""
+    a.g.MOCK_SET_DETAILED_ITEM_LEVEL(item_link, level)
 
 
 def stage_commodity_search_results(a: Addon, item_id: int, tiers: list[dict]) -> None:
@@ -1920,13 +1921,19 @@ def stage_commodity_search_results(a: Addon, item_id: int, tiers: list[dict]) ->
     a.g.MOCK_SET_COMMODITY_SEARCH_RESULTS(item_id, rows)
 
 
-def stage_item_search_results(a: Addon, item_id: int, rows: list[dict]) -> None:
+def stage_item_search_results(a: Addon, item_id: int, rows: list[dict], *,
+                              item_level: int | None = None, suffix: int = 0) -> None:
     """Stage GetNumItemSearchResults(itemKey)/GetItemSearchResultInfo(itemKey, i)'s
     answer for item_id -- rows in the given (1-indexed) order, each one auction
     (measured shape: auctionID, buyoutAmount as the stack total, quantity, a
-    timeLeft band)."""
+    timeLeft band). ADR 0607 H3: with `item_level` given the rows are staged under the
+    full key `"id:level:suffix"` and answer only a search for exactly that key; without it
+    they answer any key of the item (the pre-0607 behaviour)."""
     lrows = a.lua.table_from([a.lua.table_from(r) for r in rows])
-    a.g.MOCK_SET_ITEM_SEARCH_RESULTS(item_id, lrows)
+    if item_level is None:
+        a.g.MOCK_SET_ITEM_SEARCH_RESULTS(item_id, lrows)
+    else:
+        a.g.MOCK_SET_ITEM_SEARCH_RESULTS_BY_KEY(f"{item_id}:{item_level}:{suffix}", lrows)
 
 
 def fire_commodity_search_results_updated(a: Addon, item_id: int) -> None:
@@ -1937,9 +1944,14 @@ def fire_commodity_search_results_updated(a: Addon, item_id: int) -> None:
 
 def fire_item_search_results_updated(a: Addon, item_key) -> None:
     """Deliver ITEM_SEARCH_RESULTS_UPDATED(itemKey). item_key may be a bare item id
-    (int) or a dict shaped like MakeItemKey's own answer -- a test that only has the
-    id handy need not build the whole key table."""
-    key = item_key if isinstance(item_key, int) else a.lua.table_from(item_key)
+    (int) or a dict shaped like MakeItemKey's own answer, sent as-is. ADR 0607 H4: a bare
+    id sends `{itemID=id, itemLevel=1, itemSuffix=0, battlePetSpeciesID=0}`, a plain fixture
+    item at the mock's default level (`C_Item.GetDetailedItemLevelInfo`, 1), which is exactly
+    the key the addon builds for an unstaged plain item."""
+    if isinstance(item_key, int):
+        item_key = {"itemID": item_key, "itemLevel": 1, "itemSuffix": 0,
+                    "battlePetSpeciesID": 0}
+    key = a.lua.table_from(item_key)
     a.fire("ITEM_SEARCH_RESULTS_UPDATED", key)
 
 
