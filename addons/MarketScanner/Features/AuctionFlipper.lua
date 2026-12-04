@@ -249,6 +249,17 @@ local modern = {
 -- (a search), whose own answer names the kind, exactly as R1 already provided.
 local itemKind = {}
 
+-- ADR 0322 R10 item 4 -- resolve a board row's kind (commodity or item) so a click on it can
+-- skip the search when the kind is already known. A nil answer (item info not loaded yet) is
+-- left unresolved and filled in later by ITEM_KEY_ITEM_INFO_RECEIVED.
+local function resolveItemKind(c)
+    local info = C_AuctionHouse.GetItemKeyInfo(
+        C_AuctionHouse.MakeItemKey(c.itemId, c.itemLevel, c.itemSuffix))
+    if info ~= nil then
+        itemKind[c.itemId] = info.isCommodity and true or false
+    end
+end
+
 -- Forward-declared: onRowClickModern (immediately below, R10) performs a further
 -- click's buy/quote step through this SAME function Execute() calls, rather than a
 -- second copy of its judgment -- but executeModern's own definition sits later in
@@ -724,6 +735,49 @@ local function boardName(c)
     return name
 end
 
+-- ADR 0616 -- what one mailbox run of `money` copper earns from the row's held listings,
+-- read-only. A commodity buys any unit count, cheapest per unit first, a listing's margin
+-- pro rata; an item (or a kind not yet known) buys whole listings, the largest margin it can
+-- still afford first (scan order on a tie).
+local function profitPerRun(row, money)
+    if not row.listings then return row.totalMargin or 0 end
+    local left, profit = money, 0
+    local held = {}
+    for i, l in ipairs(row.listings) do
+        if l.remaining > 0 then held[#held + 1] = { l = l, i = i } end
+    end
+    if itemKind[row.itemId] == true then
+        table.sort(held, function(x, y)
+            if x.l.buyoutPerUnit ~= y.l.buyoutPerUnit then
+                return x.l.buyoutPerUnit < y.l.buyoutPerUnit
+            end
+            return x.i < y.i
+        end)
+        for _, h in ipairs(held) do
+            local l = h.l
+            local t = math.min(l.remaining, math.floor(left / l.buyoutPerUnit))
+            if t > 0 then
+                profit = profit + math.floor(l.stagedMargin * t / l.stagedUnits)
+                left = left - t * l.buyoutPerUnit
+            end
+        end
+    else
+        while true do
+            local pick
+            for n, h in ipairs(held) do
+                if h.l.buyoutTotal <= left and (not pick or h.l.stagedMargin > held[pick].l.stagedMargin) then
+                    pick = n
+                end
+            end
+            if not pick then break end
+            profit = profit + held[pick].l.stagedMargin
+            left = left - held[pick].l.buyoutTotal
+            table.remove(held, pick)
+        end
+    end
+    return profit
+end
+
 -- One board row as an entry of Blizzard's list: the fields Blizzard's cells read
 -- (`itemKey`, `totalQuantity`) and the ones ours read (`name`, `totalProfit`, `goldShort`),
 -- plus the figures and the row key a click resolves the row by. A commodity's key carries
@@ -738,7 +792,7 @@ local function boardEntry(c)
         priceEach = c.buyoutTotal,
         profitEach = c.listingMargin,
         totalProfit = c.totalMargin,
-        avgProfit = (c.quantity or 0) > 0 and math.floor(c.totalMargin / c.quantity) or nil,
+        profitPerRun = profitPerRun(c, GetMoney and GetMoney() or 0),
         rowKey = c.rowKey,
         goldShort = c.goldShort,
     }
@@ -947,7 +1001,7 @@ local function buildTab()
     placeLeftList(flipsList)
     setBoardProvider(flipsList, flipRows, NO_FLIP_MESSAGE)
     flipsList:SetTableBuilderLayout(boardLayout(flipsList, tab,
-        { { "Avg profit / unit", "avgProfit" }, { "Total profit", "totalProfit" } }))
+        { { "Profit / run", "profitPerRun" }, { "Total profit", "totalProfit" } }))
     flipsList:SetSelectionCallback(function(rowData)
         local idx = boardIndexOf(rowData.rowKey)
         if idx then AuctionFlipper.OnRowClick(idx) end
@@ -2032,8 +2086,9 @@ end
 -- Apply the remembered verdicts to one item's freshly built modern row (ADR 0456 D3; ADR
 -- 0472 R2 for the "Can't afford" rows): a gone item, or a bought count covering the whole
 -- row, removes it (nil); a partly bought row has the units taken off. The row's pre-take
--- total margin is stored in `sortKeys[row]` so a purchase never reorders it (0452 R2/R7).
-local function applyRememberedVerdicts(row, rowKey, rememberedGone, rememberedBought, sortKeys)
+-- total margin (and, on the flips list, its profit per run at the stage money, ADR 0616
+-- D4) is stored in `sortKeys[row]` / `runKeys[row]` so a purchase never reorders it (0452 R2/R7).
+local function applyRememberedVerdicts(row, rowKey, rememberedGone, rememberedBought, sortKeys, runKeys, money)
     local bought = rememberedBought[rowKey]
     if rememberedGone[rowKey] then
         return nil
@@ -2043,6 +2098,10 @@ local function applyRememberedVerdicts(row, rowKey, rememberedGone, rememberedBo
             return nil
         end
         sortKeys[row] = row.totalMargin
+        if runKeys then
+            resolveItemKind(row)
+            runKeys[row] = profitPerRun(row, money)
+        end
         takeUnitsOffRow(row, bought)
     end
     return row
@@ -2167,6 +2226,7 @@ local function ensureModernItemRow(desc, best)
         listings = {{
             stagedUnits = 1,
             remaining = 1,
+            buyoutTotal = best.buyoutAmount,
             stagedMargin = margin,
             buyoutPerUnit = best.buyoutAmount,
             unitMargin = margin,
@@ -3135,7 +3195,7 @@ function AuctionFlipper.Stage(quiet)
 
     local money = GetMoney and GetMoney() or 0
     local staged = {}
-    local sortMargin = {}
+    local sortMargin, runKey = {}, {}   -- ADR 0616 D4: pre-take keys of a remembered partly bought row
     local stagedSeq = {}   -- ADR 0607 I3: equal total margins keep first-seen order
     -- ADR 0472 -- the "Can't afford" rows, their sort keys and first-seen catalog order
     -- (R3: equal totals keep scan order), all from this same pass and the same `money`.
@@ -3189,7 +3249,7 @@ function AuctionFlipper.Stage(quiet)
                             for _, group in ipairs(splitRowsByKey(itemRows)) do
                                 local row = applyRememberedVerdicts(
                                     groupItemRowsForModernBoard(group), group[1].rowKey,
-                                    rememberedGone, rememberedBought, sortMargin)
+                                    rememberedGone, rememberedBought, sortMargin, runKey, money)
                                 if row then
                                     staged[#staged + 1] = row
                                     stagedSeq[row] = #staged
@@ -3225,14 +3285,20 @@ function AuctionFlipper.Stage(quiet)
         end
     end
 
-    -- ADR 0323 R7 -- sort by the ITEM's total margin where one is known (the
-    -- modern arm's grouped rows); a legacy per-listing row carries no
-    -- `totalMargin` at all, so it falls back to its own `listingMargin`, exactly
-    -- the pre-R7 order.
+    -- ADR 0616 D4 -- the kind is resolved BEFORE the sort (the run value reads it); rows sort
+    -- by profit per mailbox run at the stage money, then by total margin, then scan order.
+    -- A legacy per-listing row (no `totalMargin`) keeps its own `listingMargin` as the key.
+    if C_AuctionHouse then
+        for _, c in ipairs(staged) do resolveItemKind(c) end
+    end
+    local runOf, totalOf = {}, {}
+    for _, c in ipairs(staged) do
+        runOf[c] = runKey[c] or profitPerRun(c, money)
+        totalOf[c] = sortMargin[c] or c.totalMargin or c.listingMargin
+    end
     table.sort(staged, function(x, y)
-        local kx = sortMargin[x] or x.totalMargin or x.listingMargin
-        local ky = sortMargin[y] or y.totalMargin or y.listingMargin
-        if kx ~= ky then return kx > ky end
+        if runOf[x] ~= runOf[y] then return runOf[x] > runOf[y] end
+        if totalOf[x] ~= totalOf[y] then return totalOf[x] > totalOf[y] end
         return (stagedSeq[x] or 0) < (stagedSeq[y] or 0)
     end)
     AuctionFlipper.candidates = staged
@@ -3245,20 +3311,6 @@ function AuctionFlipper.Stage(quiet)
         return unaffordSeq[x] < unaffordSeq[y]
     end)
     AuctionFlipper.unaffordable = unaffordable
-
-    -- ADR 0322 R10 item 4 -- after each restage, resolve every board row's kind
-    -- (commodity or item) so a click on it can skip the search when the kind is
-    -- already known. A nil answer (item info not loaded yet) is left unresolved
-    -- here and filled in later by ITEM_KEY_ITEM_INFO_RECEIVED.
-    if C_AuctionHouse then
-        for _, c in ipairs(staged) do
-            local info = C_AuctionHouse.GetItemKeyInfo(
-                C_AuctionHouse.MakeItemKey(c.itemId, c.itemLevel, c.itemSuffix))
-            if info ~= nil then
-                itemKind[c.itemId] = info.isCommodity and true or false
-            end
-        end
-    end
 
     addMessage(string.format(
         "AuctionFlipper: staged %d candidate(s), %d rejected.",

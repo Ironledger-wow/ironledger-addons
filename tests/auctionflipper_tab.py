@@ -63,7 +63,7 @@ __all__ = [
     "fire_ah_close", "show_ah", "close_ah", "flip_slash", "gsc", "tab_button",
     "button_template", "tab_texts_under_tab", "frame_points", "frame_size_calls", "list_shown",
     "mini_tab_state", "click_mini_tab", "tab_field_is_frame", "cell_text", "cell_justify_h", "cell_style_calls",
-    "money_string", "set_quality_colour", "tooltip_log", "line_log", "NameCell",
+    "money_string", "set_quality_colour", "tooltip_log", "line_log", "NameCell", "set_money",
 ]
 
 # ── the Lua prelude, executed BEFORE the addon files (`Addon(pre_lua=TAB_LUA)`) ────────────
@@ -897,6 +897,12 @@ def fire_ah_close(a: Addon) -> None:
 
 show_ah = fire_ah_show
 close_ah = fire_ah_close
+
+
+def set_money(a: Addon, copper: int) -> None:
+    """Set the gold `GetMoney()` answers (ADR 0616). The mock never debits gold on a purchase,
+    so a spec that wants the balance to fall after a buy calls this itself."""
+    a.g.MOCK_SET_MONEY(copper)
 
 
 def flip_slash(a: Addon) -> bool:
