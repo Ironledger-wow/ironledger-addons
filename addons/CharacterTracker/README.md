@@ -225,9 +225,10 @@ for that character at login or reload, whatever fails. Untick it to bring the wi
 ## Photo button
 
 A camera button sits on the title bar of the character window, beside its close button
-(hover: "Take photos"). One press covers the screen with a black overlay (behind the character,
-the select-screen scene of its race when the race has one), draws the character's own model
-and calls the client's screenshot twice: a head shot, then a full-body shot. Click anywhere on
+(hover: "Take photos"). One press covers the screen with a black overlay, draws the character's
+own model and calls the client's screenshot twice: a head shot on its race's Dressing Room
+painting, then a full-body shot on its race's select-screen scene (plain black where the race has
+no painting or scene). Each shot waits until its backdrop has loaded. Click anywhere on
 the overlay to cancel. Each answered shot adds a row to the character's `photos` ledger (kind,
 press time, shot time and the crop as fractions of the screen); the ingest cuts the crop out of
 the client's own screenshot file. The addon only draws and takes screenshots: no setting is

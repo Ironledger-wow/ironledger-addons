@@ -3404,8 +3404,20 @@ function CreateFrame(kind, name, parent, template)
         -- ADR 0629 harness addition: a Texture's path is recorded (it used to fall to the no-op
         -- stand-in) so a spec can tell which client art a frame was dressed in. `false` = never set.
         _texturePath = false,
-        SetTexture = function(self, path) self._texturePath = path or false end,
+        SetTexture = function(self, path)
+            self._texturePath = path or false
+            -- ADR 0633 harness addition: the client answers whether the texture was set (false
+            -- for a file it does not have, MOCK.missingTextures) and loads it later when a spec
+            -- defers texture loads (`defer_texture_loads`), as IsObjectLoaded then reports.
+            if path and MOCK.missingTextures and MOCK.missingTextures[path] then
+                self._texturePath = false
+                return false
+            end
+            self._textureLoaded = not (path and MOCK.deferTextureLoads)
+            return true
+        end,
         GetTexture = function(self) return self._texturePath or nil end,
+        IsObjectLoaded = function(self) return rawget(self, "_textureLoaded") ~= false end,
     }
     setmetatable(f, _frame_mt)
     if kind == "EditBox" then MOCK_INIT_EDITBOX(f) end
@@ -4715,6 +4727,15 @@ function MOCK_INIT_MODEL(f)
 end
 MOCK.setModelCalls = {}
 MOCK.deferModelLoads = false
+MOCK.missingTextures = {}
+MOCK.deferTextureLoads = false
+function MOCK_FINISH_TEXTURE_LOADS()
+    MOCK.deferTextureLoads = false
+    for i = 1, #_MOCK_FRAMES do
+        local f = _MOCK_FRAMES[i]
+        if rawget(f, "_textureLoaded") == false then f._textureLoaded = true end
+    end
+end
 MOCK.pendingModelLoads = {}
 -- The model a frame was last given has loaded: mark it and run the frame's OnModelLoaded.
 function MOCK_MODEL_LOADED(f)
@@ -4814,8 +4835,35 @@ function Screenshot()
             local sl, sb, sw, sh = MOCK_RESOLVE_RECT(sc)
             if sl then snap.scene_rect = { sl, sb, sw, sh } end
         end
+        -- ADR 0633: the Dressing Room painting plate behind the head, as drawn at the call.
+        local plate = rawget(o, "Plate")
+        snap.plate_shown = false
+        if type(plate) == "table" then
+            snap.plate_shown = _effectively_shown(plate)
+            snap.plate_size = { plate._width or false, plate._height or false }
+            local p1 = plate._points[1]
+            if p1 then
+                snap.plate_point = { p1.point, p1.relativePoint, p1.x or 0, p1.y or 0 }
+                snap.plate_on_player = p1.relativeTo == rawget(o, "Player")
+            end
+            snap.plate_level = plate:GetFrameLevel()
+            local fill = rawget(plate, "Fill")
+            if type(fill) == "table" then snap.plate_fill = fill._colorTexture or false end
+            snap.tiles = {}
+            local tiles = rawget(plate, "Tiles")
+            for i = 1, (type(tiles) == "table" and #tiles or 0) do
+                local t = tiles[i]
+                local tp = t._points[1] or {}
+                snap.tiles[i] = { path = t._texturePath, shown = _effectively_shown(t),
+                                  loaded = t:IsObjectLoaded(), w = t._width or false,
+                                  h = t._height or false, point = tp.point or false,
+                                  on_plate = tp.relativeTo == plate, x = tp.x or 0, y = tp.y or 0 }
+            end
+        end
+        if type(sc) == "table" then snap.scene_level = sc:GetFrameLevel() end
         local pl = rawget(o, "Player")
         if type(pl) == "table" then
+            snap.player_level = pl:GetFrameLevel()
             snap.unit, snap.zoom = pl._unit, pl._zoom
             local pl_l, pl_b, pl_w, pl_h = MOCK_RESOLVE_RECT(pl)
             if pl_l then snap.player_rect = { pl_l, pl_b, pl_w, pl_h } end
@@ -12076,6 +12124,19 @@ end
         """From now on a ``SetModel`` loads later, as for a model the client must read: its
         ``OnModelLoaded`` waits for ``finish_model_loads``."""
         self.g.MOCK.deferModelLoads = True
+
+    def missing_texture(self, path: str) -> None:
+        """The client has no file at ``path``: ``SetTexture(path)`` answers false (ADR 0633)."""
+        self.g.MOCK.missingTextures[path] = True
+
+    def defer_texture_loads(self) -> None:
+        """From now on a set texture loads later: ``IsObjectLoaded`` answers false until
+        ``finish_texture_loads``."""
+        self.g.MOCK.deferTextureLoads = True
+
+    def finish_texture_loads(self) -> None:
+        """Every deferred texture finishes loading (no timers run)."""
+        self.g.MOCK_FINISH_TEXTURE_LOADS()
 
     def finish_model_loads(self) -> None:
         """Every deferred model finishes loading: each frame's ``OnModelLoaded`` runs (no timers)."""

@@ -36,19 +36,38 @@ local BODY_HEIGHT = 0.9       -- body shot: this x the overlay height tall ...
 local BODY_ASPECT = 0.72      -- ... and this x its height wide
 local POLL_SEC = 0.25         -- how often the body waits to see the clock pass the head's answer
 
+-- The Dressing Room's painting behind the head (ADR 0633), laid out as the client's Dressing Room
+-- lays its four tiles (Blizzard_UIPanels_Game/Mainline/DressUpFrames.xml:324-349, a 434 x 523
+-- area): the left column 349 of 434 wide, the top row 348 of 523 tall. Named by the race token, as
+-- the Dressing Room names it (Mainline/DressUpFrames.lua:303).
+local PAINTING = "Interface\\DressUpFrame\\DressUpBackground-"
+local PAINT_W, PAINT_H = 434, 523
+local PAINT_LEFT, PAINT_TOP = 349, 348
+
 -- The client's own screenshot glyph, a UiTextureAtlasMember (id 4382, 32x32) set through
 -- Button:SetNormalAtlas (Blizzard_APIDocumentationGenerated/SimpleButtonAPIDocumentation.lua:413).
 local ICON_ATLAS = "WoWShare-ScreenshotIcon"
 
 local overlay
-local backdropReady   -- the scene's OnModelLoaded answer (defined with the press, below)
-local state    -- nil when idle, else {phase = "load" | "head" | "wait" | "body", ts =, press =, rect =, answered =}
+local layPlate      -- sizes the painting plate (defined with the framing, below)
+local sceneLoaded   -- the scene's OnModelLoaded answer (defined with the press, below)
+-- nil when idle, else {phase = "load" | "head" | "wait" | "body", ts =, press =, rect =,
+-- answered = (the second the head was answered in), sceneReady = (the body's backdrop is in)}
+local state
 
 local function raceScene()
     if type(UnitRace) ~= "function" then return nil end
     local ok, _, _, id = pcall(UnitRace, "player")
     if not ok or type(id) ~= "number" or ns.isSecret(id) then return nil end
     return RACE_SCENES[id]
+end
+
+-- UnitRace's second return, the token the Dressing Room names its painting by; nil if unreadable.
+local function raceToken()
+    if type(UnitRace) ~= "function" then return nil end
+    local ok, _, token = pcall(UnitRace, "player")
+    if not ok or type(token) ~= "string" or token == "" or ns.isSecret(token) then return nil end
+    return token
 end
 
 local function endPress()
@@ -67,15 +86,63 @@ local function ensureOverlay()
     o.Backdrop = o:CreateTexture(nil, "BACKGROUND")
     o.Backdrop:SetAllPoints(o)
     o.Backdrop:SetColorTexture(0, 0, 0, 1)
+    local level = o:GetFrameLevel()
     o.Scene = CreateFrame("Model", nil, o)
     o.Scene:SetAllPoints(o)
-    o.Scene:SetScript("OnModelLoaded", function() backdropReady() end)
+    o.Scene:SetFrameLevel(level + 1)
+    o.Scene:SetScript("OnModelLoaded", function() sceneLoaded() end)
     o.Scene:Hide()
     o.Player = CreateFrame("PlayerModel", nil, o)
     o.Player:SetPoint("CENTER", o, "CENTER", 0, 0)
+    o.Player:SetFrameLevel(level + 3)
+    -- The painting plate: between the scene and the player, top-aligned with the head square,
+    -- black beneath its four tiles (a race without the painting shows the black).
+    o.Plate = CreateFrame("Frame", nil, o)
+    o.Plate:SetPoint("TOP", o.Player, "TOP", 0, 0)
+    o.Plate:SetFrameLevel(level + 2)
+    o.Plate.Fill = o.Plate:CreateTexture(nil, "BACKGROUND")
+    o.Plate.Fill:SetAllPoints(o.Plate)
+    o.Plate.Fill:SetColorTexture(0, 0, 0, 1)
+    o.Plate.Tiles = {}
+    for i = 1, 4 do o.Plate.Tiles[i] = o.Plate:CreateTexture(nil, "ARTWORK") end
+    o.Plate:Hide()
     o:Hide()
     overlay = o
     return o
+end
+
+-- Size the plate and its tiles for a head square `side` wide (ADR 0633 D1).
+function layPlate(side)
+    local plate = overlay.Plate
+    local w, h = side, side * PAINT_H / PAINT_W
+    local lw, th = w * PAINT_LEFT / PAINT_W, h * PAINT_TOP / PAINT_H
+    plate:SetSize(w, h)
+    local cells = { { lw, th, 0, 0 }, { w - lw, th, lw, 0 }, { lw, h - th, 0, -th }, { w - lw, h - th, lw, -th } }
+    for i, cell in ipairs(cells) do
+        local t = plate.Tiles[i]
+        t:ClearAllPoints()
+        t:SetPoint("TOPLEFT", plate, "TOPLEFT", cell[3], cell[4])
+        t:SetSize(cell[1], cell[2])
+    end
+end
+
+-- Dress the tiles in the race's painting; false (tiles hidden, the plate black) when the client
+-- lacks any of the four files or the race token is unreadable (ADR 0633 D2).
+local function paintPlate()
+    local tiles, token = overlay.Plate.Tiles, raceToken()
+    local ok = token ~= nil
+    for i = 1, 4 do
+        if ok and not tiles[i]:SetTexture(PAINTING .. token .. i) then ok = false end
+    end
+    for i = 1, 4 do tiles[i]:SetShown(ok) end
+    return ok
+end
+
+local function plateLoaded()
+    for _, t in ipairs(overlay.Plate.Tiles) do
+        if not t:IsObjectLoaded() then return false end
+    end
+    return true
 end
 
 -- Size and zoom the player model for one shot, from the overlay's own height.
@@ -85,9 +152,12 @@ local function frame(kind)
     local w, h, zoom
     if kind == "head" then
         w, h, zoom = HEAD_SIDE * oh, HEAD_SIDE * oh, HEAD_ZOOM
+        layPlate(w)
+        overlay.Plate:Show()
     else
         h = BODY_HEIGHT * oh
         w, zoom = BODY_ASPECT * h, BODY_ZOOM
+        overlay.Plate:Hide()
     end
     overlay.Player:SetSize(w, h)
     overlay.Player:SetPortraitZoom(zoom)
@@ -130,9 +200,10 @@ end
 -- The body shot is taken once time() is past the second the head was answered in (ADR 0632): the
 -- client names a file when it writes it, before it answers, so an earlier body would share the
 -- head's file name. Polls until then; abandons itself when the press has ended.
+-- It also waits for the race's scene to load (ADR 0633 D4).
 local function pollBody(mine)
     if state ~= mine or mine.phase ~= "wait" then return end
-    if time() > mine.answered then
+    if time() > mine.answered and mine.sceneReady then
         shoot("body")
         return
     end
@@ -155,16 +226,24 @@ local function onFailed()
     if state and (state.phase == "head" or state.phase == "body") then endPress() end
 end
 
--- The head is taken on the frame after the backdrop is ready, so the scene has been drawn once.
+-- The head is taken on the frame after the painting has loaded, so it has been drawn once
+-- (ADR 0633 D3). Checked every frame; a press whose painting never loads ends on a click.
 local function shootHead(mine)
     if state ~= mine or mine.phase ~= "load" then return end
     shoot("head")
 end
 
-function backdropReady()
-    if not state or state.phase ~= "load" or state.ready then return end
-    state.ready = true
-    if not ns.after(0, shootHead, state) then shootHead(state) end
+local function waitPainting(mine)
+    if state ~= mine or mine.phase ~= "load" then return end
+    if mine.painted and not plateLoaded() then
+        if not ns.after(0, waitPainting, mine) then shootHead(mine) end
+        return
+    end
+    if not ns.after(0, shootHead, mine) then shootHead(mine) end
+end
+
+function sceneLoaded()
+    if state then state.sceneReady = true end
 end
 
 local function press()
@@ -175,16 +254,19 @@ local function press()
     state = { phase = "load" }
     o.Player:SetUnit("player")
     o:Show()
-    -- The client reads a scene it does not hold yet and answers OnModelLoaded when it has (at
-    -- once for one it holds): the head waits for it, or the backdrop is plain black (D4).
+    -- The body's scene starts loading now, behind the head's plate; the client answers
+    -- OnModelLoaded when it has it (at once for one it holds). No scene: the body is on black.
     local scene = raceScene()
     if scene then
         o.Scene:Show()
         o.Scene:SetModel(scene)
     else
         o.Scene:Hide()
-        backdropReady()
+        state.sceneReady = true
     end
+    if not frame("head") then endPress(); return end
+    state.painted = paintPlate()
+    waitPainting(state)
 end
 
 local function makeButton()
