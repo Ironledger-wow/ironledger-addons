@@ -900,4 +900,36 @@ do
     })
 end
 
+-- ── kind: the client's macro icon list ────────────────────────────────────────
+-- The icons the macro window offers (ADR 0635, IconDataProvider.lua:9-21): a Spell list and an
+-- Item list, each filled by two engine calls in order (loose, then macro). An entry is a
+-- FileDataID or a texture name, stored exactly as the client returned it.
+do
+    local spell, item
+    W.register({
+        id = "macro_icons", title = "Macro icons", shape = 1,
+        available = function()
+            return type(GetLooseMacroIcons) == "function" and type(GetMacroIcons) == "function"
+                and type(GetLooseMacroItemIcons) == "function"
+                and type(GetMacroItemIcons) == "function"
+        end,
+        prepare = function()
+            spell, item = {}, {}
+            GetLooseMacroIcons(spell)
+            GetMacroIcons(spell)
+            GetLooseMacroItemIcons(item)
+            GetMacroItemIcons(item)
+            return #spell + #item
+        end,
+        read = function(i, store)
+            if i <= #spell then
+                store("spell:" .. i, { kind = "spell", position = i, icon = copy(spell[i]) })
+            else
+                local n = i - #spell
+                store("item:" .. n, { kind = "item", position = n, icon = copy(item[n]) })
+            end
+        end,
+    })
+end
+
 CaptureWalk.buildHostSteps()
