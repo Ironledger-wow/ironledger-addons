@@ -63,7 +63,7 @@ __all__ = [
     "fire_ah_close", "show_ah", "close_ah", "flip_slash", "gsc", "tab_button",
     "button_template", "tab_texts_under_tab", "frame_points", "frame_size_calls", "list_shown",
     "mini_tab_state", "click_mini_tab", "tab_field_is_frame", "cell_text", "cell_style_calls",
-    "money_string", "set_quality_colour",
+    "money_string", "set_quality_colour", "tooltip_log", "line_log", "NameCell",
 ]
 
 # ── the Lua prelude, executed BEFORE the addon files (`Addon(pre_lua=TAB_LUA)`) ────────────
@@ -250,8 +250,8 @@ MOCK_TAB.tpl["AuctionHouseTableMoneyDisplayTemplate"] = {
 }
 
 -- XML-declared virtual templates (the loader in Python calls this per declaration)
-function MOCK_REGISTER_TEMPLATE(name, inherits, mixin)
-    MOCK_TAB.tpl[name] = { inherits = inherits, mixin = mixin }
+function MOCK_REGISTER_TEMPLATE(name, inherits, mixin, scripts, mouse)
+    MOCK_TAB.tpl[name] = { inherits = inherits, mixin = mixin, scripts = scripts, mouse = mouse }
 end
 
 local function applyTemplate(f, name, seen)
@@ -263,6 +263,11 @@ local function applyTemplate(f, name, seen)
     if t.mixin then
         local m = _G[t.mixin]
         if type(m) == "table" then for k, v in pairs(m) do rawset(f, k, v) end end
+    end
+    -- XML <Scripts><OnX method="M"/>: the script calls the frame's method M (after the mixin).
+    if t.mouse then f:EnableMouse(true) end
+    for ev, method in pairs(t.scripts or {}) do
+        f:SetScript(ev, function(self, ...) return self[method](self, ...) end)
     end
 end
 
@@ -588,6 +593,68 @@ function MOCK_CELL_TEXT(template, field, rowData)
              styleCalls = #MOCK_TAB.styleLog - before }
 end
 
+
+-- ── GameTooltip recorder, a list line stand-in, cells parented to a line (0615 D3 tooltip) ────
+MOCK_TAB.tipLog = {}
+MOCK_TAB.lineLog = {}
+MOCK_TAB.lines = {}
+function MOCK_TIP_INSTALL()
+    MOCK_TAB.tipLog = {}
+    local function log(s) MOCK_TAB.tipLog[#MOCK_TAB.tipLog + 1] = s end
+    local tip = GameTooltip
+    tip.SetOwner = function(self, owner, anchor)
+        local id = 0
+        for i, c in ipairs(MOCK_TAB.cells) do if rawequal(c, owner) then id = i end end
+        log("SetOwner\t" .. id .. "\t" .. tostring(anchor))
+    end
+    tip.SetHyperlink = function(self, link) log("SetHyperlink\t" .. tostring(link)) end
+    tip.Show = function(self) log("Show") end
+    tip.Hide = function(self) log("Hide") end
+    AuctionHouseUtil = AuctionHouseUtil or {}
+    AuctionHouseUtil.LineOnEnterCallback = function(...) log("LineOnEnterCallback") end
+end
+function MOCK_TIP_LOG()
+    local out = {}
+    for i, s in ipairs(MOCK_TAB.tipLog) do out[i] = s end
+    return out
+end
+-- Blizzard_AuctionHouseItemList.lua:9-31: a line's OnClick acts on LeftButton only (selecting
+-- its entry), OnLineEnter shows the highlight, OnLineLeave hides it. Ours records the calls.
+function MOCK_LINE_MAKE(list, i)
+    local line = CreateFrame("Button", nil, list)
+    local function log(s) MOCK_TAB.lineLog[#MOCK_TAB.lineLog + 1] = s end
+    line.OnLineEnter = function(self) log("OnLineEnter") end
+    line.OnLineLeave = function(self) log("OnLineLeave") end
+    line.OnClick = function(self, button)
+        log("OnClick\t" .. tostring(button))
+        if button == "LeftButton" and list.selectionCallback then
+            list:SetSelectedEntry(list.getEntry(i))
+        end
+    end
+    MOCK_TAB.lines[#MOCK_TAB.lines + 1] = line
+    return #MOCK_TAB.lines
+end
+function MOCK_LINE_LOG()
+    local out = {}
+    for i, s in ipairs(MOCK_TAB.lineLog) do out[i] = s end
+    return out
+end
+function MOCK_CELL_MAKE_IN_LINE(lineId, template, field)
+    local cell = CreateFrame("Frame", nil, MOCK_TAB.lines[lineId], template)
+    cell:Init({}, field)
+    MOCK_TAB.cells[#MOCK_TAB.cells + 1] = cell
+    return #MOCK_TAB.cells
+end
+-- Run the cell's registered script `ev`; answers whether it had one.
+function MOCK_CELL_FIRE(id, ev, ...)
+    local cell = MOCK_TAB.cells[id]
+    local fn = cell._scripts and cell._scripts[ev]
+    if not fn then return false end
+    fn(cell, ...)
+    return true
+end
+function MOCK_CELL_MOUSE(id) return MOCK_TAB.cells[id]._mouse and true or false end
+
 -- A persistent cell, so a spec can repopulate it as the list does on a repaint.
 MOCK_TAB.cells = {}
 function MOCK_CELL_MAKE(template, field)
@@ -702,7 +769,15 @@ def register_toc_templates(a: Addon, toc_files: list) -> None:
             if not name:
                 continue
             inherits = [s for s in re.split(r"[,\s]+", el.get("inherits") or "") if s]
-            a.g.MOCK_REGISTER_TEMPLATE(name, a.lua.table_from(inherits), el.get("mixin"))
+            scripts = {}
+            for sc in el:
+                if sc.tag.split("}")[-1] != "Scripts":
+                    continue
+                for h in sc:
+                    if h.get("method"):
+                        scripts[h.tag.split("}")[-1]] = h.get("method")
+            a.g.MOCK_REGISTER_TEMPLATE(name, a.lua.table_from(inherits), el.get("mixin"),
+                                       a.lua.table_from(scripts), el.get("enableMouse") == "true")
 
 
 # ── frames and the tab ────────────────────────────────────────────────────────────────────────
@@ -995,9 +1070,31 @@ def cell_style_calls(a: Addon, template: str, field: str, row_data: dict) -> int
 class NameCell:
     """A cell made from a registered template, `Init(owner, field)`-ed once, repopulated at will."""
 
-    def __init__(self, a: Addon, template: str, field: str):
+    def __init__(self, a: Addon, template: str, field: str, line_id: int | None = None):
         self._a = a
-        self._id = a.g.MOCK_CELL_MAKE(template, field)
+        self._id = (a.g.MOCK_CELL_MAKE(template, field) if line_id is None
+                    else a.g.MOCK_CELL_MAKE_IN_LINE(line_id, template, field))
+
+    @classmethod
+    def in_line(cls, a: Addon, which: str, i: int, template="AuctionFlipperNameCellTemplate",
+                field="name") -> "NameCell":
+        """A cell parented to a line stand-in of list `which`'s entry `i` (1-based), populated with
+        that entry, the way the list's table builder makes one."""
+        a.g.MOCK_TIP_INSTALL()
+        lst = _list(a, which)
+        cell = cls(a, template, field, a.g.MOCK_LINE_MAKE(lst, i))
+        cell.populate(list_entries(a, which)[i - 1])
+        return cell
+
+    def fire(self, script: str, *args) -> bool:
+        """Run the cell's registered script (OnEnter/OnLeave/OnMouseUp); False if it has none."""
+        return bool(self._a.g.MOCK_CELL_FIRE(self._id, script, *args))
+
+    def takes_mouse(self) -> bool:
+        return bool(self._a.g.MOCK_CELL_MOUSE(self._id))
+
+    def id(self) -> int:
+        return self._id
 
     def populate(self, row_data: dict) -> int:
         """`Populate(row_data)`; answers how many times `C_AuctionHouse.GetItemKeyInfo` ran."""
@@ -1007,6 +1104,16 @@ class NameCell:
         raw = _to_py(self._a.g.MOCK_CELL_STATE(self._id))
         raw["textures"] = _rows(raw.get("textures"))
         return raw
+
+
+def tooltip_log(a: Addon) -> list:
+    """GameTooltip's calls since `NameCell.in_line`/`tooltip_install`, as tuples."""
+    return [tuple(x.split("\t")) for x in _rows(_to_py(a.g.MOCK_TIP_LOG()))]
+
+
+def line_log(a: Addon) -> list:
+    """The line stand-ins' OnLineEnter/OnLineLeave/OnClick calls, as tuples."""
+    return [tuple(x.split("\t")) for x in _rows(_to_py(a.g.MOCK_LINE_LOG()))]
 
 
 def set_quality_colour(a: Addon, quality: int, hex_argb: str) -> None:

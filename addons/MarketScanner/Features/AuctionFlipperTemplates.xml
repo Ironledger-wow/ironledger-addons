@@ -10,7 +10,13 @@
 	<Frame name="AuctionFlipperMoneyCellTemplate" inherits="AuctionHouseTableMoneyDisplayTemplate" mixin="AuctionFlipperMoneyCellMixin" virtual="true"/>
 
 	<!-- The name cell: the field's text beside the item's icon, in Blizzard's item display cell. -->
-	<Frame name="AuctionFlipperNameCellTemplate" inherits="AuctionHouseTableCellItemDisplayTemplate" mixin="AuctionFlipperNameCellMixin" virtual="true"/>
+	<Frame name="AuctionFlipperNameCellTemplate" inherits="AuctionHouseTableCellItemDisplayTemplate" mixin="AuctionFlipperNameCellMixin" enableMouse="true" virtual="true">
+		<Scripts>
+			<OnEnter method="OnEnter"/>
+			<OnLeave method="OnLeave"/>
+			<OnMouseUp method="OnMouseUp"/>
+		</Scripts>
+	</Frame>
 
 	<!-- The profit cell: the field's copper amount as coin text in Blizzard's green or red. -->
 	<Frame name="AuctionFlipperProfitCellTemplate" inherits="AuctionHouseTableCellTextTemplate" mixin="AuctionFlipperProfitCellMixin" virtual="true"/>

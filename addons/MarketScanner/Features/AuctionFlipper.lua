@@ -649,6 +649,7 @@ end
 AuctionFlipperNameCellMixin = { Init = initFieldCell }
 
 function AuctionFlipperNameCellMixin:Populate(rowData)
+    self.rowData = rowData
     self.Text:SetText(rowData[self.field])
     local icon = C_Item.GetItemIconByID(rowData.itemKey.itemID)
     if icon then
@@ -658,6 +659,29 @@ function AuctionFlipperNameCellMixin:Populate(rowData)
         self.Icon:Hide()
         requestItemLoad(rowData.itemKey.itemID)
     end
+end
+
+-- ADR 0615 D3 -- hovering the name shows the item's tooltip from the row's own link, and the
+-- cell hands the hover and the click on to its row line (the cell is a child of the line,
+-- `Blizzard_AuctionHouseTableBuilder` TableBuilder.lua:368/379) so the line still highlights
+-- and selects. The line's own callback is never called: it builds a tooltip from an item key.
+function AuctionFlipperNameCellMixin:OnEnter()
+    local link = self.rowData and self.rowData.itemLink
+    if link then
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetHyperlink(link)
+        GameTooltip:Show()
+    end
+    self:GetParent():OnLineEnter()
+end
+
+function AuctionFlipperNameCellMixin:OnLeave()
+    GameTooltip:Hide()
+    self:GetParent():OnLineLeave()
+end
+
+function AuctionFlipperNameCellMixin:OnMouseUp(button)
+    self:GetParent():OnClick(button)
 end
 
 -- ADR 0615 D4 -- a profit in Blizzard's own colour objects (`SharedColorConstants.lua`): green
@@ -706,6 +730,7 @@ local function boardEntry(c)
         itemKey = { itemID = c.itemId, itemLevel = c.itemLevel, itemSuffix = c.itemSuffix,
                     battlePetSpeciesID = 0 },
         name = boardName(c),
+        itemLink = c.link,
         totalQuantity = c.quantity,
         priceEach = c.buyoutTotal,
         profitEach = c.listingMargin,
