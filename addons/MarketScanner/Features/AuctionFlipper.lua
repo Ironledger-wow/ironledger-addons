@@ -585,6 +585,13 @@ local MONEY_COLUMN_WIDTH = 120
 local LEFT_PANE_WIDTH = 280
 -- The gap kept between tab parts.
 local TAB_GAP = 8
+-- ADR 0615 D1/D2 -- Auctionator's insets (`Source/Tabs/Shopping/Frames/Main.xml`): its top bar
+-- label starts 80 in from the tab's left, clear of the auction house portrait, and its mini tabs
+-- start 20 in from the left list's edge. The state line keeps Blizzard's standard cell padding
+-- off the frame's left border.
+local SUMMARY_INSET = 80
+local MINI_TAB_INSET = 20
+local STATE_INSET = CELL_PADDING
 local CLICK_A_FLIP = "Click a flip to see its auctions."
 local PANE_FLIPS, PANE_UNAFFORDABLE = 1, 2
 
@@ -605,6 +612,11 @@ AuctionFlipperMoneyCellMixin = {}
 
 function AuctionFlipperMoneyCellMixin:Init(owner, field)
     AuctionHouseTablePriceDisplayMixin.Init(self, owner)
+    -- Blizzard's Init anchors the coin display by its LEFT only, leaving it the template's 128
+    -- wide (`Blizzard_AuctionHouseTableBuilder.lua:126`, `MoneyFrame.xml:34`), and the display
+    -- right-aligns its coins in that width, so they ran past a narrower last column and under
+    -- the scroll bar. Its RIGHT on the cell's keeps the coins inside the column.
+    self.MoneyDisplay:SetPoint("RIGHT")
     self.field = field
 end
 
@@ -768,8 +780,8 @@ end
 -- The left pane's two lists stand in the same place, 280 wide, from the mini tabs' bottom to
 -- the state line: Auctionator's Shopping lists container.
 local function placeLeftList(list)
-    list:SetPoint("TOPLEFT", flipsMiniTab, "BOTTOMLEFT", 0, 0)
-    list:SetPoint("BOTTOMLEFT", tab.stateText, "TOPLEFT", 0, TAB_GAP)
+    list:SetPoint("TOPLEFT", flipsMiniTab, "BOTTOMLEFT", -MINI_TAB_INSET, 0)
+    list:SetPoint("BOTTOMLEFT", tab.stateText, "TOPLEFT", -STATE_INSET, TAB_GAP)
     list:SetWidth(LEFT_PANE_WIDTH)
 end
 
@@ -835,7 +847,7 @@ local function buildTab()
 
     -- ADR 0323 R6/R7 -- the scan-progress summary line.
     tab.scanSummaryText = tabText(tab, GameFontNormal)
-    tab.scanSummaryText:SetPoint("TOPLEFT", tab, "TOPLEFT", 0, -TAB_GAP / 2)
+    tab.scanSummaryText:SetPoint("TOPLEFT", tab, "TOPLEFT", SUMMARY_INSET, -TAB_GAP / 2)
     tab.scanSummaryText:SetPoint("RIGHT", tab.scanAgeText, "LEFT", -TAB_GAP, 0)
     tab.scanSummaryText:SetJustifyH("LEFT")
     tab.scanSummaryText:SetWordWrap(false)
@@ -851,13 +863,14 @@ local function buildTab()
 
     -- ADR 0306 D6 -- the state line.
     tab.stateText = tabText(tab, GameFontNormalSmall)
-    tab.stateText:SetPoint("BOTTOMLEFT", tab, "BOTTOMLEFT", 0, 0)
+    tab.stateText:SetPoint("BOTTOMLEFT", tab, "BOTTOMLEFT", STATE_INSET, 0)
     tab.stateText:SetPoint("RIGHT", buy, "LEFT", -TAB_GAP, 0)
     tab.stateText:SetJustifyH("LEFT")
 
     -- ── the left pane: two small tabs on its top edge, hung from the top bar.
     flipsMiniTab = miniTab("AuctionFlipperFlipsMiniTab", 1, PANE_FLIPS)
-    flipsMiniTab:SetPoint("TOPLEFT", tab.scanSummaryText, "BOTTOMLEFT", 0, -TAB_GAP)
+    flipsMiniTab:SetPoint("TOPLEFT", tab.scanSummaryText, "BOTTOMLEFT",
+        MINI_TAB_INSET - SUMMARY_INSET, -TAB_GAP)
     unaffMiniTab = miniTab("AuctionFlipperCantAffordMiniTab", 2, PANE_UNAFFORDABLE)
     unaffMiniTab:SetPoint("TOPLEFT", flipsMiniTab, "TOPRIGHT", 0, 0)
     tab.flipsMiniTab, tab.cantAffordMiniTab = flipsMiniTab, unaffMiniTab
