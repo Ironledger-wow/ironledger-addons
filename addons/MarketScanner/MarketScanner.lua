@@ -190,9 +190,13 @@ end
 
 -- AHDB's own zero-to-empty encoding rule: a 0 or nil field packs as the empty
 -- string, never a literal "0" -- the parser on the other end turns an empty field
--- back into 0, never a fabricated non-zero value.
+-- back into 0, never a fabricated non-zero value. A number is written as its plain
+-- integer digits ("%.0f"), never through `tostring`: that formats with %.14g, so an
+-- amount at or past 1e14 copper (a real Forever listing, 2026-12-04) came out in
+-- exponent notation with its last digits lost.
 local function ze(v)
     if v == nil or v == 0 then return "" end
+    if type(v) == "number" then return string.format("%.0f", v) end
     return tostring(v)
 end
 
