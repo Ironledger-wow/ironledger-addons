@@ -1550,8 +1550,12 @@ C_Item.GetItemCount = function(item, includeBank)
     return n
 end
 function MOCK_ITEM_COUNT_CALLS() return _ITEM_COUNT_CALLS end
--- ADR 0639 H8: the client's own coin string, deterministic here and carrying the copper.
-function GetCoinTextureString(copper) return "[coin:" .. tostring(copper) .. "]" end
+-- ADR 0639 H8: the client's own coin string (`GetMoneyString`, Blizzard_SharedXML/FormattingUtil.lua:72),
+-- deterministic here and carrying the copper. A spec that needs the real gold/silver/copper split
+-- (the AuctionFlipper tab) defines its own stand-in over this one. The global
+-- `GetCoinTextureString` is NOT mocked: the Forever client has none (only
+-- `C_CurrencyInfo.GetCoinTextureString`), and a mock of it once hid that from every spec.
+function GetMoneyString(copper, separateThousands) return "[coin:" .. tostring(copper) .. "]" end
 -- The client's quality colours (`ITEM_QUALITY_COLORS[q].hex` is the `|c` escape, `colorStr` the
 -- AARRGGBB), the standard Common..Legendary values.
 ITEM_QUALITY_COLORS = {}
@@ -3369,6 +3373,14 @@ function CreateFrame(kind, name, parent, template)
                 { point = point, relativeTo = relativeTo, relativePoint = relativePoint, x = x, y = y }
         end,
         GetNumPoints = function(self) return #self._points end,
+        -- ADR 0639 harness addition: a FontString measures its text at 6 px a visible character
+        -- (colour escapes dropped, `||` drawn as one pipe), so a layout that sizes to its text
+        -- can be checked.
+        GetStringWidth = function(self)
+            local t = type(rawget(self, "_text")) == "string" and self._text or ""
+            t = t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("||", "|")
+            return 6 * #t
+        end,
         GetPoint = function(self, index)
             local p = self._points[index or 1]
             if not p then return nil end

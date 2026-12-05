@@ -1372,11 +1372,12 @@ local function putHover(font, x, y, width, str, tip, justify)
     end
     b:ClearAllPoints()
     b:SetPoint("TOPLEFT", content, "TOPLEFT", x, -y)
-    b:SetSize(width, LINE)
     b.tip = tip
     b.label:SetFontObject(font)
     b.label:SetJustifyH(justify or "LEFT")
     b.label:SetText(str)
+    -- no width: the button is as wide as its text (a colour range, a mark)
+    b:SetSize(width or b.label:GetStringWidth(), LINE)
     b.label:Show()
     b:Show()
     return b
@@ -1410,7 +1411,10 @@ local function coloured(text, quality)
     return qualityHex(quality) .. esc(text) .. "|r"
 end
 
-local function coin(copper) return GetCoinTextureString(copper) end
+-- Amounts in the client's coin icons: Blizzard's own `GetMoneyString` (Blizzard_SharedXML/
+-- FormattingUtil.lua:72), as AuctionFlipper draws them; the Forever client has no global
+-- `GetCoinTextureString`.
+local function coin(copper) return GetMoneyString(copper, true) end
 local function moneyOrUnknown(copper)
     if copper == nil then return "unknown" end
     return coin(copper)
@@ -1481,26 +1485,32 @@ local function drawStep(view, st, y)
                    string.format("No guide recipe skills up from %d to %d.", st["from"], st.to))
         return y + h + 6
     end
-    -- the colour ranges, each in its colour (0592 D2), top down
+    -- line 1 (0592 D5, top down): the colour ranges, each in its colour and as wide as its text
+    -- (0592 D2), then the marks: the star, Known and the best-action badge
+    local GAP = 8
     local x = 0
+    local function mark(font, str, tip)
+        local b = putHover(font, x, y, nil, str, tip)
+        x = x + b:GetWidth() + GAP
+    end
     for _, r in ipairs(st.colour_ranges) do
         local name = r.colour:sub(1, 1):upper() .. r.colour:sub(2)
-        putHover(GameFontHighlight, x, y, 50,
-                 (RANGE_HEX[r.colour] or "|cffffffff") .. r["from"] .. "-" .. r.to .. "|r",
-                 { string.format("%s: %d%% to %d%% chance to skill up", name, r.chance_first,
-                                 r.chance_last) })
-        x = x + 50
+        mark(GameFontHighlight, (RANGE_HEX[r.colour] or "|cffffffff") .. r["from"] .. "-" .. r.to .. "|r",
+             { string.format("%s: %d%% to %d%% chance to skill up", name, r.chance_first,
+                             r.chance_last) })
     end
-    _, h = put(GameFontHighlight, 160, y, 230, coloured(st.name, st.quality))
     if st.recommended then
-        putHover(GameFontHighlight, 394, y, 16, GOLD_HEX .. STAR .. "|r",
-                 { "Not in a guide: the cheapest recipe that skills up here" })
+        mark(GameFontHighlight, GOLD_HEX .. STAR .. "|r",
+             { "Not in a guide: the cheapest recipe that skills up here" })
     end
-    if st.known then put(GameFontHighlight, 414, y, 54, GREEN_HEX .. "Known|r") end
+    if st.known then mark(GameFontHighlight, GREEN_HEX .. "Known|r") end
     if st.de then
         local text, tip = badgeFor(view, st)
-        if text then putHover(GameFontNormal, 470, y, 50, text, tip, "RIGHT") end
+        if text then mark(GameFontNormal, text, tip) end
     end
+    y = y + LINE
+    -- line 2: the recipe, in its product's quality colour
+    _, h = put(GameFontHighlight, 0, y, CONTENT_W, coloured(st.name, st.quality))
     y = y + math.max(h, LINE)
     local src = sourceLine(st)
     if src then
