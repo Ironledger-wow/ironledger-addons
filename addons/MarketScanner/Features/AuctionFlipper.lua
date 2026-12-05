@@ -518,16 +518,7 @@ local function scanAgeBand(state, ts, now, tickerInterval)
     local age = now - ts
     if age < 0 then age = 0 end
 
-    local text
-    if age < 60 then
-        text = age .. "s ago"
-    elseif age < 3600 then
-        text = math.floor(age / 60) .. "m ago"
-    elseif age < 86400 then
-        text = math.floor(age / 3600) .. "h ago"
-    else
-        text = math.floor(age / 86400) .. "d ago"
-    end
+    local text = MarketScanner.FormatAge(age) .. " ago"
 
     local t = tickerInterval
     local band

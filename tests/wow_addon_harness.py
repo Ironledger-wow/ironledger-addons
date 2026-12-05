@@ -69,6 +69,7 @@ def toc_entry_path(addon_folder: Path, entry: str) -> Path:
 GENERATED_TOC_ENTRIES = {
     "CaptureWalk": "HostSteps.lua",
     "CharacterTracker": "CurrencyCatalog.lua",
+    "ProfessionRoute": "RouteData.lua",   # ADR 0639: generated from the database, gitignored
 }
 
 
@@ -124,6 +125,34 @@ def loadouts_files_from_toc() -> list[Path]:
             continue
         out.append(toc_entry_path(_LOADOUTS_DIR, line))
     return out
+
+
+_MARKETSCANNER_DIR = Path(__file__).resolve().parent.parent / "addons" / "MarketScanner"
+_PROFESSIONROUTE_DIR = Path(__file__).resolve().parent.parent / "addons" / "ProfessionRoute"
+_PROFESSIONROUTE_TOC = _PROFESSIONROUTE_DIR / "ProfessionRoute.toc"
+
+
+def profession_route_files_from_toc() -> list[Path]:
+    """The ProfessionRoute `.lua` files its toc lists, in toc order (ADR 0639 H1), as paths.
+    `RouteData.lua` is skipped: it is generated from the database and gitignored (absent on a
+    fresh clone), so a boot stages it through `route_data=` / `load_route_data`. A missing toc
+    is NOT papered over (same posture as `capture_walk_files_from_toc`): reading it raises, so a
+    spec booting `profession_route=True` reds on the missing addon."""
+    out = []
+    for line in _PROFESSIONROUTE_TOC.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or not line.endswith(".lua"):
+            continue
+        if line == GENERATED_TOC_ENTRIES["ProfessionRoute"]:
+            continue
+        out.append(toc_entry_path(_PROFESSIONROUTE_DIR, line))
+    return out
+
+
+def market_scanner_foundation_file() -> Path:
+    """`MarketScanner.lua`, the foundation alone (ADR 0639 H1: ProfessionRoute reads only its
+    API, so the AuctionFlipper feature module is not booted beside it)."""
+    return _MARKETSCANNER_DIR / "MarketScanner.lua"
 
 
 # Single source of truth for the addon schema version. The addon's `SCHEMA_VERSION`
@@ -1501,6 +1530,39 @@ function MOCK_SET_DETAILED_ITEM_LEVEL(linkOrId, level)
     if level == nil then MOCK.detailedItemLevel[linkOrId] = false
     else MOCK.detailedItemLevel[linkOrId] = level end
 end
+-- ADR 0639 H4: `C_Item.GetItemCount(item, includeBank)` derived from the SAME bag staging
+-- CharacterTracker's capture reads (one source feeds both). Bags only unless `includeBank`
+-- (ItemDocumentation.lua:451 defaults it false). Calls are recorded for a spec.
+_ITEM_COUNT_CALLS = {}
+C_Item.GetItemCount = function(item, includeBank)
+    _ITEM_COUNT_CALLS[#_ITEM_COUNT_CALLS + 1] = { item = item, includeBank = includeBank }
+    local id = item
+    if type(item) == "string" then id = tonumber(item:match("item:(%d+)")) or tonumber(item) end
+    local carriedMax = (Enum and Enum.BagIndex and Enum.BagIndex.ReagentBag) or 4
+    local n = 0
+    for bag, b in pairs(MOCK.bags) do
+        if (bag >= 0 and bag <= carriedMax) or includeBank then
+            for _, it in pairs(b.slots) do
+                if it.itemID == id then n = n + it.stackCount end
+            end
+        end
+    end
+    return n
+end
+function MOCK_ITEM_COUNT_CALLS() return _ITEM_COUNT_CALLS end
+-- ADR 0639 H8: the client's own coin string, deterministic here and carrying the copper.
+function GetCoinTextureString(copper) return "[coin:" .. tostring(copper) .. "]" end
+-- The client's quality colours (`ITEM_QUALITY_COLORS[q].hex` is the `|c` escape, `colorStr` the
+-- AARRGGBB), the standard Common..Legendary values.
+ITEM_QUALITY_COLORS = {}
+for q, rgb in pairs({ [0] = "9d9d9d", [1] = "ffffff", [2] = "1eff00", [3] = "0070dd",
+                      [4] = "a335ee", [5] = "ff8000" }) do
+    ITEM_QUALITY_COLORS[q] = { r = tonumber(rgb:sub(1, 2), 16) / 255,
+                               g = tonumber(rgb:sub(3, 4), 16) / 255,
+                               b = tonumber(rgb:sub(5, 6), 16) / 255,
+                               colorStr = "ff" .. rgb, hex = "|cff" .. rgb }
+end
+
 -- ADR 0487 probe: C_Item.GetItemLinkByGUID / GetItemIDByGUID (Blizzard_APIDocumentationGenerated/
 -- ItemDocumentation.lua), keyed by the item GUID string; nil for an unstaged GUID.
 MOCK.itemByGuid = {}                 -- guid -> { link =, id = }
@@ -3367,6 +3429,11 @@ function CreateFrame(kind, name, parent, template)
             r._layer = layer
             return r
         end,
+        -- ADR 0639 H8: a StatusBar's range and value, readable (a skill bar).
+        SetMinMaxValues = function(self, lo, hi) self._minmax = { lo, hi } end,
+        GetMinMaxValues = function(self) local m = self._minmax or {}; return m[1], m[2] end,
+        SetValue = function(self, v) self._value = v end,
+        GetValue = function(self) return self._value end,
         -- ADR 0557 harness additions: a movable window's drag model (SetMovable /
         -- RegisterForDrag / SetClampedToScreen / EnableMouse / StartMoving /
         -- StopMovingOrSizing recorded and readable) and a CheckButton's checked state.
@@ -3404,6 +3471,11 @@ function CreateFrame(kind, name, parent, template)
         -- ADR 0629 harness addition: a Texture's path is recorded (it used to fall to the no-op
         -- stand-in) so a spec can tell which client art a frame was dressed in. `false` = never set.
         _texturePath = false,
+        -- ADR 0639 harness addition: a Button's highlight texture, recorded and readable.
+        SetHighlightTexture = function(self, path, blend)
+            self._highlightPath, self._highlightBlend = path, blend
+        end,
+        GetHighlightTexture = function(self) return self._highlightPath end,
         SetTexture = function(self, path)
             self._texturePath = path or false
             -- ADR 0633 harness addition: the client answers whether the texture was set (false
@@ -3505,6 +3577,10 @@ end
 MOCK.ctrlDown = false
 MOCK.focusedEditBox = nil
 GameFontHighlightSmall = GameFontHighlightSmall or { _fontObjectName = "GameFontHighlightSmall" }
+-- ADR 0639 H8: the client's font objects a window sets, readable through GetFontObject.
+GameFontNormal = GameFontNormal or { _fontObjectName = "GameFontNormal" }
+GameFontHighlight = GameFontHighlight or { _fontObjectName = "GameFontHighlight" }
+GameFontDisable = GameFontDisable or { _fontObjectName = "GameFontDisable" }
 function IsControlKeyDown() return MOCK.ctrlDown == true end
 function MOCK_INIT_EDITBOX(f)
     f._text = ""
@@ -4491,6 +4567,19 @@ C_SpellBook = {
         return out
     end,
 }
+-- ADR 0639 H3: `C_SpellBook.IsSpellKnown(spellID, bank)`, answering the staged set (false for
+-- an unstaged spell) and recording every call.
+_KNOWN_SPELLS = {}
+_SPELL_KNOWN_CALLS = {}
+C_SpellBook.IsSpellKnown = function(spellID, bank)
+    _SPELL_KNOWN_CALLS[#_SPELL_KNOWN_CALLS + 1] = { spell = spellID, bank = bank }
+    return _KNOWN_SPELLS[spellID] == true
+end
+function MOCK_SET_KNOWN_SPELLS(ids)
+    _KNOWN_SPELLS = {}
+    for _, id in ipairs(ids) do _KNOWN_SPELLS[id] = true end
+end
+function MOCK_SPELL_KNOWN_CALLS() return _SPELL_KNOWN_CALLS end
 function MOCK_SET_PET_BOOK(entries, n, count)
     if entries == nil then MOCK.petBook = nil; return end
     MOCK.petBook = { entries = entries, n = n, count = count }
@@ -6532,12 +6621,20 @@ class Addon:
                  defer_addon_loaded: bool = False,
                  currency_catalog: dict[str, "list[int] | str"] | None = None,
                  loadouts: bool = False, loadouts_only: bool = False,
-                 pre_lua: str | None = None):
+                 pre_lua: str | None = None,
+                 profession_route: bool = False, route_data: str | None = None):
         """`pre_lua` (ADR 0613 harness addition): Lua source executed in the fresh runtime
         right before the addon files run (after the client profile is applied), for
         stand-ins the real client has loaded before any addon file runs (`Mixin`,
         `CreateFromMixins`, the Blizzard frame templates and `AuctionHouseFrame`). Defaults
         to `None`, so every earlier caller is byte-for-byte unaffected.
+
+        `profession_route` / `route_data` (ADR 0639 H1/H2 harness additions): boot, in ONE
+        runtime, CharacterTracker's toc files, the MarketScanner foundation and ProfessionRoute's
+        toc files (`RouteData.lua` skipped as generated), each addon's files called with its own
+        addon-name varargs and its own addon table. `route_data` is the generated `RouteData.lua`
+        text, executed before any addon file (the real toc order); see also `load_route_data`.
+        Both default off, so every other boot is byte-for-byte unaffected.
 
         `loadouts` / `loadouts_only` (ADR 0417 harness addition): boot the Loadouts toc files
         beside CharacterTracker's (`loadouts`) or alone (`loadouts_only`), mirroring
@@ -6712,8 +6809,16 @@ class Addon:
         # runs; `set_journalator_loaded()` flips it afterwards for a load-order spec.
         self.set_journalator_loaded(client.startswith("classic_era"))
         self._start_walk_on_login = start_walk
+        self._profession_route = profession_route
+        if route_data is not None:
+            self.load_route_data(route_data)
         if addon_path is not None:
             self._addon_path = addon_path
+        elif profession_route:
+            self._addon_path = (_toc_addon_files()
+                                + (capture_walk_files_from_toc() if capture_walk else [])
+                                + [market_scanner_foundation_file()]
+                                + profession_route_files_from_toc())
         elif loadouts_only:
             self._addon_path = loadouts_files_from_toc()
         elif loadouts:
@@ -6779,6 +6884,33 @@ class Addon:
         merged["CaptureWalkDB"] = db
         return merged
 
+    # ADR 0639 harness additions ---------------------------------------------------------
+    def load_route_data(self, text: str) -> None:
+        """Execute generated `RouteData.lua` text (H2), defining the global
+        `ProfessionRouteData`. Call before ProfessionRoute reads it: pass `route_data=` to the
+        boot for a read at file-load or login time; calling this later serves a read at compute
+        time. The global survives `reload()`, like data a client re-reads from disk unchanged."""
+        run = self.lua.eval(
+            "function(src) local f = assert((loadstring or load)(src, '=RouteData')) "
+            "return f('ProfessionRoute', {}) end")
+        run(text)
+
+    def set_known_spells(self, ids) -> None:
+        """The spells `C_SpellBook.IsSpellKnown` answers true for (H3); every other spell is
+        false. Replaces the staged set; no event fires."""
+        self.g.MOCK_SET_KNOWN_SPELLS(self.lua.table_from(list(ids)))
+
+    def spell_known_calls(self) -> list[dict]:
+        """Every `C_SpellBook.IsSpellKnown(spell, bank)` call so far, as `{spell, bank}`."""
+        raw = _to_py(self.g.MOCK_SPELL_KNOWN_CALLS())
+        return [raw[k] for k in sorted(raw)] if isinstance(raw, dict) else []
+
+    def item_count_calls(self) -> list[dict]:
+        """Every `C_Item.GetItemCount(item, includeBank)` call so far, as `{item, includeBank}`
+        (an omitted `includeBank` is absent from the dict)."""
+        raw = _to_py(self.g.MOCK_ITEM_COUNT_CALLS())
+        return [raw[k] for k in sorted(raw)] if isinstance(raw, dict) else []
+
     def _addon_files(self) -> list[Path]:
         """`self._addon_path` normalized to a list (ADR 0323 harness addition 1): a bare
         `Path` (every pre-0323 caller) becomes a single-element list, executed exactly as
@@ -6802,6 +6934,16 @@ class Addon:
             "return f('Loadouts', ns) end")
         self._ns = self.lua.table()
         self._ns_loadouts = self.lua.table()   # ADR 0417: Loadouts gets its own addon table
+        # ADR 0639 H1: a profession_route boot gives MarketScanner and ProfessionRoute their own
+        # addon name and table too; every other boot keeps one shared CharacterTracker identity.
+        separate = {}
+        if getattr(self, "_profession_route", False):
+            for d, nm in ((_MARKETSCANNER_DIR, "MarketScanner"),
+                          (_PROFESSIONROUTE_DIR, "ProfessionRoute")):
+                separate[d] = (nm, self.lua.table())
+        run_named = self.lua.eval(
+            "function(src, name, ns) local f = assert((loadstring or load)(src, '=addon')) "
+            "return f(name, ns) end")
         # ADR 0381: a /reload rebuilds the Lua state, so the LibStub registry (and the
         # library's session request set) starts empty; the vendored LibStub re-creates it.
         self.lua.globals()["LibStub"] = None
@@ -6809,7 +6951,10 @@ class Addon:
         # in _PRELUDE, so `api_universe()` and the all-absent profiles never see it
         self.lua.execute("if strmatch == nil then strmatch = string.match end")
         for p in self._addon_files():
-            if _LOADOUTS_DIR in p.parents:
+            owner = next((separate[d] for d in separate if d in p.parents), None)
+            if owner is not None:
+                run_named(p.read_text(), owner[0], owner[1])
+            elif _LOADOUTS_DIR in p.parents:
                 run_lo(p.read_text(), self._ns_loadouts)
             else:
                 run(p.read_text(), self._ns)
@@ -8161,6 +8306,22 @@ class Addon:
     def bar_fill_calls(self, bar) -> list:
         raw = bar._fillCalls
         return [raw[i] for i in range(1, len(raw) + 1)]
+
+    def highlight_texture(self, button):
+        """The path given to `button:SetHighlightTexture`, or None (ADR 0639 harness addition)."""
+        p = button._highlightPath
+        return p if isinstance(p, str) else None
+
+    def texture_geometry(self, tex) -> dict:
+        """A Texture's `{path, w, h, point, rel, rel_point, x, y, layer}` as last set (the first
+        anchor), None for anything unset (ADR 0639 harness addition)."""
+        pts = tex._points
+        first = pts[1] if pts is not None and len(pts) >= 1 else None
+        return {"path": tex._texturePath or None, "w": tex._width, "h": tex._height,
+                "point": first["point"] if first else None, "rel": first["relativeTo"] if first else None,
+                "rel_point": first["relativePoint"] if first else None,
+                "x": first["x"] if first else None, "y": first["y"] if first else None,
+                "layer": tex._layer}
 
     def run_script(self, frame, which: str, *args):
         """Run `frame`'s stored `which` script as the client would, `(frame, *args)`."""
@@ -12993,7 +13154,8 @@ def load_addon(player_guid: str = "Player-4620-0000A", player_name: str = "Bob",
                defer_addon_loaded: bool = False,
                currency_catalog: dict[str, "list[int] | str"] | None = None,
                loadouts: bool = False, loadouts_only: bool = False,
-               cvars: dict | None = None) -> Addon:
+               cvars: dict | None = None,
+               profession_route: bool = False, route_data: str | None = None) -> Addon:
     """Boot the addon with a player unit already present (the minimum every capture path
     needs: `entry()` reads realm/name/class to key the SavedVariables row). Pass
     ``client="classic_era_no_timer"`` to model a client build lacking ``C_Timer``
@@ -13014,7 +13176,8 @@ def load_addon(player_guid: str = "Player-4620-0000A", player_name: str = "Bob",
               known_events=known_events, addon_path=addon_path,
               capture_walk_only=capture_walk_only, defer_addon_loaded=defer_addon_loaded,
               currency_catalog=currency_catalog, loadouts=loadouts,
-              loadouts_only=loadouts_only, cvars=cvars)
+              loadouts_only=loadouts_only, cvars=cvars,
+              profession_route=profession_route, route_data=route_data)
     a.g.MOCK_SET_REALM(realm)   # wire the advertised realm kwarg to GetRealmName()
     a.add_unit("player", player_guid, player_name, player_class, player_level, player_race,
                player_surname, sex=player_sex, race_id=player_race_id)

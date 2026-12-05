@@ -508,12 +508,15 @@ local function runScanCallbacks()
     end
 end
 
+-- ADR 0639 R8: the one age formatter (the largest whole unit), public so a feature module and
+-- ProfessionRoute's foot use it instead of each keeping the unit ladder.
 local function formatAgeSeconds(age)
     if age < 60 then return age .. "s" end
     if age < 3600 then return math.floor(age / 60) .. "m" end
     if age < 86400 then return math.floor(age / 3600) .. "h" end
     return math.floor(age / 86400) .. "d"
 end
+MarketScanner.FormatAge = formatAgeSeconds
 
 -- ADR 0481 D1: the one realm helper for MarketScanner and its AuctionFlipper feature.
 -- Answers (realm id from the player's GUID or nil, the realm name verbatim: blank on

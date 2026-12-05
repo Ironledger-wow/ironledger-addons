@@ -1551,6 +1551,86 @@ local function entry()
     return c
 end
 
+-- ── Read API for other first-party addons (ADR 0639 D1/D4) ───────────────────
+-- `CharacterTracker` is a global, read-only table: another addon (ProfessionRoute) asks through
+-- it and never reads `CharacterTrackerDB` itself. Neither call writes anything.
+CharacterTracker = CharacterTracker or {}
+
+local function isPositiveInteger(n)
+    return type(n) == "number" and n == math.floor(n) and n > 0
+end
+
+-- Every captured character table on the logged-in character's realm id and faction, in no order.
+local function sameScopeCharacters()
+    local out = {}
+    local chars = CharacterTrackerDB and CharacterTrackerDB["chars"]
+    if type(chars) ~= "table" then return out end
+    local realmId = (realmIdentity())
+    local faction = UnitFactionGroup("player")
+    for _, c in pairs(chars) do
+        if type(c) == "table" and c["realmId"] == realmId and c["faction"] == faction then
+            out[#out + 1] = c
+        end
+    end
+    return out
+end
+
+-- GetHolders(itemId, exclude) -> array of { name =, qty = }: every character on the logged-in
+-- character's realm id and faction (the dashboard's `item_holders` scope) whose name is not a key
+-- of the `exclude` set and who holds the item in bags or bank (summed, qty > 0), most first then
+-- by name. Always a fresh table, empty for no holder or a nil / non-number / non-positive id.
+-- The logged-in character's entry is its latest bag capture (retaken on every bag change).
+function CharacterTracker.GetHolders(itemId, exclude)
+    local out = {}
+    if not isPositiveInteger(itemId) then return out end
+    local me = unitName("player")
+    for _, c in ipairs(sameScopeCharacters()) do
+        if c["name"] == me or not (exclude and exclude[c["name"]]) then
+            local qty = 0
+            for _, section in ipairs({ "bags", "bank" }) do
+                local items = type(c[section]) == "table" and c[section]["items"]
+                if type(items) == "table" then qty = qty + (tonumber(items[itemId]) or 0) end
+            end
+            if qty > 0 then out[#out + 1] = { name = c["name"], qty = qty } end
+        end
+    end
+    table.sort(out, function(a, b)
+        if a.qty ~= b.qty then return a.qty > b.qty end
+        return a.name < b.name
+    end)
+    return out
+end
+
+-- GetSkill(skillLineId) -> the character's rank in the profession skill line with that id, or
+-- nil when it has none. Answered from `snapshotSkills()`'s rows (their `id` is the client's
+-- `skillID`, ADR 0365 D1), matched on the id and never on the name.
+function CharacterTracker.GetSkill(skillLineId)
+    local skills = snapshotSkills()
+    if type(skills) ~= "table" then return nil end
+    for _, row in pairs(skills) do
+        if row["id"] ~= nil and row["id"] == skillLineId then return row["rank"] end
+    end
+    return nil
+end
+
+-- AnyHasSkill(skillLineId, exclude) -> true when a character of the logged-in realm id and faction
+-- not named in the `exclude` set has a captured skills row with that `id` (rank irrelevant). The
+-- logged-in character is read live and never excluded. Junk ids and junk rows answer false.
+function CharacterTracker.AnyHasSkill(skillLineId, exclude)
+    if not isPositiveInteger(skillLineId) then return false end
+    if CharacterTracker.GetSkill(skillLineId) ~= nil then return true end
+    local me = unitName("player")
+    for _, c in ipairs(sameScopeCharacters()) do
+        if c["name"] ~= me and not (exclude and exclude[c["name"]])
+           and type(c["skills"]) == "table" then
+            for _, row in pairs(c["skills"]) do
+                if type(row) == "table" and row["id"] == skillLineId then return true end
+            end
+        end
+    end
+    return false
+end
+
 local function captureSkills()
     local skills, weaponSkills = snapshotSkills()
     -- ADR 0331 D2: neither skill API is present (or has become unavailable

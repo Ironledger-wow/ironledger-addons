@@ -585,76 +585,32 @@ window = createWindow()
 SLASH_CAPTUREWALK1 = "/walk"
 SlashCmdList["CAPTUREWALK"] = toggleWindow
 
--- ── Minimap button ────────────────────────────────────────────────────────────
-local mapButton = CreateFrame("Button", "CaptureWalkMinimapButton", Minimap,
-    "MiniMapButtonTemplate")
-mapButton:SetSize(31, 31)
-mapButton:SetFrameStrata("MEDIUM")
-mapButton:SetFrameLevel(8)
--- The client's minimap-button look: tracking ring over a dark disc (QueueStatusFrame.xml:125,
--- Blizzard_Minimap/Shared/MinimapButtonTemplate.lua). The icon is named <button>Icon because
--- the template's own OnMouseDown/OnMouseUp nudge the texture of that name.
-local mapRing = mapButton:CreateTexture(nil, "OVERLAY")
-mapRing:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
-mapRing:SetSize(54, 54)
-mapRing:SetPoint("TOPLEFT", mapButton, "TOPLEFT")
-local mapDisc = mapButton:CreateTexture(nil, "BACKGROUND")
-mapDisc:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
-mapDisc:SetSize(20, 20)
-mapDisc:SetPoint("CENTER", mapButton, "CENTER", 0, 1)
-local mapIcon = mapButton:CreateTexture("CaptureWalkMinimapButtonIcon", "ARTWORK")
-mapIcon:SetTexture("Interface\\Icons\\INV_Misc_Note_01")
-mapIcon:SetPoint("CENTER", mapButton, "CENTER", 0, 1)
-mapIcon:SetSize(20, 20)
-mapButton:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
-
-local function placeMapButton(angle)
-    local radius = Minimap:GetWidth() / 2 + 10
-    local rad = math.rad(angle)
-    mapButton:ClearAllPoints()
-    mapButton:SetPoint("CENTER", Minimap, "CENTER", math.cos(rad) * radius, math.sin(rad) * radius)
-end
-
-local atan2 = math.atan2 or math.atan
-local dragAngle = nil
-mapButton:RegisterForDrag("LeftButton")
-mapButton:SetScript("OnDragStart", function(self)
-    self:SetScript("OnUpdate", function()
-        local cx, cy = Minimap:GetCenter()
-        local mx, my = GetCursorPosition()
-        local scale = Minimap:GetEffectiveScale()
-        if not (cx and cy and mx and my and scale and scale > 0) then return end
-        mx, my = mx / scale, my / scale
-        dragAngle = math.deg(atan2(my - cy, mx - cx)) % 360
-        placeMapButton(dragAngle)
-    end)
-end)
-mapButton:SetScript("OnDragStop", function(self)
-    self:SetScript("OnUpdate", nil)
-    if dragAngle then CaptureWalkDB.minimapAngle = dragAngle end
-end)
-mapButton:SetScript("OnClick", toggleWindow)
-mapButton:SetScript("OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-    GameTooltip:SetText("Capture Walk")
-    local any = false
-    for _, kind in ipairs(CaptureWalk.kinds) do
-        local vm = CaptureWalk.viewModel(kind.id)
-        if vm and isActive(vm.state) then
-            any = true
-            GameTooltip:AddLine(string.format("%s: %s, %d of %d", vm.title, vm.stateText,
-                vm.finished, vm.total))
+-- ── Minimap button (ADR 0639 D6: LibMinimapButton-1.0 owns the placement and the drag) ──
+local mapButton = LibStub("LibMinimapButton-1.0"):New("CaptureWalkMinimapButton", {
+    icon = "Interface\\Icons\\INV_Misc_Note_01",
+    onClick = toggleWindow,
+    getDB = function() return CaptureWalkDB end,
+    key = "minimapAngle",
+    default = 225,
+    tooltip = function()
+        GameTooltip:SetText("Capture Walk")
+        local any = false
+        for _, kind in ipairs(CaptureWalk.kinds) do
+            local vm = CaptureWalk.viewModel(kind.id)
+            if vm and isActive(vm.state) then
+                any = true
+                GameTooltip:AddLine(string.format("%s: %s, %d of %d", vm.title, vm.stateText,
+                    vm.finished, vm.total))
+            end
         end
-    end
-    if not any then GameTooltip:AddLine("No walk running") end
-    GameTooltip:Show()
-end)
-mapButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        if not any then GameTooltip:AddLine("No walk running") end
+    end,
+})
 
 -- issue #72: `CaptureWalkDB.minimapAngle` is still nil/absent at file-load time (the
 -- real client assigns an addon's SavedVariables globals only AFTER its files finish
 -- executing, immediately before firing `ADDON_LOADED`) -- so a top-level
--- `placeMapButton(CaptureWalkDB.minimapAngle)` here would always place the button at
+-- `mapButton:Place()` here would always place the button at
 -- the hardcoded default, never the saved angle. CaptureWalk depends on no other addon (ADR
 -- 0382 D2), so another addon's ADDON_LOADED may arrive first: the handler waits for its own
 -- name, then unregisters itself, so the saved angle is read and the shell repaired exactly
@@ -674,7 +630,7 @@ capturewalkLoadFrame:SetScript("OnEvent", function(self, _, name)
             end
         end
     end
-    placeMapButton(CaptureWalkDB.minimapAngle)
+    mapButton:Place()
     self:UnregisterEvent("ADDON_LOADED")
 end)
 
