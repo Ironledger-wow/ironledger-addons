@@ -14,11 +14,13 @@
 local ProfessionRoute = {}
 _G.ProfessionRoute = ProfessionRoute
 
-local VENDOR_HEX = "|cff38bdf8"          -- the dashboard's vendor colour (ADR 0559)
 local GREEN_HEX = "|cff00ff00"
 local RED_HEX = "|cffff4040"
-local GOLD_HEX = "|cffffd100"
-local STAR = "\226\152\133"              -- U+2605
+-- The client's fonts have no star glyph, so the marks are the client's own raid-icon textures
+-- (Blizzard_ChatFrameBase/Shared/ChatFrameConstants.lua ICON_LIST): the gold star for a gap fill
+-- (0598 D2), the blue square, nearest the dashboard's vendor colour, for a vendor-sold item.
+local STAR = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_1:0|t"
+local VENDOR_MARK = "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_6:0|t"
 local NO_SCAN = "No scan yet this session"
 local NO_ROUTES = "No profession routes yet. They arrive with the next ingest and a /reload."
 local ROUTE_ALTERNATIVES_SHOWN = 5       -- ADR 0602
@@ -1500,7 +1502,7 @@ local function drawStep(view, st, y)
                              r.chance_last) })
     end
     if st.recommended then
-        mark(GameFontHighlight, GOLD_HEX .. STAR .. "|r",
+        mark(GameFontHighlight, STAR,
              { "Not in a guide: the cheapest recipe that skills up here" })
     end
     if st.known then mark(GameFontHighlight, GREEN_HEX .. "Known|r") end
@@ -1572,7 +1574,7 @@ local function drawShopping(view, y)
     for _, line in ipairs(view.shopping) do
         local _, rowH = put(GameFontHighlight, 0, y, 170, coloured(line.name, line.quality))
         if line.source == "vendor" then
-            putHover(GameFontHighlight, 172, y, 14, VENDOR_HEX .. STAR .. "|r", { "Sold by vendors" })
+            putHover(GameFontHighlight, 172, y, 14, VENDOR_MARK, { "Sold by vendors" })
         end
         putRight(GameFontHighlight, 195, y, 40, tostring(line.need))
         local tip
@@ -1592,7 +1594,7 @@ local function drawShopping(view, y)
                  line.unit_price ~= nil and coin(line.unit_price) or "Not listed")
         putRight(GameFontHighlight, 415, y, 105, coin(line.cost))
         y = y + math.max(rowH, LINE) + 2
-        if line.short then
+        if line.short and line.listed > 0 then   -- as the dashboard: nothing listed reads `Not listed`
             _, h = put(GameFontNormal, 14, y, CONTENT_W - 14,
                        RED_HEX .. "Only " .. line.listed .. " listed of " .. line.buy .. "|r")
             y = y + h + 2
