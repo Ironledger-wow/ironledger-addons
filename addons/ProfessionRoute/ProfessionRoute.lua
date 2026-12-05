@@ -414,6 +414,38 @@ local function bookCost(book, need)
     return nil
 end
 
+-- _buy_split (ADR 0649 D1, D2): the one lowest-price buy rule. Walk the book cheapest unit first,
+-- splitting the last listing, taking only listings whose unit price is STRICTLY below the vendor's
+-- (an exact tie goes to the vendor), and buy the rest from the vendor. With no vendor (nil) the whole
+-- book is walked and `short` is what it could not fill. Exact rationals, as Python's pricing.buy_split.
+local function buySplit(book, need, vendor)
+    local zero = qInt(0)
+    local out = { ah_units = 0, ah_cost = zero, vendor_units = 0, vendor_cost = zero, short = 0 }
+    if need <= 0 then return out end
+    local left, cost, taken = need, zero, 0
+    for _, row in ipairs(book) do
+        if left <= 0 then break end
+        if vendor and qCmp(qMake(zOf(row.b), mFromNumber(row.q)), vendor) >= 0 then break end
+        local take = math.min(left, row.q)
+        local piece
+        if take == row.q then
+            piece = qInt(row.b)
+        else
+            piece = qMake(zMul(zOf(row.b), zOf(take)), mFromNumber(row.q))
+        end
+        cost = qAdd(cost, piece)
+        taken = taken + take
+        left = left - take
+    end
+    out.ah_units, out.ah_cost = taken, cost
+    if vendor then
+        out.vendor_units, out.vendor_cost = left, qMulInt(vendor, left)
+    else
+        out.short = need - taken
+    end
+    return out
+end
+
 -- ── insertion-ordered counts (Python dicts: the shopping list keeps first-need order) ───────
 local function newMap() return { keys = {}, v = {} } end
 local function mapAdd(m, k, n)
@@ -435,7 +467,8 @@ local function copyTable(t)
 end
 
 -- ── the planner (ADR 0585 D1-D7) ─────────────────────────────────────────────
--- env: { sold = function(item) -> rational unit price or nil, book = function(item) -> book,
+-- env: { sold = function(item) -> rational vendor unit price or nil (a vendor-sold item buys at the
+--        lowest price, ADR 0649 D1), book = function(item) -> book,
 --        intermediates = { [item] = { { product_qty, reagents = { {item_id, qty} } } } } }
 local function directCost(env, pool, itemId, need)
     local held = math.min(pool[itemId] or 0, need)
@@ -446,17 +479,20 @@ local function directCost(env, pool, itemId, need)
     mapAdd(needs, itemId, need)
     if rest == 0 then return qInt(0), needs, used end
     local unit = env.sold(itemId)
-    if unit then return qMulInt(unit, rest), needs, used end
+    if unit then
+        local split = buySplit(env.book(itemId), rest, unit)
+        return qAdd(split.ah_cost, split.vendor_cost), needs, used
+    end
     return bookCost(env.book(itemId), rest), needs, used
 end
 
--- _reagent_cost: held units first, the rest at the vendor's price when a vendor sells it, else the
--- cheaper of buying it and crafting it one level deep from its own reagents priced the same way.
+-- _reagent_cost: held units first, the rest the cheaper of buying it (D1) and crafting it one level
+-- deep from its own reagents priced the same way; the buy wins a tie.
 local function reagentCost(env, pool, itemId, need)
     local buy, needs, used = directCost(env, pool, itemId, need)
     local held = used.v[itemId] or 0
     local rest = need - held
-    if rest == 0 or env.sold(itemId) then return buy, needs, used end
+    if rest == 0 then return buy, needs, used end
     local best
     if buy ~= nil then best = { buy, needs, used } end
     for _, recipe in ipairs(env.intermediates[itemId] or {}) do
@@ -919,13 +955,16 @@ function ProfessionRoute.ComputeView(profession)
         local list = tableOf(tableOf(spells[cand.spell_id]).teachers)
         local best
         for _, i in ipairs(list) do
+            -- ADR 0649 D3: the lower of the vendor's price and the cheapest listing, the vendor on a tie
             local price, kind
             local unit = soldUnit(i)
-            if unit then
-                price, kind = qRound(unit), "vendor"
-            else
-                local b = book(i)[1]
-                if b then price, kind = qRound(qMake(zOf(b.b), mFromNumber(b.q))), "ah" end
+            local vendorPrice = unit and qRound(unit) or nil
+            local b = book(i)[1]
+            local listedPrice = b and qRound(qMake(zOf(b.b), mFromNumber(b.q))) or nil
+            if vendorPrice ~= nil and (listedPrice == nil or vendorPrice <= listedPrice) then
+                price, kind = vendorPrice, "vendor"
+            elseif listedPrice ~= nil then
+                price, kind = listedPrice, "ah"
             end
             if price ~= nil and (best == nil or price < best.price
                                  or (price == best.price and i < best.item)) then
@@ -1114,23 +1153,49 @@ function ProfessionRoute.ComputeView(profession)
                 end
                 local buy = math.max(0, need - have)
                 local unit = soldUnit(itemId)
-                local line = { item_id = itemId, name = itemName(itemId), need = need, have = have,
-                               holders = holders, buy = buy, quality = itemQuality(itemId) }
-                if unit then
-                    line.source = "vendor"
-                    line.unit_price = qRound(unit)
-                    line.cost = qRound(qMulInt(unit, buy))
-                    line.short = false
+                local itemBook = book(itemId)
+                local rows = {}
+                if unit == nil then
+                    local exact, listed = walkBook(itemBook, buy)
+                    local cost = qRound(exact)
+                    rows[1] = { source = "ah", buy = buy, cost = cost, listed = listed,
+                                unit_price = listed > 0 and idivFloor(cost, listed) or nil,
+                                short = listed < buy }
                 else
-                    line.source = "ah"
-                    local exact, listed = walkBook(book(itemId), buy)
-                    line.cost = qRound(exact)
-                    line.listed = listed
-                    line.unit_price = listed > 0 and idivFloor(line.cost, listed) or nil
-                    line.short = listed < buy
+                    -- ADR 0649 D1/D4: the lowest price unit by unit; a split item is two rows
+                    local split = buySplit(itemBook, buy, unit)
+                    if split.ah_units > 0 then
+                        local cost = qRound(split.ah_cost)
+                        rows[#rows + 1] = { source = "ah", buy = split.ah_units, cost = cost,
+                                            listed = split.ah_units,
+                                            unit_price = idivFloor(cost, split.ah_units),
+                                            short = false }
+                    end
+                    if split.vendor_units > 0 then
+                        rows[#rows + 1] = { source = "vendor", buy = split.vendor_units,
+                                            cost = qRound(split.vendor_cost),
+                                            unit_price = qRound(unit), short = false }
+                    end
+                    if #rows == 0 then
+                        local first = itemBook[1]
+                        local undercut = first ~= nil
+                            and qCmp(qMake(zOf(first.b), mFromNumber(first.q)), unit) < 0
+                        rows[1] = { source = undercut and "ah" or "vendor", buy = 0, cost = 0,
+                                    listed = undercut and 0 or nil,
+                                    unit_price = (not undercut) and qRound(unit) or nil,
+                                    short = false }
+                    end
                 end
-                total = total + line.cost
-                shopping[#shopping + 1] = line
+                for n, r in ipairs(rows) do
+                    local line = { item_id = itemId, name = itemName(itemId),
+                                   holders = n == 1 and holders or {}, buy = r.buy,
+                                   quality = itemQuality(itemId), source = r.source,
+                                   unit_price = r.unit_price, cost = r.cost, listed = r.listed,
+                                   short = r.short }
+                    if n == 1 then line.need, line.have = need, have end
+                    total = total + line.cost
+                    shopping[#shopping + 1] = line
+                end
             end
         end
         local seen = {}
@@ -1577,7 +1642,8 @@ local function drawShopping(view, y)
         if line.source == "vendor" then
             putHover(GameFontHighlight, 172, y, 14, VENDOR_MARK, { "Sold by vendors" })
         end
-        putRight(GameFontHighlight, 195, y, 40, tostring(line.need))
+        -- the vendor continuation row of a split item leaves Need and Have blank (ADR 0649 D4)
+        if line.need ~= nil then putRight(GameFontHighlight, 195, y, 40, tostring(line.need)) end
         local tip
         if #line.holders > 0 then
             tip = { "Held by" }
@@ -1585,7 +1651,9 @@ local function drawShopping(view, y)
                 tip[#tip + 1] = esc(holder.name) .. ": " .. holder.qty
             end
         end
-        if line.have > 0 then
+        if line.have == nil then
+            -- blank
+        elseif line.have > 0 then
             putHover(GameFontHighlight, 240, y, 40, GREEN_HEX .. line.have .. "|r", tip, "RIGHT")
         else
             putHover(GameFontDisable, 240, y, 40, "0", tip, "RIGHT")
