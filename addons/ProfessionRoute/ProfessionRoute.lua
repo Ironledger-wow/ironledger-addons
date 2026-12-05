@@ -1482,7 +1482,13 @@ end
 -- Amounts in the client's coin icons: Blizzard's own `GetMoneyString` (Blizzard_SharedXML/
 -- FormattingUtil.lua:72), as AuctionFlipper draws them; the Forever client has no global
 -- `GetCoinTextureString`.
-local function coin(copper) return GetMoneyString(copper, true) end
+-- The client's GetMoneyString floors a negative amount to -1 gold and prints the remainder
+-- (FormattingUtil.lua:72: -74 reads "99s"), so a negative amount is a minus sign then the coin
+-- string of its size, as the dashboard's _money_spans draws it.
+local function coin(copper)
+    if copper < 0 then return "-" .. GetMoneyString(-copper, true) end
+    return GetMoneyString(copper, true)
+end
 local function moneyOrUnknown(copper)
     if copper == nil then return "unknown" end
     return coin(copper)
