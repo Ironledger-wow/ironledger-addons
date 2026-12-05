@@ -1318,6 +1318,7 @@ local function createFrame()
     foot:SetJustifyH("LEFT")
 
     f:SetScript("OnShow", function() ProfessionRoute.OnShow() end)
+    f:SetScript("OnHide", function() ProfessionRoute.OnHide() end)
     if type(UISpecialFrames) == "table" then
         UISpecialFrames[#UISpecialFrames + 1] = "ProfessionRouteFrame"
     end
@@ -1669,11 +1670,26 @@ local function applySavedPlace()
     end
 end
 
+-- The foot's age is repainted once a second while the window is shown, so a window left open
+-- never reads a stale age (MarketScanner's own Vendor Flips label ticks the same way). The tick
+-- touches only the foot, never the plan. One ticker per showing, cancelled on hide.
+local footTicker = nil
+
 -- Opening the window: its place, its profession, then a full draw.
 function ProfessionRoute.OnShow()
     applySavedPlace()
     selected = initialSelection()
     redraw()
+    if not footTicker then
+        footTicker = C_Timer.NewTicker(1, drawFoot)
+    end
+end
+
+function ProfessionRoute.OnHide()
+    if footTicker then
+        footTicker:Cancel()
+        footTicker = nil
+    end
 end
 
 function ProfessionRoute.Select(name)
