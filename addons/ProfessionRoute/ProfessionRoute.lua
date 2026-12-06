@@ -1592,14 +1592,16 @@ local function clearPool(pool)
     pool.nText, pool.nHover = 0, 0
 end
 
--- A scroll frame the client's way, its bar kept inside the frame it scrolls in.
-local function scrollIn(parent, tpl)
+-- A scroll frame the client's way, its bar `barX` from the scroll frame's right edge: positive in
+-- a margin the caller leaves right of it, negative inside it where its scroll child is narrower than
+-- the frame. Either way the bar never covers the scrolled text.
+local function scrollIn(parent, tpl, barX)
     local s = CreateFrame("ScrollFrame", nil, parent, tpl)
     local scrollBar = s.ScrollBar
     if type(scrollBar) == "table" and scrollBar.ClearAllPoints then
         scrollBar:ClearAllPoints()
-        scrollBar:SetPoint("TOPLEFT", s, "TOPRIGHT", -18, -16)
-        scrollBar:SetPoint("BOTTOMLEFT", s, "BOTTOMRIGHT", -18, 16)
+        scrollBar:SetPoint("TOPLEFT", s, "TOPRIGHT", barX, -16)
+        scrollBar:SetPoint("BOTTOMLEFT", s, "BOTTOMRIGHT", barX, 16)
     end
     return s
 end
@@ -1673,7 +1675,7 @@ local function createFrame()
     local listBg = list:CreateTexture(nil, "BACKGROUND", nil, 1)
     listBg:SetAtlas("Professions-background-summarylist")
     listBg:SetAllPoints(list)
-    local listScroll = scrollIn(list, "UIPanelScrollFrameTemplate")
+    local listScroll = scrollIn(list, "UIPanelScrollFrameTemplate", 4)
     listScroll:SetPoint("TOPLEFT", list, "TOPLEFT", 2, -4)
     listScroll:SetPoint("BOTTOMRIGHT", list, "BOTTOMRIGHT", -24, 4)
     list.Content = CreateFrame("Frame", nil, listScroll)
@@ -1704,7 +1706,7 @@ local function createFrame()
     ui.detailsPool = newPool(details)
 
     -- the right pane's bottom half: the route's shopping list and crafts, scrolling
-    local shopping = scrollIn(f, "UIPanelScrollFrameTemplate")
+    local shopping = scrollIn(f, "UIPanelScrollFrameTemplate", -18)
     shopping:SetPoint("TOPLEFT", f, "TOPLEFT", 283, -348)
     shopping:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -8, 30)
     shopping.Content = CreateFrame("Frame", nil, shopping)
@@ -1988,11 +1990,12 @@ local function makeRow(list)
     row.range = row:CreateFontString(nil, "OVERLAY")
     row.range:SetFontObject(GameFontDisable)
     row.range:SetPoint("RIGHT", row, "RIGHT", -4, 0)
-    row.range:SetWidth(52)
+    row.range:SetWidth(60)
     row.range:SetJustifyH("RIGHT")
+    row.range:SetWordWrap(false)
     row.label = row:CreateFontString(nil, "OVERLAY")
     row.label:SetPoint("LEFT", row, "LEFT", 24, 0)
-    row.label:SetWidth(LIST_CONTENT_W - 24 - 56)
+    row.label:SetWidth(LIST_CONTENT_W - 24 - 64)
     row.label:SetJustifyH("LEFT")
     row.label:SetWordWrap(false)
     row:SetScript("OnClick", function(self) ui.choose(self.key) end)
