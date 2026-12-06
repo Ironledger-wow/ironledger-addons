@@ -1504,19 +1504,109 @@ local function initialSelection()
     return (best or offered[1]).name
 end
 
--- ── the window (BasicFrameTemplateWithInset, the setup window's and CaptureWalk's) ──────────
-local WIDTH, HEIGHT, CONTENT_W, LINE = 580, 540, 520, 14
+-- ── the window (PortraitFrameTemplate, the client's Professions window; ADR 0688) ────────────
+local WIDTH, HEIGHT, LINE = 800, 600, 14
+local LIST_W, ROW_H = 274, 20      -- the client's recipe list: 274 wide, rows 20 high
+local LIST_CONTENT_W = LIST_W - 28 -- its scroll child: the list less its scroll bar
+local DETAILS_W, SLOT_W = 480, 230 -- the details' text width, a reagent slot's width
+local SHOP_W = 480                 -- the shopping pane's scroll child
 local ANCHORS = { TOPLEFT = true, TOP = true, TOPRIGHT = true, LEFT = true, CENTER = true,
                   RIGHT = true, BOTTOMLEFT = true, BOTTOM = true, BOTTOMRIGHT = true }
 
-local frame, picker, head, bar, barText, scroll, content, foot
-local selected = nil
-local textPool, textUsed = {}, 0
-local hoverPool, hoverUsed = {}, 0
+local frame, picker, head, bar, barText, foot
+local selected = nil     -- the profession shown
+local selectedKey = nil  -- the selected step: "s:<spell id>" or "g:<start skill>" (session state)
+local lastView = nil     -- the plan the window last computed, re-drawn by a click
+local ui = {}            -- the panes: list, details, shopping and their pools
+
+local function newPool(parent)
+    return { parent = parent, text = {}, nText = 0, hover = {}, nHover = 0 }
+end
+
+-- A pooled FontString on the pool's parent: placed at (x, -y), the font object set every time
+-- (a pooled string must not keep the last use's). Returns it and its height.
+local function put(pool, font, x, y, width, str, justify)
+    pool.nText = pool.nText + 1
+    local fs = pool.text[pool.nText]
+    if not fs then
+        fs = pool.parent:CreateFontString(nil, "OVERLAY")
+        pool.text[pool.nText] = fs
+    end
+    fs:SetFontObject(font)
+    fs:ClearAllPoints()
+    fs:SetPoint("TOPLEFT", pool.parent, "TOPLEFT", x, -y)
+    fs:SetWidth(width)
+    fs:SetJustifyH(justify or "LEFT")
+    fs:SetText(str)
+    fs:Show()
+    local h = fs:GetStringHeight()
+    if type(h) ~= "number" or h < LINE then h = LINE end
+    return fs, h
+end
+
+-- A pooled hoverable text: a button over its label, its tooltip the `tip` lines (the first as the
+-- title). With no tip it says nothing on hover.
+local function putHover(pool, font, x, y, width, str, tip, justify)
+    pool.nHover = pool.nHover + 1
+    local b = pool.hover[pool.nHover]
+    if not b then
+        b = CreateFrame("Button", nil, pool.parent)
+        b.label = b:CreateFontString(nil, "OVERLAY")
+        b.label:SetAllPoints(b)
+        b:SetScript("OnEnter", function(self)
+            local lines = self.tip
+            if type(lines) ~= "table" or #lines == 0 then return end
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText(lines[1])
+            for i = 2, #lines do GameTooltip:AddLine(lines[i]) end
+            GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        pool.hover[pool.nHover] = b
+    end
+    b:ClearAllPoints()
+    b:SetPoint("TOPLEFT", pool.parent, "TOPLEFT", x, -y)
+    b.tip = tip
+    b.label:SetFontObject(font)
+    b.label:SetJustifyH(justify or "LEFT")
+    b.label:SetText(str)
+    -- no width: the button is as wide as its text (a colour range, a mark)
+    b:SetSize(width or b.label:GetStringWidth(), LINE)
+    b.label:Show()
+    b:Show()
+    return b
+end
+
+local function clearPool(pool)
+    for i = 1, #pool.text do
+        pool.text[i]:SetText("")
+        pool.text[i]:Hide()
+    end
+    for i = 1, #pool.hover do
+        local b = pool.hover[i]
+        b.tip = nil
+        b.label:SetText("")
+        b.label:Hide()
+        b:Hide()
+    end
+    pool.nText, pool.nHover = 0, 0
+end
+
+-- A scroll frame the client's way, its bar kept inside the frame it scrolls in.
+local function scrollIn(parent, tpl)
+    local s = CreateFrame("ScrollFrame", nil, parent, tpl)
+    local scrollBar = s.ScrollBar
+    if type(scrollBar) == "table" and scrollBar.ClearAllPoints then
+        scrollBar:ClearAllPoints()
+        scrollBar:SetPoint("TOPLEFT", s, "TOPRIGHT", -18, -16)
+        scrollBar:SetPoint("BOTTOMLEFT", s, "BOTTOMRIGHT", -18, 16)
+    end
+    return s
+end
 
 local function createFrame()
     local ok, f = pcall(CreateFrame, "Frame", "ProfessionRouteFrame", UIParent,
-                        "BasicFrameTemplateWithInset")
+                        "PortraitFrameTemplate")
     if not ok or not f then f = CreateFrame("Frame", "ProfessionRouteFrame", UIParent) end
     f:SetSize(WIDTH, HEIGHT)
     f:SetFrameStrata("DIALOG")
@@ -1534,16 +1624,20 @@ local function createFrame()
             ProfessionRouteDB.point = { point = point, relPoint = relPoint, x = x, y = y }
         end
     end)
-    local title = rawget(f, "TitleText")   -- the template's own title text, else one of ours
-    if not title then
-        title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        title:SetPoint("TOP", f, "TOP", 0, -6)
+    if type(f.SetTitle) == "function" then
+        f:SetTitle("Profession route")
+    else
+        local title = f.TitleContainer and f.TitleContainer.TitleText or rawget(f, "TitleText")
+        if not title then
+            title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+            title:SetPoint("TOP", f, "TOP", 0, -6)
+        end
+        title:SetText("Profession route")
     end
-    title:SetText("Profession route")
 
     picker = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
     picker:SetSize(170, 22)
-    picker:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -30)
+    picker:SetPoint("TOPLEFT", f, "TOPLEFT", 60, -30)
     picker:SetScript("OnClick", function(self)
         -- MenuUtil.CreateContextMenu(owner, generator): Blizzard_Menu/MenuUtil.lua:151; each row is
         -- rootDescription:CreateButton(text, callback).
@@ -1556,13 +1650,13 @@ local function createFrame()
 
     head = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     head:SetFontObject(GameFontNormal)
-    head:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -62)
+    head:SetPoint("TOPLEFT", f, "TOPLEFT", 62, -56)
     head:SetJustifyH("LEFT")
 
-    -- the skill bar the client's own profession window draws: a StatusBar filled to the skill
+    -- the skill bar where the client draws its rank bar: a StatusBar filled to the skill
     bar = CreateFrame("StatusBar", nil, f)
     bar:SetSize(300, 14)
-    bar:SetPoint("TOPLEFT", f, "TOPLEFT", 190, -62)
+    bar:SetPoint("TOPLEFT", f, "TOPLEFT", 280, -40)
     bar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
     bar:SetStatusBarColor(0.0, 0.6, 0.0)
     local back = bar:CreateTexture(nil, "BACKGROUND")
@@ -1571,16 +1665,58 @@ local function createFrame()
     barText = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     barText:SetPoint("CENTER", bar, "CENTER", 0, 0)
 
-    scroll = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -86)
-    scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -32, 34)
-    content = CreateFrame("Frame", nil, scroll)
-    content:SetSize(CONTENT_W, 10)
-    scroll:SetScrollChild(content)
+    -- the left pane: the steps as recipes, over the client's recipe-list atlas
+    local list = CreateFrame("Frame", nil, f, "InsetFrameTemplate")
+    list:SetPoint("TOPLEFT", f, "TOPLEFT", 5, -72)
+    list:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 5, 30)
+    list:SetWidth(LIST_W)
+    local listBg = list:CreateTexture(nil, "BACKGROUND", nil, 1)
+    listBg:SetAtlas("Professions-background-summarylist")
+    listBg:SetAllPoints(list)
+    local listScroll = scrollIn(list, "UIPanelScrollFrameTemplate")
+    listScroll:SetPoint("TOPLEFT", list, "TOPLEFT", 2, -4)
+    listScroll:SetPoint("BOTTOMRIGHT", list, "BOTTOMRIGHT", -24, 4)
+    list.Content = CreateFrame("Frame", nil, listScroll)
+    list.Content:SetSize(LIST_CONTENT_W, 10)
+    listScroll:SetScrollChild(list.Content)
+    list.rows = {}
+    list.done = list.Content:CreateFontString(nil, "OVERLAY")
+    list.done:SetFontObject(GameFontDisable)
+    list.done:SetPoint("TOPLEFT", list.Content, "TOPLEFT", 4, -4)
+    list.done:SetJustifyH("LEFT")
+    f.List = list
+    ui.list = list
+
+    -- the right pane's top half: the selected step's details, over `common-insideframe`
+    local details = CreateFrame("Frame", nil, f)
+    details:SetPoint("TOPLEFT", f, "TOPLEFT", 283, -72)
+    details:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, -72)
+    details:SetHeight(270)
+    local detailsBg = details:CreateTexture(nil, "BACKGROUND")
+    detailsBg:SetAtlas("common-insideframe")
+    detailsBg:SetAllPoints(details)
+    details.icon = details:CreateTexture(nil, "ARTWORK")
+    details.icon:SetSize(40, 40)
+    details.icon:SetPoint("TOPLEFT", details, "TOPLEFT", 8, -8)
+    details.slots = {}
+    f.Details = details
+    ui.details = details
+    ui.detailsPool = newPool(details)
+
+    -- the right pane's bottom half: the route's shopping list and crafts, scrolling
+    local shopping = scrollIn(f, "UIPanelScrollFrameTemplate")
+    shopping:SetPoint("TOPLEFT", f, "TOPLEFT", 283, -348)
+    shopping:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -8, 30)
+    shopping.Content = CreateFrame("Frame", nil, shopping)
+    shopping.Content:SetSize(SHOP_W, 10)
+    shopping:SetScrollChild(shopping.Content)
+    f.Shopping = shopping
+    ui.shopping = shopping
+    ui.shoppingPool = newPool(shopping.Content)
 
     foot = f:CreateFontString(nil, "OVERLAY", "GameFontDisable")
     foot:SetFontObject(GameFontDisable)
-    foot:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 16, 14)
+    foot:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 16, 10)
     foot:SetJustifyH("LEFT")
 
     f:SetScript("OnShow", function() ProfessionRoute.OnShow() end)
@@ -1590,81 +1726,6 @@ local function createFrame()
     end
     f:Hide()
     return f
-end
-
--- A pooled FontString on the scroll content: placed at (x, -y), the font object set every time
--- (a pooled string must not keep the last use's). Returns it and its height.
-local function put(font, x, y, width, str)
-    textUsed = textUsed + 1
-    local fs = textPool[textUsed]
-    if not fs then
-        fs = content:CreateFontString(nil, "OVERLAY")
-        textPool[textUsed] = fs
-    end
-    fs:SetFontObject(font)
-    fs:ClearAllPoints()
-    fs:SetPoint("TOPLEFT", content, "TOPLEFT", x, -y)
-    fs:SetWidth(width)
-    fs:SetJustifyH("LEFT")
-    fs:SetText(str)
-    fs:Show()
-    local h = fs:GetStringHeight()
-    if type(h) ~= "number" or h < LINE then h = LINE end
-    return fs, h
-end
-
-local function putRight(font, x, y, width, str)
-    local fs, h = put(font, x, y, width, str)
-    fs:SetJustifyH("RIGHT")
-    return fs, h
-end
-
--- A pooled hoverable text: a button over its label, its tooltip the `tip` lines (the first as the
--- title). With no tip it says nothing on hover.
-local function putHover(font, x, y, width, str, tip, justify)
-    hoverUsed = hoverUsed + 1
-    local b = hoverPool[hoverUsed]
-    if not b then
-        b = CreateFrame("Button", nil, content)
-        b.label = b:CreateFontString(nil, "OVERLAY")
-        b.label:SetAllPoints(b)
-        b:SetScript("OnEnter", function(self)
-            local lines = self.tip
-            if type(lines) ~= "table" or #lines == 0 then return end
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText(lines[1])
-            for i = 2, #lines do GameTooltip:AddLine(lines[i]) end
-            GameTooltip:Show()
-        end)
-        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
-        hoverPool[hoverUsed] = b
-    end
-    b:ClearAllPoints()
-    b:SetPoint("TOPLEFT", content, "TOPLEFT", x, -y)
-    b.tip = tip
-    b.label:SetFontObject(font)
-    b.label:SetJustifyH(justify or "LEFT")
-    b.label:SetText(str)
-    -- no width: the button is as wide as its text (a colour range, a mark)
-    b:SetSize(width or b.label:GetStringWidth(), LINE)
-    b.label:Show()
-    b:Show()
-    return b
-end
-
-local function clearPools()
-    for i = 1, #textPool do
-        textPool[i]:SetText("")
-        textPool[i]:Hide()
-    end
-    for i = 1, #hoverPool do
-        local b = hoverPool[i]
-        b.tip = nil
-        b.label:SetText("")
-        b.label:Hide()
-        b:Hide()
-    end
-    textUsed, hoverUsed = 0, 0
 end
 
 -- The client's quality colour of an item number, white when unknown.
@@ -1754,19 +1815,47 @@ local function badgeFor(view, st)
     return nil
 end
 
-local function drawStep(view, st, y)
-    local _, h
-    if st.gap then
-        _, h = put(GameFontHighlight, 0, y, CONTENT_W,
-                   string.format("No guide recipe skills up from %d to %d.", st["from"], st.to))
-        return y + h + 6
+-- The step the selection names: a recipe by its spell id, a gap by its start skill (a separate
+-- namespace, so a gap starting at 15 never matches spell 15). Nil when the plan has no steps.
+local function stepKey(st)
+    if st.gap then return "g:" .. st["from"] end
+    return "s:" .. st.spell_id
+end
+
+local function selectedStep(view)
+    if not view then return nil end
+    for _, st in ipairs(view.steps) do
+        if stepKey(st) == selectedKey then return st end
     end
-    -- line 1 (0592 D5, top down): the colour ranges, each in its colour and as wide as its text
-    -- (0592 D2), then the marks: the star, Known and the best-action badge
+    return view.steps[1]
+end
+
+-- ── the right pane's top half: the selected step's details (ADR 0688 D4) ─────────────────────
+local function drawStep(view, st)
+    local d = ui.details
+    local pool = ui.detailsPool
+    if st.gap then
+        put(pool, GameFontHighlight, 8, 8, DETAILS_W,
+            string.format("No guide recipe skills up from %d to %d.", st["from"], st.to))
+        return
+    end
+    -- the product's icon and the recipe's name in its quality colour
+    local icon = st.product_id ~= nil and C_Item and C_Item.GetItemIconByID
+        and C_Item.GetItemIconByID(st.product_id) or nil
+    if icon then
+        d.icon:SetTexture(icon)
+        d.icon:Show()
+    else
+        d.icon:Hide()
+    end
+    put(pool, GameFontHighlightMed2, 56, 8, DETAILS_W - 56, coloured(st.name, st.quality))
+    -- the mark line (0592 D5): the colour ranges, each in its colour and as wide as its text
+    -- (0592 D2), then the marks: the star, Known, Keep and the best-action badge
     local GAP = 8
-    local x = 0
+    local x = 56
+    local y = 30
     local function mark(font, str, tip)
-        local b = putHover(font, x, y, nil, str, tip)
+        local b = putHover(pool, font, x, y, nil, str, tip)
         x = x + b:GetWidth() + GAP
     end
     for _, r in ipairs(st.colour_ranges) do
@@ -1791,74 +1880,212 @@ local function drawStep(view, st, y)
         local text, tip = badgeFor(view, st)
         if text then mark(GameFontNormal, text, tip) end
     end
-    y = y + LINE
-    -- line 2: the recipe, in its product's quality colour
-    _, h = put(GameFontHighlight, 0, y, CONTENT_W, coloured(st.name, st.quality))
-    y = y + math.max(h, LINE)
+    -- the recipe's source, muted, beside the icon; then the one Crafts / Per point / Total line
+    y = 56
     local src = sourceLine(st)
     if src then
-        _, h = put(GameFontDisable, 18, y, CONTENT_W - 18, src)
-        y = y + h
+        put(pool, GameFontDisable, 56, 46, DETAILS_W - 56, src)
+        y = 62
     end
-    put(GameFontHighlight, 18, y, 110, "Crafts: ~" .. st.expected_crafts)
-    put(GameFontHighlight, 130, y, 190, "Per point: " .. moneyOrUnknown(st.cost_per_point))
-    _, h = put(GameFontHighlight, 322, y, 198, "Total: " .. moneyOrUnknown(st.net_cost))
-    y = y + math.max(h, LINE)
+    put(pool, GameFontHighlight, 8, y, 110, "Crafts: ~" .. st.expected_crafts)
+    put(pool, GameFontHighlight, 122, y, 190, "Per point: " .. moneyOrUnknown(st.cost_per_point))
+    put(pool, GameFontHighlight, 316, y, 170, "Total: " .. moneyOrUnknown(st.net_cost))
+    y = y + LINE + 8
     if #st.reagents > 0 then
-        local parts = {}
-        for _, r in ipairs(st.reagents) do
-            parts[#parts + 1] = qualityHex(r.quality) .. esc(r.name) .. ": x" .. r.total .. "|r"
+        put(pool, GameFontNormal, 8, y, 200, "Reagents")
+        y = y + LINE + 4
+        -- what the account holds of each reagent is the shopping list's Have, by item id
+        local have = {}
+        for _, line in ipairs(view.shopping) do
+            if have[line.item_id] == nil then have[line.item_id] = line.have or 0 end
         end
-        _, h = put(GameFontHighlight, 18, y, CONTENT_W - 18, table.concat(parts, "   "))
-        y = y + h
+        for i, r in ipairs(st.reagents) do
+            local slot = d.slots[i]
+            if not slot then
+                slot = CreateFrame("Frame", nil, d)
+                slot:SetSize(SLOT_W, 32)
+                slot.icon = slot:CreateTexture(nil, "ARTWORK")
+                slot.icon:SetSize(32, 32)
+                slot.icon:SetPoint("TOPLEFT", slot, "TOPLEFT", 0, 0)
+                slot.count = slot:CreateFontString(nil, "OVERLAY")
+                slot.count:SetPoint("TOPLEFT", slot, "TOPLEFT", 38, -3)
+                slot.count:SetWidth(40)
+                slot.count:SetJustifyH("LEFT")
+                slot.name = slot:CreateFontString(nil, "OVERLAY")
+                slot.name:SetPoint("TOPLEFT", slot, "TOPLEFT", 80, -3)
+                slot.name:SetWidth(SLOT_W - 80)
+                slot.name:SetJustifyH("LEFT")
+                d.slots[i] = slot
+            end
+            local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
+            slot:ClearAllPoints()
+            slot:SetPoint("TOPLEFT", d, "TOPLEFT", col == 0 and 8 or 246, -(y + row * 36))
+            local pic = C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(r.item_id) or nil
+            slot.icon:SetTexture(pic)
+            local held = have[r.item_id] or 0
+            slot.count:SetFontObject(GameFontHighlightSmall)
+            slot.count:SetText(string.format("%d/%d", held, r.total))
+            if held < r.total then
+                slot.count:SetTextColor(RED_FONT_COLOR:GetRGB())
+            else
+                slot.count:SetTextColor(1, 1, 1)
+            end
+            slot.name:SetFontObject(GameFontHighlightSmall)
+            slot.name:SetText(coloured(r.name, r.quality))
+            slot:Show()
+        end
+        y = y + math.ceil(#st.reagents / 2) * 36 + 4
     end
     if st.craftable_now ~= nil then
-        _, h = put(GameFontHighlight, 18, y, CONTENT_W - 18, "Can craft " .. st.craftable_now .. " now")
-        y = y + h
+        put(pool, GameFontHighlight, 8, y, DETAILS_W - 8, "Can craft " .. st.craftable_now .. " now")
+        y = y + LINE + 4
     end
     local others = #st.alternatives - 1
     if others > 0 then
-        putHover(GameFontNormal, 18, y, 200,
+        putHover(pool, GameFontNormal, 8, y, 200,
                  others == 1 and "1 alternative" or (others .. " alternatives"), alternativesTip(st))
-        y = y + LINE
     end
-    return y + 6
 end
 
-local function drawSteps(view, y)
-    if view.skill > view.route_start then
-        local _, h = put(GameFontDisable, 0, y, CONTENT_W, "Done to " .. view.skill)
-        y = y + h + 2
+local function paintDetails(view)
+    local d = ui.details
+    clearPool(ui.detailsPool)
+    d.icon:Hide()
+    for i = 1, #d.slots do
+        local s = d.slots[i]
+        s.count:SetText("")
+        s.name:SetText("")
+        s:Hide()
     end
-    for _, st in ipairs(view.steps) do y = drawStep(view, st, y) end
-    return y
+    if not view then
+        put(ui.detailsPool, GameFontHighlight, 8, 8, DETAILS_W, NO_ROUTES)
+        return
+    end
+    local st = selectedStep(view)
+    if st then drawStep(view, st) end
 end
 
+-- ── the left pane: the route's steps as recipes (ADR 0688 D2) ────────────────────────────────
+local DIFFICULTY = { orange = "DIFFICULT_DIFFICULTY_COLOR", yellow = "FAIR_DIFFICULTY_COLOR",
+                     green = "EASY_DIFFICULTY_COLOR", grey = "TRIVIAL_DIFFICULTY_COLOR" }
+local SKILL_ICON = { orange = "Professions-Icon-Skill-High", yellow = "Professions-Icon-Skill-Medium",
+                     green = "Professions-Icon-Skill-Low" }
+
+local function makeRow(list)
+    local row = CreateFrame("Button", nil, list.Content)
+    row.icon = row:CreateTexture(nil, "ARTWORK")
+    row.icon:SetSize(16, 16)
+    row.icon:SetPoint("LEFT", row, "LEFT", 4, 0)
+    row.selected = row:CreateTexture(nil, "BACKGROUND")
+    row.selected:SetAtlas("Professions_Recipe_Active")
+    row.selected:SetAllPoints(row)
+    row.selected:Hide()
+    row.hover = row:CreateTexture(nil, "BACKGROUND")
+    row.hover:SetAtlas("Professions_Recipe_Hover")
+    row.hover:SetAlpha(0.5)
+    row.hover:SetAllPoints(row)
+    row.hover:Hide()
+    row.range = row:CreateFontString(nil, "OVERLAY")
+    row.range:SetFontObject(GameFontDisable)
+    row.range:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+    row.range:SetWidth(52)
+    row.range:SetJustifyH("RIGHT")
+    row.label = row:CreateFontString(nil, "OVERLAY")
+    row.label:SetPoint("LEFT", row, "LEFT", 24, 0)
+    row.label:SetWidth(LIST_CONTENT_W - 24 - 56)
+    row.label:SetJustifyH("LEFT")
+    row.label:SetWordWrap(false)
+    row:SetScript("OnClick", function(self) ui.choose(self.key) end)
+    row:SetScript("OnEnter", function(self) self.hover:Show() end)
+    row:SetScript("OnLeave", function(self) self.hover:Hide() end)
+    row:SetScript("OnHide", function(self) self.hover:Hide() end)
+    return row
+end
+
+local function paintList(view)
+    local list = ui.list
+    local y = 4
+    local steps = view and view.steps or {}
+    if view and view.skill > view.route_start then
+        list.done:SetText("Done to " .. view.skill)
+        list.done:Show()
+        y = y + LINE + 4
+    else
+        list.done:SetText("")
+        list.done:Hide()
+    end
+    for i, st in ipairs(steps) do
+        local row = list.rows[i]
+        if not row then
+            row = makeRow(list)
+            list.rows[i] = row
+        end
+        row.key = stepKey(st)
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", list.Content, "TOPLEFT", 0, -y)
+        row:SetSize(LIST_CONTENT_W, ROW_H)
+        row.range:SetText(st["from"] .. "-" .. st.to)
+        if st.gap then
+            row.label:SetFontObject(GameFontDisable)
+            if DISABLED_FONT_COLOR then row.label:SetTextColor(DISABLED_FONT_COLOR:GetRGB()) end
+            row.label:SetText("No recipe")
+            row.icon:Hide()
+        else
+            local first = st.colour_ranges[1]
+            local colour = first and first.colour or "grey"
+            row.label:SetFontObject(GameFontHighlight_NoShadow)
+            local c = rawget(_G, DIFFICULTY[colour] or DIFFICULTY.grey)
+            if c then row.label:SetTextColor(c:GetRGB()) end
+            row.label:SetText(esc(st.name) .. (st.recommended and (" " .. STAR) or ""))
+            if SKILL_ICON[colour] then
+                row.icon:SetAtlas(SKILL_ICON[colour])
+                row.icon:Show()
+            else
+                row.icon:Hide()
+            end
+        end
+        row.selected:SetShown(row.key == selectedKey)
+        row:Show()
+        y = y + ROW_H
+    end
+    for i = #steps + 1, #list.rows do
+        local row = list.rows[i]
+        row.key = nil
+        row.label:SetText("")
+        row.range:SetText("")
+        row.selected:Hide()
+        row:Hide()
+    end
+    list.Content:SetSize(LIST_CONTENT_W, y + 4)
+end
+
+-- ── the right pane's bottom half: the route's shopping list and crafts (ADR 0688 D5) ─────────
 local function drawShopping(view, y)
+    local pool = ui.shoppingPool
     local hasFees = view.fees ~= 0 or view.fees_unknown ~= 0
     local _, h
     if #view.shopping == 0 and not hasFees then
-        _, h = put(GameFontNormal, 0, y, CONTENT_W, "Route")
+        _, h = put(pool, GameFontNormal, 0, y, SHOP_W, "Route")
         return y + h
     end
-    _, h = put(GameFontNormal, 0, y, CONTENT_W, "Route - " .. coin(view.total))
+    _, h = put(pool, GameFontNormal, 0, y, SHOP_W, "Route - " .. coin(view.total))
     y = y + h + 2
-    _, h = put(GameFontHighlight, 0, y, CONTENT_W, "Shopping List")
+    _, h = put(pool, GameFontHighlight, 0, y, SHOP_W, "Shopping List")
     y = y + h + 2
-    local heads = { { "Item", 0, 170 }, { "Need", 195, 40, true }, { "Have", 240, 40, true },
-                    { "Buy", 285, 40, true }, { "Unit price", 330, 80, true },
-                    { "Cost", 415, 105, true } }
+    local heads = { { "Item", 0, 150 }, { "Need", 170, 40, true }, { "Have", 212, 40, true },
+                    { "Buy", 254, 40, true }, { "Unit price", 296, 80, true },
+                    { "Cost", 378, 100, true } }
     for _, c in ipairs(heads) do
-        (c[4] and putRight or put)(GameFontNormal, c[2], y, c[3], c[1])
+        put(pool, GameFontNormal, c[2], y, c[3], c[1], c[4] and "RIGHT" or nil)
     end
     y = y + LINE + 2
     for _, line in ipairs(view.shopping) do
-        local _, rowH = put(GameFontHighlight, 0, y, 170, coloured(line.name, line.quality))
+        local _, rowH = put(pool, GameFontHighlight, 0, y, 150, coloured(line.name, line.quality))
         if line.source == "vendor" then
-            putHover(GameFontHighlight, 172, y, 14, VENDOR_MARK, { "Sold by vendors" })
+            putHover(pool, GameFontHighlight, 152, y, 14, VENDOR_MARK, { "Sold by vendors" })
         end
         -- the vendor continuation row of a split item leaves Need and Have blank (ADR 0649 D4)
-        if line.need ~= nil then putRight(GameFontHighlight, 195, y, 40, tostring(line.need)) end
+        if line.need ~= nil then put(pool, GameFontHighlight, 170, y, 40, tostring(line.need), "RIGHT") end
         local tip
         if #line.holders > 0 then
             tip = { "Held by" }
@@ -1866,34 +2093,35 @@ local function drawShopping(view, y)
                 tip[#tip + 1] = esc(holder.name) .. ": " .. holder.qty
             end
         end
-        if line.have == nil then
-            -- blank
-        elseif line.have > 0 then
-            putHover(GameFontHighlight, 240, y, 40, GREEN_HEX .. line.have .. "|r", tip, "RIGHT")
-        else
-            putHover(GameFontDisable, 240, y, 40, "0", tip, "RIGHT")
+        if line.have ~= nil then
+            if line.have > 0 then
+                putHover(pool, GameFontHighlight, 212, y, 40, GREEN_HEX .. line.have .. "|r", tip, "RIGHT")
+            else
+                putHover(pool, GameFontDisable, 212, y, 40, "0", tip, "RIGHT")
+            end
         end
-        putRight(line.buy > 0 and GameFontNormal or GameFontDisable, 285, y, 40, tostring(line.buy))
-        putRight(GameFontHighlight, 330, y, 80,
-                 line.unit_price ~= nil and coin(line.unit_price) or "Not listed")
-        putRight(GameFontHighlight, 415, y, 105, coin(line.cost))
+        put(pool, line.buy > 0 and GameFontNormal or GameFontDisable, 254, y, 40,
+            tostring(line.buy), "RIGHT")
+        put(pool, GameFontHighlight, 296, y, 80,
+            line.unit_price ~= nil and coin(line.unit_price) or "Not listed", "RIGHT")
+        put(pool, GameFontHighlight, 378, y, 100, coin(line.cost), "RIGHT")
         y = y + math.max(rowH, LINE) + 2
         if line.short and line.listed > 0 then   -- as the dashboard: nothing listed reads `Not listed`
-            _, h = put(GameFontNormal, 14, y, CONTENT_W - 14,
+            _, h = put(pool, GameFontNormal, 14, y, SHOP_W - 14,
                        RED_HEX .. "Only " .. line.listed .. " listed of " .. line.buy .. "|r")
             y = y + h + 2
         end
     end
     if hasFees then
-        put(GameFontHighlight, 0, y, 170, "Trainer fees")
-        _, h = putRight(GameFontHighlight, 415, y, 105, coin(view.fees))
+        put(pool, GameFontHighlight, 0, y, 150, "Trainer fees")
+        _, h = put(pool, GameFontHighlight, 378, y, 100, coin(view.fees), "RIGHT")
         y = y + math.max(h, LINE) + 2
     end
-    put(GameFontNormal, 0, y, 170, "Total")
-    _, h = putRight(GameFontNormal, 415, y, 105, coin(view.total))
+    put(pool, GameFontNormal, 0, y, 150, "Total")
+    _, h = put(pool, GameFontNormal, 378, y, 100, coin(view.total), "RIGHT")
     y = y + math.max(h, LINE) + 2
     if view.fees_unknown > 0 then
-        _, h = put(GameFontDisable, 0, y, CONTENT_W, string.format(
+        _, h = put(pool, GameFontDisable, 0, y, SHOP_W, string.format(
             "Fees unknown for %d trainer %s, not included.", view.fees_unknown,
             view.fees_unknown == 1 and "recipe" or "recipes"))
         y = y + h + 2
@@ -1904,23 +2132,34 @@ end
 -- The Crafts table under the shopping list (ADR 0682 D4): recipe, what it makes, how many crafts,
 -- and who crafts; nothing when the plan crafts nothing.
 local function drawCrafts(view, y)
+    local pool = ui.shoppingPool
     local rows = view.crafts or {}
     if #rows == 0 then return y end
-    local _, h = put(GameFontHighlight, 0, y, CONTENT_W, "Crafts")
+    local _, h = put(pool, GameFontHighlight, 0, y, SHOP_W, "Crafts")
     y = y + h + 2
-    put(GameFontNormal, 0, y, 170, "Recipe")
-    put(GameFontNormal, 175, y, 175, "Makes")
-    putRight(GameFontNormal, 355, y, 50, "Crafts")
-    put(GameFontNormal, 415, y, 105, "By")
+    put(pool, GameFontNormal, 0, y, 150, "Recipe")
+    put(pool, GameFontNormal, 155, y, 150, "Makes")
+    put(pool, GameFontNormal, 310, y, 50, "Crafts", "RIGHT")
+    put(pool, GameFontNormal, 370, y, 108, "By")
     y = y + LINE + 2
     for _, row in ipairs(rows) do
-        local _, rowH = put(GameFontHighlight, 0, y, 170, esc(row.name))
-        put(GameFontHighlight, 175, y, 175, esc(row.item_name) .. " x" .. row.made)
-        putRight(GameFontHighlight, 355, y, 50, tostring(row.crafts))
-        put(GameFontHighlight, 415, y, 105, esc(row.crafter))
+        local _, rowH = put(pool, GameFontHighlight, 0, y, 150, esc(row.name))
+        put(pool, GameFontHighlight, 155, y, 150, esc(row.item_name) .. " x" .. row.made)
+        put(pool, GameFontHighlight, 310, y, 50, tostring(row.crafts), "RIGHT")
+        put(pool, GameFontHighlight, 370, y, 108, esc(row.crafter))
         y = y + math.max(rowH, LINE) + 2
     end
     return y
+end
+
+local function paintShopping(view)
+    clearPool(ui.shoppingPool)
+    local y = 0
+    if view and not view.complete then
+        y = drawShopping(view, 0)
+        y = drawCrafts(view, y + 6)
+    end
+    ui.shopping.Content:SetSize(SHOP_W, y + 8)
 end
 
 local function drawFoot()
@@ -1935,36 +2174,65 @@ local function drawFoot()
     foot:SetText(text)
 end
 
+-- A click on a row re-draws the left and the details panes from the plan already computed.
+ui.choose = function(key)
+    selectedKey = key
+    paintList(lastView)
+    paintDetails(lastView)
+end
+
+-- The portrait is the selected profession's texture, as the client's own window draws it
+-- (Blizzard_ProfessionsFrame.lua:291); a profession the client has no texture for draws none.
+local function paintPortrait()
+    local tex
+    if selected then
+        local entry = productEntry()
+        local route = entry and entry.routes[selected]
+        local line = type(route) == "table" and route.skill_line_id or nil
+        if type(line) == "number" and C_TradeSkillUI and C_TradeSkillUI.GetTradeSkillTexture then
+            tex = C_TradeSkillUI.GetTradeSkillTexture(line)
+        end
+    end
+    if tex ~= nil and type(frame.SetPortraitToAsset) == "function" then
+        frame:SetPortraitToAsset(tex)
+    end
+    local shown = tex ~= nil
+    if type(frame.SetPortraitShown) == "function" then
+        frame:SetPortraitShown(shown)
+    elseif frame.PortraitContainer then
+        frame.PortraitContainer:SetShown(shown)
+    end
+end
+
 local function redraw()
     if not (frame and frame:IsShown()) then return end
-    clearPools()
     drawFoot()
-    local y = 0
     local view = selected and ProfessionRoute.ComputeView(selected) or nil
+    lastView = view
+    paintPortrait()
     if not view then
+        selectedKey = nil
         picker:Hide()
         head:SetText("")
         bar:Hide()
-        local _, h = put(GameFontHighlight, 0, 0, CONTENT_W, NO_ROUTES)
-        content:SetSize(CONTENT_W, h)
-        return
+    else
+        picker:Show()
+        for _, p in ipairs(ProfessionRoute.Professions()) do
+            if p.name == selected then picker:SetText(p.label) end
+        end
+        head:SetText(view.trained and (esc(view.profession) .. " (" .. view.skill .. ")")
+                     or (esc(view.profession) .. " (not trained)"))
+        bar:Show()
+        bar:SetMinMaxValues(0, view.route_end)
+        bar:SetValue(view.skill)
+        barText:SetText(view.skill .. " / " .. view.route_end)
+        -- the selected step stays selected while it is in the plan, else the first is
+        local st = selectedStep(view)
+        selectedKey = st and stepKey(st) or nil
     end
-    picker:Show()
-    for _, p in ipairs(ProfessionRoute.Professions()) do
-        if p.name == selected then picker:SetText(p.label) end
-    end
-    head:SetText(view.trained and (esc(view.profession) .. " (" .. view.skill .. ")")
-                 or (esc(view.profession) .. " (not trained)"))
-    bar:Show()
-    bar:SetMinMaxValues(0, view.route_end)
-    bar:SetValue(view.skill)
-    barText:SetText(view.skill .. " / " .. view.route_end)
-    y = drawSteps(view, y)
-    if not view.complete then
-        y = drawShopping(view, y + 6)
-        y = drawCrafts(view, y + 6)
-    end
-    content:SetSize(CONTENT_W, y + 8)
+    paintList(view)
+    paintDetails(view)
+    paintShopping(view)
 end
 
 local function applySavedPlace()
@@ -1987,6 +2255,7 @@ local footTicker = nil
 function ProfessionRoute.OnShow()
     applySavedPlace()
     selected = initialSelection()
+    selectedKey = nil        -- each opening selects the first step (ADR 0688 D3)
     redraw()
     if not footTicker then
         footTicker = C_Timer.NewTicker(1, drawFoot)
@@ -2004,6 +2273,7 @@ function ProfessionRoute.Select(name)
     for _, p in ipairs(ProfessionRoute.Professions()) do
         if p.name == name then
             selected = name
+            selectedKey = nil    -- a picked profession selects its first step, the same one included
             remember(name)
             redraw()
             return

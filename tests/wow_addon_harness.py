@@ -2914,7 +2914,17 @@ MOCK.tsWindow = {
 function MOCK_SET_TS_WINDOW_KIND(kind, ...)
     MOCK.tsWindow[kind] = { n = select("#", ...), ... }
 end
+-- ADR 0688 harness addition: `C_TradeSkillUI.GetTradeSkillTexture(professionID)` answers the
+-- texture staged for that id (`Addon.set_trade_skill_texture`), nil when unstaged; every call is
+-- recorded (the id as passed, nil included, as `{ id = ... , n = 1 }` entries) for a spec.
+MOCK.tradeSkillTextures = {}
+MOCK.tradeSkillTextureCalls = {}
 C_TradeSkillUI = {
+    GetTradeSkillTexture = function(professionID)
+        MOCK.tradeSkillTextureCalls[#MOCK.tradeSkillTextureCalls + 1] = { id = professionID }
+        if professionID == nil then return nil end
+        return MOCK.tradeSkillTextures[professionID]
+    end,
     IsTradeSkillLinked = function()
         local t = MOCK.tsWindow.linked
         return unpack(t, 1, t.n)
@@ -3483,6 +3493,13 @@ function CreateFrame(kind, name, parent, template)
         -- ADR 0629 harness addition: a Texture's path is recorded (it used to fall to the no-op
         -- stand-in) so a spec can tell which client art a frame was dressed in. `false` = never set.
         _texturePath = false,
+        -- ADR 0688 harness additions: a Texture's atlas and a region's alpha, recorded and
+        -- readable (they used to fall to the no-op stand-in). `false` = never set.
+        _atlas = false, _alpha = false,
+        SetAtlas = function(self, atlas) self._atlas = atlas or false end,
+        GetAtlas = function(self) return self._atlas or nil end,
+        SetAlpha = function(self, a) self._alpha = a end,
+        GetAlpha = function(self) return self._alpha == false and 1 or self._alpha end,
         -- ADR 0639 harness addition: a Button's highlight texture, recorded and readable.
         SetHighlightTexture = function(self, path, blend)
             self._highlightPath, self._highlightBlend = path, blend
@@ -3510,6 +3527,7 @@ function CreateFrame(kind, name, parent, template)
     if _MOCK_FRAME == nil then _MOCK_FRAME = f end
     if name then _G[name] = f end
     if template == "ButtonFrameTemplate" then MOCK_INIT_BUTTON_FRAME(f, name) end
+    if template == "PortraitFrameTemplate" then MOCK_INIT_PORTRAIT_FRAME(f, name) end
     if template == "ColoredProgressBarTemplate" then MOCK_INIT_COLORED_BAR(f) end
     if template == "MiniMapButtonTemplate" then MOCK_INIT_MINIMAP_BUTTON(f) end
     return f
@@ -3581,6 +3599,20 @@ function MOCK_INIT_BUTTON_FRAME(f, name)
     end
     f.GetPortrait = function(self) return self.PortraitContainer.portrait end
 end
+-- ADR 0688 harness addition: the client's `PortraitFrameTemplate` stand-in (Blizzard_SharedXML
+-- PortraitFrameTemplate; the Professions window's frame): everything the `ButtonFrameTemplate`
+-- stand-in has, plus `SetTitle` (records `_title` and writes the title text) and
+-- `SetPortraitShown` (records `_portraitShown`, true until told otherwise). `SetPortraitToAsset`
+-- records every texture in `_portraitAssetCalls`.
+function MOCK_INIT_PORTRAIT_FRAME(f, name)
+    MOCK_INIT_BUTTON_FRAME(f, name)
+    f._portraitShown = true
+    f.SetTitle = function(self, t)
+        self._title = t
+        self.TitleContainer.TitleText:SetText(t)
+    end
+    f.SetPortraitShown = function(self, shown) self._portraitShown = shown and true or false end
+end
 -- ADR 0441 harness addition: the EditBox widget model. A real EditBox keeps text, a focus
 -- state, a selection and fires OnEditFocusGained/Lost, OnTextChanged(self, userInput),
 -- OnMouseUp, OnKeyDown, OnEscapePressed. Only `kind == "EditBox"` frames get it; every other
@@ -3593,6 +3625,25 @@ GameFontHighlightSmall = GameFontHighlightSmall or { _fontObjectName = "GameFont
 GameFontNormal = GameFontNormal or { _fontObjectName = "GameFontNormal" }
 GameFontHighlight = GameFontHighlight or { _fontObjectName = "GameFontHighlight" }
 GameFontDisable = GameFontDisable or { _fontObjectName = "GameFontDisable" }
+-- ADR 0688 H: the Professions window's own fonts (the recipe name, a recipe row's label).
+GameFontHighlightMed2 = GameFontHighlightMed2 or { _fontObjectName = "GameFontHighlightMed2" }
+-- The client's list of frames Escape closes (FrameXML UIParent.lua): a table, as in the client.
+UISpecialFrames = UISpecialFrames or {}
+GameFontHighlight_NoShadow = GameFontHighlight_NoShadow
+    or { _fontObjectName = "GameFontHighlight_NoShadow" }
+-- ADR 0688 H: the client's difficulty and short-count colours (Blizzard_SharedXML
+-- ColorUtil / Constants: `DIFFICULT_DIFFICULTY_COLOR` ... `RED_FONT_COLOR`), each an object with
+-- r, g, b and `GetRGB()`; distinct values so a spec can tell them apart.
+local function _mockColor(r, g, b)
+    local c = { r = r, g = g, b = b }
+    c.GetRGB = function(self) return self.r, self.g, self.b end
+    return c
+end
+DIFFICULT_DIFFICULTY_COLOR = DIFFICULT_DIFFICULTY_COLOR or _mockColor(1.0, 0.5, 0.25)
+FAIR_DIFFICULTY_COLOR = FAIR_DIFFICULTY_COLOR or _mockColor(1.0, 1.0, 0.0)
+EASY_DIFFICULTY_COLOR = EASY_DIFFICULTY_COLOR or _mockColor(0.25, 0.75, 0.25)
+TRIVIAL_DIFFICULTY_COLOR = TRIVIAL_DIFFICULTY_COLOR or _mockColor(0.5, 0.5, 0.5)
+RED_FONT_COLOR = RED_FONT_COLOR or _mockColor(1.0, 0.125, 0.125)
 function IsControlKeyDown() return MOCK.ctrlDown == true end
 function MOCK_INIT_EDITBOX(f)
     f._text = ""
@@ -12842,6 +12893,19 @@ end
         for ``item_id``. ``None`` makes that accessor answer nil; a raw value (e.g.
         ``a.g.MOCK.SECRET_VALUE``) passes through."""
         self.g.MOCK_SET_ITEM_META(item_id, name, quality, icon)
+
+    def set_trade_skill_texture(self, profession_id: int, texture) -> None:
+        """Back ``C_TradeSkillUI.GetTradeSkillTexture(profession_id)`` (ADR 0688); ``None``
+        makes it answer nil. Unstaged ids answer nil."""
+        self.lua.execute(
+            "MOCK.tradeSkillTextures[%d] = %s" % (
+                profession_id, "nil" if texture is None else '"%s"' % texture))
+
+    def trade_skill_texture_calls(self) -> list:
+        """Every ``C_TradeSkillUI.GetTradeSkillTexture(id)`` argument so far, in order (a nil
+        argument reads ``None``)."""
+        n = int(self.lua.eval("#MOCK.tradeSkillTextureCalls"))
+        return [self.lua.eval("MOCK.tradeSkillTextureCalls[%d].id" % i) for i in range(1, n + 1)]
 
     def set_item_facts(self, item_id: int, item_level=None, min_level=None, stack=None,
                        sell_price=None) -> None:
