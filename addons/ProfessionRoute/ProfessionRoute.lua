@@ -486,33 +486,49 @@ local function directCost(env, pool, itemId, need)
     return bookCost(env.book(itemId), rest), needs, used
 end
 
--- _reagent_cost: held units first, the rest the cheaper of buying it (D1) and crafting it one level
--- deep from its own reagents priced the same way; the buy wins a tie.
-local function reagentCost(env, pool, itemId, need)
+-- _reagent_cost (ADR 0585 D4, 0677 D2): held units first, the rest the cheaper of buying it (D1)
+-- and each usable recipe that makes it, whose own reagents are priced by this same rule to any
+-- depth; the buy wins a tie and the first of equal recipes (spell order) wins. A recipe that needs
+-- an item already being priced higher on `chain` is skipped, so pricing ends. Trying a recipe never
+-- draws on `pool`: the caller takes the winner's `used`. `crafted` is { spell id -> crafts } of the
+-- winning chain.
+local function reagentCost(env, pool, itemId, need, chain)
     local buy, needs, used = directCost(env, pool, itemId, need)
     local held = used.v[itemId] or 0
     local rest = need - held
-    if rest == 0 then return buy, needs, used end
+    if rest == 0 then return buy, needs, used, newMap() end
     local best
-    if buy ~= nil then best = { buy, needs, used } end
+    if buy ~= nil then best = { buy, needs, used, newMap() } end
+    local below = copyTable(chain or {})
+    below[itemId] = true
     for _, recipe in ipairs(env.intermediates[itemId] or {}) do
-        local scratch = copyTable(pool)
-        local cost, craftNeeds, craftUsed = qInt(0), newMap(), mapCopy(used)
-        if held ~= 0 then mapAdd(craftNeeds, itemId, held) end
+        local skip = false
         for _, r in ipairs(recipe.reagents) do
-            local c, n, u = directCost(env, scratch, r.item_id,
-                                       idivCeil(rest * r.qty, recipe.product_qty))
-            mapAddAll(craftNeeds, n)
-            mapAddAll(craftUsed, u)
-            for _, k in ipairs(u.keys) do scratch[k] = (scratch[k] or 0) - u.v[k] end
-            if c == nil or cost == nil then cost = nil else cost = qAdd(cost, c) end
+            if below[r.item_id] then skip = true; break end
         end
-        if cost ~= nil and (best == nil or qCmp(cost, best[1]) < 0) then
-            best = { cost, craftNeeds, craftUsed }
+        if not skip then
+            local scratch = copyTable(pool)
+            if held ~= 0 then scratch[itemId] = (scratch[itemId] or 0) - held end
+            local cost, craftNeeds, craftUsed = qInt(0), newMap(), mapCopy(used)
+            if held ~= 0 then mapAdd(craftNeeds, itemId, held) end
+            local crafted = newMap()
+            mapAdd(crafted, recipe.spell_id, idivCeil(rest, recipe.product_qty))
+            for _, r in ipairs(recipe.reagents) do
+                local c, n, u, k = reagentCost(env, scratch, r.item_id,
+                                               idivCeil(rest * r.qty, recipe.product_qty), below)
+                mapAddAll(craftNeeds, n)
+                mapAddAll(craftUsed, u)
+                mapAddAll(crafted, k)
+                for _, key in ipairs(u.keys) do scratch[key] = (scratch[key] or 0) - u.v[key] end
+                if c == nil or cost == nil then cost = nil else cost = qAdd(cost, c) end
+            end
+            if cost ~= nil and (best == nil or qCmp(cost, best[1]) < 0) then
+                best = { cost, craftNeeds, craftUsed, crafted }
+            end
         end
     end
-    if best then return best[1], best[2], best[3] end
-    return nil, needs, used
+    if best then return best[1], best[2], best[3], best[4] end
+    return nil, needs, used, newMap()
 end
 
 -- _cost_segment: the cost of `cand` over [start, end] from the held `pool`, nil when it cannot
@@ -521,16 +537,17 @@ local function costSegment(env, pool, creditPerCraft, cand, start, finish)
     local crafts = expectedCrafts(start, finish, start, cand.yellow, cand.grey)
     if crafts == nil then return nil end
     local scratch = copyTable(pool)
-    local materials, needs, used = qInt(0), newMap(), newMap()
+    local materials, needs, used, crafted = qInt(0), newMap(), newMap(), newMap()
     for _, r in ipairs(cand.reagents) do
-        local cost, n, u = reagentCost(env, scratch, r.item_id, r.qty * crafts)
+        local cost, n, u, k = reagentCost(env, scratch, r.item_id, r.qty * crafts, {})
         mapAddAll(needs, n)
         mapAddAll(used, u)
+        mapAddAll(crafted, k)
         for _, k in ipairs(u.keys) do scratch[k] = (scratch[k] or 0) - u.v[k] end
         if cost == nil or materials == nil then materials = nil else materials = qAdd(materials, cost) end
     end
     return { crafts = crafts, materials = materials, credit = qMulInt(creditPerCraft, crafts),
-             needs = needs, used = used }
+             needs = needs, used = used, crafted = crafted }
 end
 
 -- D5's tie chain as a comparable array: a known, trainer or vendor recipe over an auction-house
@@ -651,7 +668,7 @@ local function pickSegments(plan, holdings, ownedIn)
         if #covering == 0 then
             picks[#picks + 1] = { start = start, finish = finish, cand = nil, crafts = 0,
                                   needs = newMap(), pool_before = before.pool,
-                                  owned_before = before.owned }
+                                  owned_before = before.owned, crafted = newMap() }
         else
             local costed = {}
             for _, cand in ipairs(covering) do
@@ -688,7 +705,7 @@ local function pickSegments(plan, holdings, ownedIn)
             owned[cand.spell_id] = true
             picks[#picks + 1] = { start = start, finish = finish, cand = cand, crafts = s.crafts,
                                   needs = s.needs, pool_before = before.pool,
-                                  owned_before = before.owned }
+                                  owned_before = before.owned, crafted = s.crafted }
         end
     end
     return picks
@@ -911,26 +928,59 @@ function ProfessionRoute.ComputeView(profession)
         return it and it.quality or nil
     end
 
-    -- one-level crafts by the item they make (0585 R10), limited to the usable ones
+    -- the exclusion set of hidden characters, holdings from CharacterTracker (D4)
+    local exclude = hiddenSet(entry)
+
+    -- the crafts a plan may use, by the item they make (0677 D1, 0682 D1/D2): any recipe of the
+    -- closure that some character of the roster can make. The logged-in character makes a recipe of
+    -- the route's own line when it knows it or a trainer teaches it (no skill check); otherwise it
+    -- needs a skill row on the recipe's line and the recipe known or taught at a required skill
+    -- within its rank. Another character is asked of CharacterTracker the same way. The crafter is
+    -- the logged-in character when able, else the first able by name. A recipe with no line, or a
+    -- trainer term with no required skill, is not usable that way (an unknown is not asserted).
+    local me = GetUnitName and GetUnitName("player", false) or UnitName("player")
+    local function crafterOf(productId, r)
+        local line = r.skill_line_id
+        local term = type(terms[r.spell_id]) == "table" and terms[r.spell_id] or nil
+        if line ~= nil and line == route.skill_line_id and (isKnown(r.spell_id) or term ~= nil) then
+            return me
+        end
+        local mine = type(line) == "number" and skillOf(line) or nil
+        local required = term and term.skill or nil
+        if mine ~= nil and line ~= route.skill_line_id
+           and (spellKnown(r.spell_id) or (type(required) == "number" and required <= mine)) then
+            return me
+        end
+        if type(line) ~= "number" or not (CharacterTracker and CharacterTracker.GetCrafters) then
+            return nil
+        end
+        for _, c in ipairs(CharacterTracker.GetCrafters(line, r.spell_id, productId, exclude) or {}) do
+            if c.known or (type(required) == "number" and required <= (c.rank or 0)) then
+                return c.name
+            end
+        end
+        return nil
+    end
     local intermediates = {}
     for productId, recipes in pairs(tableOf(route.intermediates)) do
         local list = {}
         for _, r in ipairs(tableOf(recipes)) do
-            if type(r) == "table" and usable(r.spell_id) then
+            local crafter = type(r) == "table" and crafterOf(productId, r) or nil
+            if crafter ~= nil then
                 local reagents = {}
                 for _, x in ipairs(tableOf(r.reagents)) do
                     if type(x) == "table" and type(x.item_id) == "number" and type(x.qty) == "number" then
                         reagents[#reagents + 1] = x
                     end
                 end
-                list[#list + 1] = { product_qty = r.product_qty or 1, reagents = reagents }
+                list[#list + 1] = { spell_id = r.spell_id, product_id = productId,
+                                    product_qty = r.product_qty or 1, reagents = reagents,
+                                    crafter = crafter }
             end
         end
         if #list > 0 then intermediates[productId] = list end
     end
 
-    -- the exclusion set of hidden characters, holdings from CharacterTracker (D4)
-    local exclude = hiddenSet(entry)
     local holderCache = {}
     local function holdersOf(itemId)
         local hit = holderCache[itemId]
@@ -1000,6 +1050,7 @@ function ProfessionRoute.ComputeView(profession)
     end
     for _, recipes in pairs(intermediates) do
         for _, r in ipairs(recipes) do
+            addHolding(r.product_id)
             for _, x in ipairs(r.reagents) do addHolding(x.item_id) end
         end
     end
@@ -1244,10 +1295,69 @@ function ProfessionRoute.ComputeView(profession)
         end
     end
 
+    -- _route_crafts (0682 D3): one row per (recipe, crafter) summed over every segment's chain,
+    -- a craft before any craft that uses its product, then by item name
+    local craftRows = {}
+    if not complete then
+        local recipes, crafts = {}, {}
+        for _, list in pairs(intermediates) do
+            for _, r in ipairs(list) do recipes[r.spell_id] = r end
+        end
+        for _, group in ipairs(groups) do
+            for _, pick in ipairs(group) do
+                for _, spellId in ipairs(pick.crafted.keys) do
+                    crafts[spellId] = (crafts[spellId] or 0) + pick.crafted.v[spellId]
+                end
+            end
+        end
+        local made, makers = {}, {}
+        for spellId, n in pairs(crafts) do
+            if n > 0 and recipes[spellId] then
+                made[#made + 1] = recipes[spellId]
+                local r = recipes[spellId]
+                makers[r.product_id] = makers[r.product_id] or {}
+                table.insert(makers[r.product_id], r)
+            end
+        end
+        local depth = {}
+        local function depthOf(r, seen)
+            if depth[r.spell_id] == nil then
+                local inner = {}
+                for k in pairs(seen) do inner[k] = true end
+                inner[r.spell_id] = true
+                local deepest
+                for _, x in ipairs(r.reagents) do
+                    for _, m in ipairs(makers[x.item_id] or {}) do
+                        if not inner[m.spell_id] then
+                            local d = depthOf(m, inner)
+                            if deepest == nil or d > deepest then deepest = d end
+                        end
+                    end
+                end
+                depth[r.spell_id] = deepest ~= nil and deepest + 1 or 0
+            end
+            return depth[r.spell_id]
+        end
+        for _, r in ipairs(made) do
+            craftRows[#craftRows + 1] = {
+                spell_id = r.spell_id, name = tableOf(spells[r.spell_id]).name or ("Spell " .. r.spell_id),
+                item_id = r.product_id, item_name = itemName(r.product_id),
+                made = crafts[r.spell_id] * r.product_qty, crafts = crafts[r.spell_id],
+                crafter = r.crafter, depth = depthOf(r, {}) }
+        end
+        stableSort(craftRows, function(a, b)
+            if a.depth ~= b.depth then return a.depth < b.depth end
+            if a.item_name ~= b.item_name then return a.item_name < b.item_name end
+            return a.spell_id < b.spell_id
+        end)
+        for _, row in ipairs(craftRows) do row.depth = nil end
+    end
+
     return { profession = route.profession or profession, skill = skill, lo = lo, hi = hi,
              trained = trained, route_start = routeStart, route_end = routeEnd,
              complete = complete, steps = steps, shopping = shopping, total = total,
-             dispositions = dispositions, fees = fees, fees_unknown = feesUnknown }
+             dispositions = dispositions, fees = fees, fees_unknown = feesUnknown,
+             crafts = craftRows }
 end
 
 -- ── the picker's list and the window's selection ─────────────────────────────
@@ -1693,6 +1803,28 @@ local function drawShopping(view, y)
     return y
 end
 
+-- The Crafts table under the shopping list (ADR 0682 D4): recipe, what it makes, how many crafts,
+-- and who crafts; nothing when the plan crafts nothing.
+local function drawCrafts(view, y)
+    local rows = view.crafts or {}
+    if #rows == 0 then return y end
+    local _, h = put(GameFontHighlight, 0, y, CONTENT_W, "Crafts")
+    y = y + h + 2
+    put(GameFontNormal, 0, y, 170, "Recipe")
+    put(GameFontNormal, 175, y, 175, "Makes")
+    putRight(GameFontNormal, 355, y, 50, "Crafts")
+    put(GameFontNormal, 415, y, 105, "By")
+    y = y + LINE + 2
+    for _, row in ipairs(rows) do
+        local _, rowH = put(GameFontHighlight, 0, y, 170, esc(row.name))
+        put(GameFontHighlight, 175, y, 175, esc(row.item_name) .. " x" .. row.made)
+        putRight(GameFontHighlight, 355, y, 50, tostring(row.crafts))
+        put(GameFontHighlight, 415, y, 105, esc(row.crafter))
+        y = y + math.max(rowH, LINE) + 2
+    end
+    return y
+end
+
 local function drawFoot()
     local text = NO_SCAN
     if MarketScanner and MarketScanner.GetScanState then
@@ -1730,7 +1862,10 @@ local function redraw()
     bar:SetValue(view.skill)
     barText:SetText(view.skill .. " / " .. view.route_end)
     y = drawSteps(view, y)
-    if not view.complete then y = drawShopping(view, y + 6) end
+    if not view.complete then
+        y = drawShopping(view, y + 6)
+        y = drawCrafts(view, y + 6)
+    end
     content:SetSize(CONTENT_W, y + 8)
 end
 

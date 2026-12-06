@@ -1631,6 +1631,50 @@ function CharacterTracker.AnyHasSkill(skillLineId, exclude)
     return false
 end
 
+-- GetCrafters(skillLineId, spellId, productId, exclude) -> array of { name =, rank =, known = }
+-- (ADR 0682 D5): every character of the logged-in realm id and faction, other than the logged-in
+-- one and not named in the `exclude` set, with a captured skills row whose `id` is the line (a
+-- skill-line id, never a name). `known` is true when its captured `recipes` hold the spell id or
+-- the product id (a nil or non-positive one is not looked for) in a section whose `professionID`
+-- is the line. Sorted by name; always a fresh table, empty for a non-positive-integer line. Reads
+-- only, never writes.
+function CharacterTracker.GetCrafters(skillLineId, spellId, productId, exclude)
+    local out = {}
+    if not isPositiveInteger(skillLineId) then return out end
+    local me = unitName("player")
+    for _, c in ipairs(sameScopeCharacters()) do
+        if c["name"] ~= me and not (exclude and exclude[c["name"]])
+           and type(c["skills"]) == "table" then
+            local rank
+            for _, row in pairs(c["skills"]) do
+                if type(row) == "table" and row["id"] == skillLineId then rank = row["rank"]; break end
+            end
+            if rank ~= nil then
+                local known = false
+                if type(c["recipes"]) == "table" then
+                    for _, section in pairs(c["recipes"]) do
+                        if type(section) == "table" and section["professionID"] == skillLineId
+                           and type(section["known"]) == "table" then
+                            for _, r in ipairs(section["known"]) do
+                                if type(r) == "table"
+                                   and ((isPositiveInteger(spellId) and r["spell"] == spellId)
+                                        or (isPositiveInteger(productId) and r["item"] == productId)) then
+                                    known = true
+                                    break
+                                end
+                            end
+                        end
+                        if known then break end
+                    end
+                end
+                out[#out + 1] = { name = c["name"], rank = rank, known = known }
+            end
+        end
+    end
+    table.sort(out, function(a, b) return a.name < b.name end)
+    return out
+end
+
 local function captureSkills()
     local skills, weaponSkills = snapshotSkills()
     -- ADR 0331 D2: neither skill API is present (or has become unavailable
