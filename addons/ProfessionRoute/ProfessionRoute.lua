@@ -470,20 +470,45 @@ end
 -- env: { sold = function(item) -> rational vendor unit price or nil (a vendor-sold item buys at the
 --        lowest price, ADR 0649 D1), book = function(item) -> book,
 --        intermediates = { [item] = { { product_qty, reagents = { {item_id, qty} } } } } }
-local function directCost(env, pool, itemId, need)
+-- _draw (ADR 0678 D1/D2): up to `need` units of an item drawn from the pool, the account's holdings
+-- first (cost 0), then what earlier segments made, the earliest producer first, each unit at its
+-- producer's credit per unit. Production lives in the pool as "made:<producer>:<item>" (units),
+-- "cost:<producer>:<item>" (credit per unit) and "order:<item>" (producers, earliest first).
+local function madeKey(producer, itemId) return "made:" .. producer .. ":" .. itemId end
+local function costKey(producer, itemId) return "cost:" .. producer .. ":" .. itemId end
+local function draw(pool, itemId, need)
     local held = math.min(pool[itemId] or 0, need)
-    local rest = need - held
-    local used = newMap()
-    if held ~= 0 then mapAdd(used, itemId, held) end
+    local drawn = newMap()
+    if held ~= 0 then mapAdd(drawn, itemId, held) end
+    local left, cost = need - held, qInt(0)
+    for _, producer in ipairs(pool["order:" .. itemId] or {}) do
+        if left <= 0 then break end
+        local n = math.min(pool[madeKey(producer, itemId)] or 0, left)
+        if n ~= 0 then
+            mapAdd(drawn, madeKey(producer, itemId), n)
+            cost = qAdd(cost, qMulInt(pool[costKey(producer, itemId)], n))
+            left = left - n
+        end
+    end
+    return drawn, need - left, cost
+end
+
+local function directCost(env, pool, itemId, need)
+    local used, drawn, drawnCost = draw(pool, itemId, need)
+    local rest = need - drawn
     local needs = newMap()
     mapAdd(needs, itemId, need)
-    if rest == 0 then return qInt(0), needs, used end
+    if rest == 0 then return drawnCost, needs, used, drawnCost end
+    local bought
     local unit = env.sold(itemId)
     if unit then
         local split = buySplit(env.book(itemId), rest, unit)
-        return qAdd(split.ah_cost, split.vendor_cost), needs, used
+        bought = qAdd(split.ah_cost, split.vendor_cost)
+    else
+        bought = bookCost(env.book(itemId), rest)
     end
-    return bookCost(env.book(itemId), rest), needs, used
+    if bought == nil then return nil, needs, used, drawnCost end
+    return qAdd(drawnCost, bought), needs, used, drawnCost
 end
 
 -- _reagent_cost (ADR 0585 D4, 0677 D2): held units first, the rest the cheaper of buying it (D1)
@@ -493,8 +518,9 @@ end
 -- draws on `pool`: the caller takes the winner's `used`. `crafted` is { spell id -> crafts } of the
 -- winning chain.
 local function reagentCost(env, pool, itemId, need, chain)
-    local buy, needs, used = directCost(env, pool, itemId, need)
-    local held = used.v[itemId] or 0
+    local buy, needs, used, drawnCost = directCost(env, pool, itemId, need)
+    local held = 0
+    for _, k in ipairs(used.keys) do held = held + used.v[k] end
     local rest = need - held
     if rest == 0 then return buy, needs, used, newMap() end
     local best
@@ -508,8 +534,8 @@ local function reagentCost(env, pool, itemId, need, chain)
         end
         if not skip then
             local scratch = copyTable(pool)
-            if held ~= 0 then scratch[itemId] = (scratch[itemId] or 0) - held end
-            local cost, craftNeeds, craftUsed = qInt(0), newMap(), mapCopy(used)
+            for _, k in ipairs(used.keys) do scratch[k] = (scratch[k] or 0) - used.v[k] end
+            local cost, craftNeeds, craftUsed = drawnCost, newMap(), mapCopy(used)
             if held ~= 0 then mapAdd(craftNeeds, itemId, held) end
             local crafted = newMap()
             mapAdd(crafted, recipe.spell_id, idivCeil(rest, recipe.product_qty))
@@ -661,14 +687,14 @@ end
 local function pickSegments(plan, holdings, ownedIn)
     local pool, owned = copyTable(holdings), copyTable(ownedIn)
     local picks = {}
-    for _, seg in ipairs(planSegments(plan)) do
+    for index, seg in ipairs(planSegments(plan)) do
         local start, finish = seg[1], seg[2]
         local covering = planCovering(plan, start, finish)
         local before = { pool = copyTable(pool), owned = copyTable(owned) }
         if #covering == 0 then
             picks[#picks + 1] = { start = start, finish = finish, cand = nil, crafts = 0,
                                   needs = newMap(), pool_before = before.pool,
-                                  owned_before = before.owned, crafted = newMap() }
+                                  owned_before = before.owned, crafted = newMap(), kept = {} }
         else
             local costed = {}
             for _, cand in ipairs(covering) do
@@ -701,11 +727,26 @@ local function pickSegments(plan, holdings, ownedIn)
             end
             local cand = chosen.alt.cand
             local s = costSegment(plan.env, pool, plan.credit[cand.spell_id], cand, start, finish)
-            for _, k in ipairs(s.used.keys) do pool[k] = (pool[k] or 0) - s.used.v[k] end
+            local kept = {}
+            for _, k in ipairs(s.used.keys) do
+                pool[k] = (pool[k] or 0) - s.used.v[k]
+                local producer = type(k) == "string" and tonumber(k:match("^made:(%d+):"))
+                if producer then kept[producer] = (kept[producer] or 0) + s.used.v[k] end
+            end
             owned[cand.spell_id] = true
             picks[#picks + 1] = { start = start, finish = finish, cand = cand, crafts = s.crafts,
                                   needs = s.needs, pool_before = before.pool,
-                                  owned_before = before.owned, crafted = s.crafted }
+                                  owned_before = before.owned, crafted = s.crafted, kept = kept }
+            -- ADR 0678 D1/D2: what this pick makes joins the pool for LATER segments.
+            local product = cand.product_id
+            if product ~= nil and s.crafts ~= 0 then
+                pool[madeKey(index, product)] = cand.product_qty * s.crafts
+                pool[costKey(index, product)] = qDivInt(plan.credit[cand.spell_id], cand.product_qty)
+                local order, prior = {}, pool["order:" .. product] or {}
+                for i, v in ipairs(prior) do order[i] = v end
+                order[#order + 1] = index
+                pool["order:" .. product] = order
+            end
         end
     end
     return picks
@@ -1155,6 +1196,54 @@ function ProfessionRoute.ComputeView(profession)
         end
     end
 
+    -- _route_keeps (ADR 0678 D3): each step's keep, { units, made, for = { {spell_id, name, units} } }
+    -- in route order, when a later step drew units of the step's product from the pool
+    local ownerOf, flat = {}, 0
+    for g, group in ipairs(groups) do
+        for _ = 1, #group do flat = flat + 1; ownerOf[flat] = g end
+    end
+    local drawnBy = {}
+    for g, group in ipairs(groups) do
+        for _, pick in ipairs(group) do
+            for producer, units in pairs(pick.kept) do
+                if ownerOf[producer] ~= g and units > 0 then
+                    local by = drawnBy[ownerOf[producer]] or {}
+                    drawnBy[ownerOf[producer]] = by
+                    by[g] = (by[g] or 0) + units
+                end
+            end
+        end
+    end
+    local madeOver, keptOver = {}, {}
+    for g, step in ipairs(steps) do
+        local group = groups[g]
+        local cand = group[1].cand
+        if cand ~= nil and cand.product_id ~= nil then
+            for _, pick in ipairs(group) do
+                madeOver[cand.product_id] = (madeOver[cand.product_id] or 0)
+                    + cand.product_qty * pick.crafts
+            end
+        end
+        local uses = drawnBy[g]
+        if uses and cand ~= nil then
+            local made = 0
+            for _, pick in ipairs(group) do made = made + cand.product_qty * pick.crafts end
+            local consumers = {}
+            for c in pairs(uses) do consumers[#consumers + 1] = c end
+            table.sort(consumers)
+            local entries, units = {}, 0
+            for _, c in ipairs(consumers) do
+                entries[#entries + 1] = { spell_id = steps[c].spell_id, name = steps[c].name,
+                                          units = uses[c] }
+                units = units + uses[c]
+            end
+            step.keep = { units = units, made = made, ["for"] = entries }
+            if step.product_id ~= nil then
+                keptOver[step.product_id] = (keptOver[step.product_id] or 0) + units
+            end
+        end
+    end
+
     -- _route_needs: the units to acquire per item, netted against what earlier-or-same segments
     -- produce (a segment's production lands before its own consumption), each recipe item and
     -- trainer fee once per spell
@@ -1251,7 +1340,9 @@ function ProfessionRoute.ComputeView(profession)
         end
         local seen = {}
         for _, step in ipairs(steps) do
-            if step.de and not seen[step.product_id] then
+            local fullyKept = (keptOver[step.product_id] or 0) > 0
+                and keptOver[step.product_id] >= (madeOver[step.product_id] or 0)
+            if step.de and not seen[step.product_id] and not fullyKept then
                 seen[step.product_id] = true
                 local id = step.product_id
                 local it = tableOf(items[id])
@@ -1689,6 +1780,13 @@ local function drawStep(view, st, y)
              { "Not in a guide: the cheapest recipe that skills up here" })
     end
     if st.known then mark(GameFontHighlight, GREEN_HEX .. "Known|r") end
+    if st.keep then
+        local tip = {}
+        for _, f in ipairs(st.keep["for"]) do
+            tip[#tip + 1] = string.format("For %s (%d)", esc(f.name), f.units)
+        end
+        mark(GameFontNormal, "Keep " .. st.keep.units, tip)
+    end
     if st.de then
         local text, tip = badgeFor(view, st)
         if text then mark(GameFontNormal, text, tip) end
