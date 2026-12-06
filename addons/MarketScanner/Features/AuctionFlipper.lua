@@ -2755,6 +2755,18 @@ local function onRowClickModern(i)
         return
     end
 
+    -- The row is the button: while this row's purchase is in flight (its quote awaited
+    -- or confirmed, or a buyout the server has not answered) the Buy button is greyed
+    -- and ignores presses, so a click on the row does nothing either.
+    if modern.rowKey == c.rowKey then
+        if modern.quoteState == "awaiting" or modern.quoteState == "confirmed" then
+            return
+        end
+        for _, p in ipairs(modern.pending) do
+            if p.rowKey == c.rowKey then return end
+        end
+    end
+
     -- R10 bullets 1-3: the SAME row, already current (a resolved kind, not
     -- mid-lookup, nothing queued) -- a further click buys/advances the quote
     -- directly, never searching again and never cancelling the very quote this
