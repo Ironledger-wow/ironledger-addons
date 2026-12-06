@@ -1489,9 +1489,10 @@ local function coin(copper)
     if copper < 0 then return "-" .. GetMoneyString(-copper, true) end
     return GetMoneyString(copper, true)
 end
-local function moneyOrUnknown(copper)
-    if copper == nil then return "unknown" end
-    return coin(copper)
+-- A step's shown cost (ADR 0679): never below 0c, "unknown" when absent or the given word.
+local function moneyOrUnknown(copper, unknown)
+    if copper == nil then return unknown or "unknown" end
+    return coin(math.max(0, copper))
 end
 
 -- A recipe's source on a step line (0592 D3, 0594 D3): nil when known.
@@ -1524,8 +1525,8 @@ local function alternativesTip(st)
     for _, a in ipairs(st.alternatives) do
         lines[#lines + 1] = string.format("%s%s  %d-%d  %s  ~%d  %s  %s", esc(a.name),
             a.picked and " (picked)" or "", a["from"], a.to, sourceCell(a), a.expected_crafts,
-            a.cost_per_point ~= nil and coin(a.cost_per_point) or "Unknown",
-            a.net_cost ~= nil and coin(a.net_cost) or "Unknown")
+            moneyOrUnknown(a.cost_per_point, "Unknown"),
+            moneyOrUnknown(a.net_cost, "Unknown"))
     end
     return lines
 end
