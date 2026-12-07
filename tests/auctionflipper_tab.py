@@ -81,29 +81,20 @@ MOCK_TAB.setModeCalls = {}
 MOCK_TAB.lastAdded = nil
 MOCK_TAB.tpl = {}
 
--- Blizzard's shared font colours (SharedColorConstants.lua), with ColorMixin's
--- WrapTextInColorCode; hex as GenerateHexColorMarkup renders those RGB values.
-local function mockColor(hex)
-    return { hex = hex, WrapTextInColorCode = function(self, text)
-        return "|c" .. self.hex .. text .. "|r" end }
-end
-GREEN_FONT_COLOR = GREEN_FONT_COLOR or mockColor("ff19ff19")
-NORMAL_FONT_COLOR = NORMAL_FONT_COLOR or mockColor("ffffd100")
-RED_FONT_COLOR = RED_FONT_COLOR or mockColor("ffff1919")
-GRAY_FONT_COLOR = GRAY_FONT_COLOR or mockColor("ff7f7f7f")
+-- Blizzard's shared font colours are the harness's (`MOCK_COLOR`, wow_addon_harness.py).
 
 -- Blizzard_Colors: ITEM_QUALITY_COLORS[quality] = { r, g, b, hex = "|cffRRGGBB", color = ColorMixin }.
 ITEM_QUALITY_COLORS = {}
 for q, hex in pairs({ [0] = "9d9d9d", [1] = "ffffff", [2] = "1eff00", [3] = "0070dd",
                       [4] = "a335ee", [5] = "ff8000", [6] = "e6cc80", [7] = "00ccff",
                       [8] = "00ccff" }) do
-    ITEM_QUALITY_COLORS[q] = { hex = "|cff" .. hex, color = mockColor("ff" .. hex),
+    ITEM_QUALITY_COLORS[q] = { hex = "|cff" .. hex, color = MOCK_COLOR("ff" .. hex),
                                r = tonumber(hex:sub(1, 2), 16) / 255,
                                g = tonumber(hex:sub(3, 4), 16) / 255,
                                b = tonumber(hex:sub(5, 6), 16) / 255 }
 end
 function MOCK_SET_QUALITY_COLOUR(q, hex)
-    ITEM_QUALITY_COLORS[q] = { hex = "|c" .. hex, color = mockColor(hex) }
+    ITEM_QUALITY_COLORS[q] = { hex = "|c" .. hex, color = MOCK_COLOR(hex) }
 end
 
 -- Blizzard_SharedXML/FormattingUtil.lua GetMoneyString(money, separateThousands, ...): stands in

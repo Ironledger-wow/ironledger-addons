@@ -3631,19 +3631,30 @@ GameFontHighlightMed2 = GameFontHighlightMed2 or { _fontObjectName = "GameFontHi
 UISpecialFrames = UISpecialFrames or {}
 GameFontHighlight_NoShadow = GameFontHighlight_NoShadow
     or { _fontObjectName = "GameFontHighlight_NoShadow" }
--- ADR 0688 H: the client's difficulty and short-count colours (Blizzard_SharedXML
--- ColorUtil / Constants: `DIFFICULT_DIFFICULTY_COLOR` ... `RED_FONT_COLOR`), each an object with
--- r, g, b and `GetRGB()`; distinct values so a spec can tell them apart.
-local function _mockColor(r, g, b)
-    local c = { r = r, g = g, b = b }
+-- The client's ColorMixin (Blizzard_SharedXMLBase/Color.lua): one colour object per constant,
+-- built from its "aarrggbb" hex, answering `GetRGB()` (ADR 0688 H) and
+-- `WrapTextInColorCode(text)` / `GenerateHexColorMarkup()` (ADR 0613 D3). Every spec's colour
+-- constant is made here, so a constant is never two mocks with different methods.
+function MOCK_COLOR(hex)
+    local c = { hex = hex,
+                r = tonumber(hex:sub(3, 4), 16) / 255,
+                g = tonumber(hex:sub(5, 6), 16) / 255,
+                b = tonumber(hex:sub(7, 8), 16) / 255 }
     c.GetRGB = function(self) return self.r, self.g, self.b end
+    c.GenerateHexColorMarkup = function(self) return "|c" .. self.hex end
+    c.WrapTextInColorCode = function(self, text) return "|c" .. self.hex .. text .. "|r" end
     return c
 end
-DIFFICULT_DIFFICULTY_COLOR = DIFFICULT_DIFFICULTY_COLOR or _mockColor(1.0, 0.5, 0.25)
-FAIR_DIFFICULTY_COLOR = FAIR_DIFFICULTY_COLOR or _mockColor(1.0, 1.0, 0.0)
-EASY_DIFFICULTY_COLOR = EASY_DIFFICULTY_COLOR or _mockColor(0.25, 0.75, 0.25)
-TRIVIAL_DIFFICULTY_COLOR = TRIVIAL_DIFFICULTY_COLOR or _mockColor(0.5, 0.5, 0.5)
-RED_FONT_COLOR = RED_FONT_COLOR or _mockColor(1.0, 0.125, 0.125)
+-- The difficulty colours (ADR 0688 H) and Blizzard's shared font colours: distinct values so a
+-- spec can tell them apart.
+DIFFICULT_DIFFICULTY_COLOR = DIFFICULT_DIFFICULTY_COLOR or MOCK_COLOR("ffff8040")
+FAIR_DIFFICULTY_COLOR = FAIR_DIFFICULTY_COLOR or MOCK_COLOR("ffffff00")
+EASY_DIFFICULTY_COLOR = EASY_DIFFICULTY_COLOR or MOCK_COLOR("ff40c040")
+TRIVIAL_DIFFICULTY_COLOR = TRIVIAL_DIFFICULTY_COLOR or MOCK_COLOR("ff808080")
+GREEN_FONT_COLOR = GREEN_FONT_COLOR or MOCK_COLOR("ff19ff19")
+NORMAL_FONT_COLOR = NORMAL_FONT_COLOR or MOCK_COLOR("ffffd100")
+RED_FONT_COLOR = RED_FONT_COLOR or MOCK_COLOR("ffff1919")
+GRAY_FONT_COLOR = GRAY_FONT_COLOR or MOCK_COLOR("ff7f7f7f")
 function IsControlKeyDown() return MOCK.ctrlDown == true end
 function MOCK_INIT_EDITBOX(f)
     f._text = ""
