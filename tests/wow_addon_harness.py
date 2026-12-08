@@ -7055,8 +7055,11 @@ class Addon:
         # in _PRELUDE, so `api_universe()` and the all-absent profiles never see it
         self.lua.execute("if strmatch == nil then strmatch = string.match end")
         # ADR 0710: the client's `date` (a global the ProbeKit rows' wall stamp reads), defined
-        # here, not in _PRELUDE, so `api_universe()` and the all-absent profiles never see it
-        self.lua.execute("if date == nil then date = function(f) return os.date(f, 0) end end")
+        # here, not in _PRELUDE, so `api_universe()` and the all-absent profiles never see it.
+        # Like the client's it formats the time it is given (ChatWatcher stamps each card's
+        # arrival with one), else now: the mock clock, `time()`.
+        self.lua.execute(
+            "if date == nil then date = function(f, t) return os.date(f, t or time()) end end")
         for p in self._addon_files():
             owner = next((separate[d] for d in separate if d in p.parents), None)
             if owner is not None:
