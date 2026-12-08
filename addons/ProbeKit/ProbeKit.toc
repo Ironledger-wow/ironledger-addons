@@ -1,0 +1,7 @@
+## Interface: 11509, 16001
+## Title: ProbeKit
+## Notes: Throwaway read-only measurement listener (ADRs 0402, 0378, 0464). Logs event payloads and reads to ProbeKitDB. Remove after the measurements are filed.
+## Version: 2.0.0
+## SavedVariables: ProbeKitDB
+
+ProbeKit.lua
