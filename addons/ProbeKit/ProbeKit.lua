@@ -1,9 +1,11 @@
--- ProbeKit 2.0: a throwaway, read-only measurement listener.
--- Gates: ADR 0402 (currency change payload), ADR 0378 (honorable kill), ADR 0464 Q1 (Hardcore pool).
+-- ProbeKit 2.1: a read-only measurement listener (ADR 0710), and the home of the "Pending tests"
+-- window (Window.lua, listing Tests.lua). It records for ADR 0402 (currency change payload),
+-- ADR 0378 (honorable kill) and ADR 0464 Q1 (Hardcore pool), and only what those need (0710 D2).
 -- Calls no action API. Every row: {wall time, character, realm, GetTime(), inCombat, tag, values...}.
 -- A secret value is recorded as "<secret>" and never touched otherwise.
 
-local ADDON = ...
+local ADDON, ns = ...
+ns = ns or {}
 local MAX_ROWS = 5000
 
 local function isSecret(v)
@@ -83,13 +85,41 @@ local function readHardcore(why)
     safe("hardcore:" .. why, C_GameRules and C_GameRules.IsHardcoreActive)
 end
 
-local function readStanding(why)
+local lastRank             -- the previous rank-faction (2800) answer read this session
+
+local function rankAnswer()
+    local fn = C_MajorFactions and C_MajorFactions.GetMajorFactionProgressionInfo
+    if type(fn) ~= "function" then return nil end
+    local res = { pcall(fn, 2800) }
+    if not res[1] then return nil end
+    return clean(res[2])
+end
+
+local function sameValue(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" then return a == b end
+    for k, v in pairs(a) do if not sameValue(v, b[k]) then return false end end
+    for k in pairs(b) do if a[k] == nil then return false end end
+    return true
+end
+
+local function readRank(why)
     safe("rank2800:" .. why, C_MajorFactions and C_MajorFactions.GetMajorFactionProgressionInfo, 2800)
+    lastRank = rankAnswer()
+end
+
+local function readPvp(why)
     safe("pvpLifetime:" .. why, GetPVPLifetimeStats)
     safe("pvpSession:" .. why, GetPVPSessionStats)
     safe("pvpYesterday:" .. why, GetPVPYesterdayStats)
     safe("pvpThisWeek:" .. why, GetPVPThisWeekStats)
     safe("pvpLastWeek:" .. why, GetPVPLastWeekStats)
+end
+
+-- The six standing reads, the rank first; its answer is the baseline UPDATE_FACTION compares
+-- against.
+local function readStanding(why)
+    readRank(why)
+    readPvp(why)
 end
 
 local function readCurrency(id, why)
@@ -113,7 +143,14 @@ local EVENTS = {
     -- 0464
     "GAME_RULES_CHANGED",
     -- lifecycle
-    "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
+    "PLAYER_LOGIN", "PLAYER_REGEN_ENABLED",
+}
+
+-- The events that bear on an honorable kill: logged, standing read now and 0.5 s later.
+local STANDING_EVENTS = {
+    CHAT_MSG_COMBAT_HONOR_GAIN = true, HONOR_XP_UPDATE = true,
+    MAJOR_FACTION_RENOWN_LEVEL_CHANGED = true, PLAYER_PVP_KILLS_CHANGED = true,
+    PLAYER_PVP_RANK_CHANGED = true,
 }
 
 local f = CreateFrame("Frame")
@@ -124,6 +161,7 @@ local function delayed(why, fn)
     if C_Timer and C_Timer.After then C_Timer.After(0.5, function() fn(why .. "+0.5s") end) end
 end
 
+local armedRegen = false   -- a standing event is waiting for the next end of combat
 f:SetScript("OnEvent", function(_, event, ...)
     if event == "ADDON_LOADED" then
         if ... == ADDON then
@@ -132,23 +170,36 @@ f:SetScript("OnEvent", function(_, event, ...)
         end
         return
     end
+
+    if event == "PLAYER_REGEN_ENABLED" then
+        if not armedRegen then return end
+        armedRegen = false
+        readStanding(event)
+        return
+    end
+
+    if event == "CURRENCY_DISPLAY_UPDATE" then
+        local id = ...
+        if type(id) ~= "number" or isSecret(id) then return end
+        log("event:" .. event, pack(...), { secret = secretFlags(...) })
+        readCurrency(id, event); delayed(event, function(w) readCurrency(id, w) end)
+        return
+    end
+
     log("event:" .. event, pack(...), { secret = secretFlags(...) })
 
-    if event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
+    if event == "PLAYER_LOGIN" then
         readAll(event)
     elseif event == "GAME_RULES_CHANGED" then
         readHardcore(event); delayed(event, readHardcore)
-    elseif event == "CURRENCY_DISPLAY_UPDATE" then
-        local id = ...
-        if type(id) == "number" and not isSecret(id) then
-            readCurrency(id, event); delayed(event, function(w) readCurrency(id, w) end)
-        end
-    elseif event == "CHAT_MSG_COMBAT_HONOR_GAIN" or event == "HONOR_XP_UPDATE" or event == "UPDATE_FACTION"
-        or event == "MAJOR_FACTION_RENOWN_LEVEL_CHANGED" or event == "PLAYER_PVP_KILLS_CHANGED"
-        or event == "PLAYER_PVP_RANK_CHANGED" then
+    elseif STANDING_EVENTS[event] then
+        armedRegen = true
         readStanding(event); delayed(event, readStanding)
-    elseif event == "PLAYER_REGEN_ENABLED" then
-        readStanding(event)
+    elseif event == "UPDATE_FACTION" then
+        local before = lastRank
+        readRank(event)
+        if lastRank ~= nil and before ~= nil and sameValue(before, lastRank) then return end
+        readPvp(event)
     end
 end)
 

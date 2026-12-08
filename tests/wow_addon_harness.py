@@ -127,6 +127,22 @@ def loadouts_files_from_toc() -> list[Path]:
     return out
 
 
+_PROBEKIT_DIR = Path(__file__).resolve().parent.parent / "addons" / "ProbeKit"
+_PROBEKIT_TOC = _PROBEKIT_DIR / "ProbeKit.toc"
+
+
+def probekit_files_from_toc() -> list[Path]:
+    """The ProbeKit `.lua` files its toc lists, in toc order (ADR 0710), as paths. A missing toc
+    is NOT papered over (same posture as `loadouts_files_from_toc`): reading it raises."""
+    out = []
+    for line in _PROBEKIT_TOC.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or not line.endswith(".lua"):
+            continue
+        out.append(toc_entry_path(_PROBEKIT_DIR, line))
+    return out
+
+
 _MARKETSCANNER_DIR = Path(__file__).resolve().parent.parent / "addons" / "MarketScanner"
 _PROFESSIONROUTE_DIR = Path(__file__).resolve().parent.parent / "addons" / "ProfessionRoute"
 _PROFESSIONROUTE_TOC = _PROFESSIONROUTE_DIR / "ProfessionRoute.toc"
@@ -3527,6 +3543,12 @@ function CreateFrame(kind, name, parent, template)
     if _MOCK_FRAME == nil then _MOCK_FRAME = f end
     if name then _G[name] = f end
     if template == "ButtonFrameTemplate" then MOCK_INIT_BUTTON_FRAME(f, name) end
+    -- ADR 0710 harness addition: the client's `UIPanelScrollFrameTemplate` stand-in, recording
+    -- `SetScrollChild` and answering `GetScrollChild` (only a frame created from that template).
+    if template == "UIPanelScrollFrameTemplate" then
+        f.SetScrollChild = function(self, child) self._scrollChild = child end
+        f.GetScrollChild = function(self) return self._scrollChild end
+    end
     if template == "PortraitFrameTemplate" then MOCK_INIT_PORTRAIT_FRAME(f, name) end
     if template == "ColoredProgressBarTemplate" then MOCK_INIT_COLORED_BAR(f) end
     if template == "MiniMapButtonTemplate" then MOCK_INIT_MINIMAP_BUTTON(f) end
@@ -6695,6 +6717,7 @@ class Addon:
                  defer_addon_loaded: bool = False,
                  currency_catalog: dict[str, "list[int] | str"] | None = None,
                  loadouts: bool = False, loadouts_only: bool = False,
+                 probekit_only: bool = False,
                  pre_lua: str | None = None,
                  profession_route: bool = False, route_data: str | None = None):
         """`pre_lua` (ADR 0613 harness addition): Lua source executed in the fresh runtime
@@ -6709,6 +6732,10 @@ class Addon:
         addon-name varargs and its own addon table. `route_data` is the generated `RouteData.lua`
         text, executed before any addon file (the real toc order); see also `load_route_data`.
         Both default off, so every other boot is byte-for-byte unaffected.
+
+        `probekit_only` (ADR 0710 harness addition): boot ONLY ProbeKit's toc files, called with
+        the addon name "ProbeKit" and their own shared addon table (the `Loadouts` pattern), so
+        `ADDON_LOADED("ProbeKit")` is what fires. Defaults off: every other boot is unaffected.
 
         `loadouts` / `loadouts_only` (ADR 0417 harness addition): boot the Loadouts toc files
         beside CharacterTracker's (`loadouts`) or alone (`loadouts_only`), mirroring
@@ -6893,6 +6920,8 @@ class Addon:
                                 + (capture_walk_files_from_toc() if capture_walk else [])
                                 + [market_scanner_foundation_file()]
                                 + profession_route_files_from_toc())
+        elif probekit_only:
+            self._addon_path = probekit_files_from_toc()
         elif loadouts_only:
             self._addon_path = loadouts_files_from_toc()
         elif loadouts:
@@ -7015,6 +7044,7 @@ class Addon:
             for d, nm in ((_MARKETSCANNER_DIR, "MarketScanner"),
                           (_PROFESSIONROUTE_DIR, "ProfessionRoute")):
                 separate[d] = (nm, self.lua.table())
+        self._ns_probekit = self.lua.table()   # ADR 0710: ProbeKit gets its own addon table
         run_named = self.lua.eval(
             "function(src, name, ns) local f = assert((loadstring or load)(src, '=addon')) "
             "return f(name, ns) end")
@@ -7024,12 +7054,17 @@ class Addon:
         # the real client's `strmatch` alias (the vendored LibStub calls it); defined here, not
         # in _PRELUDE, so `api_universe()` and the all-absent profiles never see it
         self.lua.execute("if strmatch == nil then strmatch = string.match end")
+        # ADR 0710: the client's `date` (a global the ProbeKit rows' wall stamp reads), defined
+        # here, not in _PRELUDE, so `api_universe()` and the all-absent profiles never see it
+        self.lua.execute("if date == nil then date = function(f) return os.date(f, 0) end end")
         for p in self._addon_files():
             owner = next((separate[d] for d in separate if d in p.parents), None)
             if owner is not None:
                 run_named(p.read_text(), owner[0], owner[1])
             elif _LOADOUTS_DIR in p.parents:
                 run_lo(p.read_text(), self._ns_loadouts)
+            elif _PROBEKIT_DIR in p.parents:
+                run_named(p.read_text(), "ProbeKit", self._ns_probekit)
             else:
                 run(p.read_text(), self._ns)
 
@@ -7226,6 +7261,9 @@ class Addon:
         lo = self.loadouts_db()
         if lo is not None:
             out["LoadoutsDB"] = lo
+        pk = self.probekit_db()
+        if pk is not None:
+            out["ProbeKitDB"] = pk
         return out
 
     # state setters ---------------------------------------------------------
@@ -12723,6 +12761,39 @@ end
                 return
         raise AssertionError(f"no menu row {label!r}; rows: {self.menu_labels()}")
 
+    # ADR 0710 harness additions: ProbeKit's saved variable and its pending-test list ----------
+    def probekit_db(self) -> dict | None:
+        """The ``ProbeKitDB`` SavedVariables global as plain Python, None if undefined."""
+        raw = self.g.ProbeKitDB
+        return None if raw is None else _to_py(raw)
+
+    def probekit_rows(self, prefix: str = "") -> list[dict]:
+        """``ProbeKitDB.rows`` in order, those whose ``tag`` starts with `prefix`."""
+        raw = (self.probekit_db() or {}).get("rows")
+        rows = [raw[k] for k in sorted(raw)] if isinstance(raw, dict) else []
+        return [r for r in rows if str(r.get("tag", "")).startswith(prefix)]
+
+    def probekit_tests(self) -> list[dict]:
+        """ProbeKit's ordered ``ns.tests`` ({adr, name, who, steps (list), saves}) as plain
+        Python; ``[]`` when the addon table holds none (ADR 0710 D4)."""
+        raw = self._ns_probekit["tests"]
+        if raw is None:
+            return []
+        py = _to_py(raw)
+        out = []
+        for k in sorted(py):
+            e = dict(py[k])
+            st = e.get("steps")
+            if isinstance(st, dict):
+                e["steps"] = [st[i] for i in sorted(st)]
+            out.append(e)
+        return out
+
+    def probekit_set_tests(self, tests: list) -> None:
+        """Replace ProbeKit's ``ns.tests`` (an empty list models an empty pending list), before
+        the event that reads it. Test infrastructure only; the addon never calls this."""
+        self._ns_probekit["tests"] = self._py_to_lua(list(tests))
+
     def loadouts_db(self) -> dict | None:
         """The ``LoadoutsDB`` SavedVariables global as plain Python, None if undefined."""
         raw = self.g.LoadoutsDB
@@ -13241,6 +13312,7 @@ def load_addon(player_guid: str = "Player-4620-0000A", player_name: str = "Bob",
                defer_addon_loaded: bool = False,
                currency_catalog: dict[str, "list[int] | str"] | None = None,
                loadouts: bool = False, loadouts_only: bool = False,
+               probekit_only: bool = False,
                cvars: dict | None = None,
                profession_route: bool = False, route_data: str | None = None) -> Addon:
     """Boot the addon with a player unit already present (the minimum every capture path
@@ -13263,7 +13335,7 @@ def load_addon(player_guid: str = "Player-4620-0000A", player_name: str = "Bob",
               known_events=known_events, addon_path=addon_path,
               capture_walk_only=capture_walk_only, defer_addon_loaded=defer_addon_loaded,
               currency_catalog=currency_catalog, loadouts=loadouts,
-              loadouts_only=loadouts_only, cvars=cvars,
+              loadouts_only=loadouts_only, probekit_only=probekit_only, cvars=cvars,
               profession_route=profession_route, route_data=route_data)
     a.g.MOCK_SET_REALM(realm)   # wire the advertised realm kwarg to GetRealmName()
     a.add_unit("player", player_guid, player_name, player_class, player_level, player_race,
