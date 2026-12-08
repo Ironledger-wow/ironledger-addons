@@ -1,0 +1,3021 @@
+{
+ "adr": "0593",
+ "client": "wowf 1.60.1 (build 71309, the build both characters reported at their latest capture; the entries carry no build)",
+ "source": "CharacterTrackerDB.probes.encounters (EncounterProbe.lua), saved 2026-12-08, the 200 newest entries",
+ "runs": [
+  {
+   "character": "Buckin Totemz",
+   "instance": "Ruins of Lordaeron",
+   "instance_id": 2999,
+   "entered": "2026-12-06 21:14:26",
+   "left": "2026-12-06 21:43:21",
+   "note": "entries before 21:27:50 fell off the 200-entry ring"
+  },
+  {
+   "character": "Kuuter Tooter",
+   "instance": "Deadmines",
+   "instance_id": 36,
+   "entered": "2026-12-07 13:43:32",
+   "left": "2026-12-07 14:08:34",
+   "note": "no kill XP lines: the character earned no XP from these kills"
+  },
+  {
+   "character": "Kuuter Tooter",
+   "instance": "Razorfen Kraul",
+   "instance_id": 47,
+   "entered": "2026-12-07 21:11:33",
+   "left": "2026-12-07 22:03:20"
+  }
+ ],
+ "findings": [
+  "ENCOUNTER_START and ENCOUNTER_END fired once each for every boss: 17 pairs over three dungeons (4 retained in Ruins of Lordaeron, 7 in Deadmines, 6 in Razorfen Kraul).",
+  "BOSS_KILL never fired (0 entries).",
+  "No payload was secret: encounterID, encounterName, difficultyID (1), groupSize (5) and success were readable on every event, inside the instance.",
+  "success was 1 on all 17 ENCOUNTER_END events; no wipe happened, so success = 0 is unmeasured.",
+  "ENCOUNTER_END arrived in the same frame as the boss's kill XP line (0 to 0.03 s apart) wherever a line was written; in Deadmines no line was written and the event still fired.",
+  "Every encounter event named a boss; none fired for the other creatures behind the 132 in-instance kill lines.",
+  "ENCOUNTER_END's encounterUnitStatus arrived as one element with no readable string-keyed fields.",
+  "Every encounter fell inside its character_dungeon run window.",
+  "GetInstanceInfo's difficultyID read 0 at PLAYER_ENTERING_WORLD on entry and 1 inside encounters."
+ ],
+ "entries": [
+  {
+   "ts": 1796621270,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 3411,
+    "2": "Viktor the Vile",
+    "3": 1,
+    "4": 5
+   },
+   "t": 2610774.813,
+   "ev": "ENCOUNTER_START",
+   "seq": 62
+  },
+  {
+   "ts": 1796621276,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Skeleton dies, you gain 11 experience. (+4 group bonus)"
+   },
+   "t": 2610780.696,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 63
+  },
+  {
+   "ts": 1796621310,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 3411,
+    "2": "Viktor the Vile",
+    "3": 1,
+    "4": 5,
+    "5": 1,
+    "6": {}
+   },
+   "t": 2610815.345,
+   "ev": "ENCOUNTER_END",
+   "seq": 64
+  },
+  {
+   "ts": 1796621310,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Viktor the Vile dies, you gain 116 experience. (+34 group bonus)"
+   },
+   "t": 2610815.345,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 65
+  },
+  {
+   "ts": 1796621377,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Skeleton dies, you gain 11 experience. (+4 group bonus)"
+   },
+   "t": 2610881.847,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 66
+  },
+  {
+   "ts": 1796621383,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Skeleton dies, you gain 11 experience. (+4 group bonus)"
+   },
+   "t": 2610888.387,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 67
+  },
+  {
+   "ts": 1796621391,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Skeleton dies, you gain 14 experience. (+4 group bonus)"
+   },
+   "t": 2610895.463,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 68
+  },
+  {
+   "ts": 1796621391,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Skeleton dies, you gain 11 experience. (+4 group bonus)"
+   },
+   "t": 2610895.698,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 69
+  },
+  {
+   "ts": 1796621392,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Skeleton dies, you gain 14 experience. (+4 group bonus)"
+   },
+   "t": 2610896.642,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 70
+  },
+  {
+   "ts": 1796621392,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Skeleton dies, you gain 14 experience. (+4 group bonus)"
+   },
+   "t": 2610896.642,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 71
+  },
+  {
+   "ts": 1796621392,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Skeleton dies, you gain 14 experience. (+4 group bonus)"
+   },
+   "t": 2610896.642,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 72
+  },
+  {
+   "ts": 1796621392,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Skeleton dies, you gain 11 experience. (+4 group bonus)"
+   },
+   "t": 2610896.913,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 73
+  },
+  {
+   "ts": 1796621413,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Ghoul dies, you gain 35 experience. (+10 group bonus)"
+   },
+   "t": 2610917.964,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 74
+  },
+  {
+   "ts": 1796621420,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Ghoul dies, you gain 35 experience. (+10 group bonus)"
+   },
+   "t": 2610924.623,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 75
+  },
+  {
+   "ts": 1796621426,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Ghoul dies, you gain 35 experience. (+10 group bonus)"
+   },
+   "t": 2610931.299,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 76
+  },
+  {
+   "ts": 1796621430,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Ghoul dies, you gain 35 experience. (+10 group bonus)"
+   },
+   "t": 2610934.627,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 77
+  },
+  {
+   "ts": 1796621451,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Plague Ghoul dies, you gain 95 experience. (+28 group bonus)"
+   },
+   "t": 2610956.2,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 78
+  },
+  {
+   "ts": 1796621466,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Skeletal Mage dies, you gain 128 experience. (+37 group bonus)"
+   },
+   "t": 2610971.016,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 79
+  },
+  {
+   "ts": 1796621466,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Skeletal Soldier dies, you gain 76 experience. (+22 group bonus)"
+   },
+   "t": 2610971.152,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 80
+  },
+  {
+   "ts": 1796621479,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 3357,
+    "2": "The Abandoned",
+    "3": 1,
+    "4": 5
+   },
+   "t": 2610983.807,
+   "ev": "ENCOUNTER_START",
+   "seq": 81
+  },
+  {
+   "ts": 1796621506,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 3357,
+    "2": "The Abandoned",
+    "3": 1,
+    "4": 5,
+    "5": 1,
+    "6": {}
+   },
+   "t": 2611011.248,
+   "ev": "ENCOUNTER_END",
+   "seq": 82
+  },
+  {
+   "ts": 1796621506,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "The Abandoned dies, you gain 101 experience. (+29 group bonus)"
+   },
+   "t": 2611011.248,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 83
+  },
+  {
+   "ts": 1796621585,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Skeletal Mage dies, you gain 105 experience. (+30 group bonus)"
+   },
+   "t": 2611089.898,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 84
+  },
+  {
+   "ts": 1796621590,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Skeletal Soldier dies, you gain 76 experience. (+22 group bonus)"
+   },
+   "t": 2611095.254,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 85
+  },
+  {
+   "ts": 1796621593,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Skeletal Mage dies, you gain 105 experience. (+30 group bonus)"
+   },
+   "t": 2611097.642,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 86
+  },
+  {
+   "ts": 1796621610,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 3412,
+    "2": "Bjork",
+    "3": 1,
+    "4": 5
+   },
+   "t": 2611114.972,
+   "ev": "ENCOUNTER_START",
+   "seq": 87
+  },
+  {
+   "ts": 1796621641,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Plague Ghoul dies, you gain 95 experience. (+28 group bonus)"
+   },
+   "t": 2611145.633,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 88
+  },
+  {
+   "ts": 1796621645,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Plague Ghoul dies, you gain 95 experience. (+28 group bonus)"
+   },
+   "t": 2611149.75,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 89
+  },
+  {
+   "ts": 1796621669,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Skeletal Soldier dies, you gain 76 experience. (+22 group bonus)"
+   },
+   "t": 2611173.87,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 90
+  },
+  {
+   "ts": 1796621685,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 3412,
+    "2": "Bjork",
+    "3": 1,
+    "4": 5,
+    "5": 1,
+    "6": {}
+   },
+   "t": 2611189.606,
+   "ev": "ENCOUNTER_END",
+   "seq": 91
+  },
+  {
+   "ts": 1796621685,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Bjork dies, you gain 116 experience. (+34 group bonus)"
+   },
+   "t": 2611189.606,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 92
+  },
+  {
+   "ts": 1796621726,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Ghoul dies, you gain 35 experience. (+10 group bonus)"
+   },
+   "t": 2611230.665,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 93
+  },
+  {
+   "ts": 1796621732,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Ragged Ghoul dies, you gain 95 experience. (+28 group bonus)"
+   },
+   "t": 2611237.304,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 94
+  },
+  {
+   "ts": 1796621736,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Ghoul dies, you gain 35 experience. (+10 group bonus)"
+   },
+   "t": 2611241.437,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 95
+  },
+  {
+   "ts": 1796621812,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Ragged Ghoul dies, you gain 95 experience. (+28 group bonus)"
+   },
+   "t": 2611317.41,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 96
+  },
+  {
+   "ts": 1796621822,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Ragged Ghoul dies, you gain 76 experience. (+22 group bonus)"
+   },
+   "t": 2611327.309,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 97
+  },
+  {
+   "ts": 1796621826,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Ragged Ghoul dies, you gain 95 experience. (+28 group bonus)"
+   },
+   "t": 2611331.418,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 98
+  },
+  {
+   "ts": 1796621849,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Ghoul dies, you gain 35 experience. (+10 group bonus)"
+   },
+   "t": 2611353.925,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 99
+  },
+  {
+   "ts": 1796621863,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Ragged Ghoul dies, you gain 76 experience. (+22 group bonus)"
+   },
+   "t": 2611368.04,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 100
+  },
+  {
+   "ts": 1796621868,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Ghoul dies, you gain 35 experience. (+10 group bonus)"
+   },
+   "t": 2611372.843,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 101
+  },
+  {
+   "ts": 1796621876,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Ghoul dies, you gain 35 experience. (+10 group bonus)"
+   },
+   "t": 2611380.834,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 102
+  },
+  {
+   "ts": 1796621881,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Ragged Ghoul dies, you gain 95 experience. (+28 group bonus)"
+   },
+   "t": 2611386.111,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 103
+  },
+  {
+   "ts": 1796621928,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Ragged Ghoul dies, you gain 95 experience. (+28 group bonus)"
+   },
+   "t": 2611432.953,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 104
+  },
+  {
+   "ts": 1796621932,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Ghoul dies, you gain 35 experience. (+10 group bonus)"
+   },
+   "t": 2611437.074,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 105
+  },
+  {
+   "ts": 1796621936,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Ragged Ghoul dies, you gain 76 experience. (+22 group bonus)"
+   },
+   "t": 2611441.214,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 106
+  },
+  {
+   "ts": 1796621957,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 3354,
+    "2": "Rath'mael",
+    "3": 1,
+    "4": 5
+   },
+   "t": 2611462.409,
+   "ev": "ENCOUNTER_START",
+   "seq": 107
+  },
+  {
+   "ts": 1796621994,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 3354,
+    "2": "Rath'mael",
+    "3": 1,
+    "4": 5,
+    "5": 1,
+    "6": {}
+   },
+   "t": 2611499.326,
+   "ev": "ENCOUNTER_END",
+   "seq": 108
+  },
+  {
+   "ts": 1796621994,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Rath'mael dies, you gain 122 experience. (+35 group bonus)"
+   },
+   "t": 2611499.326,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 109
+  },
+  {
+   "ts": 1796622042,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Ghoul dies, you gain 35 experience. (+10 group bonus)"
+   },
+   "t": 2611547.43,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 110
+  },
+  {
+   "ts": 1796622056,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Ragged Ghoul dies, you gain 76 experience. (+22 group bonus)"
+   },
+   "t": 2611561.156,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 111
+  },
+  {
+   "ts": 1796622059,
+   "inst": {
+    "id": 2999,
+    "type": "party",
+    "name": "Ruins of Lordaeron",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Ragged Ghoul dies, you gain 95 experience. (+28 group bonus)"
+   },
+   "t": 2611564.113,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 112
+  },
+  {
+   "ts": 1796622201,
+   "args": {
+    "1": false,
+    "2": false
+   },
+   "t": 2611705.796,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 113
+  },
+  {
+   "ts": 1796624275,
+   "args": {
+    "1": false,
+    "2": false
+   },
+   "t": 2613779.694,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 114
+  },
+  {
+   "ts": 1796624822,
+   "args": {
+    "1": false,
+    "2": true
+   },
+   "t": 2614323.496,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 1
+  },
+  {
+   "ts": 1796625088,
+   "args": {
+    "1": true,
+    "2": false
+   },
+   "t": 2614589.609,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 1
+  },
+  {
+   "ts": 1796669178,
+   "args": {
+    "1": true,
+    "2": false
+   },
+   "t": 2658679.911,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 1
+  },
+  {
+   "ts": 1796677275,
+   "args": {
+    "1": true,
+    "2": false
+   },
+   "t": 2666776.212,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 1
+  },
+  {
+   "ts": 1796678175,
+   "args": {
+    "1": false,
+    "2": false
+   },
+   "t": 2667679.227,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 2
+  },
+  {
+   "ts": 1796678621,
+   "args": {
+    "1": false,
+    "2": false
+   },
+   "t": 2668125.087,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 3
+  },
+  {
+   "ts": 1796679812,
+   "inst": {
+    "id": 36,
+    "type": "party",
+    "name": "Deadmines",
+    "difficultyID": 0
+   },
+   "args": {
+    "1": false,
+    "2": false
+   },
+   "t": 2669315.673,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 4
+  },
+  {
+   "ts": 1796679975,
+   "inst": {
+    "id": 36,
+    "type": "party",
+    "name": "Deadmines",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2741,
+    "2": "Rhahk'Zor",
+    "3": 1,
+    "4": 5
+   },
+   "t": 2669478.973,
+   "ev": "ENCOUNTER_START",
+   "seq": 5
+  },
+  {
+   "ts": 1796679992,
+   "inst": {
+    "id": 36,
+    "type": "party",
+    "name": "Deadmines",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2741,
+    "2": "Rhahk'Zor",
+    "3": 1,
+    "4": 5,
+    "5": 1,
+    "6": {}
+   },
+   "t": 2669495.576,
+   "ev": "ENCOUNTER_END",
+   "seq": 6
+  },
+  {
+   "ts": 1796680161,
+   "inst": {
+    "id": 36,
+    "type": "party",
+    "name": "Deadmines",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2742,
+    "2": "Sneed",
+    "3": 1,
+    "4": 5
+   },
+   "t": 2669664.913,
+   "ev": "ENCOUNTER_START",
+   "seq": 7
+  },
+  {
+   "ts": 1796680201,
+   "inst": {
+    "id": 36,
+    "type": "party",
+    "name": "Deadmines",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2742,
+    "2": "Sneed",
+    "3": 1,
+    "4": 5,
+    "5": 1,
+    "6": {}
+   },
+   "t": 2669704.826,
+   "ev": "ENCOUNTER_END",
+   "seq": 8
+  },
+  {
+   "ts": 1796680534,
+   "inst": {
+    "id": 36,
+    "type": "party",
+    "name": "Deadmines",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2743,
+    "2": "Gilnid",
+    "3": 1,
+    "4": 5
+   },
+   "t": 2670038.286,
+   "ev": "ENCOUNTER_START",
+   "seq": 9
+  },
+  {
+   "ts": 1796680547,
+   "inst": {
+    "id": 36,
+    "type": "party",
+    "name": "Deadmines",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2743,
+    "2": "Gilnid",
+    "3": 1,
+    "4": 5,
+    "5": 1,
+    "6": {}
+   },
+   "t": 2670051.05,
+   "ev": "ENCOUNTER_END",
+   "seq": 10
+  },
+  {
+   "ts": 1796680860,
+   "inst": {
+    "id": 36,
+    "type": "party",
+    "name": "Deadmines",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2745,
+    "2": "Mr. Smite",
+    "3": 1,
+    "4": 5
+   },
+   "t": 2670364.345,
+   "ev": "ENCOUNTER_START",
+   "seq": 11
+  },
+  {
+   "ts": 1796680900,
+   "inst": {
+    "id": 36,
+    "type": "party",
+    "name": "Deadmines",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2745,
+    "2": "Mr. Smite",
+    "3": 1,
+    "4": 5,
+    "5": 1,
+    "6": {}
+   },
+   "t": 2670403.649,
+   "ev": "ENCOUNTER_END",
+   "seq": 12
+  },
+  {
+   "ts": 1796681156,
+   "inst": {
+    "id": 36,
+    "type": "party",
+    "name": "Deadmines",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2744,
+    "2": "Captain Greenskin",
+    "3": 1,
+    "4": 5
+   },
+   "t": 2670659.888,
+   "ev": "ENCOUNTER_START",
+   "seq": 13
+  },
+  {
+   "ts": 1796681178,
+   "inst": {
+    "id": 36,
+    "type": "party",
+    "name": "Deadmines",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2744,
+    "2": "Captain Greenskin",
+    "3": 1,
+    "4": 5,
+    "5": 1,
+    "6": {}
+   },
+   "t": 2670681.547,
+   "ev": "ENCOUNTER_END",
+   "seq": 14
+  },
+  {
+   "ts": 1796681202,
+   "inst": {
+    "id": 36,
+    "type": "party",
+    "name": "Deadmines",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2747,
+    "2": "Edwin VanCleef",
+    "3": 1,
+    "4": 5
+   },
+   "t": 2670705.905,
+   "ev": "ENCOUNTER_START",
+   "seq": 15
+  },
+  {
+   "ts": 1796681219,
+   "inst": {
+    "id": 36,
+    "type": "party",
+    "name": "Deadmines",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2747,
+    "2": "Edwin VanCleef",
+    "3": 1,
+    "4": 5,
+    "5": 1,
+    "6": {}
+   },
+   "t": 2670722.63,
+   "ev": "ENCOUNTER_END",
+   "seq": 16
+  },
+  {
+   "ts": 1796681248,
+   "inst": {
+    "id": 36,
+    "type": "party",
+    "name": "Deadmines",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2746,
+    "2": "Cookie",
+    "3": 1,
+    "4": 5
+   },
+   "t": 2670751.889,
+   "ev": "ENCOUNTER_START",
+   "seq": 17
+  },
+  {
+   "ts": 1796681265,
+   "inst": {
+    "id": 36,
+    "type": "party",
+    "name": "Deadmines",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2746,
+    "2": "Cookie",
+    "3": 1,
+    "4": 5,
+    "5": 1,
+    "6": {}
+   },
+   "t": 2670769.056,
+   "ev": "ENCOUNTER_END",
+   "seq": 18
+  },
+  {
+   "ts": 1796681314,
+   "args": {
+    "1": false,
+    "2": false
+   },
+   "t": 2670817.599,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 19
+  },
+  {
+   "ts": 1796681776,
+   "args": {
+    "1": false,
+    "2": true
+   },
+   "t": 2671278.877,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 1
+  },
+  {
+   "ts": 1796681789,
+   "args": {
+    "1": false,
+    "2": false
+   },
+   "t": 2671293.205,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 2
+  },
+  {
+   "ts": 1796682472,
+   "args": {
+    "1": true,
+    "2": false
+   },
+   "t": 2671974.845,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 1
+  },
+  {
+   "ts": 1796684973,
+   "args": {
+    "1": true,
+    "2": false
+   },
+   "t": 2674476.257,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 1
+  },
+  {
+   "ts": 1796685004,
+   "args": {
+    "1": true,
+    "2": false
+   },
+   "t": 2674506.889,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 1
+  },
+  {
+   "ts": 1796685220,
+   "args": {
+    "1": true,
+    "2": false
+   },
+   "t": 2674723.07,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 1
+  },
+  {
+   "ts": 1796685241,
+   "args": {
+    "1": true,
+    "2": false
+   },
+   "t": 2674744.031,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 1
+  },
+  {
+   "ts": 1796685266,
+   "args": {
+    "1": true,
+    "2": false
+   },
+   "t": 2674769.326,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 1
+  },
+  {
+   "ts": 1796685358,
+   "args": {
+    "1": true,
+    "2": false
+   },
+   "t": 2674860.75,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 1
+  },
+  {
+   "ts": 1796685397,
+   "args": {
+    "1": true,
+    "2": false
+   },
+   "t": 2674900.913,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 1
+  },
+  {
+   "ts": 1796685447,
+   "args": {
+    "1": true,
+    "2": false
+   },
+   "t": 2674949.717,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 1
+  },
+  {
+   "ts": 1796685503,
+   "args": {
+    "1": true,
+    "2": false
+   },
+   "t": 2675005.773,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 1
+  },
+  {
+   "ts": 1796685548,
+   "args": {
+    "1": true,
+    "2": false
+   },
+   "t": 2675051.604,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 1
+  },
+  {
+   "ts": 1796686737,
+   "args": {
+    "1": true,
+    "2": false
+   },
+   "t": 2676239.582,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 1
+  },
+  {
+   "ts": 1796703423,
+   "args": {
+    "1": true,
+    "2": false
+   },
+   "t": 2692926.113,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 1
+  },
+  {
+   "ts": 1796706693,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 0
+   },
+   "args": {
+    "1": false,
+    "2": false
+   },
+   "t": 2696195.941,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 2
+  },
+  {
+   "ts": 1796706883,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Defender dies, you gain 72 experience. (+21 group bonus)"
+   },
+   "t": 2696386.731,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 3
+  },
+  {
+   "ts": 1796706903,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Defender dies, you gain 72 experience. (+21 group bonus)"
+   },
+   "t": 2696406.736,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 4
+  },
+  {
+   "ts": 1796706959,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Groundshaker dies, you gain 72 experience. (+21 group bonus)"
+   },
+   "t": 2696462.297,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 5
+  },
+  {
+   "ts": 1796706991,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Defender dies, you gain 72 experience. (+21 group bonus)"
+   },
+   "t": 2696494.839,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 6
+  },
+  {
+   "ts": 1796707008,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Death's Head Adept dies, you gain 72 experience. (+21 group bonus)"
+   },
+   "t": 2696511.137,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 7
+  },
+  {
+   "ts": 1796707021,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Defender dies, you gain 72 experience. (+21 group bonus)"
+   },
+   "t": 2696524.693,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 8
+  },
+  {
+   "ts": 1796707049,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Defender dies, you gain 72 experience. (+21 group bonus)"
+   },
+   "t": 2696552.317,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 9
+  },
+  {
+   "ts": 1796707071,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Beastmaster dies, you gain 106 experience. (+31 group bonus)"
+   },
+   "t": 2696574.757,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 10
+  },
+  {
+   "ts": 1796707129,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Defender dies, you gain 72 experience. (+21 group bonus)"
+   },
+   "t": 2696632.174,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 11
+  },
+  {
+   "ts": 1796707205,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Totemic dies, you gain 88 experience. (+26 group bonus)"
+   },
+   "t": 2696708.131,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 12
+  },
+  {
+   "ts": 1796707212,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Stalker dies, you gain 72 experience. (+21 group bonus)"
+   },
+   "t": 2696715.826,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 13
+  },
+  {
+   "ts": 1796707217,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Dustweaver dies, you gain 88 experience. (+26 group bonus)"
+   },
+   "t": 2696720.4,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 14
+  },
+  {
+   "ts": 1796707254,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Stalker dies, you gain 88 experience. (+26 group bonus)"
+   },
+   "t": 2696757.407,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 15
+  },
+  {
+   "ts": 1796707272,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Dustweaver dies, you gain 88 experience. (+26 group bonus)"
+   },
+   "t": 2696775.706,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 16
+  },
+  {
+   "ts": 1796707278,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Groundshaker dies, you gain 72 experience. (+21 group bonus)"
+   },
+   "t": 2696781.09,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 17
+  },
+  {
+   "ts": 1796707278,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Death's Head Acolyte dies, you gain 88 experience. (+26 group bonus)"
+   },
+   "t": 2696781.916,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 18
+  },
+  {
+   "ts": 1796707316,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Death's Head Acolyte dies, you gain 72 experience. (+21 group bonus)"
+   },
+   "t": 2696819.456,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 19
+  },
+  {
+   "ts": 1796707320,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2775,
+    "2": "Death Speaker Jargba",
+    "3": 1,
+    "4": 5
+   },
+   "t": 2696823.88,
+   "ev": "ENCOUNTER_START",
+   "seq": 20
+  },
+  {
+   "ts": 1796707336,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2775,
+    "2": "Death Speaker Jargba",
+    "3": 1,
+    "4": 5,
+    "5": 1,
+    "6": {}
+   },
+   "t": 2696839.437,
+   "ev": "ENCOUNTER_END",
+   "seq": 21
+  },
+  {
+   "ts": 1796707336,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Death Speaker Jargba dies, you gain 212 experience. (+61 group bonus)"
+   },
+   "t": 2696839.437,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 22
+  },
+  {
+   "ts": 1796707479,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Dustweaver dies, you gain 72 experience. (+21 group bonus)"
+   },
+   "t": 2696982.66,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 23
+  },
+  {
+   "ts": 1796707500,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Beast Trainer dies, you gain 72 experience. (+21 group bonus)"
+   },
+   "t": 2697003.632,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 24
+  },
+  {
+   "ts": 1796707515,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Beast Trainer dies, you gain 72 experience. (+21 group bonus)"
+   },
+   "t": 2697019.062,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 25
+  },
+  {
+   "ts": 1796707518,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2774,
+    "2": "Aggem Thorncurse",
+    "3": 1,
+    "4": 5
+   },
+   "t": 2697021.841,
+   "ev": "ENCOUNTER_START",
+   "seq": 26
+  },
+  {
+   "ts": 1796707533,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2774,
+    "2": "Aggem Thorncurse",
+    "3": 1,
+    "4": 5,
+    "5": 1,
+    "6": {}
+   },
+   "t": 2697036.375,
+   "ev": "ENCOUNTER_END",
+   "seq": 27
+  },
+  {
+   "ts": 1796707533,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Aggem Thorncurse dies, you gain 212 experience. (+61 group bonus)"
+   },
+   "t": 2697036.375,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 28
+  },
+  {
+   "ts": 1796707596,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Quilguard Champion dies, you gain 106 experience. (+31 group bonus)"
+   },
+   "t": 2697099.844,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 29
+  },
+  {
+   "ts": 1796707597,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Quilguard Champion dies, you gain 124 experience. (+36 group bonus)"
+   },
+   "t": 2697100.345,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 30
+  },
+  {
+   "ts": 1796707619,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Death's Head Sage dies, you gain 88 experience. (+26 group bonus)"
+   },
+   "t": 2697122.19,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 31
+  },
+  {
+   "ts": 1796707629,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Death's Head Sage dies, you gain 106 experience. (+31 group bonus)"
+   },
+   "t": 2697132.659,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 32
+  },
+  {
+   "ts": 1796707658,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Death's Head Sage dies, you gain 88 experience. (+26 group bonus)"
+   },
+   "t": 2697161.612,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 33
+  },
+  {
+   "ts": 1796707668,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Totemic dies, you gain 88 experience. (+26 group bonus)"
+   },
+   "t": 2697171.728,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 34
+  },
+  {
+   "ts": 1796707693,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Defender dies, you gain 72 experience. (+21 group bonus)"
+   },
+   "t": 2697196.83,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 35
+  },
+  {
+   "ts": 1796707715,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Totemic dies, you gain 88 experience. (+26 group bonus)"
+   },
+   "t": 2697218.733,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 36
+  },
+  {
+   "ts": 1796707731,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Quilguard Champion dies, you gain 106 experience. (+31 group bonus)"
+   },
+   "t": 2697234.803,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 37
+  },
+  {
+   "ts": 1796707733,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Quilguard Champion dies, you gain 124 experience. (+36 group bonus)"
+   },
+   "t": 2697236.485,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 38
+  },
+  {
+   "ts": 1796707745,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Totemic dies, you gain 88 experience. (+26 group bonus)"
+   },
+   "t": 2697248.784,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 39
+  },
+  {
+   "ts": 1796707749,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Earthbreaker dies, you gain 124 experience. (+36 group bonus)"
+   },
+   "t": 2697252.13,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 40
+  },
+  {
+   "ts": 1796707755,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Totemic dies, you gain 88 experience. (+26 group bonus)"
+   },
+   "t": 2697258.106,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 41
+  },
+  {
+   "ts": 1796707782,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2776,
+    "2": "Overlord Ramtusk",
+    "3": 1,
+    "4": 5
+   },
+   "t": 2697285.947,
+   "ev": "ENCOUNTER_START",
+   "seq": 42
+  },
+  {
+   "ts": 1796707807,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Spearhide dies, you gain 94 experience. (+27 group bonus)"
+   },
+   "t": 2697310.187,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 43
+  },
+  {
+   "ts": 1796707810,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Spearhide dies, you gain 94 experience. (+27 group bonus)"
+   },
+   "t": 2697313.375,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 44
+  },
+  {
+   "ts": 1796707815,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2776,
+    "2": "Overlord Ramtusk",
+    "3": 1,
+    "4": 5,
+    "5": 1,
+    "6": {}
+   },
+   "t": 2697318.95,
+   "ev": "ENCOUNTER_END",
+   "seq": 45
+  },
+  {
+   "ts": 1796707815,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Overlord Ramtusk dies, you gain 302 experience. (+87 group bonus)"
+   },
+   "t": 2697318.95,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 46
+  },
+  {
+   "ts": 1796707862,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Death's Head Sage dies, you gain 110 experience. (+32 group bonus)"
+   },
+   "t": 2697365.261,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 47
+  },
+  {
+   "ts": 1796707871,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Death's Head Sage dies, you gain 110 experience. (+32 group bonus)"
+   },
+   "t": 2697375.053,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 48
+  },
+  {
+   "ts": 1796707887,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Quilguard Champion dies, you gain 110 experience. (+32 group bonus)"
+   },
+   "t": 2697390.407,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 49
+  },
+  {
+   "ts": 1796707888,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Quilguard Champion dies, you gain 110 experience. (+32 group bonus)"
+   },
+   "t": 2697391.282,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 50
+  },
+  {
+   "ts": 1796707923,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Quilguard Champion dies, you gain 130 experience. (+38 group bonus)"
+   },
+   "t": 2697426.519,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 51
+  },
+  {
+   "ts": 1796707929,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Quilguard Champion dies, you gain 110 experience. (+32 group bonus)"
+   },
+   "t": 2697432.493,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 52
+  },
+  {
+   "ts": 1796707953,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Earthbreaker dies, you gain 110 experience. (+32 group bonus)"
+   },
+   "t": 2697456.121,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 53
+  },
+  {
+   "ts": 1796707975,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Stalker dies, you gain 94 experience. (+27 group bonus)"
+   },
+   "t": 2697478.963,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 54
+  },
+  {
+   "ts": 1796707978,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Death's Head Sage dies, you gain 110 experience. (+32 group bonus)"
+   },
+   "t": 2697482.004,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 55
+  },
+  {
+   "ts": 1796707979,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Earthbreaker dies, you gain 130 experience. (+38 group bonus)"
+   },
+   "t": 2697482.633,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 56
+  },
+  {
+   "ts": 1796708011,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Death's Head Seer dies, you gain 76 experience. (+22 group bonus)"
+   },
+   "t": 2697514.35,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 57
+  },
+  {
+   "ts": 1796708027,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Quilguard Champion dies, you gain 110 experience. (+32 group bonus)"
+   },
+   "t": 2697530.284,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 58
+  },
+  {
+   "ts": 1796708033,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Quilguard Champion dies, you gain 130 experience. (+38 group bonus)"
+   },
+   "t": 2697536.853,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 59
+  },
+  {
+   "ts": 1796708042,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2773,
+    "2": "Roogug",
+    "3": 1,
+    "4": 5
+   },
+   "t": 2697545.269,
+   "ev": "ENCOUNTER_START",
+   "seq": 60
+  },
+  {
+   "ts": 1796708054,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2773,
+    "2": "Roogug",
+    "3": 1,
+    "4": 5,
+    "5": 1,
+    "6": {}
+   },
+   "t": 2697557.471,
+   "ev": "ENCOUNTER_END",
+   "seq": 61
+  },
+  {
+   "ts": 1796708054,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Roogug dies, you gain 110 experience. (+32 group bonus)"
+   },
+   "t": 2697557.502,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 62
+  },
+  {
+   "ts": 1796708071,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Death's Head Sage dies, you gain 110 experience. (+32 group bonus)"
+   },
+   "t": 2697574.385,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 63
+  },
+  {
+   "ts": 1796708074,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Stalker dies, you gain 94 experience. (+27 group bonus)"
+   },
+   "t": 2697577.855,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 64
+  },
+  {
+   "ts": 1796708131,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Quilguard Champion dies, you gain 130 experience. (+38 group bonus)"
+   },
+   "t": 2697634.075,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 65
+  },
+  {
+   "ts": 1796708135,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Quilguard Champion dies, you gain 110 experience. (+32 group bonus)"
+   },
+   "t": 2697638.487,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 66
+  },
+  {
+   "ts": 1796708159,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Quilguard Champion dies, you gain 110 experience. (+32 group bonus)"
+   },
+   "t": 2697662.17,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 67
+  },
+  {
+   "ts": 1796708166,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Quilguard Champion dies, you gain 130 experience. (+38 group bonus)"
+   },
+   "t": 2697670.065,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 68
+  },
+  {
+   "ts": 1796708197,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Quilguard Champion dies, you gain 130 experience. (+38 group bonus)"
+   },
+   "t": 2697700.311,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 69
+  },
+  {
+   "ts": 1796708209,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Quilguard Champion dies, you gain 130 experience. (+38 group bonus)"
+   },
+   "t": 2697712.102,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 70
+  },
+  {
+   "ts": 1796708244,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Kraul Bat dies, you gain 110 experience. (+32 group bonus)"
+   },
+   "t": 2697747.144,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 71
+  },
+  {
+   "ts": 1796708254,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Kraul Bat dies, you gain 110 experience. (+32 group bonus)"
+   },
+   "t": 2697757.2,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 72
+  },
+  {
+   "ts": 1796708258,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Kraul Bat dies, you gain 110 experience. (+32 group bonus)"
+   },
+   "t": 2697761.708,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 73
+  },
+  {
+   "ts": 1796708280,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Greater Kraul Bat dies, you gain 162 experience. (+47 group bonus)"
+   },
+   "t": 2697783.351,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 74
+  },
+  {
+   "ts": 1796708312,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Kraul Bat dies, you gain 130 experience. (+38 group bonus)"
+   },
+   "t": 2697815.361,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 75
+  },
+  {
+   "ts": 1796708324,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Greater Kraul Bat dies, you gain 162 experience. (+47 group bonus)"
+   },
+   "t": 2697827.469,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 76
+  },
+  {
+   "ts": 1796708328,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Greater Kraul Bat dies, you gain 162 experience. (+47 group bonus)"
+   },
+   "t": 2697832.03,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 77
+  },
+  {
+   "ts": 1796708349,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Ward Guardian dies, you gain 140 experience. (+40 group bonus)"
+   },
+   "t": 2697853.054,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 78
+  },
+  {
+   "ts": 1796708361,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Ward Guardian dies, you gain 140 experience. (+40 group bonus)"
+   },
+   "t": 2697864.941,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 79
+  },
+  {
+   "ts": 1796708365,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Death's Head Seer dies, you gain 76 experience. (+22 group bonus)"
+   },
+   "t": 2697868.925,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 80
+  },
+  {
+   "ts": 1796708384,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2777,
+    "2": "Agathelos the Raging",
+    "3": 1,
+    "4": 5
+   },
+   "t": 2697887.161,
+   "ev": "ENCOUNTER_START",
+   "seq": 81
+  },
+  {
+   "ts": 1796708412,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2777,
+    "2": "Agathelos the Raging",
+    "3": 1,
+    "4": 5,
+    "5": 1,
+    "6": {}
+   },
+   "t": 2697915.083,
+   "ev": "ENCOUNTER_END",
+   "seq": 82
+  },
+  {
+   "ts": 1796708412,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Agathelos the Raging dies, you gain 342 experience. (+98 group bonus)"
+   },
+   "t": 2697915.083,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 83
+  },
+  {
+   "ts": 1796708451,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Kraul Bat dies, you gain 110 experience. (+32 group bonus)"
+   },
+   "t": 2697955.053,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 84
+  },
+  {
+   "ts": 1796708454,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Greater Kraul Bat dies, you gain 162 experience. (+47 group bonus)"
+   },
+   "t": 2697957.112,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 85
+  },
+  {
+   "ts": 1796708487,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Kraul Bat dies, you gain 130 experience. (+38 group bonus)"
+   },
+   "t": 2697990.787,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 86
+  },
+  {
+   "ts": 1796708498,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Greater Kraul Bat dies, you gain 162 experience. (+47 group bonus)"
+   },
+   "t": 2698002.055,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 87
+  },
+  {
+   "ts": 1796708520,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Greater Kraul Bat dies, you gain 162 experience. (+47 group bonus)"
+   },
+   "t": 2698023.519,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 88
+  },
+  {
+   "ts": 1796708529,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Kraul Bat dies, you gain 110 experience. (+32 group bonus)"
+   },
+   "t": 2698032.903,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 89
+  },
+  {
+   "ts": 1796708552,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Kraul Bat dies, you gain 130 experience. (+38 group bonus)"
+   },
+   "t": 2698055.097,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 90
+  },
+  {
+   "ts": 1796708586,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Beast Trainer dies, you gain 94 experience. (+27 group bonus)"
+   },
+   "t": 2698089.171,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 91
+  },
+  {
+   "ts": 1796708606,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Death's Head Sage dies, you gain 110 experience. (+32 group bonus)"
+   },
+   "t": 2698109.926,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 92
+  },
+  {
+   "ts": 1796708618,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Quilguard Champion dies, you gain 130 experience. (+38 group bonus)"
+   },
+   "t": 2698121.669,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 93
+  },
+  {
+   "ts": 1796708621,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Stalker dies, you gain 94 experience. (+27 group bonus)"
+   },
+   "t": 2698124.222,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 94
+  },
+  {
+   "ts": 1796708624,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Razorfen Earthbreaker dies, you gain 130 experience. (+38 group bonus)"
+   },
+   "t": 2698127.38,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 95
+  },
+  {
+   "ts": 1796708641,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2778,
+    "2": "Charlga Razorflank",
+    "3": 1,
+    "4": 5
+   },
+   "t": 2698144.963,
+   "ev": "ENCOUNTER_START",
+   "seq": 96
+  },
+  {
+   "ts": 1796708697,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": 2778,
+    "2": "Charlga Razorflank",
+    "3": 1,
+    "4": 5,
+    "5": 1,
+    "6": {}
+   },
+   "t": 2698200.738,
+   "ev": "ENCOUNTER_END",
+   "seq": 97
+  },
+  {
+   "ts": 1796708697,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Charlga Razorflank dies, you gain 454 experience. (+130 group bonus)"
+   },
+   "t": 2698200.77,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 98
+  },
+  {
+   "ts": 1796708933,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Death's Head Adept dies, you gain 72 experience. (+21 group bonus)"
+   },
+   "t": 2698436.942,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 99
+  },
+  {
+   "ts": 1796709073,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Rotting Agam'ar dies, you gain 72 experience. (+21 group bonus)"
+   },
+   "t": 2698576.058,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 100
+  },
+  {
+   "ts": 1796709227,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Rotting Agam'ar dies, you gain 72 experience. (+21 group bonus)"
+   },
+   "t": 2698730.839,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 101
+  },
+  {
+   "ts": 1796709400,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "Rotting Agam'ar dies, you gain 70 experience. (+20 group bonus)"
+   },
+   "t": 2698903.945,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 102
+  },
+  {
+   "ts": 1796709588,
+   "inst": {
+    "id": 47,
+    "type": "party",
+    "name": "Razorfen Kraul",
+    "difficultyID": 1
+   },
+   "args": {
+    "1": "You gain 7322 experience."
+   },
+   "t": 2699091.918,
+   "ev": "CHAT_MSG_COMBAT_XP_GAIN",
+   "seq": 103
+  },
+  {
+   "ts": 1796709800,
+   "args": {
+    "1": false,
+    "2": false
+   },
+   "t": 2699302.983,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 104
+  },
+  {
+   "ts": 1796711664,
+   "args": {
+    "1": false,
+    "2": false
+   },
+   "t": 2701167.061,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 105
+  },
+  {
+   "ts": 1796712551,
+   "args": {
+    "1": false,
+    "2": false
+   },
+   "t": 2702054.08,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 106
+  },
+  {
+   "ts": 1796712912,
+   "args": {
+    "1": false,
+    "2": false
+   },
+   "t": 2702415.675,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 107
+  },
+  {
+   "ts": 1796713121,
+   "args": {
+    "1": true,
+    "2": false
+   },
+   "t": 2702624.167,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 1
+  },
+  {
+   "ts": 1796713159,
+   "args": {
+    "1": true,
+    "2": false
+   },
+   "t": 2702661.591,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 1
+  },
+  {
+   "ts": 1796738191,
+   "args": {
+    "1": true,
+    "2": false
+   },
+   "t": 2727692.896,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 1
+  },
+  {
+   "ts": 1796738331,
+   "args": {
+    "1": true,
+    "2": false
+   },
+   "t": 2727833.638,
+   "ev": "PLAYER_ENTERING_WORLD",
+   "seq": 1
+  }
+ ]
+}
