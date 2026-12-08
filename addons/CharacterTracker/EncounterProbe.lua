@@ -1,20 +1,17 @@
--- CharacterTracker boss-encounter probe recorder (ADR 0593, "Before acceptance").
+-- CharacterTracker boss-encounter probe recorder (ADR 0709, "Before acceptance").
 --
--- TEMPORARY. This module exists only while ADR 0593 is Proposed and is removed (file, .toc line
--- and its spec) when 0593 is built or rejected. ADR 0449 measured that inside a Forever dungeon
--- every creature death's GUID is secret, and left boss kills from the encounter events
--- (`BOSS_KILL`, `ENCOUNTER_START`, `ENCOUNTER_END`, EncounterInfoDocumentation.lua, build 70338)
--- unmeasured. This recorder measures whether they fire in a Forever five-player dungeon and
--- whether their payload is readable there.
+-- TEMPORARY. ADR 0593 used this recorder to measure boss kills in Forever dungeons (17 fights, all
+-- won: ENCOUNTER_START and ENCOUNTER_END once each, readable, success = 1; BOSS_KILL never fired).
+-- It stays only for ADR 0709, which needs one lost boss fight to see what the client sends for a
+-- wipe, and is removed (file, .toc line and its spec) when 0709 is built or rejected.
 --
 -- It appends to `CharacterTrackerDB.probes.encounters` (a ROOT section, the PROBE_CAP newest) one
--- entry on each ENCOUNTER_START, ENCOUNTER_END, BOSS_KILL and PLAYER_ENTERING_WORLD, and on each
--- CHAT_MSG_COMBAT_XP_GAIN while inside an instance (to pair a boss's kill line with its event):
--- the event, a per-load sequence number, time(), GetTime(), the event's arguments in order as
--- `args` (a table argument as a list of its elements' plain fields, one level deep), the
--- instance (GetInstanceInfo's name, type, difficulty id and instance id), and `secret = true`
--- when any read answered a secret value (the value itself is left absent). Nothing is ever
--- printed to chat. A failure records an `error` entry instead of vanishing.
+-- entry on each ENCOUNTER_START and ENCOUNTER_END: the event, a per-load sequence number, time(),
+-- GetTime(), the event's arguments in order as `args` (a table argument as a list of its elements'
+-- plain fields, one level deep), the instance (GetInstanceInfo's name, type, difficulty id and
+-- instance id), and `secret = true` when any read answered a secret value (the value itself is
+-- left absent). Nothing is ever printed to chat. A failure records an `error` entry instead of
+-- vanishing.
 
 local _, ns = ...
 
@@ -90,11 +87,6 @@ local function record(event, n, ...)
     end)
 end
 
-for _, event in ipairs({ "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL",
-                         "PLAYER_ENTERING_WORLD" }) do
+for _, event in ipairs({ "ENCOUNTER_START", "ENCOUNTER_END" }) do
     ns.on(event, function(...) record(event, select("#", ...), ...) end)
 end
-ns.on("CHAT_MSG_COMBAT_XP_GAIN", function(msg)
-    local ok, inInstance = pcall(IsInInstance)
-    if ok and inInstance == true then record("CHAT_MSG_COMBAT_XP_GAIN", 1, msg) end
-end)
