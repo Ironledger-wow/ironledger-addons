@@ -1,5 +1,5 @@
 {
-  "_about": "Client data read from the Forever launch install (product wowf, build 1.60.1.71139) on 2026-12-02 for ADR 0507's check before acceptance, read-only, with the project's own extractor (app.casc.extract_file, WDC5 header read; hotfix cache read with app.wow_hotfix.load_hotfix_cache). QuestObjective.db2 is community listfile file data id 1251960; QuestV2.db2 (1139443) read beside it for comparison. The second half is a measurement on the stored database the same day: whether CharacterTracker's quest log capture (ADR 0211) can supply the amount instead.",
+  "_about": "Client data read from the Forever launch install (product wowf, build 1.60.1.71139) on 2026-12-02 for ADR 0507's check before acceptance, read-only, with the project's own extractor (ironledger.casc.extract_file, WDC5 header read; hotfix cache read with ironledger.wow_hotfix.load_hotfix_cache). QuestObjective.db2 is community listfile file data id 1251960; QuestV2.db2 (1139443) read beside it for comparison. The second half is a measurement on the stored database the same day: whether CharacterTracker's quest log capture (ADR 0211) can supply the amount instead.",
   "product": "wowf",
   "build": "1.60.1.71139",
   "client_table": {

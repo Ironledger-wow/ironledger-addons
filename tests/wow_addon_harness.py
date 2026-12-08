@@ -15,7 +15,7 @@ exercises the actual event-driven state machine (run open/close, kill-census ded
 talent snapshot, the loot stamp) end-to-end, host-side.
 
 `db()` returns the SavedVariables as a pure-Python nested dict — byte-for-byte the shape
-`app.character_savedvars.parse_file` produces — so a spec can feed it straight into the
+`ironledger.character_savedvars.parse_file` produces — so a spec can feed it straight into the
 real ingest parsers (`dungeons_from_chars`, `ingest_talents.to_rows`, …) and assert on
 DB rows, testing addon-logic + ingest in one pass.
 
@@ -6645,7 +6645,7 @@ end
 def _to_py(obj, _seen=None):
     """Recursively convert a Lua value to a pure-Python structure. Lua tables become
     dicts keyed by their Lua keys (a sequence reads back as {1:…, 2:…}, exactly as
-    `app.character_savedvars.parse_file` yields), so the result drops straight into the
+    `ironledger.character_savedvars.parse_file` yields), so the result drops straight into the
     real ingest parsers.
 
     CYCLE-SAFE. A naive walk here blows the stack on any table that references itself,

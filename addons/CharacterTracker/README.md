@@ -30,34 +30,34 @@ Sections (each carries its own capture timestamp):
 
 | Section     | Data                                  | Refreshed on                                            | Ingest                  |
 | ----------- | ------------------------------------- | ------------------------------------------------------- | ----------------------- |
-| `skills`    | professions + ranks                   | `PLAYER_LOGIN`, `SKILL_LINES_CHANGED`                   | `app/ingest_skills.py`    |
-| `bags`      | carried bags 0–4, qty by item id      | `PLAYER_LOGIN`, `BAG_UPDATE_DELAYED`                    | `app/ingest_inventory.py` |
-| `bank`      | bank −1 + 5–11, qty by item id        | while the bank frame is open (`BANKFRAME_OPENED`, …)    | `app/ingest_inventory.py` |
-| `recipes`   | learned recipes per profession        | while a profession window is open (`TRADE_SKILL_SHOW`, `CRAFT_SHOW`, …) | `app/ingest_recipes.py`   |
-| `money`     | liquid gold (copper), append-only history | `PLAYER_LOGIN`/`PLAYER_LOGOUT`, debounced `PLAYER_MONEY`, ~15-min heartbeat | `app/ingest_money.py`     |
-| `auctions`  | my own open auctions (per-auction)    | while the AH owner list is loaded (`AUCTION_OWNED_LIST_UPDATE`)         | `app/ingest_auctions.py`  |
-| `gear`      | equipped items per slot (id + link)   | `PLAYER_LOGIN` (+ delayed re-capture for link names), `PLAYER_EQUIPMENT_CHANGED`, `GET_ITEM_INFO_RECEIVED` | `app/ingest_gear.py`      |
-| `mail`      | uncollected inbox mail (sender/money/COD/items + expiry) | while a mailbox is open (`MAIL_SHOW`, `MAIL_INBOX_UPDATE`) | `app/ingest_mail_inbox.py` |
-| `loot`      | items gathered/created (id, qty, src, method), append-only history | `CHAT_MSG_LOOT` (self loot/create lines) + `UNIT_SPELLCAST_SUCCEEDED` (gather method) | `app/ingest_loot.py` |
-| `session`   | playtime/level/XP + resting location (zone + map coords) samples, append-only history | `PLAYER_LOGIN`/`PLAYER_LOGOUT`, `TIME_PLAYED_MSG`, ~15-min heartbeat | `app/ingest_session.py` |
-| `repairs`   | vendor repair-cost ledger (copper), append-only history | at a merchant (`MERCHANT_SHOW` baseline, `UPDATE_INVENTORY_DURABILITY` diff) | `app/ingest_repairs.py` |
-| `quests`    | lifetime completed-quest set (ids) + dated turn-ins (id, xp, money) | `C_QuestLog.GetAllCompletedQuestIDs` on `PLAYER_LOGIN` (the set, synchronous); `QUEST_TURNED_IN` (each dated turn-in) | `app/ingest_quests.py` |
-| `reputation`| faction standings (id, name, group, standing 1–8, bar min/max/value) | `PLAYER_LOGIN`, `UPDATE_FACTION` | `app/ingest_reputation.py` |
-| `trades`    | completed face-to-face trades (partner, both money legs, given/received item legs), append-only | both-accepted snapshot (`TRADE_ACCEPT_UPDATE`) committed on `ERR_TRADE_COMPLETE` (`UI_INFO_MESSAGE`) | `app/ingest_trades.py` |
-| `dungeons`  | completed instance runs (id/name/type/difficulty, entered/left, played class+spec, group roster, distinct-creature kill census), append-only | `PLAYER_ENTERING_WORLD` open/close edge; per-run `COMBAT_LOG_EVENT_UNFILTERED` (kills) + `GROUP_ROSTER_UPDATE` (roster); closed at `PLAYER_LOGOUT` | `app/ingest_dungeon.py` |
-| `talents`   | talent allocation (per-tab points + per-talent ranks) — the played-role source | `PLAYER_LOGIN`, `CHARACTER_POINTS_CHANGED`, `PLAYER_TALENT_UPDATE` | `app/ingest_talents.py` |
-| `levelups`  | level-up dings (new level, hp/mana + 5 stat deltas, `/played`, location, talent points), append-only | `PLAYER_LEVEL_UP` | `app/ingest_levelup.py` |
-| `spellLearns` | spell/ability learns (spell id, name, rank, source), append-only | `LEARNED_SPELL_IN_TAB` (`source='trainer'` while a trainer frame is open, else `'unknown'`) | `app/ingest_training.py` |
-| `trainerSpend` | trainer-session gold spend (copper, last service), append-only | `TRAINER_SHOW`/`TRAINER_CLOSED` `GetMoney()` bracket + `BuyTrainerService` hook | `app/ingest_training.py` |
-| `xp_gains`  | XP grants by source (kill/exploration, rested-bonus portion, mob name), append-only history | `CHAT_MSG_COMBAT_XP_GAIN` (each grant); `PLAYER_XP_UPDATE` keeps an in-memory running total for gap-detection only | `app/ingest_xp.py` |
-| `deaths`    | death events (location zone/subzone/coords, level, killer guid+name+spell from an in-memory self-damage ring, resurrection time), append-only history | `PLAYER_DEAD` (open) + `PLAYER_ALIVE`/`PLAYER_UNGHOST` (close) + `PLAYER_LOGOUT` (flush); always-on world-wide `COMBAT_LOG_EVENT_UNFILTERED` feeds the killer ring | `app/ingest_death.py` |
-| `crafts`    | craft-cast ledger keyed by the cast spell id (`{ts, spellId, profession}`), append-only history | `UNIT_SPELLCAST_SUCCEEDED` from the player; profession read live, `spellId` resolved against the seeded `craft_spell` map at ingest | `app/ingest_craft.py` |
-| `groupSessions` | world group-formation episodes (start/end ts, zone at formation, member roster `[{guid,name,class,level,self},…]`), append-only history | always-on `GROUP_ROSTER_UPDATE`, open-world only (not in any instance); closed on group dissolve, instance-entry handoff, or `PLAYER_LOGOUT` | `app/ingest_group.py` |
-| `zone_visits` | zone/subzone transition log — movement trail (ts, zone, subzone, mapid, x, y), append-only history | `ZONE_CHANGED_NEW_AREA`, `ZONE_CHANGED`, `ZONE_CHANGED_INDOORS`, `ZONE_CHANGED_SUBZONE` | `app/ingest_zone.py` |
-| `pvpKills`  | honor-kill event ledger (ts, victim, victimRank, honor), append-only history | `CHAT_MSG_COMBAT_HONOR_GAIN` (parsed from the combat-log message) | `app/ingest_pvp.py` |
-| `pvpStanding` | rank/honor standing snapshot (rank, rankName, rankProgress, honorThisWeek, honorLastWeek, honorCurrency, kills, killsToday, killsYesterday) | `PLAYER_LOGIN`, `HONOR_XP_UPDATE` (fallback `PLAYER_ENTERING_WORLD`); pcall-guarded — a missing core rank API skips without clobbering a prior snapshot | `app/ingest_pvp.py` |
-| `bgResults` | battleground result ledger (map, win, objectives, honorEarned, kills, deaths, healingDone, damageDone), append-only history | `UPDATE_BATTLEFIELD_SCORE` at confirmed BG end (`GetBattlefieldWinner() ~= nil`) | `app/ingest_pvp.py` |
-| `stats` | resolved stat sheet (str/agi/sta/int/spi, attack/ranged/spell power, crit/hit/defense, dodge/parry/block, armor, 5 resistances, HP/mana max), latest-wins | `PLAYER_LOGIN`, `PLAYER_EQUIPMENT_CHANGED`, `UNIT_STATS`, `COMBAT_RATING_UPDATE` (debounced ~0.5s — a burst collapses to one settled write) | `app/ingest_stats.py` |
+| `skills`    | professions + ranks                   | `PLAYER_LOGIN`, `SKILL_LINES_CHANGED`                   | `ironledger/ingest_skills.py`    |
+| `bags`      | carried bags 0–4, qty by item id      | `PLAYER_LOGIN`, `BAG_UPDATE_DELAYED`                    | `ironledger/ingest_inventory.py` |
+| `bank`      | bank −1 + 5–11, qty by item id        | while the bank frame is open (`BANKFRAME_OPENED`, …)    | `ironledger/ingest_inventory.py` |
+| `recipes`   | learned recipes per profession        | while a profession window is open (`TRADE_SKILL_SHOW`, `CRAFT_SHOW`, …) | `ironledger/ingest_recipes.py`   |
+| `money`     | liquid gold (copper), append-only history | `PLAYER_LOGIN`/`PLAYER_LOGOUT`, debounced `PLAYER_MONEY`, ~15-min heartbeat | `ironledger/ingest_money.py`     |
+| `auctions`  | my own open auctions (per-auction)    | while the AH owner list is loaded (`AUCTION_OWNED_LIST_UPDATE`)         | `ironledger/ingest_auctions.py`  |
+| `gear`      | equipped items per slot (id + link)   | `PLAYER_LOGIN` (+ delayed re-capture for link names), `PLAYER_EQUIPMENT_CHANGED`, `GET_ITEM_INFO_RECEIVED` | `ironledger/ingest_gear.py`      |
+| `mail`      | uncollected inbox mail (sender/money/COD/items + expiry) | while a mailbox is open (`MAIL_SHOW`, `MAIL_INBOX_UPDATE`) | `ironledger/ingest_mail_inbox.py` |
+| `loot`      | items gathered/created (id, qty, src, method), append-only history | `CHAT_MSG_LOOT` (self loot/create lines) + `UNIT_SPELLCAST_SUCCEEDED` (gather method) | `ironledger/ingest_loot.py` |
+| `session`   | playtime/level/XP + resting location (zone + map coords) samples, append-only history | `PLAYER_LOGIN`/`PLAYER_LOGOUT`, `TIME_PLAYED_MSG`, ~15-min heartbeat | `ironledger/ingest_session.py` |
+| `repairs`   | vendor repair-cost ledger (copper), append-only history | at a merchant (`MERCHANT_SHOW` baseline, `UPDATE_INVENTORY_DURABILITY` diff) | `ironledger/ingest_repairs.py` |
+| `quests`    | lifetime completed-quest set (ids) + dated turn-ins (id, xp, money) | `C_QuestLog.GetAllCompletedQuestIDs` on `PLAYER_LOGIN` (the set, synchronous); `QUEST_TURNED_IN` (each dated turn-in) | `ironledger/ingest_quests.py` |
+| `reputation`| faction standings (id, name, group, standing 1–8, bar min/max/value) | `PLAYER_LOGIN`, `UPDATE_FACTION` | `ironledger/ingest_reputation.py` |
+| `trades`    | completed face-to-face trades (partner, both money legs, given/received item legs), append-only | both-accepted snapshot (`TRADE_ACCEPT_UPDATE`) committed on `ERR_TRADE_COMPLETE` (`UI_INFO_MESSAGE`) | `ironledger/ingest_trades.py` |
+| `dungeons`  | completed instance runs (id/name/type/difficulty, entered/left, played class+spec, group roster, distinct-creature kill census), append-only | `PLAYER_ENTERING_WORLD` open/close edge; per-run `COMBAT_LOG_EVENT_UNFILTERED` (kills) + `GROUP_ROSTER_UPDATE` (roster); closed at `PLAYER_LOGOUT` | `ironledger/ingest_dungeon.py` |
+| `talents`   | talent allocation (per-tab points + per-talent ranks) — the played-role source | `PLAYER_LOGIN`, `CHARACTER_POINTS_CHANGED`, `PLAYER_TALENT_UPDATE` | `ironledger/ingest_talents.py` |
+| `levelups`  | level-up dings (new level, hp/mana + 5 stat deltas, `/played`, location, talent points), append-only | `PLAYER_LEVEL_UP` | `ironledger/ingest_levelup.py` |
+| `spellLearns` | spell/ability learns (spell id, name, rank, source), append-only | `LEARNED_SPELL_IN_TAB` (`source='trainer'` while a trainer frame is open, else `'unknown'`) | `ironledger/ingest_training.py` |
+| `trainerSpend` | trainer-session gold spend (copper, last service), append-only | `TRAINER_SHOW`/`TRAINER_CLOSED` `GetMoney()` bracket + `BuyTrainerService` hook | `ironledger/ingest_training.py` |
+| `xp_gains`  | XP grants by source (kill/exploration, rested-bonus portion, mob name), append-only history | `CHAT_MSG_COMBAT_XP_GAIN` (each grant); `PLAYER_XP_UPDATE` keeps an in-memory running total for gap-detection only | `ironledger/ingest_xp.py` |
+| `deaths`    | death events (location zone/subzone/coords, level, killer guid+name+spell from an in-memory self-damage ring, resurrection time), append-only history | `PLAYER_DEAD` (open) + `PLAYER_ALIVE`/`PLAYER_UNGHOST` (close) + `PLAYER_LOGOUT` (flush); always-on world-wide `COMBAT_LOG_EVENT_UNFILTERED` feeds the killer ring | `ironledger/ingest_death.py` |
+| `crafts`    | craft-cast ledger keyed by the cast spell id (`{ts, spellId, profession}`), append-only history | `UNIT_SPELLCAST_SUCCEEDED` from the player; profession read live, `spellId` resolved against the seeded `craft_spell` map at ingest | `ironledger/ingest_craft.py` |
+| `groupSessions` | world group-formation episodes (start/end ts, zone at formation, member roster `[{guid,name,class,level,self},…]`), append-only history | always-on `GROUP_ROSTER_UPDATE`, open-world only (not in any instance); closed on group dissolve, instance-entry handoff, or `PLAYER_LOGOUT` | `ironledger/ingest_group.py` |
+| `zone_visits` | zone/subzone transition log — movement trail (ts, zone, subzone, mapid, x, y), append-only history | `ZONE_CHANGED_NEW_AREA`, `ZONE_CHANGED`, `ZONE_CHANGED_INDOORS`, `ZONE_CHANGED_SUBZONE` | `ironledger/ingest_zone.py` |
+| `pvpKills`  | honor-kill event ledger (ts, victim, victimRank, honor), append-only history | `CHAT_MSG_COMBAT_HONOR_GAIN` (parsed from the combat-log message) | `ironledger/ingest_pvp.py` |
+| `pvpStanding` | rank/honor standing snapshot (rank, rankName, rankProgress, honorThisWeek, honorLastWeek, honorCurrency, kills, killsToday, killsYesterday) | `PLAYER_LOGIN`, `HONOR_XP_UPDATE` (fallback `PLAYER_ENTERING_WORLD`); pcall-guarded — a missing core rank API skips without clobbering a prior snapshot | `ironledger/ingest_pvp.py` |
+| `bgResults` | battleground result ledger (map, win, objectives, honorEarned, kills, deaths, healingDone, damageDone), append-only history | `UPDATE_BATTLEFIELD_SCORE` at confirmed BG end (`GetBattlefieldWinner() ~= nil`) | `ironledger/ingest_pvp.py` |
+| `stats` | resolved stat sheet (str/agi/sta/int/spi, attack/ranged/spell power, crit/hit/defense, dodge/parry/block, armor, 5 resistances, HP/mana max), latest-wins | `PLAYER_LOGIN`, `PLAYER_EQUIPMENT_CHANGED`, `UNIT_STATS`, `COMBAT_RATING_UPDATE` (debounced ~0.5s — a burst collapses to one settled write) | `ironledger/ingest_stats.py` |
 
 `bank`, `recipes`, `auctions`, and `mail` are **opportunistic**: their source is only
 readable while the relevant window is open, so a section is overwritten only when
@@ -154,7 +154,7 @@ On `UNIT_SPELLCAST_SUCCEEDED` for the player the handler reads the profession li
 has no TradeSkill window of its own; both rejected on nil/`"UNKNOWN"`) and appends exactly
 `{ ts, spellId, profession }` — no product, quantity or reagents. It performs **zero
 craft-spell filtering** (ADR 0268 Option E): the seeded `craft_spell` map is the filter,
-applied by `app/ingest_craft.py`, so a spell id absent from that map is not a craft at all
+applied by `ironledger/ingest_craft.py`, so a spell id absent from that map is not a craft at all
 (a heal, a bandage, the profession-open ability itself) and the entry is dropped at ingest.
 Reading the open frame's SELECTED recipe — what the pre-0268 addon did — kept answering
 long after the frame closed and fabricated ~75% of the ledger. Covers prospect/mill/disenchant
@@ -275,28 +275,28 @@ share that one file but own disjoint sub-tables and output tables (path is
 `[paths] character_savedvars` in `config.toml`):
 
 ```sh
-python -m app.ingest_skills      # ["skills"]  -> character / character_skill
-python -m app.ingest_inventory   # ["bags"]/["bank"] -> character_inventory
-python -m app.ingest_recipes     # ["recipes"] -> character_recipe
-python -m app.ingest_money       # ["money"]   -> character_money (append-only)
-python -m app.ingest_auctions    # ["auctions"]-> character_auction (my own open auctions)
-python -m app.ingest_gear        # ["gear"]    -> character_gear (what each char is wearing)
-python -m app.ingest_loot        # ["loot"]    -> character_loot (gathered/created inflow, append-only)
-python -m app.ingest_session     # ["session"] -> character_session (playtime/level/XP, append-only)
-python -m app.ingest_repairs     # ["repairs"] -> character_repair (vendor repair costs, append-only)
-python -m app.ingest_quests      # ["quests"]  -> character_quest (completed set + dated turn-ins)
-python -m app.ingest_reputation  # ["reputation"] -> character_reputation (faction standings, latest-wins)
-python -m app.ingest_trades      # ["trades"]   -> character_trade / character_trade_item (completed trades, append-only)
-python -m app.ingest_dungeon     # ["dungeons"] -> character_dungeon / _member / _kill (instance runs, append-only)
-python -m app.ingest_talents     # ["talents"]  -> character_talent / _rank (talent allocation, latest-wins)
-python -m app.ingest_levelup     # ["levelups"] -> character_levelup (level-up dings, append-only)
-python -m app.ingest_training    # ["spellLearns"]/["trainerSpend"] -> character_spell_learn / character_training_spend (append-only)
-python -m app.ingest_xp          # ["xp_gains"] -> character_xp (kill/exploration/rested-bonus XP grants, append-only)
-python -m app.ingest_death       # ["deaths"]   -> character_death (death events: location/killer/rez, append-only)
-python -m app.ingest_craft       # ["crafts"]   -> character_craft / character_craft_reagent (reagent consumption, append-only)
-python -m app.ingest_group       # ["groupSessions"] -> character_group_session / _member (world group episodes, append-only)
-python -m app.ingest_stats       # ["stats"]    -> character_stats (resolved stat sheet, latest-wins)
-# or the wow-ingest-* console scripts; /ingest-data runs them alongside the AHDB scan
+python -m ironledger.ingest_skills      # ["skills"]  -> character / character_skill
+python -m ironledger.ingest_inventory   # ["bags"]/["bank"] -> character_inventory
+python -m ironledger.ingest_recipes     # ["recipes"] -> character_recipe
+python -m ironledger.ingest_money       # ["money"]   -> character_money (append-only)
+python -m ironledger.ingest_auctions    # ["auctions"]-> character_auction (my own open auctions)
+python -m ironledger.ingest_gear        # ["gear"]    -> character_gear (what each char is wearing)
+python -m ironledger.ingest_loot        # ["loot"]    -> character_loot (gathered/created inflow, append-only)
+python -m ironledger.ingest_session     # ["session"] -> character_session (playtime/level/XP, append-only)
+python -m ironledger.ingest_repairs     # ["repairs"] -> character_repair (vendor repair costs, append-only)
+python -m ironledger.ingest_quests      # ["quests"]  -> character_quest (completed set + dated turn-ins)
+python -m ironledger.ingest_reputation  # ["reputation"] -> character_reputation (faction standings, latest-wins)
+python -m ironledger.ingest_trades      # ["trades"]   -> character_trade / character_trade_item (completed trades, append-only)
+python -m ironledger.ingest_dungeon     # ["dungeons"] -> character_dungeon / _member / _kill (instance runs, append-only)
+python -m ironledger.ingest_talents     # ["talents"]  -> character_talent / _rank (talent allocation, latest-wins)
+python -m ironledger.ingest_levelup     # ["levelups"] -> character_levelup (level-up dings, append-only)
+python -m ironledger.ingest_training    # ["spellLearns"]/["trainerSpend"] -> character_spell_learn / character_training_spend (append-only)
+python -m ironledger.ingest_xp          # ["xp_gains"] -> character_xp (kill/exploration/rested-bonus XP grants, append-only)
+python -m ironledger.ingest_death       # ["deaths"]   -> character_death (death events: location/killer/rez, append-only)
+python -m ironledger.ingest_craft       # ["crafts"]   -> character_craft / character_craft_reagent (reagent consumption, append-only)
+python -m ironledger.ingest_group       # ["groupSessions"] -> character_group_session / _member (world group episodes, append-only)
+python -m ironledger.ingest_stats       # ["stats"]    -> character_stats (resolved stat sheet, latest-wins)
+# or the ironledger-ingest-* console scripts; /ingest-data runs them alongside the AHDB scan
 ```
 
 Latest snapshot wins per section; re-running is idempotent. A character contributes

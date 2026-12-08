@@ -10,7 +10,7 @@
 -- The client's own currency list is empty on Forever, so the read is by id:
 -- C_CurrencyInfo.GetCurrencyInfo(id) over the running version's entry in the generated
 -- CharacterTrackerCurrencyCatalog (CurrencyCatalog.lua, built from the client's CurrencyTypes by
--- `python -m app.client_extract --currencies`; hidden categories are left out of it). A nil field
+-- `python -m ironledger.client_extract --currencies`; hidden categories are left out of it). A nil field
 -- is omitted, never stored as 0. Each id is read under pcall; a raising, empty or secret answer
 -- skips that id only (ADR 0332). A walk that yields no entry writes nothing, so held rows are
 -- never erased. Triggers: PLAYER_LOGIN, a debounced CURRENCY_DISPLAY_UPDATE (its payload is

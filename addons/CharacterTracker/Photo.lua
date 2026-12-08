@@ -22,7 +22,7 @@
 local _, ns = ...
 
 -- ChrRaces.SelectScreenFileDataID by race id (the creation screen's own scene for the race).
--- Mirrors app/seeds/race_select_scenes.json (a test pins the two equal). Looked up by the race
+-- Mirrors ironledger/seeds/race_select_scenes.json (a test pins the two equal). Looked up by the race
 -- id only (UnitRace's third return); the token is shared by Skyborne 95/96.
 local RACE_SCENES = {
     [1] = 131948, [2] = 132003, [3] = 131940, [4] = 131993, [5] = 132035,

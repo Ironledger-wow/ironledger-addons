@@ -11,8 +11,8 @@ It needs MarketScanner and CharacterTracker installed and enabled.
 ## Data
 
 `RouteData.lua` is generated, never edited and never committed: every ingest
-(`wow-ingest-all`) rewrites it from the checked-in routes and the database
-(`app/profession_route_data.py`). The client reads it at login or `/reload`, so a changed
+(`ironledger-ingest-all`) rewrites it from the checked-in routes and the database
+(`ironledger/profession_route_data.py`). The client reads it at login or `/reload`, so a changed
 route, disenchant value or hidden character shows after a `/reload`; skill, known recipes,
 bags and prices are read live.
 
