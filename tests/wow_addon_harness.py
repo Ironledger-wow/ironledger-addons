@@ -812,7 +812,7 @@ end
 
 -- Native chat-logging toggle (ADR 0193). The addon's PLAYER_LOGIN handler enables WoW's
 -- native chat logger — the /chatlog API — with a guarded `if LoggingChat then LoggingChat(true)
--- end` (mirroring the sibling `if GuildRoster then GuildRoster() end`), so `WoWChatLog.txt` is
+-- end` (the same guarded-call shape as the guild roster request), so `WoWChatLog.txt` is
 -- written live. UNLIKE every other facet this emits an API CALL, not a Ironledger_CaptureDB write,
 -- so the mock RECORDS the toggle for a spec to read back rather than staging input: chatLogging
 -- holds the last set-value (nil until called → off/untouched), chatLoggingCalls counts the

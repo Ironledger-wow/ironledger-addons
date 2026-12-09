@@ -96,7 +96,7 @@ end
 --   ["mailReceived"]— received-mail item-inflow ledger              (ADR 0129/0243/0399/0404; TakeInboxItem/AutoLootMailItem post-hooks arm a pending collection and the carried-bag count rise at BAG_UPDATE_DELAYED commits it (oldest first, against a per-item baseline), an entry older than ns.LEDGER_WINDOW_SEC/PLAYER_LOGOUT/MAIL_FAILED(itemID) drops it, MAIL_CLOSED and MAIL_INBOX_UPDATE neither commit nor drop; {ts, sender, itemId, name, qty, subject, daysLeft, wasRead}, ring capped MAIL_RECEIVED_CAP, append-only)
 --   ["mailMoney"]— received-mail cash-receipt ledger                 (ADR 0202/0404; TakeInboxMoney and AutoLootMailItem post-hooks arm a pending receipt that a PLAYER_MONEY rise equal to its money, or to the sum of a coalesced consecutive run of receipts, books it (ns.newBalanceQueue, ADR 0408); {ts, sender, money, subject, cod, daysLeft, wasRead}, ring capped MAIL_MONEY_CAP, append-only)
 --   ["respecs"]      — talent-respec history (abandoned build + cost)  (ADR 0115; ADR 0356 D6/R2: one entry per REGRESSED SPEC GROUP carrying `specGroup`, moneyAfter re-read at the first PLAYER_MONEY within 2 s of detection; fires INSIDE the CHARACTER_POINTS_CHANGED/PLAYER_TALENT_UPDATE handler, BEFORE the ["talents"] latest-wins overwrite, whenever total spent points regress; {ts, moneyBefore, moneyAfter, priorBuild={tabs={…}}}, unbounded-enough ring — respec_index is a STABLE position, never renumbered, append-only)
---   ["guild"]        — own guild affiliation (latest-wins)             (ADR 0123; always-on PLAYER_GUILD_UPDATE + PLAYER_LOGIN call GuildRoster(), snapshotted in GUILD_ROSTER_UPDATE; {ts, guildName, rankName, rankIndex}, nil-safe: unguilded writes no block)
+--   ["guild"]        — own guild affiliation (latest-wins)             (ADR 0123; always-on PLAYER_GUILD_UPDATE + PLAYER_LOGIN call C_GuildInfo.GuildRoster(), snapshotted in GUILD_ROSTER_UPDATE; {ts, guildName, rankName, rankIndex}, nil-safe: unguilded writes no block)
 --   ["guildRoster"]  — full guild-roster snapshot (latest-wins)        (ADR 0123; written in the SAME GUILD_ROSTER_UPDATE callback; array of {name, rankName, rankIndex, level, classStr, lastOnline}, overwrites the prior snapshot each flush; roster API calls pcall-guarded)
 --   ["zone_visits"]  — zone/subzone transition log (movement trail)      (ADR 0120; ZONE_CHANGED_NEW_AREA + ZONE_CHANGED + ZONE_CHANGED_INDOORS; {ts, zone, subzone, mapid, x, y} via currentLocation(), ring capped ZONE_VISIT_CAP, append-only)
 --   ["pvpKills"]     — honor-kill event ledger (append-only)              (ADR 0124; CHAT_MSG_COMBAT_HONOR_GAIN, parsed from the combat-log message; {ts, victim, victimRank, honor}, ring capped PVP_KILL_CAP, append-only)
@@ -197,7 +197,7 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 132  -- ADR 0637: a character can be marked a main (the "main" section, the setup window's "Main" checkbox, excluding the bank-alt box). Before that: ADR 0628: the photos ledger (Photo.lua), one head and one body row per press of the camera button on the character window, each {kind, press, ts, rect} with the crop as fractions of the screen. Before that: ADR 0623: an auction purchase carries flip, whether Ironledger_Market's Vendor Flipper made it. Before that: ADR 0603: uiframes.buttonShown, whether each walked button's box (its container) is drawn. Before that: ADR 0587: the UI tab's capture -- every Edit Mode frame's rect/scale/shown (uiframes.systems), each action slot's tooltip and binding texts, a subtype macro's body
+local SCHEMA_VERSION = 133  -- Issue #146: the login and guild-change roster requests go through C_GuildInfo.GuildRoster(), the global GuildRoster the addon called being absent on Forever. Before that: ADR 0637: a character can be marked a main (the "main" section, the setup window's "Main" checkbox, excluding the bank-alt box). Before that: ADR 0628: the photos ledger (Photo.lua), one head and one body row per press of the camera button on the character window, each {kind, press, ts, rect} with the crop as fractions of the screen. Before that: ADR 0623: an auction purchase carries flip, whether Ironledger_Market's Vendor Flipper made it. Before that: ADR 0603: uiframes.buttonShown, whether each walked button's box (its container) is drawn. Before that: ADR 0587: the UI tab's capture -- every Edit Mode frame's rect/scale/shown (uiframes.systems), each action slot's tooltip and binding texts, a subtype macro's body
 -- (130) ADR 0623: an auctionLedger purchase entry carries flip = true|false (the Vendor Flipper's marker read at the buy hook)
 -- (127) ADR 0583: an action-bar slot's icon is the texture the client draws, a macro slot records its subtype and what it resolves to, an equipment-set slot its name
 -- (126) ADR 0579: a kill's rested share is read from the rested pool (xp_gains restedRule); the XpProbe is removed
@@ -1615,7 +1615,7 @@ end
 -- classStr is the LOCALE display string, not the class token — the token is not
 -- exposed for guild members) plus the dedicated GetGuildRosterLastOnline(i) for
 -- lastOnline. Both ["guild"] and ["guildRoster"] are latest-wins, written together
--- in the SAME GUILD_ROSTER_UPDATE callback (triggered by GuildRoster(), called on
+-- in the SAME GUILD_ROSTER_UPDATE callback (triggered by C_GuildInfo.GuildRoster(), called on
 -- PLAYER_GUILD_UPDATE + PLAYER_LOGIN, since the roster download is asynchronous).
 -- The roster walk is pcall-guarded so a not-yet-downloaded / erroring roster API
 -- degrades to "no roster captured this flush" rather than crashing the addon — the
@@ -1625,6 +1625,12 @@ end
 -- `gearInfoPending` are private to it (ADR 0331: a `do...end` block costs no upvalues,
 -- so its locals stop counting once `end` is reached). `scheduleGearRecapture` is exported
 -- too, since PLAYER_LOGIN calls it inline.
+-- Issue #146: Forever has no global GuildRoster (measured nil); the roster request is
+-- C_GuildInfo.GuildRoster() (Blizzard_QuickJoin/QuickJoin.lua:108). Absence degrades
+-- silently, like C_Reputation.ExpandAllFactionHeaders; it is not a facet requirement.
+local function requestGuildRoster()
+    if C_GuildInfo and C_GuildInfo.GuildRoster then C_GuildInfo.GuildRoster() end
+end
 local captureGuild
 local captureFlightpoints
 local scheduleGearRecapture
@@ -5441,7 +5447,7 @@ local handlers = {
         -- guaranteed populated synchronously at login (the server must send the
         -- guild block), so trigger the async download here and snapshot in the
         -- GUILD_ROSTER_UPDATE callback once it lands.
-        if GuildRoster then GuildRoster() end
+        requestGuildRoster()
         -- Native chat logging (ADR 0193): /chatlog resets every session, so re-enable it on
         -- every login. Writes nothing to Ironledger_CaptureDB — its only output is the client's
         -- own Logs/WoWChatLog.txt, kept live for the out-of-client whisper notifier.
@@ -5657,7 +5663,7 @@ local handlers = {
     -- Guild membership + roster (ADR 0123): PLAYER_GUILD_UPDATE fires on join/leave/
     -- rank-change — trigger the async roster (re)download; GUILD_ROSTER_UPDATE fires
     -- once that download completes, which is where the snapshot is actually written.
-    PLAYER_GUILD_UPDATE = function() if GuildRoster then GuildRoster() end end,
+    PLAYER_GUILD_UPDATE = requestGuildRoster,
     GUILD_ROSTER_UPDATE = captureGuild,
     -- Zone/subzone transition log (ADR 0120): the zone-boundary crossing event plus the
     -- three sub-transition events, all funneling into the same append.
