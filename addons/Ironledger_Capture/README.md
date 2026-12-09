@@ -66,12 +66,12 @@ recipes are captured per-profession as each window is opened; `auctions` are
 captured while the AH is open, so they reflect "as of my last AH visit"; `mail` is
 captured while a mailbox is open and shows only *delivered, uncollected* mail — mail
 still in transit is withheld by the server, and its arrival is tracked sender-side
-from the Journalator log, ADR 0065). Each section's own `ts` dates how stale it may
+from the first-party sent-mail ledger, ADR 0337). Each section's own `ts` dates how stale it may
 be — any surface that consumes them must label that.
 
 `money` and `loot` are the **append-only** sections. `money` (ADR 0046) is an array
 of `{ ts, copper }` samples, because money is the facet where a time series is the
-point (net-worth-over-time; a coarse cross-check on the Journalator P&L track). "Current
+point (net-worth-over-time; a coarse cross-check on realized P&L). "Current
 gold" is derived (latest row). `loot` (ADR 0070) is an item-inflow ledger of `{ ts, id,
 qty, src, m }` rows (`src` ∈ `loot`/`create`): `loot` rows answer **gathered vs. purchased**
 (an item picked up but never bought was gathered), and `create` rows are craft production
@@ -94,7 +94,7 @@ so the addon caches the last authoritative value and carries it forward
 (`cachedTotal + elapsed`, exact while online) for the logout and heartbeat samples,
 re-anchoring on each `TIME_PLAYED_MSG`. The heartbeat never re-requests (so it adds no
 recurring "time played" chat line). `repairs` is a `{ ts, copper }` cost ledger — a
-repair is invisible to P&L otherwise (not an item transaction → Journalator misses it;
+repair is invisible to P&L otherwise (not an item transaction, so no auction or vendor ledger sees it;
 the money series shows the drop but can't attribute it), so the addon captures it at
 the merchant by diffing `GetRepairAllCost()` (durability-only, so same-visit purchases
 don't contaminate it), within-second summed like loot. Both bounded ring buffers
@@ -119,7 +119,7 @@ first capture) and their money **derived** from the quest catalog. Capture only;
 engine input.
 
 `trades` (ADR 0107) is an **append-only** ledger of completed **face-to-face trades** — the
-one transfer channel no other facet sees (an AH sale is Journalator, a mailed item is
+one transfer channel no other facet sees (an AH sale is the auction ledger, a mailed item is
 ADR 0065, a gathered pickup is ADR 0070). A trade is **bidirectional** with a
 **counterparty**: each entry is `{ ts, partner, gaveCopper, gotCopper, given=[{id,qty},…],
 received=[{id,qty},…] }`, so both money legs and both item sides land as one linked event.

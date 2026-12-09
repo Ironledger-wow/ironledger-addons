@@ -76,7 +76,7 @@ end
 --   ["talentBuilds"] — append-only build store keyed by the D13 fingerprint            (ADR 0356 D14; {fingerprint, arm="T", firstSeen, lastSeen, ranks}; never pruned; ranks are the allocation that defines the fingerprint)
 --   ["levelups"]— level-up ding ledger                  (ADR 0112; PLAYER_LEVEL_UP; ts/lvl/played/location/stat-deltas/talentPts, append-only)
 --   ["spellLearns"]— spell/ability learn ledger          (ADR 0113; LEARNED_SPELL_IN_SKILL_LINE; ts/spellId/name/rank/source, append-only)
---   ["trainerSpend"]— RETIRED, no longer written         (ADR 0158: Journalator's TrainingCosts is the canonical training-spend source. The TRAINER_SHOW/TRAINER_CLOSED bracket survives only to stamp ["spellLearns"] source="trainer"; rows written before 0158 may still sit in older saved files)
+--   ["trainerSpend"]— RETIRED, no longer written         (ADR 0158; training spend is TrainerLedger.lua's first-party ledger, ADR 0336. The TRAINER_SHOW/TRAINER_CLOSED bracket survives only to stamp ["spellLearns"] source="trainer"; rows written before 0158 may still sit in older saved files)
 --   ["xp_gains"]  — XP-grant event ledger                (ADR 0117; CHAT_MSG_COMBAT_XP_GAIN; ts/amount/restedBonus/restedRule/source/mob, append-only; ADR 0579: a kill's restedBonus is half the rested pool's fall across the kill (GetXPExhaustion at the chat line vs the next PLAYER_XP_UPDATE), restedRule = 1 marks a pool-read row, absent = unknown; the chat's rested suffix is no longer read; ADR 0281 D1/D2/D3 adds the unnamed party-kill shape, deferred behind a QUEST_TURNED_IN suppression window, source='kill'/mob=''; ADR 0444 books the bar-ledger remainder the chat never labelled as source='unattributed' (negative: 'overcount'), and a multi-level movement as an amount-less span row carrying fromLevel/fromXp/fromMax/toLevel/toXp/labelled)
 --   ["xpBar"]     — last valid XP-bar reading (latest-wins)            (ADR 0444; { level, xp, max } from UnitLevel/UnitXP/UnitXPMax at PLAYER_LOGIN + every PLAYER_XP_UPDATE; the baseline the next session reconciles against; never written for an invalid read (max 0/nil))
 --   ["deaths"]    — death-event ledger                   (ADR 0114; PLAYER_DEAD open + PLAYER_ALIVE/PLAYER_UNGHOST close at the first event with the character alive again (ADR 0383: rezTs, plus releaseTs when released, rezRule = 1) + PLAYER_LOGOUT flush; always-on self-damage ring, or on a client with no combat log the death recap's first entry by GUID (ADR 0355); ts/level/zone/subzone/x/y/mapid/killerGuid/killerName/spellId/spellName/releaseTs/rezTs/rezRule, append-only)
@@ -92,7 +92,7 @@ end
 --   ["crafts"]    — craft-cast ledger, spell id keyed          (ADR 0121/0268 D1; UNIT_SPELLCAST_SUCCEEDED from player; {ts, spellId, profession} — profession read live, spellId resolved against the seeded craft_spell map by INGEST, not the addon; ring capped CRAFT_BUFFER_CAP, append-only; v50 PLAYER_LOGIN prunes pre-0268 poisoned entries)
 --   ["groupSessions"]— world group-formation episode ledger    (ADR 0128; always-on GROUP_ROSTER_UPDATE, open-world only (not in any instance); {startTs, endTs, zone, members=[{guid,name,class,level,self}]}, ring capped GROUP_SESSION_CAP, append-only)
 --   ["skill_events"]— per-point skill-up event stream            (ADR 0116; CHAT_MSG_SKILL primary + SKILL_LINES_CHANGED diff safety net; {ts, skill, level}, ring capped SKILL_EVENT_CAP, append-only)
---   ["flightpoints"]— known flight-point set (latest-wins, accumulate-by-name MAP)  (ADR 0127; TAXIMAP_OPENED, merge-accumulate — never cleared; taxi SPEND is intentionally NOT captured here, it is canonical in Journalator's journal_taxi, ADR 0158)
+--   ["flightpoints"]— known flight-point set (latest-wins, accumulate-by-name MAP)  (ADR 0127; TAXIMAP_OPENED, merge-accumulate — never cleared; taxi SPEND is intentionally NOT captured here, it is TaxiLedger.lua's first-party ledger, ADR 0336)
 --   ["mailReceived"]— received-mail item-inflow ledger              (ADR 0129/0243/0399/0404; TakeInboxItem/AutoLootMailItem post-hooks arm a pending collection and the carried-bag count rise at BAG_UPDATE_DELAYED commits it (oldest first, against a per-item baseline), an entry older than ns.LEDGER_WINDOW_SEC/PLAYER_LOGOUT/MAIL_FAILED(itemID) drops it, MAIL_CLOSED and MAIL_INBOX_UPDATE neither commit nor drop; {ts, sender, itemId, name, qty, subject, daysLeft, wasRead}, ring capped MAIL_RECEIVED_CAP, append-only)
 --   ["mailMoney"]— received-mail cash-receipt ledger                 (ADR 0202/0404; TakeInboxMoney and AutoLootMailItem post-hooks arm a pending receipt that a PLAYER_MONEY rise equal to its money, or to the sum of a coalesced consecutive run of receipts, books it (ns.newBalanceQueue, ADR 0408); {ts, sender, money, subject, cod, daysLeft, wasRead}, ring capped MAIL_MONEY_CAP, append-only)
 --   ["respecs"]      — talent-respec history (abandoned build + cost)  (ADR 0115; ADR 0356 D6/R2: one entry per REGRESSED SPEC GROUP carrying `specGroup`, moneyAfter re-read at the first PLAYER_MONEY within 2 s of detection; fires INSIDE the CHARACTER_POINTS_CHANGED/PLAYER_TALENT_UPDATE handler, BEFORE the ["talents"] latest-wins overwrite, whenever total spent points regress; {ts, moneyBefore, moneyAfter, priorBuild={tabs={…}}}, unbounded-enough ring — respec_index is a STABLE position, never renumbered, append-only)
@@ -136,9 +136,9 @@ end
 -- ["zone_visits"], ["pvpKills"], and ["bgResults"] are the append-only sections: an ARRAY of samples/events, not a
 -- latest-wins overwrite like the others. ["money"] ({ ts=, copper= }) is the facet
 -- where a time series is the point (net-worth-over-time; a coarse cross-check on
--- Journalator realized P&L, ADR 0033). ["loot"] ({ ts=, id=, qty=, src='create', m='craft' })
+-- realized P&L). ["loot"] ({ ts=, id=, qty=, src='create', m='craft' })
 -- is the craft-production ledger (ADR 0070, narrowed by ADR 0160): only "You create: …" lines
--- are captured; gathered/looted inflow is canonical in Journalator journal_loot. Bounded ring
+-- are captured; gathered/looted inflow is LootLedger.lua's first-party ledger (ADR 0336). Bounded ring
 -- buffer (oldest dropped past a cap), since the Python ingest is read-only on this file.
 --
 -- The Python side parses this one file into the SQLite system of record (ADR 0003)
@@ -1681,8 +1681,8 @@ do
     -- — so this MERGES each visible node into an accumulate-by-name MAP rather than wholesale-
     -- replacing (a Kalimdor open must not drop the previously-learned Eastern Kingdoms nodes).
     -- A zero-node read (map closed / API dark) is a harmless no-op: it must NEVER clear the
-    -- accumulated set. Taxi SPEND is deliberately NOT captured here — it is canonical in
-    -- Journalator's journal_taxi (ADR 0158); building a ["taxispend"] facet would duplicate it.
+    -- accumulated set. Taxi SPEND is deliberately NOT captured here: it is TaxiLedger.lua's
+    -- first-party ledger (ADR 0336); a ["taxispend"] facet would duplicate it.
     captureFlightpoints = function()
         local num = NumTaxiNodes and NumTaxiNodes() or 0
         if not num or num == 0 then return end  -- map not open / dark API: no-op, never clears
@@ -1762,9 +1762,8 @@ end
 -- still read the attachment at hook time — the reliability note this ADR relies on.
 --
 -- Money-only mail has no item slot: GetInboxItem returns a nil itemID and no link, so
--- itemId resolves nil and NO row is appended (gotcha 1). The cash leg of a collect is no
--- longer delegated to Journalator (ADR 0202 retracts that delegation — it was silently
--- losing receipts): it is captured first-party below by armMailCash, a sibling hook
+-- itemId resolves nil and NO row is appended (gotcha 1). The cash leg of a collect
+-- (ADR 0202): it is captured first-party below by armMailCash, a sibling hook
 -- on TakeInboxMoney. `ts` defaults to time() but may be passed explicitly so every item
 -- collected by one AutoLootMailItem call shares the SAME timestamp (gotcha 2).
 -- `armMailReceived`/`armMailCash` are called only by the hook installers inside the
@@ -2202,8 +2201,8 @@ do
     -- the same (id, src) in the same 1-second time() bucket merge into one entry — and we scan
     -- the whole current second (not just the last row) so interleaved items don't split a pair
     -- that ingest's INSERT OR REPLACE on (…, item_id, source) would then collapse and lose.
-    -- Gathered/looted inflow (src='loot'/'pushed') is now canonical in Journalator journal_loot
-    -- (ADR 0160); the src filter below drops everything that isn't a craft output.
+    -- Gathered/looted inflow (src='loot'/'pushed') is LootLedger.lua's first-party ledger
+    -- (ADR 0336); the src filter below drops everything that isn't a craft output.
     captureLoot = function(msg)
         if type(msg) ~= "string" then return end
         local src = lootSrc(msg)
@@ -2477,8 +2476,8 @@ end
 -- ── spell-learn ledger (ADR 0113; its trainer-spend half retired by ADR 0158) ─
 -- One append-only section:
 --   ["spellLearns"] — one entry per LEARNED_SPELL_IN_SKILL_LINE (ADR 0358): { ts, spellId, name, rank, source }
--- ["trainerSpend"] is NO LONGER WRITTEN (ADR 0158: Journalator's TrainingCosts is the
--- canonical training-spend source), so its absence from a saved file is by design.
+-- ["trainerSpend"] is NO LONGER WRITTEN (ADR 0158; training spend is TrainerLedger.lua's
+-- first-party ledger, ADR 0336), so its absence from a saved file is by design.
 --
 -- Spell learns: synchronous resolver via the shared `spellInfoByID` above (ADR 0334
 -- D3, C_Spell); source heuristic:
@@ -2525,7 +2524,7 @@ do
     end
 
     onTrainerClosed = function()
-        -- ADR 0158: trainerSpend write retired (Journalator's TrainingCosts is canonical).
+        -- ADR 0158: trainerSpend write retired (TrainerLedger.lua's ledger, ADR 0336).
         -- Keep the bracket flag so onSpellLearned's source="trainer" heuristic still works.
         trainerOpen = false
         trainerOpenMoney = nil
@@ -2738,7 +2737,7 @@ do
     end
 
     -- QUEST_TURNED_IN (re-registered here — ADR 0160 retired its LEDGER, not the event; the
-    -- dated live turn-in row itself stays canonical in Journalator's journal_quest). Both
+    -- dated live turn-in row is QuestLedger.lua's first-party ledger, ADR 0336). Both
     -- halves of D2, order-agnostic: cancel whatever's currently pending, then arm the marker
     -- that catches an unnamed line still to arrive.
     onQuestTurnedInForXp = function(_, xpReward)
@@ -2871,7 +2870,7 @@ end
 
 -- ── quest completion (ADR 0096, narrowed by ADR 0160) ────────────────────────────────────────
 -- Backfill-only: only the lifetime completed-quest SET is captured here (the dated
--- QUEST_TURNED_IN live turn-ins are now canonical in Journalator journal_quest and retired).
+-- QUEST_TURNED_IN live turn-ins are QuestLedger.lua's first-party ledger, ADR 0336).
 --   ["completed"] — the lifetime SET of completed quest ids, captured latest-wins on login
 --      and only when NON-EMPTY (the empty-set guard, ADR 0096 gotcha 2 — never clobber a
 --      known set with an empty read). The set reads SYNCHRONOUSLY:
@@ -3013,8 +3012,8 @@ do
 end
 
 -- ── trade-window (ADR 0158: capture retired) ─────────────────────────────────
--- Face-to-face trades are now ingested from Journalator's Trades section (richer:
--- includes item contents, ADR 0158). The ["trades"] section is no longer written.
+-- Face-to-face trades are TradeLedger.lua's first-party ledger (ADR 0366). The
+-- ["trades"] section is no longer written.
 -- UI_INFO_MESSAGE is kept so the addon still seeds the character identity section when
 -- a trade completes — the regression guard (test_completed_trade_keeps_character_identity_section)
 -- verifies this. TRADE_SHOW/TRADE_ACCEPT_UPDATE/TRADE_CLOSED handlers are removed.
@@ -5572,7 +5571,7 @@ local handlers = {
     CHAT_MSG_SYSTEM = captureExplorationXp,
     PLAYER_XP_UPDATE = onPlayerXpUpdate,   -- ADR 0444: also the login reading, from PLAYER_LOGIN
     -- ADR 0281 D2: re-registered — ADR 0160 retired QUEST_TURNED_IN's own LEDGER (the
-    -- dated turn-in row is canonical in Journalator journal_quest), not the event itself.
+    -- dated turn-in row is QuestLedger.lua's ledger, ADR 0336), not the event itself.
     -- Here it drives the unnamed-kill-XP suppression window, nothing else.
     QUEST_TURNED_IN = onQuestTurnedInForXp,
     -- Loot ledger (ADR 0070/0160): create-only ("You create: …"). captureLoot takes the
@@ -5586,7 +5585,7 @@ local handlers = {
     -- CHAT_MSG_LOOT above.
     CHAT_MSG_SKILL = function(msg) captureSkillMsg(msg) end,
     -- Quest completion (ADR 0096/0160): the completed SET only — captured on login (above).
-    -- QUEST_TURNED_IN live turn-ins retired (ADR 0160; canonical in Journalator journal_quest).
+    -- QUEST_TURNED_IN live turn-ins: QuestLedger.lua's ledger (ADR 0336).
     -- Active quest log (ADR 0211): all four log-change events feed the ONE shared debounced
     -- snapshot (armQuestLogSnapshot); PLAYER_LOGIN/PLAYER_ENTERING_WORLD arm it inline above.
     -- UNIT_QUEST_LOG_CHANGED fires for whichever unit's log changed — only "player" is ours.
@@ -5652,8 +5651,8 @@ local handlers = {
         guarded(consumableUse.onCast, ...)
     end,
     -- Known flight points (ADR 0127): merge-accumulate the visible taxi nodes by name on
-    -- every map open. Taxi SPEND is NOT captured here (canonical in Journalator journal_taxi,
-    -- ADR 0158).
+    -- every map open. Taxi SPEND is NOT captured here (TaxiLedger.lua's ledger,
+    -- ADR 0336).
     TAXIMAP_OPENED = captureFlightpoints,
     -- Guild membership + roster (ADR 0123): PLAYER_GUILD_UPDATE fires on join/leave/
     -- rank-change — trigger the async roster (re)download; GUILD_ROSTER_UPDATE fires
