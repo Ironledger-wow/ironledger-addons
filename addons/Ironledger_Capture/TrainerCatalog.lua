@@ -3,7 +3,7 @@
 -- A profession trainer states each recipe's fee and the skill it is taught at, but only while its
 -- window is open. This file records them into the account-wide ROOT section ["trainerRecipes"],
 -- keyed by spell id, whenever a profession trainer's list is read (any character, any trainer).
--- It is reference data, not a ledger: it runs whether or not Journalator is loaded (R1).
+-- It is reference data, not a ledger (R1).
 --
 -- Client calls (Forever beta build 1.60.1.70338, Blizzard_TrainerUI.lua): GetNumTrainerServices()
 -- (:473), GetTrainerServiceInfo(i) -> name, type, texture, level, subtext, category (:634),

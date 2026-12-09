@@ -1,7 +1,6 @@
 -- Ironledger_Capture auction ledger (ADR 0337: D1, D3 to D6, D9, D11, rulings R1 to R11; ADR 0389; ADR 0451).
 --
--- Where no third-party addon records auction activity (Journalator is absent), Ironledger_Capture
--- writes its own per-character ["auctionLedger"] section: one dated row per auction posted,
+-- Ironledger_Capture writes its own per-character ["auctionLedger"] section: one dated row per auction posted,
 -- cancelled, bought or sold, one row per sale notification, and one candidate row per mail shaped
 -- like an auction expiry (ADR 0398). Bids are not captured here.
 --
@@ -77,16 +76,11 @@
 --           ts is the collecting hook's; total = 4th, deposit = 6th, cut = 7th, qty = 11th,
 --           counterparty = 3rd when a non-empty string (a commodity sale's is empty).
 --
--- Every handler does nothing while the global `Journalator` exists (ns.onLedgerEvent /
--- ns.onLedgerHook / ns.ledgerGated).
-
 local _, ns = ...
 
 local AUCTION_LEDGER_CAP = 500   -- ring-buffer rows per character (FIFO)
 local AUCTION_WINDOW_SEC = 10    -- an event is attributed to an action only this soon after it
 
-local onLedgerEvent = ns.onLedgerEvent
-local onLedgerHook = ns.onLedgerHook
 
 local actions = {}    -- pending posts, cancels and buyouts, oldest first
 local awaiting = {}   -- written posts awaiting their deposit: { ts, balance, row }
@@ -162,16 +156,16 @@ local function armPost(itemLocation, duration, quantity, total)
                               balance = readBalance() }
 end
 
-onLedgerHook("C_AuctionHouse.PostItem", function(itemLocation, duration, quantity, _, buyout)
+ns.onHook("C_AuctionHouse.PostItem", function(itemLocation, duration, quantity, _, buyout)
     armPost(itemLocation, duration, quantity, wholeCount(buyout))
 end)
 
-onLedgerHook("C_AuctionHouse.PostCommodity", function(itemLocation, duration, quantity, unitPrice)
+ns.onHook("C_AuctionHouse.PostCommodity", function(itemLocation, duration, quantity, unitPrice)
     local unit, qty = wholeCount(unitPrice), wholeCount(quantity)
     armPost(itemLocation, duration, quantity, unit and qty and unit * qty or nil)
 end)
 
-onLedgerHook("C_AuctionHouse.CancelAuction", function(auctionId)
+ns.onHook("C_AuctionHouse.CancelAuction", function(auctionId)
     auctionId = wholeCount(auctionId)
     if not auctionId then return end
     local ok, owned = pcall(C_AuctionHouse.GetOwnedAuctions)
@@ -189,7 +183,7 @@ onLedgerHook("C_AuctionHouse.CancelAuction", function(auctionId)
     end
 end)
 
-onLedgerEvent("AUCTION_HOUSE_AUCTION_CREATED", function(auctionId)
+ns.on("AUCTION_HOUSE_AUCTION_CREATED", function(auctionId)
     local now = time()
     dropStale(now)
     local p = popOldest("post")
@@ -202,7 +196,7 @@ onLedgerEvent("AUCTION_HOUSE_AUCTION_CREATED", function(auctionId)
     if p.balance then awaiting[#awaiting + 1] = { ts = now, balance = p.balance, row = row } end
 end)
 
-onLedgerEvent("AUCTION_CANCELED", function()
+ns.on("AUCTION_CANCELED", function()
     dropStale(time())
     local c = popOldest("cancel")
     if not c then return end
@@ -211,12 +205,12 @@ onLedgerEvent("AUCTION_CANCELED", function()
         ["qty"] = c.qty }, AUCTION_LEDGER_CAP)
 end)
 
-onLedgerEvent("AUCTION_HOUSE_SHOW_ERROR", function()
+ns.on("AUCTION_HOUSE_SHOW_ERROR", function()
     dropStale(time())
     popOldest(nil)
 end)
 
-onLedgerEvent("PLAYER_MONEY", function()
+ns.on("PLAYER_MONEY", function()
     dropStale(time())
     if #awaiting ~= 1 then return end
     local balance = readBalance()
@@ -226,11 +220,11 @@ onLedgerEvent("PLAYER_MONEY", function()
     awaiting = {}
 end)
 
-onLedgerEvent("PLAYER_LOGOUT", function() actions = {}; awaiting = {}; commodity = nil end)
+ns.on("PLAYER_LOGOUT", function() actions = {}; awaiting = {}; commodity = nil end)
 
 -- ── purchases (ADR 0451) ────────────────────────────────────────────────────
 
-onLedgerEvent("ITEM_SEARCH_RESULTS_UPDATED", function(itemKey)
+ns.on("ITEM_SEARCH_RESULTS_UPDATED", function(itemKey)
     if type(itemKey) ~= "table" or ns.isSecret(itemKey) then return end
     for _, k in ipairs(itemKeys) do
         if k == itemKey then return end
@@ -262,7 +256,7 @@ local function flipMarked()
     return ok and v == true
 end
 
-onLedgerHook("C_AuctionHouse.PlaceBid", function(auctionId, amount)
+ns.onHook("C_AuctionHouse.PlaceBid", function(auctionId, amount)
     auctionId, amount = wholeCount(auctionId), wholeCount(amount)
     if not auctionId or not amount then return end
     local r = findResult(auctionId)
@@ -283,7 +277,7 @@ onLedgerHook("C_AuctionHouse.PlaceBid", function(auctionId, amount)
                                   or nil }
 end)
 
-onLedgerEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", function(auctionId)
+ns.on("AUCTION_HOUSE_PURCHASE_COMPLETED", function(auctionId)
     dropStale(time())
     auctionId = wholeCount(auctionId)
     if not auctionId then return end
@@ -299,7 +293,7 @@ onLedgerEvent("AUCTION_HOUSE_PURCHASE_COMPLETED", function(auctionId)
     end
 end)
 
-onLedgerHook("C_AuctionHouse.StartCommoditiesPurchase", function(itemId, quantity)
+ns.onHook("C_AuctionHouse.StartCommoditiesPurchase", function(itemId, quantity)
     commodity = nil
     itemId, quantity = wholeCount(itemId), wholeCount(quantity)
     if itemId and quantity then
@@ -308,12 +302,12 @@ onLedgerHook("C_AuctionHouse.StartCommoditiesPurchase", function(itemId, quantit
     end
 end)
 
-onLedgerEvent("COMMODITY_PRICE_UPDATED", function(_, totalPrice)
+ns.on("COMMODITY_PRICE_UPDATED", function(_, totalPrice)
     if not commodity or commodity.ts then return end
     commodity.total = wholeCount(totalPrice)
 end)
 
-onLedgerHook("C_AuctionHouse.ConfirmCommoditiesPurchase", function(itemId, quantity)
+ns.onHook("C_AuctionHouse.ConfirmCommoditiesPurchase", function(itemId, quantity)
     if not commodity then return end
     if wholeCount(itemId) ~= commodity.itemId or wholeCount(quantity) ~= commodity.qty then
         commodity = nil
@@ -322,11 +316,11 @@ onLedgerHook("C_AuctionHouse.ConfirmCommoditiesPurchase", function(itemId, quant
     if commodity.total then commodity.ts = time() end
 end)
 
-onLedgerHook("C_AuctionHouse.CancelCommoditiesPurchase", function() commodity = nil end)
+ns.onHook("C_AuctionHouse.CancelCommoditiesPurchase", function() commodity = nil end)
 
-onLedgerEvent("COMMODITY_PURCHASE_FAILED", function() commodity = nil end)
+ns.on("COMMODITY_PURCHASE_FAILED", function() commodity = nil end)
 
-onLedgerEvent("COMMODITY_PURCHASE_SUCCEEDED", function()
+ns.on("COMMODITY_PURCHASE_SUCCEEDED", function()
     local c = commodity
     commodity = nil
     local now = time()
@@ -336,7 +330,7 @@ onLedgerEvent("COMMODITY_PURCHASE_SUCCEEDED", function()
         ["paid"] = c.total, ["vendorPrice"] = c.vendorPrice, ["flip"] = c.flip == true }, AUCTION_LEDGER_CAP)
 end)
 
-onLedgerEvent("AUCTION_HOUSE_CLOSED", function() itemKeys = {}; commodity = nil end)
+ns.on("AUCTION_HOUSE_CLOSED", function() itemKeys = {}; commodity = nil end)
 
 -- An expiry candidate (ADR 0398): an invoice-less, money 0, COD 0, not-returned, one-attachment
 -- mail with a stated countdown that also cannot be replied to (ADR 0429: a player's mail can be).
@@ -354,11 +348,11 @@ local function recordExpiry(record)
         ["qty"] = qty }, AUCTION_LEDGER_CAP)
 end
 
-ns.RegisterMailCollected(ns.ledgerGated(function(record)
+ns.RegisterMailCollected(function(record)
     local inv = record.invoice
     if inv == nil then return recordExpiry(record) end
     -- ADR 0451 D6: a buyer-invoice collection writes nothing; the purchase was recorded when bought.
-end))
+end)
 
 -- ── sales (ADR 0389, ADR 0404 D4) ───────────────────────────────────────────
 
@@ -369,7 +363,7 @@ local function wholeAmount(v)
     return v
 end
 
-onLedgerEvent("AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION", function(notification, _, auctionId)
+ns.on("AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION", function(notification, _, auctionId)
     auctionId = wholeCount(auctionId)
     if ns.cleanNumber(notification) ~= 4 or not auctionId then return end
     ns.ringAppend("auctionLedger", { ["kind"] = "sold", ["ts"] = time(),
@@ -379,7 +373,7 @@ end)
 -- The seller row is built on the balance-confirmed cash collection (ns.RegisterMailMoneyCollected):
 -- a receipt whose invoice is a seller's, read by position (name 2nd, buyer 3rd, total 4th,
 -- deposit 6th, cut 7th, quantity 11th) with the header's money and countdown.
-ns.RegisterMailMoneyCollected(ns.ledgerGated(function(receipt)
+ns.RegisterMailMoneyCollected(function(receipt)
     local inv = receipt.invoice
     if type(inv) ~= "table" or inv[1] ~= "seller" then return end
     local money, daysLeft = wholeCount(receipt.money), ns.cleanNumber(receipt.daysLeft)
@@ -390,4 +384,4 @@ ns.RegisterMailMoneyCollected(ns.ledgerGated(function(receipt)
         ["daysLeft"] = daysLeft, ["name"] = cleanText(inv[2]), ["qty"] = qty,
         ["total"] = total, ["deposit"] = deposit, ["cut"] = cut,
         ["counterparty"] = cleanText(inv[3]) }, AUCTION_LEDGER_CAP)
-end))
+end)

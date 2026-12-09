@@ -1,43 +1,30 @@
 -- Ironledger_Market -- a first-party WoW addon: the market-data foundation.
 --
--- ADR 0323 D1: one job, scan the auction house (or, on a client that has no modern
--- scan API, read AHDB's own scan) and expose the result through one small lookup API
--- (D5 below). Feature modules -- AuctionFlipper is the first, moved in from its own
--- retired addon -- read ONLY that API, never the recorded SavedVariables or AHDB's
--- globals directly. A spend path never lives in this file (D2): only a `Features/`
--- module may call a purchase API.
+-- ADR 0323 D1: one job, scan the auction house and expose the result through one small
+-- lookup API (D5 below). Feature modules -- AuctionFlipper is the first, moved in from
+-- its own retired addon -- read ONLY that API, never the recorded SavedVariables
+-- directly. A spend path never lives in this file (D2): only a `Features/` module may
+-- call a purchase API.
 --
--- Client selection mirrors the sibling AuctionFlipper's own history: the existence of
--- `C_AuctionHouse` picks the arm, exactly as the modern-client ADRs this one amends
--- already do.
---   MODERN arm (C_AuctionHouse present) -- D3/D4, as amended by the operator's
---   "Rulings at implementation" (R1/R2/R3): this file itself scans, via
---   `C_AuctionHouse.ReplicateItems()`/`REPLICATE_ITEM_LIST_UPDATE`, ONLY on request
---   (never automatically -- no on-open request, no periodic timer), reads and records
---   only the first answer to its own outstanding request (every further firing is
---   ignored until the next request, and an answer nobody here asked for is never
---   read), and announces the request's start and its answer's finish in chat. It
---   records the result in its own SavedVariables, `Ironledger_MarketDB`, in AHDB's own
---   record shape (D4) so the existing ingest reads it unchanged.
---   LEGACY arm (no `C_AuctionHouse`) -- D6: this file never scans and writes nothing;
---   it serves the SAME lookup API by reading straight through AHDB's own public
---   accessors (`AuctionDBSaved`, `AuctionDB:AHGetAuctionInfoByLink`), and it installs
---   the same non-stacking, call-through wrap over `AuctionDB.AHendOfScanCB` the old
---   AuctionFlipper used to (moved here, 0291 D10's contract), so every registered
---   `RegisterScanCallback` still runs once per AHDB sweep.
+-- D3/D4, as amended by the operator's "Rulings at implementation" (R1/R2/R3): this file
+-- scans, via `C_AuctionHouse.ReplicateItems()`/`REPLICATE_ITEM_LIST_UPDATE`, on request
+-- and on its schedule (ADR 0388), reads and records only the first answer to its own
+-- outstanding request (every further firing is ignored until the next request, and an
+-- answer nobody here asked for is never read), and announces the request's start and
+-- its answer's finish in chat. It records the result in its own SavedVariables,
+-- `Ironledger_MarketDB`, in AHDB's record shape (D4) so the ingest reads it unchanged.
+-- ADR 0717 D7: Forever is the only client, so this is the only arm.
 
 local PROJECT_ID = tostring(WOW_PROJECT_ID)
 local ITEMDB_KEY = "itemDB_" .. PROJECT_ID
-
-local isModern = C_AuctionHouse ~= nil
 
 Ironledger_Market = Ironledger_Market or {}
 
 -- ── shared state ────────────────────────────────────────────────────────────────
 local scanCallbacks = {}          -- D5: RegisterScanCallback registrants, in order.
-local latestScan = nil            -- modern arm only: { ts, realm, listingsByItemId }.
-local ahOpen = false              -- modern arm only: is the auction house open now.
-local requestOutstanding = false  -- modern arm only (ADR 0323 R2/R10): set by
+local latestScan = nil            -- { ts, realm, listingsByItemId }.
+local ahOpen = false              -- is the auction house open now.
+local requestOutstanding = false  -- ADR 0323 R2/R10: set by
                                    -- RequestScan when it actually calls ReplicateItems;
                                    -- stays true across the WHOLE batched read (R10) so
                                    -- the Vendor Flips window's "Scanning, Ns" label keeps
@@ -46,11 +33,11 @@ local requestOutstanding = false  -- modern arm only (ADR 0323 R2/R10): set by
                                    -- (or is abandoned by the 60s answer timeout/AH close). An
                                    -- answer that lands with nothing outstanding --
                                    -- another addon's own request -- is never read.
-local requestStartedAt = nil      -- modern arm only (ADR 0323 R6): GetServerTime() when
+local requestStartedAt = nil      -- ADR 0323 R6: GetServerTime() when
                                    -- the CURRENTLY outstanding request was sent; nil
                                    -- whenever nothing is outstanding. Drives the Vendor
                                    -- Flips window's "Scanning, Ns" label.
-local readState = nil             -- modern arm only (ADR 0323 R10/R11): the active
+local readState = nil             -- ADR 0323 R10/R11: the active
                                    -- batched-read accumulator, nil whenever no answer is
                                    -- currently being read. Its presence is what refuses a
                                    -- further RequestScan() while one is mid-read (R10),
@@ -72,9 +59,9 @@ local REQUEST_TIMEOUT_SECONDS = 60
 local SCAN_INTERVAL_SECONDS = 900
 -- ADR 0475 D2: the anchor is the last SEND, answered or not; there is no minute retry.
 
-local requestAutomatic = false    -- modern arm only (ADR 0388): the outstanding request
+local requestAutomatic = false    -- ADR 0388: the outstanding request
                                    -- was sent by the schedule, not by a press.
-local scheduleTicker = nil        -- modern arm only: the one 1s ticker, open to close.
+local scheduleTicker = nil        -- the one 1s ticker, open to close.
 
 -- ADR 0323 R10 (operator ruling, 2026-10-09): a requested scan's answer is read this
 -- many rows per frame, each next batch scheduled on a LATER frame (C_Timer.After),
@@ -105,7 +92,7 @@ local function say(msg)
     if print then print(msg) end
 end
 
--- ── identity helpers (shared by both arms) ───────────────────────────────────────
+-- ── identity helpers ───────────────────────────────────────
 -- Identity is always the numeric item id parsed from a hyperlink -- never the
 -- display name, which collides.
 local function itemIdFromLink(link)
@@ -113,17 +100,14 @@ local function itemIdFromLink(link)
     local id = link:match("|Hitem:(%d+)")
     return id and tonumber(id) or nil
 end
--- Published for the feature modules, which call it instead of keeping a copy.
-Ironledger_Market.ItemIdFromLink = itemIdFromLink
 
--- GetListings' row shape (D5), built identically by all three producers below: the
--- legacy arm's eraListingsForItem, the modern arm's handleReplicateUpdate, and the
--- modern arm's post-/reload decodeDataBlobToListings. A missing field defaults to 0
+-- GetListings' row shape (D5), built identically by both producers below:
+-- handleReplicateUpdate and the post-/reload decodeDataBlobToListings. A missing field defaults to 0
 -- rather than nil, matching AHDB's own zero-to-empty encoding (`ze`/`parse_auction`
 -- elsewhere in this pipeline treat an absent field as zero, never nil).
 local function listingRow(quantity, buyoutTotal, minBid, curBid, timeLeft, link)
     return {
-        -- ADR 0607 D4: the link recorded for this listing's v4key (modern arm), else nil.
+        -- ADR 0607 D4: the link recorded for this listing's v4key, else nil.
         link = link,
         quantity = quantity or 0,
         buyoutTotal = buyoutTotal or 0,
@@ -148,14 +132,9 @@ local function parseItemDBEntry(raw)
     return tonumber(vendorPriceText), itemLink
 end
 
--- The itemDB table for THIS client's arm -- modern reads/writes its own
--- `Ironledger_MarketDB[ITEMDB_KEY]`; legacy only ever reads AHDB's own
--- `AuctionDBSaved[ITEMDB_KEY]` (D6: never written here).
+-- The itemDB table this addon reads and writes, `Ironledger_MarketDB[ITEMDB_KEY]`.
 local function currentItemDB()
-    if isModern then
-        return Ironledger_MarketDB and Ironledger_MarketDB[ITEMDB_KEY]
-    end
-    return AuctionDBSaved and AuctionDBSaved[ITEMDB_KEY]
+    return Ironledger_MarketDB and Ironledger_MarketDB[ITEMDB_KEY]
 end
 
 -- ── AHDB's own v4key algorithm, reproduced exactly (ADR 0323 D4) ─────────────────
@@ -201,19 +180,12 @@ local function ze(v)
 end
 
 -- Resolve an item's CSV catalog line through `C_Item.GetItemInfo` (the global
--- `GetItemInfo` is measured nil on the modern client; fall back to it only where
--- `C_Item` itself is absent). `nil` means uncached (rarity, slot 3, answers nil).
+-- `GetItemInfo` is measured nil on the Forever client). `nil` means uncached (rarity,
+-- slot 3, answers nil).
 local function resolveItemInfo(link)
     if not link then return nil end
-    local name, _link, rarity, _level, minLevel, _itemType, _subType, stackCount,
-          _equipLoc, _icon, sellPrice, classID, subClassID
-    if C_Item and C_Item.GetItemInfo then
-        name, _link, rarity, _level, minLevel, _itemType, _subType, stackCount,
-            _equipLoc, _icon, sellPrice, classID, subClassID = C_Item.GetItemInfo(link)
-    elseif GetItemInfo then
-        name, _link, rarity, _level, minLevel, _itemType, _subType, stackCount,
-            _equipLoc, _icon, sellPrice, classID, subClassID = GetItemInfo(link)
-    end
+    local _name, _link, rarity, _level, minLevel, _itemType, _subType, stackCount,
+          _equipLoc, _icon, sellPrice, classID, subClassID = C_Item.GetItemInfo(link)
     if rarity == nil then return nil end
     return string.format("%d,%d,%d,%d,%d,%d%s",
         sellPrice or 0, stackCount or 0, classID or 0, subClassID or 0, rarity or 0,
@@ -274,16 +246,13 @@ end
 -- This index is built in exactly ONE pass over itemDB, preserving
 -- bestItemDBEntry's own smallest-v4key tie-break rule exactly -- for both the link
 -- and the vendor-price answers, which can land on different v4keys when the
--- smallest-keyed variant of an item has no resolved price yet -- plus, for Era, the
--- full list of links sharing that item id (several random-property v4keys can share
--- one item id), which eraListingsForItem needs to query every one of them, not just
--- the smallest.
+-- smallest-keyed variant of an item has no resolved price yet.
 --
 -- Cached across lookups within one restage, and invalidated (never eagerly
 -- rebuilt -- the next lookup rebuilds it lazily) at the three points the catalog can
--- actually change: GetItemIds() (the start of every restage, both arms) and
--- runScanCallbacks() (a modern scan landing, or Era's AHDB end-of-scan, both of
--- which update the catalog just before running the registered restage) -- so no
+-- actually change: GetItemIds() (the start of every restage) and
+-- runScanCallbacks() (a scan landing, which updates the catalog just before running
+-- the registered restage) -- so no
 -- lookup inside the restage that follows either one can ever see a stale table.
 local catalogIndex = nil
 
@@ -302,7 +271,7 @@ local function buildCatalogIndex()
                 if itemId then
                     local entry = index[itemId]
                     if not entry then
-                        entry = { links = {} }
+                        entry = {}
                         index[itemId] = entry
                     end
                     if not entry.linkKey or v4key < entry.linkKey then
@@ -313,7 +282,6 @@ local function buildCatalogIndex()
                         entry.priceKey = v4key
                         entry.vendorPrice = vendorPrice
                     end
-                    entry.links[#entry.links + 1] = itemLink
                 end
             end
         end
@@ -329,30 +297,11 @@ local function catalogIndexEntry(itemId)
 end
 
 -- ── D5: the foundation's lookup API -- the ONLY thing a feature reads ───────────
--- Modern arm: `itemIdOrder` (first-discovered order, the pinned behaviour) -- Era
--- never runs `handleReplicateUpdate`, so that list stays empty there; Era instead
--- walks AHDB's own persistent itemDB catalog fresh every call (no pinned order).
+-- `itemIdOrder`: first-discovered order, the pinned behaviour.
 function Ironledger_Market.GetItemIds()
     invalidateCatalogIndex()
-    if isModern then
-        local out = {}
-        for i = 1, #itemIdOrder do out[i] = itemIdOrder[i] end
-        return out
-    end
-    local itemDB = currentItemDB()
-    local out, seen = {}, {}
-    if type(itemDB) == "table" then
-        for v4key, raw in pairs(itemDB) do
-            if type(v4key) == "string" and v4key:sub(1, 1) ~= "_" then
-                local _vendorPrice, itemLink = parseItemDBEntry(raw)
-                local id = itemLink and itemIdFromLink(itemLink) or nil
-                if id and not seen[id] then
-                    seen[id] = true
-                    out[#out + 1] = id
-                end
-            end
-        end
-    end
+    local out = {}
+    for i = 1, #itemIdOrder do out[i] = itemIdOrder[i] end
     return out
 end
 
@@ -404,8 +353,7 @@ end
 -- catalog still held at its first-sighting 500c). This is the live counterpart a
 -- feature consults when it is about to spend gold: the item's own known link (so a
 -- scan-time catalog entry survives even if it is later rewritten) resolved through
--- `C_Item.GetItemInfo` (the global `GetItemInfo` only where `C_Item` is absent) RIGHT
--- NOW, never the stored figure. Falls back to the bare item id when the catalog holds
+-- `C_Item.GetItemInfo` RIGHT NOW, never the stored figure. Falls back to the bare item id when the catalog holds
 -- no link for it at all (an item never seen on a scan) -- the real client's
 -- `GetItemInfo` already accepts either. `nil` whenever the client has no answer
 -- (uncached), never coerced to 0 (ADR 0289's "absent is not zero" discipline).
@@ -416,62 +364,12 @@ function Ironledger_Market.GetLiveVendorPrice(itemId)
     if gate ~= "pass" then return gate end
     local entry = catalogIndexEntry(itemId)
     local target = (entry and entry.link) or itemId
-    local sellPrice
-    if C_Item and C_Item.GetItemInfo then
-        local _n, _l, _r, _lv, _ml, _it, _st, _sc, _eq, _ic, sp = C_Item.GetItemInfo(target)
-        sellPrice = sp
-    elseif GetItemInfo then
-        local _n, _l, _r, _lv, _ml, _it, _st, _sc, _eq, _ic, sp = GetItemInfo(target)
-        sellPrice = sp
-    end
+    local _n, _l, _r, _lv, _ml, _it, _st, _sc, _eq, _ic, sellPrice = C_Item.GetItemInfo(target)
     return sellPrice
 end
 
-local function eraListingsForItem(itemId)
-    local out = {}
-    if type(AuctionDB) ~= "table" or type(AuctionDB.AHGetAuctionInfoByLink) ~= "function" then
-        return out
-    end
-    local entry = catalogIndexEntry(itemId)
-    if not entry then return out end
-    for _, itemLink in ipairs(entry.links) do
-        local res = AuctionDB:AHGetAuctionInfoByLink(itemLink)
-        if type(res) == "table" and not res.error and res.found == true
-                and type(res.rawData) == "table" then
-            for _seller, auctionsBySeller in pairs(res.rawData) do
-                if type(auctionsBySeller) == "table" then
-                    for _, auctionStr in ipairs(auctionsBySeller) do
-                        local timeLeft, itemCount, minBid, buyoutPrice, bidAmount =
-                            AuctionDB:extractAuctionData(auctionStr)
-                        if itemCount and itemCount > 0 then
-                            out[#out + 1] = listingRow(
-                                itemCount, buyoutPrice, minBid, bidAmount, timeLeft)
-                        end
-                    end
-                end
-            end
-        end
-    end
-    return out
-end
-
 function Ironledger_Market.GetListings(itemId)
-    if isModern then
-        return (latestScan and latestScan.listingsByItemId[itemId]) or {}
-    end
-    return eraListingsForItem(itemId)
-end
-
--- Not part of the ratified §1.2 surface -- a narrow, necessary addition so
--- `Features/AuctionFlipper.lua` can keep ADR 0306 D3's search-query guard (never race
--- AHDB's own `getAll` sweep) without referencing `AuctionDB` directly, which D5/D1.7
--- forbid outright. The modern client's own `ReplicateItems` throttle is silent and
--- unobservable (this ADR's own Context), so there is no equivalent "in flight" fact to
--- report there -- always false.
-function Ironledger_Market.IsScanInFlight()
-    if isModern then return false end
-    return type(AuctionDB) == "table"
-        and (AuctionDB.waitingForAH == true or AuctionDB.AHinDump == true)
+    return (latestScan and latestScan.listingsByItemId[itemId]) or {}
 end
 
 local function requestReplicateScan()
@@ -480,17 +378,11 @@ local function requestReplicateScan()
     end
 end
 
--- ADR 0323 R1 removed the `interval` setting; ADR 0388 D2 gives the modern arm its
--- cadence back as the server's own limit, SCAN_INTERVAL_SECONDS, which the age label
--- colours against. On Era it still passes AHDB's own `AuctionDB.tickerInterval` through
--- unchanged (preserving 0291 D15's age colouring exactly).
+-- ADR 0323 R1 removed the `interval` setting; ADR 0388 D2 gives the scan its cadence
+-- back as the server's own limit, SCAN_INTERVAL_SECONDS, which the age label colours
+-- against.
 function Ironledger_Market.GetIntervalSeconds()
-    if isModern then
-        return SCAN_INTERVAL_SECONDS
-    end
-    local t = AuctionDB and AuctionDB.tickerInterval
-    if type(t) == "number" then return t end
-    return nil
+    return SCAN_INTERVAL_SECONDS
 end
 
 function Ironledger_Market.RegisterScanCallback(fn)
@@ -502,8 +394,8 @@ function Ironledger_Market.RegisterScanCallback(fn)
 end
 
 local function runScanCallbacks()
-    -- ADR 0323 D5 bugfix: a landed scan (modern replicate update, or Era's AHDB
-    -- end-of-scan -- both call this right after the catalog is updated) is one of
+    -- ADR 0323 D5 bugfix: a landed scan (the replicate update calls this right after
+    -- the catalog is updated) is one of
     -- the three points the catalog index above must drop, so the restage this
     -- triggers never reads a stale table.
     invalidateCatalogIndex()
@@ -563,11 +455,6 @@ end
 -- ADR 0323 R3: a request announces its start in chat, naming the scan and the
 -- existing last-answer age (D1.4's wording).
 function Ironledger_Market.RequestScan()
-    if not isModern then
-        say("Ironledger_Market: this client scans through AHDB. Open the auction house "
-            .. "and let AHDB sweep as usual.")
-        return
-    end
     if not ahOpen then
         say("Ironledger_Market: open the auction house to request a scan.")
         return
@@ -607,12 +494,8 @@ end
 -- ADR 0323 R6: the Vendor Flips window's "Scanning, Ns"/"No answer" rendering reads
 -- this -- the one place that answers whether a request is still genuinely
 -- outstanding, lazily abandoning one that has run past the timeout above first, so a
--- caller can never observe a request as outstanding past its own deadline. Always
--- "not outstanding" on the legacy arm, which has no request/answer round trip at all.
+-- caller can never observe a request as outstanding past its own deadline.
 function Ironledger_Market.GetRequestState()
-    if not isModern then
-        return { outstanding = false, startedAt = nil }
-    end
     abandonTimedOutRequest()
     return {
         outstanding = requestOutstanding,
@@ -654,7 +537,6 @@ local function computeNextDue()
 end
 
 function Ironledger_Market.GetScheduleState()
-    if not isModern then return nil end
     abandonTimedOutRequest()
     return {
         open = ahOpen,
@@ -689,31 +571,12 @@ local function stopSchedule()
     end
 end
 
-local function eraScanState()
-    if type(AuctionDB) ~= "table" or type(AuctionDB.AHGetAuctionInfoByLink) ~= "function" then
-        return { state = "no_scan", ts = nil }
-    end
-    local scans = AuctionDBSaved and AuctionDBSaved.ah
-    local scan = scans and scans[#scans]
-    if not scan then
-        return { state = "no_scan", ts = nil }
-    end
-    local _, realmName = realmIdentity()
-    if scan.realm ~= nil and realmName ~= nil and scan.realm ~= realmName then
+function Ironledger_Market.GetScanState()
+    if not latestScan then return { state = "no_scan", ts = nil } end
+    if latestScan.realmId ~= (realmIdentity()) then
         return { state = "other_realm", ts = nil }
     end
-    return { state = "ok", ts = scan.ts }
-end
-
-function Ironledger_Market.GetScanState()
-    if isModern then
-        if not latestScan then return { state = "no_scan", ts = nil } end
-        if latestScan.realmId ~= (realmIdentity()) then
-            return { state = "other_realm", ts = nil }
-        end
-        return { state = "ok", ts = latestScan.ts }
-    end
-    return eraScanState()
+    return { state = "ok", ts = latestScan.ts }
 end
 
 -- ── decode a recorded data blob back into GetListings' row shape ────────────────
@@ -758,7 +621,7 @@ local function decodeDataBlobToListings(blob)
     return out
 end
 
--- ── MODERN arm: the scan itself (D3/D4) ──────────────────────────────────────────
+-- ── the scan itself (D3/D4) ──────────────────────────────────────────
 local DATA_FORMAT_INFO = "v4key!seller1/timeleft,itemCount,minBid,buyoutPrice,curBid"
     .. "&auction2&auction3!seller2/a1&a2 ...\\n(grouped by itemKey, seller) with "
     .. "auction units being timeleft,itemCount,minBid,buyoutPrice,curBid"
@@ -1001,24 +864,7 @@ local function handleReplicateUpdate()
     readNextBatch(rs)
 end
 
--- ── LEGACY arm: AHDB's own end-of-scan hook, wrapped (moved from AuctionFlipper,
--- ADR 0291 D10's contract) ────────────────────────────────────────────────────────
-local ahEndOfScanWrapped = false
-
-local function installAHendOfScanWrap()
-    if ahEndOfScanWrapped then return end
-    if type(AuctionDB) ~= "table" then return end
-    if type(AuctionDB.AHendOfScanCB) ~= "function" then return end
-
-    local original = AuctionDB.AHendOfScanCB
-    AuctionDB.AHendOfScanCB = function(self, ...)
-        original(self, ...)
-        runScanCallbacks()
-    end
-    ahEndOfScanWrapped = true
-end
-
--- ── restore the latest scan after /reload (D4, modern arm only) ─────────────────
+-- ── restore the latest scan after /reload (D4) ─────────────────
 -- issue #72: the real client assigns an addon's SavedVariables globals only AFTER its
 -- files have finished executing, immediately before firing `ADDON_LOADED` for that
 -- addon's own folder name -- so `Ironledger_MarketDB` is still nil at this point in file
@@ -1028,7 +874,7 @@ end
 -- right after restoring so a feature module (AuctionFlipper) restages from the
 -- restored scan exactly as it would from a freshly landed one.
 local function restoreLatestScanFromSavedVariables()
-    if not (isModern and Ironledger_MarketDB and type(Ironledger_MarketDB.ah) == "table") then
+    if not (Ironledger_MarketDB and type(Ironledger_MarketDB.ah) == "table") then
         return
     end
     local ah = Ironledger_MarketDB.ah
@@ -1048,51 +894,42 @@ end
 local foundationFrame = CreateFrame("Frame")
 foundationFrame:RegisterEvent("AUCTION_HOUSE_SHOW")
 foundationFrame:RegisterEvent("AUCTION_HOUSE_CLOSED")
-if isModern then
-    foundationFrame:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
-    -- ADR 0323 R11: a pending row's item data finishing (or failing to) load.
-    foundationFrame:RegisterEvent("ITEM_DATA_LOAD_RESULT")
-end
+foundationFrame:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
+-- ADR 0323 R11: a pending row's item data finishing (or failing to) load.
+foundationFrame:RegisterEvent("ITEM_DATA_LOAD_RESULT")
 -- issue #72 -- the real client's own signal that Ironledger_MarketDB now holds its final,
 -- file-backed value (or is genuinely absent on a first-ever login).
 foundationFrame:RegisterEvent("ADDON_LOADED")
 
 -- ADR 0323 R1: AUCTION_HOUSE_SHOW tracks whether the AH is open (so RequestScan's
--- guard and Era's AHDB wrap keep working). On the modern arm it also starts the 1s
--- schedule ticker (ADR 0388 D1) and may send the automatic attempt, but only when the
--- interval allows it (ADR 0455 D1, below).
+-- guard keeps working). It also starts the 1s schedule ticker (ADR 0388 D1) and may
+-- send the automatic attempt, but only when the interval allows it (ADR 0455 D1, below).
 foundationFrame:SetScript("OnEvent", function(self, event, ...)
     if event == "AUCTION_HOUSE_SHOW" then
-        if isModern then
-            ahOpen = true
-            readAnchor()   -- pin a future-dated stored anchor to this moment (ADR 0388 R3)
-            startSchedule()
-            -- ADR 0455 D1 (amending 0388 D1): the quiet automatic attempt on open is
-            -- sent only when the realm has no valid anchor or the interval has run out;
-            -- inside the interval the ticker alone sends it, when the anchor allows.
-            -- computeNextDue() is the one due computation (nil = no anchor, send).
-            local due = computeNextDue()
-            if due == nil or (GetServerTime and GetServerTime() >= due) then
-                sendRequest(true)
-            end
-        else
-            installAHendOfScanWrap()
+        ahOpen = true
+        readAnchor()   -- pin a future-dated stored anchor to this moment (ADR 0388 R3)
+        startSchedule()
+        -- ADR 0455 D1 (amending 0388 D1): the quiet automatic attempt on open is
+        -- sent only when the realm has no valid anchor or the interval has run out;
+        -- inside the interval the ticker alone sends it, when the anchor allows.
+        -- computeNextDue() is the one due computation (nil = no anchor, send).
+        local due = computeNextDue()
+        if due == nil or (GetServerTime and GetServerTime() >= due) then
+            sendRequest(true)
         end
     elseif event == "AUCTION_HOUSE_CLOSED" then
-        if isModern then
-            ahOpen = false
-            -- ADR 0323 R6: closing the auction house abandons an outstanding
-            -- request the same way the answer timeout does, so a late answer after
-            -- the close is never recorded either (R2).
-            requestOutstanding = false
-            requestStartedAt = nil
-            requestAutomatic = false
-            stopSchedule()
-            -- ADR 0323 R10 / 0475 R4: a batched read still mid-flight when the AH
-            -- closes is abandoned; its stale scheduled batches and grace timer
-            -- become no-ops (checked by identity against readState).
-            readState = nil
-        end
+        ahOpen = false
+        -- ADR 0323 R6: closing the auction house abandons an outstanding
+        -- request the same way the answer timeout does, so a late answer after
+        -- the close is never recorded either (R2).
+        requestOutstanding = false
+        requestStartedAt = nil
+        requestAutomatic = false
+        stopSchedule()
+        -- ADR 0323 R10 / 0475 R4: a batched read still mid-flight when the AH
+        -- closes is abandoned; its stale scheduled batches and grace timer
+        -- become no-ops (checked by identity against readState).
+        readState = nil
     elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
         handleReplicateUpdate()
     elseif event == "ITEM_DATA_LOAD_RESULT" then
@@ -1106,8 +943,8 @@ foundationFrame:SetScript("OnEvent", function(self, event, ...)
 end)
 
 -- ── the on-request entry points (D1.4, amended by ADR 0323 R4): a slash command and
--- the Vendor Flips window's own on-screen Scan button (`Features/AuctionFlipper.lua`,
--- modern arm only), both landing on Ironledger_Market.RequestScan() -- the ONLY way a
+-- the Vendor Flips tab's own on-screen Scan button (`Features/AuctionFlipper.lua`),
+-- both landing on Ironledger_Market.RequestScan() -- the ONLY way a
 -- scan ever happens (R1). There are no key bindings of any kind (R4): actions are
 -- on-screen buttons. The `interval` subcommand is removed outright (R1): an
 -- unrecognized subcommand (including the old "interval") falls through to the usage

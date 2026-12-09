@@ -22,9 +22,7 @@ end
 Ironledger_Walk.buildKey = buildKey
 
 -- ── value hygiene ─────────────────────────────────────────────────────────────
-local hasSecretCheck = type(issecretvalue) == "function"
 local function isSecret(v)
-    if not hasSecretCheck then return false end
     local ok, s = pcall(issecretvalue, v)
     return ok and s and true or false
 end
@@ -425,9 +423,8 @@ do
     -- The facts C_Item.GetItemInfo answers for an item (returns 4, 5, 8 and 11), a number
     -- each or absent: 0 is an answer, anything else is not (ADR 0412 D3).
     local function itemFacts(id)
-        local fn = (C_Item and C_Item.GetItemInfo) or GetItemInfo
-        if type(fn) ~= "function" then return {} end
-        local ok, _, _, _, level, minLevel, _, _, stack, _, _, sellPrice = pcall(fn, id)
+        local ok, _, _, _, level, minLevel, _, _, stack, _, _, sellPrice =
+            pcall(C_Item.GetItemInfo, id)
         if not ok then return {} end
         local out = {}
         local function put(key, v)
@@ -884,10 +881,10 @@ do
     W.register({
         id = "item_list", title = "Item list", shape = 1, batch = 3000, idRange = true,
         available = function()
-            return has("C_Item.GetItemInfoInstant") or has("GetItemInfoInstant")
+            return has("C_Item.GetItemInfoInstant")
         end,
         prepare = function()
-            fn = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+            fn = C_Item.GetItemInfoInstant
             return 0
         end,
         read = function(i, store)

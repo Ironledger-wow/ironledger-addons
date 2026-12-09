@@ -1,7 +1,6 @@
 -- Ironledger_Capture loot ledger (ADR 0336).
 --
--- Where no third-party addon records loot (Journalator is absent), Ironledger_Capture writes its
--- own per-character ["lootLedger"] section: one dated row per loot SOURCE per loot window with
+-- Ironledger_Capture writes its own per-character ["lootLedger"] section: one dated row per loot SOURCE per loot window with
 -- the items and coin actually taken from it.
 --
 -- Measured sequence (Forever 1.60.1.69913, `loot`): LOOT_READY twice, LOOT_OPENED,
@@ -18,7 +17,6 @@
 -- the ids ABSENT (one such row per window); `money` is present only when a taken coin amount
 -- was readable; a nil field is omitted, never stored as 0 or "". No source NAME is stored.
 --
--- Every handler returns immediately while the global `Journalator` exists (ns.onLedgerEvent).
 -- Listeners go through `ns.on` only, so the existing ["loot"] and loot-coordinate facets are
 -- untouched.
 
@@ -27,7 +25,6 @@ local _, ns = ...
 local LOOT_LEDGER_CAP = 2000   -- ring-buffer rows per character (FIFO)
 local SLOT_ITEM, SLOT_MONEY = 1, 2
 
-local onLedgerEvent = ns.onLedgerEvent   -- the shared Journalator-gated ns.on (Ironledger_Capture.lua)
 
 local win = nil   -- the open window: { ts, mapId, slots = { [i] = slot }, n, taken = { [i] = true } }
 
@@ -245,23 +242,23 @@ local function closeWindow()
     if w then commit(w) end
 end
 
-onLedgerEvent("LOOT_OPENED", function()
+ns.on("LOOT_OPENED", function()
     closeWindow()   -- a lost LOOT_CLOSED never loses or merges the earlier window
     local ok, w = pcall(openWindow)
     win = ok and w or nil
     claimAll()
 end)
 
-onLedgerEvent("LOOT_SLOT_CLEARED", function(slot)
+ns.on("LOOT_SLOT_CLEARED", function(slot)
     slot = ns.cleanNumber(slot)
     if win and slot and win.slots[slot] and not win.rolled[slot] then win.taken[slot] = true end
 end)
 
-onLedgerEvent("LOOT_CLOSED", closeWindow)
+ns.on("LOOT_CLOSED", closeWindow)
 
-onLedgerEvent("PLAYER_LOGOUT", closeWindow)
+ns.on("PLAYER_LOGOUT", closeWindow)
 
-onLedgerEvent("START_LOOT_ROLL", function(rollId, _, lootHandle)
+ns.on("START_LOOT_ROLL", function(rollId, _, lootHandle)
     if not rollLegOn() then return end
     local handle = ns.cleanNumber(lootHandle)
     if not handle or rolls[handle] then return end
@@ -273,14 +270,14 @@ onLedgerEvent("START_LOOT_ROLL", function(rollId, _, lootHandle)
     claim(handle, roll)
 end)
 
-onLedgerEvent("LOOT_ITEM_ROLL_WON", function(itemLink, rollQuantity)
+ns.on("LOOT_ITEM_ROLL_WON", function(itemLink, rollQuantity)
     if not rollLegOn() then return end
     local itemId = ns.itemIdFromLink(itemLink)
     if not itemId then keptWin = { invalid = true }; return end
     keptWin = { itemId = itemId, qty = wholeQty(rollQuantity) }
 end)
 
-onLedgerEvent("LOOT_ROLLS_COMPLETE", function(lootHandle)
+ns.on("LOOT_ROLLS_COMPLETE", function(lootHandle)
     if not rollLegOn() then return end
     local win, handle = keptWin, ns.cleanNumber(lootHandle)
     keptWin = nil

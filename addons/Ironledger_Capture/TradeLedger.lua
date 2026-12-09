@@ -1,7 +1,6 @@
 -- Ironledger_Capture trades ledger (ADR 0366, extending ADR 0336).
 --
--- Where no third-party addon records player trades (Journalator is absent), Ironledger_Capture
--- writes its own per-character ["tradeLedger"] section: one dated row per completed trade.
+-- Ironledger_Capture writes its own per-character ["tradeLedger"] section: one dated row per completed trade.
 --
 -- Measured sequence (Forever 1.60.1.70338): TRADE_SHOW, then TRADE_PLAYER_ITEM_CHANGED /
 -- TRADE_TARGET_ITEM_CHANGED / TRADE_MONEY_CHANGED / TRADE_UPDATE / TRADE_ACCEPT_UPDATE while the
@@ -22,15 +21,12 @@
 -- qty}... } }, out legs then in legs. ts is the 251 message's. A nil field is omitted, never
 -- stored as 0 or "".
 --
--- Every handler does nothing while the global `Journalator` exists (ns.onLedgerEvent).
-
 local _, ns = ...
 
 local TRADE_LEDGER_CAP = 500        -- ring-buffer rows per character (FIFO)
 local TRADE_COMMIT_WINDOW_SEC = 10  -- a 251 is attributed to a window only this soon after its close
 local MAX_SLOT = 6                  -- the seventh slot is "will not be traded", never a leg
 
-local onLedgerEvent = ns.onLedgerEvent
 
 local snap = nil   -- { partner, partnerGuid, latestOut, latestIn, accepted, lastClose }
 
@@ -85,27 +81,27 @@ local function onTradeRead()
     return out, inn
 end
 
-onLedgerEvent("TRADE_SHOW", function()
+ns.on("TRADE_SHOW", function()
     snap = {}
     snap.partner, snap.partnerGuid = readPartner()
 end)
 
 for _, event in ipairs({ "TRADE_PLAYER_ITEM_CHANGED", "TRADE_TARGET_ITEM_CHANGED",
                          "TRADE_MONEY_CHANGED", "TRADE_UPDATE" }) do
-    onLedgerEvent(event, function() onTradeRead() end)
+    ns.on(event, function() onTradeRead() end)
 end
 
-onLedgerEvent("TRADE_ACCEPT_UPDATE", function()
+ns.on("TRADE_ACCEPT_UPDATE", function()
     if not snap then return end
     local out, inn = onTradeRead()
     snap.accepted = { out = out, inn = inn }
 end)
 
-onLedgerEvent("TRADE_CLOSED", function()
+ns.on("TRADE_CLOSED", function()
     if snap then snap.lastClose = time() end
 end)
 
-onLedgerEvent("UI_INFO_MESSAGE", function(code)
+ns.on("UI_INFO_MESSAGE", function(code)
     code = ns.cleanNumber(code)
     if code == 250 then snap = nil; return end
     if code ~= 251 or not snap then return end
@@ -133,8 +129,8 @@ onLedgerEvent("UI_INFO_MESSAGE", function(code)
     }, TRADE_LEDGER_CAP)
 end)
 
-onLedgerEvent("UI_ERROR_MESSAGE", function(code)
+ns.on("UI_ERROR_MESSAGE", function(code)
     if ns.cleanNumber(code) == 276 then snap = nil end
 end)
 
-onLedgerEvent("PLAYER_LOGOUT", function() snap = nil end)
+ns.on("PLAYER_LOGOUT", function() snap = nil end)

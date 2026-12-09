@@ -1,7 +1,6 @@
 -- Ironledger_Capture sent-mail ledger (ADR 0337 D8, rulings M1 to M5).
 --
--- Where no third-party addon records sent mail (Journalator is absent), Ironledger_Capture writes
--- its own per-character ["mailSentLedger"] section: one dated row per mail the character sent.
+-- Ironledger_Capture writes its own per-character ["mailSentLedger"] section: one dated row per mail the character sent.
 --
 -- Measured (Forever 1.60.1.69913, `mail_sent`): SendMail is post-hooked and the send-frame
 -- accessors (GetSendMailMoney, GetSendMailCOD, GetSendMailPrice, GetSendMailItem) still answer
@@ -21,16 +20,11 @@
 -- An unreadable money, COD or price, a price below the money, or a recipient that is not a
 -- non-empty string arms nothing (M3, M4).
 --
--- Every handler does nothing while the global `Journalator` exists (ns.onLedgerEvent /
--- ns.onLedgerHook).
-
 local _, ns = ...
 
 local MAIL_SENT_LEDGER_CAP = 500        -- ring-buffer rows per character (FIFO)
 local MAIL_SENT_COMMIT_WINDOW_SEC = 10  -- a confirm is attributed to a hook only this soon after it
 
-local onLedgerEvent = ns.onLedgerEvent
-local onLedgerHook = ns.onLedgerHook
 
 local pending = nil   -- { ts, recipient, subject, money, cod, postage, items }
 
@@ -76,7 +70,7 @@ local function readLegs()
     return legs
 end
 
-onLedgerHook("SendMail", function(recipient, subject)
+ns.onHook("SendMail", function(recipient, subject)
     pending = nil   -- the send frame holds one mail: a later hook replaces an earlier one
     recipient = cleanText(recipient)
     if not recipient then return end
@@ -90,7 +84,7 @@ onLedgerHook("SendMail", function(recipient, subject)
                 cod = cod, postage = price - money, items = (#legs > 0) and legs or nil }
 end)
 
-onLedgerEvent("MAIL_SEND_SUCCESS", function()
+ns.on("MAIL_SEND_SUCCESS", function()
     local p = pending
     pending = nil
     if not p or time() - p.ts > MAIL_SENT_COMMIT_WINDOW_SEC then return end
@@ -99,5 +93,5 @@ onLedgerEvent("MAIL_SEND_SUCCESS", function()
         ["items"] = p.items }, MAIL_SENT_LEDGER_CAP)
 end)
 
-onLedgerEvent("MAIL_FAILED", function() pending = nil end)
-onLedgerEvent("PLAYER_LOGOUT", function() pending = nil end)
+ns.on("MAIL_FAILED", function() pending = nil end)
+ns.on("PLAYER_LOGOUT", function() pending = nil end)

@@ -1,7 +1,6 @@
 -- Ironledger_Capture trainer ledger (ADR 0336).
 --
--- Where no third-party addon records trainer purchases (Journalator is absent), Ironledger_Capture
--- writes its own per-character ["trainerLedger"] section: one dated row per service learned.
+-- Ironledger_Capture writes its own per-character ["trainerLedger"] section: one dated row per service learned.
 --
 -- Measured sequence (Forever, `trainer_spend`): TRAINER_SHOW, TRAINER_UPDATE, BuyTrainerService(i),
 -- CHAT_MSG_SYSTEM, TRAINER_UPDATE x2, PLAYER_MONEY (the charge, a moment after the call),
@@ -21,16 +20,13 @@
 -- omitted, never stored as 0 or "". An unreadable service name or cost, or (for a paid service)
 -- an unreadable balance, records no purchase.
 --
--- Every handler does nothing while the global `Journalator` exists (ns.onLedgerEvent /
--- ns.onLedgerHook). The older ADR 0113 spell-learn hook in Ironledger_Capture.lua is separate.
+-- The older ADR 0113 spell-learn hook in Ironledger_Capture.lua is separate.
 
 local _, ns = ...
 
 local TRAINER_LEDGER_CAP = 500   -- ring-buffer rows per character (FIFO)
 local TRAINER_WINDOW_SEC = 10    -- a charge is attributed to a hook only this soon after it
 
-local onLedgerEvent = ns.onLedgerEvent
-local onLedgerHook = ns.onLedgerHook
 
 local queue = {}   -- oldest first: { ts, service, profession, cost, npcId, balance }
 
@@ -51,7 +47,7 @@ local function commit(p)
     }, TRAINER_LEDGER_CAP)
 end
 
-onLedgerHook("BuyTrainerService", function(index)
+ns.onHook("BuyTrainerService", function(index)
     local okName, name = pcall(GetTrainerServiceInfo, index)
     local service = okName and ns.cleanString(name) or nil
     if not service then return end
@@ -82,7 +78,7 @@ onLedgerHook("BuyTrainerService", function(index)
     queue[#queue + 1] = p
 end)
 
-onLedgerEvent("PLAYER_MONEY", function()
+ns.on("PLAYER_MONEY", function()
     if #queue == 0 then return end
     local balance = readBalance()
     if not balance then return end
@@ -102,4 +98,4 @@ onLedgerEvent("PLAYER_MONEY", function()
     end
 end)
 
-onLedgerEvent("PLAYER_LOGOUT", function() queue = {} end)
+ns.on("PLAYER_LOGOUT", function() queue = {} end)

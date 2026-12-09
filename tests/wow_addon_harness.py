@@ -212,11 +212,9 @@ def load_client_profile(name: str) -> dict:
     profile.setdefault("unknown_events", [])
     # ADR 0333 D1/D2/D6/D7: the modern container-numbering surface a profile measures —
     # the client's own `Enum.BagIndex` name->number table and `NUM_TOTAL_EQUIPPED_BAG_
-    # SLOTS`. Both default so every pre-0333 profile (and a profile that never measured
-    # this, i.e. every classic_era* fixture pre-dating this ADR) is byte-for-byte
-    # unaffected: `{}` means "no entries" (Enum.BagIndex still exists as a table, per
-    # D6 — only its entries vary), `None` means "this client never publishes the
-    # constant at all" (Era's own measured value).
+    # SLOTS`. Both default so a profile that never measured this is unaffected: `{}`
+    # means "no entries" (Enum.BagIndex still exists as a table, per D6 — only its
+    # entries vary), `None` means "this client never publishes the constant at all".
     profile.setdefault("enum_bag_index", {})
     profile.setdefault("num_total_equipped_bag_slots", None)
     # ADR 0334 harness additions 2/3: the Edit Mode preset-name roster
@@ -258,7 +256,6 @@ MOCK = {
     inRaid = false,
     groupNum = 0,
     units = {},          -- unit token -> {guid, name, class, level}
-    clog = nil,          -- current combat-log event payload
     talentTabs = {},     -- { {id, name, spent, talents={ {name, rank, max, tier, col}, … }}, … }
     money = 0,
     -- Spell learning + trainer spend (ADR 0113). All empty/nil by default, so existing
@@ -292,8 +289,7 @@ MOCK = {
     questChoiceLink = {},    -- choiceIndex -> item link (GetQuestItemLink("choice", idx))
     -- Consumable-use ledger (ADR 0122). The bag model the at-login/BAG_UPDATE_DELAYED
     -- spellId→itemId cache is scanned from, the item→use-spell / item→name lookups that
-    -- cache is keyed by, and (via MOCK.clog) the SPELL_CAST_SUCCESS payload a consumable
-    -- use fires. All empty/nil by default so every pre-0122 spec (which never stocks a bag
+    -- cache is keyed by. All empty/nil by default so every pre-0122 spec (which never stocks a bag
     -- or fires a cast) is byte-for-byte unaffected — purely additive.
     bags = {},         -- bag(0..4) -> { size = N, slots = { [slot] = {itemID, stackCount, hyperlink} } }
     itemSpells = {},   -- itemID -> { id = spellID, name = spellName }  (GetItemSpell reverse lookup)
@@ -417,50 +413,11 @@ function MOCK_CLEAR_GROUP()
     if p then MOCK.units["player"] = p end
 end
 function MOCK_SET_RAID(b) MOCK.inRaid = b and true or false end
--- A creature death, modelled the way the REAL WoW Era combat log emits it. Two DISTINCT
--- subevents fire for a kill you get credit for, and the harness stages each separately:
---
---   * PARTY_KILL (attribution) — carries `srcGUID` (the KILLER: the player, a pet, or a
---     groupmate) AND `destGUID`/`destName` (the victim). This is the ONLY subevent that
---     carries a source, so it is where killer attribution (ADR 0119 world census source
---     filter, ADR 0143 mob-level context) MUST come from.
---   * UNIT_DIED (the death itself) — carries ONLY destination fields (`destGUID`/
---     `destName`). In real WoW `srcGUID`/`srcName` are ALWAYS nil on UNIT_DIED, so a
---     `srcGUID == player` test can NEVER be true on it in-game. The run-gated dungeon
---     census (ADR 0108) counts UNIT_DIED and (correctly) ignores the source.
---
--- MOCK_PARTY_KILL stages the attribution subevent (srcGUID defaults to the player GUID for
--- the common "I killed it" case; pass another unit's GUID for a bystander/groupmate kill,
--- or UnitGUID("pet") for a pet kill). MOCK_UNIT_DIED stages a bare death with NO source —
--- the faithful UNIT_DIED shape. `Addon.kill()` fires BOTH in sequence; `Addon.unit_died()`
--- fires ONLY the bare death (a kill the player got no credit for — no PARTY_KILL).
-function MOCK_PARTY_KILL(guid, name, srcGUID, srcName)
-    local sg = srcGUID
-    if sg == nil then sg = UnitGUID("player") end
-    MOCK.clog = { subevent = "PARTY_KILL", srcGUID = sg, srcName = srcName or "Killer",
-                  destGUID = guid, destName = name, ts = MOCK.now }
-end
-function MOCK_UNIT_DIED(guid, name)
-    -- Real Era UNIT_DIED carries NO source — srcGUID/srcName are nil.
-    MOCK.clog = { subevent = "UNIT_DIED", srcGUID = nil, srcName = nil,
-                  destGUID = guid, destName = name, ts = MOCK.now }
-end
 -- Register a player PET unit so UnitGUID("pet") resolves (ADR 0119 pet-kill source filter).
 -- Unlike MOCK_ADD_UNIT this does NOT bump groupNum (a pet is not a group member), so adding a
 -- pet leaves dungeon roster counts untouched.
 function MOCK_SET_PET(guid, name)
     MOCK.units["pet"] = { guid = guid, name = name }
-end
--- Set a DAMAGE combat-log payload (ADR 0114 self-damage ring). `subevent` is a damage
--- type (SWING_DAMAGE / SPELL_DAMAGE / RANGE_DAMAGE / ENVIRONMENTAL_DAMAGE); srcGUID/
--- srcName are the attacker (nil srcGUID + srcName="Environment" models the fall/drown/fire
--- case, ADR 0114 gotcha 4); destGUID is the unit hit (pass the player's GUID for a self
--- hit, anything else to model damage to OTHER units that must be discarded); spellId/
--- spellName populate the spell prefix for SPELL_DAMAGE/RANGE_DAMAGE only. CombatLog-
--- GetCurrentEventInfo below lays these out at the AUTHENTIC variadic positions per subevent.
-function MOCK_DAMAGE(subevent, srcGUID, srcName, destGUID, spellId, spellName)
-    MOCK.clog = { subevent = subevent, srcGUID = srcGUID, srcName = srcName,
-                  destGUID = destGUID, spellId = spellId, spellName = spellName, ts = MOCK.now }
 end
 function MOCK_ADD_TALENT_TAB(name, spent, id)
     MOCK.talentTabs[#MOCK.talentTabs + 1] = { id = id, name = name, spent = spent or 0, talents = {} }
@@ -605,13 +562,6 @@ end
 -- Register an item's display name so GetItemInfo(itemID) returns it (the itemName stamped
 -- onto each ["consumables"] entry at cast time).
 function MOCK_SET_ITEM_NAME(itemID, name) MOCK.itemNames[itemID] = name end
--- Stage a SPELL_CAST_SUCCESS combat-log payload (a completed cast). srcGUID is the caster;
--- spellId is laid out at the AUTHENTIC variadic slot 12 by CombatLogGetCurrentEventInfo.
-function MOCK_CAST_SUCCESS(srcGUID, spellID, spellName)
-    MOCK.clog = { subevent = "SPELL_CAST_SUCCESS", srcGUID = srcGUID, srcName = "Caster",
-                  destGUID = srcGUID, destName = "Caster", spellId = spellID,
-                  spellName = spellName, ts = MOCK.now }
-end
 
 -- Crafting-frame setters (ADR 0121). ------------------------------------------
 -- Open a TradeSkill (Profession) frame: profession name + SELECTED recipe index.
@@ -893,46 +843,6 @@ end
 -- `UnitSex` (ADR 0369 harness addition 2) -- a core unit accessor present on every client.
 -- `UnitSex(unit) -> 1 unknown | 2 male | 3 female`; nil here when the unit has none staged.
 function UnitSex(u) local x = MOCK.units[u]; return (x and x.sex or nil) end
-
-function CombatLogGetCurrentEventInfo()
-    local c = MOCK.clog
-    if not c then return end
-    local sub = c.subevent
-    -- Base params 1..11: ts, subevent, hideCaster, srcGUID, srcName, srcFlags, srcRaidFlags,
-    -- destGUID, destName, destFlags, destRaidFlags. The variadic tail (12+) is subevent-
-    -- specific in the real WoW combat log; reproduce it faithfully so the addon's real
-    -- unpacking is under test.
-    if sub == "UNIT_DIED" then
-        -- The death itself (ADR 0108 dungeon census). In real WoW UNIT_DIED carries NO
-        -- source — srcGUID/srcName are ALWAYS nil (MOCK_UNIT_DIED leaves them nil), so a
-        -- `srcGUID == player` gate can never fire on it in-game. Killer attribution comes
-        -- from PARTY_KILL (below), not here. No subevent-specific tail for UNIT_DIED.
-        return c.ts, sub, false, c.srcGUID, c.srcName, 0, 0, c.destGUID, c.destName, 0, 0
-    elseif sub == "PARTY_KILL" then
-        -- Killer attribution (ADRs 0119/0143): PARTY_KILL DOES carry srcGUID (the killer)
-        -- plus destGUID/destName (the victim). Same 11 base params as UNIT_DIED, no
-        -- subevent-specific tail.
-        return c.ts, sub, false, c.srcGUID, c.srcName, 0, 0, c.destGUID, c.destName, 0, 0
-    elseif sub == "SPELL_DAMAGE" or sub == "RANGE_DAMAGE" or sub == "SPELL_PERIODIC_DAMAGE" then
-        -- 12=spellId, 13=spellName, 14=spellSchool, 15=amount, …
-        return c.ts, sub, false, c.srcGUID, c.srcName, 0, 0, c.destGUID, c.destName, 0, 0,
-               c.spellId, c.spellName, 1, 100
-    elseif sub == "ENVIRONMENTAL_DAMAGE" then
-        -- 12=environmentalType (e.g. "FALLING"), 13=amount, … (no spellId/spellName)
-        return c.ts, sub, false, c.srcGUID, c.srcName, 0, 0, c.destGUID, c.destName, 0, 0,
-               "FALLING", 100
-    elseif sub == "SWING_DAMAGE" then
-        -- 12=amount (a melee swing carries NO spell prefix — slot 12 is the damage number)
-        return c.ts, sub, false, c.srcGUID, c.srcName, 0, 0, c.destGUID, c.destName, 0, 0, 100
-    elseif sub == "SPELL_CAST_SUCCESS" then
-        -- 12=spellId, 13=spellName, 14=spellSchool (ADR 0122): a completed cast. The
-        -- consumable-use ledger reads slot 12 for the spellId of the item-use cast.
-        return c.ts, sub, false, c.srcGUID, c.srcName, 0, 0, c.destGUID, c.destName, 0, 0,
-               c.spellId, c.spellName, 1
-    else
-        return c.ts, sub, false, c.srcGUID, c.srcName, 0, 0, c.destGUID, c.destName, 0, 0
-    end
-end
 
 function GetNumTalentTabs() return #MOCK.talentTabs end
 function GetTalentTabInfo(t)
@@ -1392,7 +1302,7 @@ C_AuctionHouse.GetOwnedAuctions = function()
     return _mockBaseGetOwnedAuctions()
 end
 -- ADR 0451 harness addition: the item search-result readers the purchase hook walks count their
--- reads too, so the "inert means no reads" spec proves a Journalator-gated PlaceBid reads none.
+-- reads too, so a spec can count the reads a PlaceBid makes.
 local _mockBaseGetNumItemSearchResults = C_AuctionHouse.GetNumItemSearchResults
 C_AuctionHouse.GetNumItemSearchResults = function(itemKey)
     MOCK.auctionReads = MOCK.auctionReads + 1
@@ -4794,14 +4704,15 @@ end
 -- addon only READS (`GetRect`/`IsShown`/`GetEffectiveScale`/`.action`), never creates, so
 -- this keeps the existing single-`_MOCK_FRAME` event-dispatch contract every OTHER facet's
 -- specs depend on completely undisturbed. `MOCK_SEED_BAR` models a bar container frame
--- (e.g. "MainMenuBar" — see the frame-name note below); `MOCK_SEED_BUTTON` models one
+-- (e.g. "MainActionBar" — see the frame-name note below); `MOCK_SEED_BUTTON` models one
 -- action button (e.g. "ActionButton1"), carrying a resolvable (or, with `actionSlot=nil`,
 -- UNRESOLVABLE per D3) `action` FIELD plus an optional keybinding COMMAND NAME consumed by
 -- `GetBindingKey` below (not stored on the frame — real bindings are keyed by command name,
 -- not by frame). `MOCK_CLEAR_FRAMES` removes every seeded frame from `_G` for test
 -- isolation (mirrors `MOCK_CLEAR_TAXI_NODES`).
 --
--- Ground truth (Era 1.15.9, verified in-game 2026-07-24):
+-- Ground truth (verified in-game 2026-07-24; the frame name re-measured on the Forever beta,
+-- forever_beta_1.60.1.69913_facet_pass.json `bars`):
 --   1. A button's action slot is the plain FIELD `button.action` — NOT
 --      `button:GetAttribute("action")`, which is nil on EVERY real action button
 --      (`/run print(ActionButton1.action, ActionButton1:GetAttribute("action"))` -> `1 nil`).
@@ -4810,11 +4721,11 @@ end
 --      it faithfully returns nil for "action", exactly like the live client, so a
 --      GetAttribute-based implementation CANNOT pass against this mock.
 --   2. The frame named "ActionBar1" DOES NOT EXIST in the real client — the main bar's
---      actual container frame is "MainMenuBar" (`ActionBar1 MISSING`, `MainMenuBar
---      EXISTS`). The LOGICAL bar name "ActionBar1" stays a good name for captured data to
+--      actual container frame on Forever is "MainActionBar" (`MainMenuBar` is nil there;
+--      Blizzard_ActionBar/Mainline/MainActionBar.xml). The LOGICAL bar name "ActionBar1" stays a good name for captured data to
 --      key off of; only the FRAME an implementation must consult for geometry changes. So
 --      `MOCK_SEED_BAR` takes the frame NAME it assigns into `_G` directly — a spec seeds
---      under whatever frame name the real client actually exposes (e.g. "MainMenuBar"),
+--      under whatever frame name the real client actually exposes (e.g. "MainActionBar"),
 --      independent of whatever logical bar name the addon's own candidate table reports it
 --      under.
 MOCK.frames = {}   -- name -> seeded frame table (bar or button), tracked for MOCK_CLEAR_FRAMES
@@ -4836,7 +4747,7 @@ local function _MOCK_MAKE_FRAME(name, left, bottom, width, height, shown, scale)
 end
 -- `name` here is the FRAME name actually assigned into `_G` (ground truth point 2 above) —
 -- callers pass whichever frame name the real client exposes for that bar (e.g.
--- "MainMenuBar" for the main bar, "MultiBarRight" for a real multibar frame).
+-- "MainActionBar" for the main bar, "MultiBarRight" for a real multibar frame).
 function MOCK_SEED_BAR(name, left, bottom, width, height, shown, scale)
     return _MOCK_MAKE_FRAME(name, left, bottom, width, height, shown, scale)
 end
@@ -5487,15 +5398,10 @@ function MOCK_FRAME_COUNT_BY_NAME(name)
 end
 
 -- ── Reputation mock (ADR 0100 addon-level coverage) ──────────────────────────
--- The addon's `snapshotReputation` reads the LEGACY `GetFactionInfo(index)` (checked
--- first in `reputationRow`) and expands headers via whichever of
--- `C_Reputation.ExpandAllFactionHeaders` / the global `ExpandAllFactionHeaders` this
--- client exposes. `MOCK.factions` is a staged array of rows in ENUMERATION order
--- (headers + real factions); each row is `{name=, factionID=, standing=, min=, max=,
--- cur=, isHeader=}`. `GetFactionInfo`'s 14-value Classic Era return is mirrored
--- EXACTLY in the field order `reputationRow` destructures:
---   name, description, standingID, barMin, barMax, barValue, atWarWith,
---   canToggleAtWar, isHeader, isCollapsed, hasRep, isWatched, isChild, factionID
+-- The addon's `snapshotReputation` expands headers via `C_Reputation.ExpandAllFactionHeaders`
+-- and reads each row through `C_Reputation.GetFactionDataByIndex(index)`. `MOCK.factions`
+-- is a staged array of rows in ENUMERATION order (headers + real factions); each row is
+-- `{name=, factionID=, standing=, min=, max=, cur=, isHeader=}`.
 --
 -- CRITICAL (the live bug this mock exists to expose): on the real client,
 -- `ExpandAllFactionHeaders()` fires `UPDATE_FACTION` SYNCHRONOUSLY, re-entering the
@@ -5508,17 +5414,10 @@ end
 -- stack / hanging pytest. Every recursive level's OWN `pcall(snapshotReputation)`
 -- catches that error at whatever depth it fires, so the error never reaches Lua's
 -- top level or Python — it shows up ONLY as an inflated `MOCK_EXPAND_CALLS()`.
---
--- `MOCK.repApi` selects which header-expansion surface is exposed — "c_reputation"
--- (default, forward-compat path) exposes ONLY `C_Reputation.ExpandAllFactionHeaders`;
--- "legacy" exposes ONLY the global `ExpandAllFactionHeaders` — so a spec can drive
--- either arm of the addon's `if C_Reputation... elseif ExpandAllFactionHeaders...`
--- fallback deliberately, one at a time.
 MOCK.factions = {}
 MOCK.expandCalls = 0
 MOCK.expandRefire = true
 MOCK.expandDepthLimit = 25
-MOCK.repApi = "c_reputation"
 -- Counts completed snapshot CYCLES, not header-expansion calls: `GetNumFactions()` is
 -- read immediately after `ExpandAllFactionHeaders()` RETURNS, so a re-entrant level whose
 -- own expansion call raised (past `expandDepthLimit`) never reaches this line -- distinct
@@ -5544,18 +5443,6 @@ local function _doExpandAllFactionHeaders()
     end
 end
 
-function GetNumFactions()
-    MOCK.numFactionsCalls = MOCK.numFactionsCalls + 1
-    return #MOCK.factions
-end
-function GetFactionInfo(i)
-    if MOCK.repError then error("MOCK_REP_ERROR: GetFactionInfo") end
-    local f = MOCK.factions[i]
-    if not f then return nil end
-    return f.name, f.description or "", f.standing, f.min or 0, f.max or 0,
-           f.cur or f.currentStanding or 0, false, false, f.isHeader or false, false, true, true,
-           false, f.factionID
-end
 
 -- ADR 0336 harness addition: the modern faction row (`C_Reputation.GetFactionDataByIndex`,
 -- measured present on the Forever client) answers from the SAME staged `MOCK.factions`,
@@ -5581,23 +5468,11 @@ C_Reputation.GetFactionDataByIndex = function(i)
              currentStanding = f.currentStanding or f.cur or 0, isHeader = f.isHeader or false }
 end
 
-local function _applyRepApi()
-    C_Reputation = C_Reputation or {}
-    if MOCK.repApi == "legacy" then
-        C_Reputation.ExpandAllFactionHeaders = nil
-        C_Reputation.GetNumFactions = nil
-        ExpandAllFactionHeaders = _doExpandAllFactionHeaders
-    else
-        C_Reputation.ExpandAllFactionHeaders = _doExpandAllFactionHeaders
-        C_Reputation.GetNumFactions = GetNumFactions
-        ExpandAllFactionHeaders = nil
-    end
+C_Reputation.ExpandAllFactionHeaders = _doExpandAllFactionHeaders
+C_Reputation.GetNumFactions = function()
+    MOCK.numFactionsCalls = MOCK.numFactionsCalls + 1
+    return #MOCK.factions
 end
-function MOCK_SET_REPUTATION_API(which)
-    MOCK.repApi = which
-    _applyRepApi()
-end
-_applyRepApi()
 
 -- ── Legacy System mock (ADR 0375 harness addition, red-phase #1) ────────────────
 -- `Constants.LegacyConsts` / `C_Traits` / `C_MajorFactions` are the three surfaces ADR
@@ -6382,7 +6257,7 @@ function MOCK_LOOT_HISTORY_RESET_CALLS() MOCK.lh.calls = {} end
 -- ── Client-profile API existence (ADR 0321 D6) ───────────────────────────────
 -- The single mechanism `Addon(client=...)` uses to model "this client build lacks X",
 -- replacing four ad-hoc switches that predate it (`Addon(c_timer=False)`, the
--- `MOCK.reputationApi`/`repApi` toggle above, a `C_EditMode` nil toggle, and a
+-- `MOCK.reputationApi`/`repApi` toggle, a `C_EditMode` nil toggle, and a
 -- deliberately-undefined `C_PetitionInfo`) with one declarative registry a named
 -- profile's `api` list drives. `MOCK_APPLY_API_PROFILE(apiSet)` nils every registered
 -- name NOT present in `apiSet` (a set table `{name=true, ...}`); a dotted name
@@ -6798,7 +6673,7 @@ class Addon:
         in `_PRELUDE`). Defaults to the suite's client, `forever` (ADR 0424 D1), and
         `GetRealmName()` to the suite's realm; a spec about another client names it.
         `c_timer=False` no longer exists; model that client build with
-        `client="classic_era_no_timer"` instead (`TypeError` on the retired kwarg is
+        `absent_api=("C_Timer",)` instead (`TypeError` on the retired kwarg is
         the point — a removed switch must not silently no-op).
 
         `addon_path` (ADR 0291): boot a DIFFERENT addon `.lua` file into the SAME
@@ -6904,11 +6779,6 @@ class Addon:
             self.lua.execute(
                 "Ironledger_CaptureCurrencyCatalog = {%s}" % ", ".join(entries)
             )
-        # ADR 0336 D10 harness addition: Journalator is a third-party addon whose presence the
-        # quest ledger gates on. Default: loaded on the Era profiles (where the operator runs
-        # it), not on the Forever client (measured absent). Staged BEFORE the addon chunk
-        # runs; `set_journalator_loaded()` flips it afterwards for a load-order spec.
-        self.set_journalator_loaded(client.startswith("classic_era"))
         self._start_walk_on_login = start_walk
         self._profession_route = profession_route
         if route_data is not None:
@@ -7669,39 +7539,6 @@ class Addon:
     def fire(self, event: str, *args) -> None:
         self.g.FIRE(event, *args)
 
-    def kill(self, guid: str, name: str, src_guid: str | None = None) -> None:
-        """Record one creature death the way real WoW Era does: an ATTRIBUTED kill fires TWO
-        combat-log subevents in sequence — first `PARTY_KILL` (attribution: carries the
-        killer's `srcGUID` + the victim's destGUID/destName), then `UNIT_DIED` (the death
-        itself, carrying NO source). Both dispatch through the real OnEvent.
-
-        `src_guid` is the killer's GUID, stamped on the PARTY_KILL (the ADR 0119 source
-        filter / ADR 0143 mob-level context: only the player's own or pet's GUID is
-        credited). It DEFAULTS to the player's own GUID, so a bare `kill(guid, name)` models
-        "I killed it". Pass another player's GUID for a bystander/groupmate kill (skipped by
-        the world census) or `pet_guid()` for a pet kill (counted). Firing UNIT_DIED too
-        keeps the run-gated dungeon census (ADR 0108, which counts UNIT_DIED and ignores the
-        source) driven by one `kill()` call.
-
-        To model a death the player did NOT get credit for (a bare UNIT_DIED with no
-        accompanying PARTY_KILL — real WoW's shape for a mob someone else killed), use
-        `unit_died()` instead."""
-        self.g.MOCK_PARTY_KILL(guid, name, src_guid)
-        self.fire("COMBAT_LOG_EVENT_UNFILTERED")
-        self.g.MOCK_UNIT_DIED(guid, name)
-        self.fire("COMBAT_LOG_EVENT_UNFILTERED")
-
-    def unit_died(self, guid: str, name: str) -> None:
-        """Fire a BARE `UNIT_DIED` — the death itself with NO source and NO accompanying
-        `PARTY_KILL`. This is the faithful real-WoW shape for a creature death the player got
-        no kill credit for (killed by someone outside the group): UNIT_DIED never carries a
-        source, so nothing attributes the kill to the player. The run-gated dungeon census
-        (ADR 0108) still counts it (it ignores the source), but the player/pet-gated world
-        census (ADR 0119) and mob-level context (ADR 0143) must NOT — this is the regression
-        guard for the ADR 0119 bug where block 2 was wrongly gated on UNIT_DIED."""
-        self.g.MOCK_UNIT_DIED(guid, name)
-        self.fire("COMBAT_LOG_EVENT_UNFILTERED")
-
     # ADR 0355 H1-H4: the native kill/death events, the due-aware clock, the death recap -------
     @property
     def SECRET(self):
@@ -7724,8 +7561,7 @@ class Addon:
         self.fire("PARTY_KILL", attacker_guid, target_guid)
 
     def event_unit_died(self, guid) -> None:
-        """The NATIVE `UNIT_DIED(unitGUID)` event (the combat-log `unit_died()` is a different
-        path: it drives COMBAT_LOG_EVENT_UNFILTERED)."""
+        """The NATIVE `UNIT_DIED(unitGUID)` event."""
         self.fire("UNIT_DIED", guid)
 
     def xp_kill_line(self, mob: str, xp: int, rested: int | None = None) -> None:
@@ -7830,22 +7666,6 @@ class Addon:
         count of `LoggingChat(<arg>)` calls. 0 before any login; climbs once per PLAYER_LOGIN
         the guarded `LoggingChat(true)` fires on."""
         return int(self.g.MOCK.chatLoggingCalls)
-
-    def self_damage(self, subevent: str = "SPELL_DAMAGE", src_guid: str | None = None,
-                    src_name: str | None = None, spell_id: int | None = None,
-                    spell_name: str | None = None, dest_guid: str | None = None) -> None:
-        """Fire one COMBAT_LOG_EVENT_UNFILTERED *damage* event (ADR 0114 self-damage ring).
-
-        `subevent` ∈ {SWING_DAMAGE, SPELL_DAMAGE, RANGE_DAMAGE, ENVIRONMENTAL_DAMAGE}. The
-        destination defaults to the player's own GUID (a self hit that should rotate into the
-        ring); pass `dest_guid` to model damage to ANOTHER unit (must be discarded). For an
-        environmental death, pass `src_name="Environment"` with `src_guid=None` (gotcha 4).
-        Like `kill()`, the event only dispatches if the addon has COMBAT_LOG_EVENT_UNFILTERED
-        registered — so an always-on subscription (ADR 0114) is itself under test."""
-        if dest_guid is None:
-            dest_guid = self.g.UnitGUID("player")
-        self.g.MOCK_DAMAGE(subevent, src_guid, src_name, dest_guid, spell_id, spell_name)
-        self.fire("COMBAT_LOG_EVENT_UNFILTERED")
 
     def deaths(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's `["deaths"]` array as a Python list (parse_file yields a Lua array
@@ -8560,20 +8380,9 @@ class Addon:
     def use_item(self, spell_id, *, unit: str = "player",
                  cast_guid: str = "Cast-3-0-0-0-0-0000000000", cast_bar_id=None) -> None:
         """Fire one UNIT_SPELLCAST_SUCCEEDED(unit, castGUID, spellID, castBarID) — the
-        player's own cast (ADR 0352 H3; replaces the combat-log SPELL_CAST_SUCCESS this
-        helper fired under ADR 0122, now `combat_log_cast`). Stock the item and rebuild the
+        player's own cast (ADR 0352 H3). Stock the item and rebuild the
         cache first, else the spell id has no candidate."""
         self.fire("UNIT_SPELLCAST_SUCCEEDED", unit, cast_guid, spell_id, cast_bar_id)
-
-    def combat_log_cast(self, spell_id: int, src_guid: str | None = None,
-                        spell_name: str | None = None) -> None:
-        """Fire one COMBAT_LOG_EVENT_UNFILTERED SPELL_CAST_SUCCESS (ADR 0122's retired
-        trigger, kept for specs proving the combat log no longer feeds the consumable
-        ledger). `src_guid` defaults to the player's own GUID."""
-        if src_guid is None:
-            src_guid = self.g.UnitGUID("player")
-        self.g.MOCK_CAST_SUCCESS(src_guid, spell_id, spell_name)
-        self.fire("COMBAT_LOG_EVENT_UNFILTERED")
 
     def consumables(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's ``["consumables"]`` append-only use-event array as a Python list
@@ -11291,7 +11100,8 @@ end
 
     # reputation (ADR 0100 addon-level coverage) -----------------------------
     def set_reputation_factions(self, factions: list[dict]) -> None:
-        """Stage the faction list ``GetFactionInfo``/``GetNumFactions`` enumerate, in
+        """Stage the faction list ``C_Reputation.GetNumFactions``/``GetFactionDataByIndex``
+        enumerate, in
         ENUMERATION order. Each entry: ``{name, factionID, standing, min=0, max=0, cur=0,
         isHeader=False}`` — a pure organizational header omits ``factionID``/``standing``
         (or passes them as ``None``, which ``_py_to_lua`` drops as an absent field), matching
@@ -11305,8 +11115,7 @@ end
         self.g.MOCK_SET_FACTION_STANDING(faction_id, standing)
 
     def set_reputation_error(self, b: bool = True) -> None:
-        """Make every faction read (`GetFactionInfo` and `C_Reputation.GetFactionDataByIndex`)
-        raise (ADR 0336: the "reputation walk failed" input)."""
+        """Make every faction read (`C_Reputation.GetFactionDataByIndex`) raise (ADR 0336: the "reputation walk failed" input)."""
         self.g.MOCK_SET_REP_ERROR(b)
 
     def set_map_id(self, map_id) -> None:
@@ -11318,15 +11127,6 @@ end
         """Make `C_Map.GetBestMapForUnit` answer `MOCK.SECRET_VALUE` (ADR 0332 idiom,
         reused for the ADR 0336 map read)."""
         self.g.MOCK_SET_MAP_SECRET(flag)
-
-    def set_journalator_loaded(self, loaded: bool) -> None:
-        """Define (`True`) or nil (`False`) the global `Journalator` table (ADR 0336 D6):
-        Journalator's own `Source/Objects.lua` defines `Journalator = {...}`, which is the
-        existence test the quest ledger gates on. Default at boot: loaded on the
-        `classic_era*` profiles, not on `forever`. Callable after boot (the gate is read at
-        event time)."""
-        g = self.lua.globals()
-        g.Journalator = self.lua.table() if loaded else None
 
     # ── ADR 0623 harness additions: the Ironledger_Market flip marker Ironledger_Capture reads ────
     def set_flip_marker(self, value=None) -> None:
@@ -11703,14 +11503,6 @@ end
         if not isinstance(raw, dict):
             return []
         return [raw[k] for k in sorted(raw)]
-
-    def set_reputation_api(self, which: str) -> None:
-        """Select which header-expansion surface is exposed: ``"c_reputation"`` (default —
-        only ``C_Reputation.ExpandAllFactionHeaders``/``GetNumFactions`` exist) or
-        ``"legacy"`` (only the global ``ExpandAllFactionHeaders`` exists) — drives one arm at
-        a time of the addon's ``if C_Reputation... elseif ExpandAllFactionHeaders...``
-        fallback."""
-        self.g.MOCK_SET_REPUTATION_API(which)
 
     def set_reputation_expand_refire(self, b: bool) -> None:
         """Whether the mock ``ExpandAllFactionHeaders`` re-fires ``UPDATE_FACTION``
@@ -12283,9 +12075,8 @@ end
         NOT a ``CreateFrame()`` result (D6/D7). ``rect`` is ``(left, bottom, width,
         height)``. ``name`` is the LOGICAL bar name (e.g. "ActionBar1" — the name captured
         data is keyed under); ``frame_name``, if given, is the REAL frame name assigned into
-        ``_G`` instead (e.g. "MainMenuBar" — ground truth, verified in-game 2026-07-24: no
-        frame named "ActionBar1" exists live; the main bar's actual container is
-        "MainMenuBar"). Defaults to ``name`` for bars whose logical name IS its real frame
+        ``_G`` instead (e.g. "MainActionBar": no frame named "ActionBar1" exists live; the
+        main bar's actual container on Forever is "MainActionBar"). Defaults to ``name`` for bars whose logical name IS its real frame
         name (e.g. "MultiBarRight", confirmed to exist as such in-game)."""
         left, bottom, width, height = rect
         self.g.MOCK_SEED_BAR(frame_name or name, left, bottom, width, height, shown, scale)
@@ -13320,7 +13111,7 @@ def load_addon(player_guid: str = f"Player-{DEFAULT_REALM_ID}-0000A", player_nam
                profession_route: bool = False, route_data: str | None = None) -> Addon:
     """Boot the addon with a player unit already present (the minimum every capture path
     needs: `entry()` reads realm/name/class to key the SavedVariables row). Pass
-    ``client="classic_era_no_timer"`` to model a client build lacking ``C_Timer``
+    ``absent_api=("C_Timer",)`` to model a client build lacking ``C_Timer``
     entirely (ADR 0211 sync-fallback case) — see ``Addon.__init__`` (ADR 0321 D6;
     replaces the retired ``c_timer=False`` flag). `player_race` (ADR 0339 harness
     addition 4) forwards to the internal `add_unit`; defaults to `None`, so every

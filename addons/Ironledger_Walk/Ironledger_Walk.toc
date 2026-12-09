@@ -1,4 +1,4 @@
-## Interface: 11509, 16001
+## Interface: 16001
 ## Title: Ironledger_Walk
 ## Notes: Walks the game's own data at each build (item tooltips, Legacy trees, challenges, items) from a small status window (/walk) and a minimap button.
 ## Version: 1.0.0

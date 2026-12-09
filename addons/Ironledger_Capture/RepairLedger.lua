@@ -1,7 +1,6 @@
 -- Ironledger_Capture repair ledger (ADR 0336).
 --
--- Where no third-party addon records vendor repairs (Journalator is absent), Ironledger_Capture
--- writes its own per-character ["repairLedger"] section: one dated row per repair-all.
+-- Ironledger_Capture writes its own per-character ["repairLedger"] section: one dated row per repair-all.
 --
 -- Measured sequence (Forever, `repair`): MERCHANT_SHOW, RepairAllItems(), UPDATE_INVENTORY_
 -- DURABILITY x5, PLAYER_MONEY (the charge, a moment after the call), MERCHANT_CLOSED x2.
@@ -29,16 +28,11 @@
 -- as 0 or "". A cost that is unreadable, secret or not positive, or an unreadable balance,
 -- arms nothing.
 --
--- Every handler does nothing while the global `Journalator` exists (ns.onLedgerEvent /
--- ns.onLedgerHook).
-
 local _, ns = ...
 
 local REPAIR_LEDGER_CAP = 500        -- ring-buffer rows per character (FIFO)
 local REPAIR_COMMIT_WINDOW_SEC = 10  -- a charge is attributed to a hook only this soon after it
 
-local onLedgerEvent = ns.onLedgerEvent
-local onLedgerHook = ns.onLedgerHook
 
 local pending = nil      -- { ts, cost, balance, npcId }
 local merchantId = nil   -- npc id remembered from MERCHANT_SHOW
@@ -96,7 +90,7 @@ local function bookItemRow(ts)
     baseline, costFall, moneyFall = lastCost, nil, nil
 end
 
-onLedgerEvent("MERCHANT_SHOW", function()
+ns.on("MERCHANT_SHOW", function()
     merchantOpen = true
     resetItemState()
     lastBalance = readBalance()
@@ -106,14 +100,14 @@ onLedgerEvent("MERCHANT_SHOW", function()
     if ok then merchantId = creatureId(guid) end
 end)
 
-onLedgerEvent("MERCHANT_CLOSED", function()
+ns.on("MERCHANT_CLOSED", function()
     merchantId = nil
     merchantOpen = false
     resetItemState()
 end)
 
 -- ADR 0391 D7: every settled durability read at an open merchant.
-ns.onDurabilitySettled(ns.ledgerGated(function()
+ns.onDurabilitySettled(function()
     if not merchantOpen then return end
     local cost = readQuote()
     if cost == nil then return end
@@ -132,9 +126,9 @@ ns.onDurabilitySettled(ns.ledgerGated(function()
     elseif not costFall then
         costFall = { ts = now }
     end
-end))
+end)
 
-onLedgerHook("RepairAllItems", function()
+ns.onHook("RepairAllItems", function()
     pending = nil   -- a later hook replaces an earlier one, even a refused one
     local cost = readCost()
     local balance = readBalance()
@@ -142,7 +136,7 @@ onLedgerHook("RepairAllItems", function()
     pending = { ts = time(), cost = cost, balance = balance, npcId = merchantId }
 end)
 
-onLedgerEvent("PLAYER_MONEY", function()
+ns.on("PLAYER_MONEY", function()
     if not pending then
         -- ADR 0391 D7: a balance fall at an open merchant, to be paired with a quote fall
         if merchantOpen then
@@ -171,4 +165,4 @@ onLedgerEvent("PLAYER_MONEY", function()
     end
 end)
 
-onLedgerEvent("PLAYER_LOGOUT", function() pending = nil end)
+ns.on("PLAYER_LOGOUT", function() pending = nil end)

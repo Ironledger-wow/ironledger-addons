@@ -349,9 +349,7 @@ local function tableOf(v) return type(v) == "table" and v or {} end
 -- C_SpellBook.IsSpellKnown(spellID, spellBank): SpellBookDocumentation.lua:738, the bank an
 -- Enum.SpellBookSpellBank (SpellBookConstantsDocumentation.lua:35, Player = 0).
 local function spellKnown(spellId)
-    if not (C_SpellBook and C_SpellBook.IsSpellKnown) then return false end
-    local bank = Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player or 0
-    return C_SpellBook.IsSpellKnown(spellId, bank) == true
+    return C_SpellBook.IsSpellKnown(spellId, Enum.SpellBookSpellBank.Player) == true
 end
 
 -- The latest scan's listings of one item as a book, cheapest unit first: { { b = buyout, q = qty } }

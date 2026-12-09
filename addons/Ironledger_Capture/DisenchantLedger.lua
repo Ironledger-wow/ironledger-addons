@@ -14,7 +14,7 @@
 -- from the open-time snapshot; taking the loot never alters it (the loot ledger books the same
 -- window as loot independently). A window whose item cannot be resolved, or any of whose item
 -- slots is unreadable, writes nothing: a partial yield would bias the odds. Nothing is printed.
--- Listeners go through `ns.on` (not Journalator-gated).
+-- Listeners go through `ns.on`.
 --
 -- Entry: { ts, link? , itemId, items = { {itemId, qty}, ... } }.
 

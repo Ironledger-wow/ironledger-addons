@@ -1,7 +1,6 @@
 -- Ironledger_Capture quest turn-in ledger (ADR 0336).
 --
--- Where no third-party addon records quest turn-ins (Journalator is absent), Ironledger_Capture
--- writes its own per-character ["questTurnIns"] section: one dated row per turn-in with the
+-- Ironledger_Capture writes its own per-character ["questTurnIns"] section: one dated row per turn-in with the
 -- quest, its xp and money, the map, the reward items, and the reputation it moved.
 --
 -- Measured sequence (Forever 1.60.1.69913, `quest_turn_in`): QUEST_COMPLETE, XP chat,
@@ -15,9 +14,8 @@
 -- reputation walk failed); `{}` means a baseline existed and nothing moved. A nil field is
 -- omitted, never stored as 0 or "".
 --
--- Every handler returns immediately while the global `Journalator` exists, tested at event
--- time (addon load order is not guaranteed). The core's QUEST_TURNED_IN handler (ADR 0281's
--- unnamed-XP suppression) is untouched: this file only adds listeners through `ns.on`.
+-- The core's QUEST_TURNED_IN handler (ADR 0281's unnamed-XP suppression) is untouched: this
+-- file only adds listeners through `ns.on`.
 
 local _, ns = ...
 
@@ -29,7 +27,6 @@ local pending = {}     -- open records, keyed by questId
 local pendingSeq = 0   -- turn-in order, so a logout commits oldest first
 local buffered = {}    -- { [questID] = { reward, ... } } loot seen before its turn-in
 
-local onLedgerEvent = ns.onLedgerEvent   -- the shared Journalator-gated ns.on (Ironledger_Capture.lua)
 
 -- { [factionId] = cur }, plus the faction ids in walk order; nil when the walk raises or any
 -- standing is unreadable or secret, or when the list is empty (a character always has
@@ -91,11 +88,11 @@ local function addReward(list, itemLink, quantity)
     }
 end
 
-onLedgerEvent("QUEST_COMPLETE", function()
+ns.on("QUEST_COMPLETE", function()
     baseline = standings()   -- replaces any stale baseline; nil when the walk failed
 end)
 
-onLedgerEvent("QUEST_TURNED_IN", function(questID, xp, money)
+ns.on("QUEST_TURNED_IN", function(questID, xp, money)
     questID = ns.cleanNumber(questID)
     if not questID or pendingFor(questID) then return end
 
@@ -119,7 +116,7 @@ onLedgerEvent("QUEST_TURNED_IN", function(questID, xp, money)
     if not ns.after(QUEST_TURNIN_SETTLE_SEC, commit, rec) then commit(rec) end
 end)
 
-onLedgerEvent("QUEST_LOOT_RECEIVED", function(questID, itemLink, quantity)
+ns.on("QUEST_LOOT_RECEIVED", function(questID, itemLink, quantity)
     questID = ns.cleanNumber(questID)
     if not questID then return end
     local rec = pendingFor(questID)
@@ -132,12 +129,12 @@ onLedgerEvent("QUEST_LOOT_RECEIVED", function(questID, itemLink, quantity)
     end
 end)
 
-onLedgerEvent("QUEST_REMOVED", function(questID)
+ns.on("QUEST_REMOVED", function(questID)
     questID = ns.cleanNumber(questID)
     if questID and not pendingFor(questID) then buffered[questID] = nil end
 end)
 
-onLedgerEvent("PLAYER_LOGOUT", function()
+ns.on("PLAYER_LOGOUT", function()
     local open = {}
     for _, rec in pairs(pending) do open[#open + 1] = rec end
     table.sort(open, function(a, b) return a.seq < b.seq end)

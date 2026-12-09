@@ -9,7 +9,7 @@ ns = ns or {}
 local MAX_ROWS = 5000
 
 local function isSecret(v)
-    return type(issecretvalue) == "function" and issecretvalue(v) == true
+    return issecretvalue(v) == true
 end
 
 local function clean(v, depth)

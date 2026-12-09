@@ -1,7 +1,6 @@
 -- Ironledger_Capture taxi ledger (ADR 0336).
 --
--- Where no third-party addon records flights (Journalator is absent), Ironledger_Capture writes
--- its own per-character ["taxiLedger"] section: one dated row per flight actually taken.
+-- Ironledger_Capture writes its own per-character ["taxiLedger"] section: one dated row per flight actually taken.
 --
 -- Measured sequence (Forever, `taxi`): TAXIMAP_OPENED, TakeTaxiNode(slot), TAXIMAP_CLOSED x2,
 -- PLAYER_CONTROL_LOST (the takeoff), PLAYER_MONEY, PLAYER_CONTROL_GAINED. The map closes right
@@ -16,16 +15,11 @@
 -- unreadable one leaves `copper` absent. An unreadable destination name writes nothing. Node
 -- ids come from C_TaxiMap.GetAllTaxiNodes(mapId), matched to a slot by the entry's `slotIndex`.
 --
--- Every handler does nothing while the global `Journalator` exists (ns.onLedgerEvent /
--- ns.onLedgerHook).
-
 local _, ns = ...
 
 local TAXI_LEDGER_CAP = 500        -- ring-buffer rows per character (FIFO)
 local TAXI_TAKEOFF_WINDOW_SEC = 10 -- a hook is committed only by a control loss this soon after
 
-local onLedgerEvent = ns.onLedgerEvent
-local onLedgerHook = ns.onLedgerHook
 
 local pending = nil   -- { ts, row }
 
@@ -89,13 +83,13 @@ local function readFlight(slot)
     }
 end
 
-onLedgerHook("TakeTaxiNode", function(slot)
+ns.onHook("TakeTaxiNode", function(slot)
     pending = nil   -- a later hook replaces an earlier one, even a refused one
     local row = readFlight(slot)
     if row then pending = row end
 end)
 
-onLedgerEvent("PLAYER_CONTROL_LOST", function()
+ns.on("PLAYER_CONTROL_LOST", function()
     local row = pending
     pending = nil
     if row and time() - row.ts <= TAXI_TAKEOFF_WINDOW_SEC then
@@ -103,6 +97,6 @@ onLedgerEvent("PLAYER_CONTROL_LOST", function()
     end
 end)
 
-onLedgerEvent("TAXIMAP_OPENED", function() pending = nil end)
+ns.on("TAXIMAP_OPENED", function() pending = nil end)
 
-onLedgerEvent("PLAYER_LOGOUT", function() pending = nil end)
+ns.on("PLAYER_LOGOUT", function() pending = nil end)

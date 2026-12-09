@@ -1,4 +1,4 @@
-## Interface: 11509, 16001
+## Interface: 16001
 ## Title: Ironledger_Professions
 ## Notes: A window (/proute and a minimap button) that plans the logged-in character's profession from its skill to the route's end: steps, shopping list priced from the latest auction scan, and what each crafted item is worth.
 ## Version: 1.0.0

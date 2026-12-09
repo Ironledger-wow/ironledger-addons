@@ -1,6 +1,5 @@
 -- Ironledger_Capture vendor ledger (ADR 0337).
 --
--- Where no third-party addon records vendor purchases and sales (Journalator is absent),
 -- Ironledger_Capture writes its own per-character ["vendorLedger"] section: one dated row per item
 -- bought, bought back or sold at a merchant.
 --
@@ -27,16 +26,11 @@
 -- client's display name at that moment (ADR 0337 R1), omitted when unreadable. Anything unreadable,
 -- secret or not a positive whole number arms nothing.
 --
--- Every handler does nothing while the global `Journalator` exists (ns.onLedgerEvent /
--- ns.onLedgerHook).
-
 local _, ns = ...
 
 local VENDOR_LEDGER_CAP = 500        -- ring-buffer rows per character (FIFO)
 local MAX_BAG = 4                    -- bags 0..4 hold the player's items
 
-local onLedgerEvent = ns.onLedgerEvent
-local onLedgerHook = ns.onLedgerHook
 
 local queue = ns.newBalanceQueue()   -- pending elements, oldest first
 local merchantOpen = false   -- MERCHANT_SHOW .. MERCHANT_CLOSED
@@ -66,12 +60,12 @@ local function arm(kind, direction, amount, rows)
     end)
 end
 
-onLedgerEvent("MERCHANT_SHOW", function() merchantOpen = true end)
-onLedgerEvent("MERCHANT_CLOSED", function() merchantOpen = false end)
+ns.on("MERCHANT_SHOW", function() merchantOpen = true end)
+ns.on("MERCHANT_CLOSED", function() merchantOpen = false end)
 
 -- A purchase: the total is the stack price scaled by quantity / stackCount, and must be a whole
 -- copper amount. An extended-cost or free row is not copper spend.
-onLedgerHook("BuyMerchantItem", function(index, quantity)
+ns.onHook("BuyMerchantItem", function(index, quantity)
     local itemId = wholeCount(GetMerchantItemID(index))
     local info = C_MerchantFrame.GetItemInfo(index)
     local qty = wholeCount(quantity)
@@ -86,7 +80,7 @@ onLedgerHook("BuyMerchantItem", function(index, quantity)
 end)
 
 -- A sale of one stack at an open merchant: the vendor price is the item's sell price per unit.
-onLedgerHook("C_Container.UseContainerItem", function(bag, slot)
+ns.onHook("C_Container.UseContainerItem", function(bag, slot)
     if not merchantOpen then return end
     local info = C_Container.GetContainerItemInfo(bag, slot)
     if type(info) ~= "table" then return end
@@ -101,7 +95,7 @@ onLedgerHook("C_Container.UseContainerItem", function(bag, slot)
 end)
 
 -- A buyback: a purchase at its stated price, the item id read from the buyback link.
-onLedgerHook("BuybackItem", function(index)
+ns.onHook("BuybackItem", function(index)
     local name, _, price, quantity = GetBuybackItemInfo(index)
     price, quantity = wholeCount(price), wholeCount(quantity)
     if not price or not quantity then return end
@@ -115,7 +109,7 @@ end)
 
 -- Sell all junk: one element for the whole batch, armed only when the enumerated junk agrees
 -- with the client's own count and every junk price is readable.
-onLedgerHook("C_MerchantFrame.SellAllJunkItems", function()
+ns.onHook("C_MerchantFrame.SellAllJunkItems", function()
     local rows, sum = {}, 0
     for bag = 0, MAX_BAG do
         local slots = ns.cleanNumber(C_Container.GetContainerNumSlots(bag)) or 0
@@ -138,6 +132,6 @@ onLedgerHook("C_MerchantFrame.SellAllJunkItems", function()
     arm("sale", 1, sum, rows)
 end)
 
-onLedgerEvent("PLAYER_MONEY", function() queue:onPlayerMoney() end)
+ns.on("PLAYER_MONEY", function() queue:onPlayerMoney() end)
 
-onLedgerEvent("PLAYER_LOGOUT", function() queue:clear() end)
+ns.on("PLAYER_LOGOUT", function() queue:clear() end)

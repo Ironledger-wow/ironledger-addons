@@ -1,4 +1,4 @@
-## Interface: 11509, 16001
+## Interface: 16001
 ## Title: Ironledger_ProbeKit
 ## Notes: Read-only listener for the in-game tests still pending, with a Pending tests window.
 ## Version: 2.1.0
