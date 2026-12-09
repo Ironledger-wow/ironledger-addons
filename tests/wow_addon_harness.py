@@ -3750,7 +3750,7 @@ end
 -- 2=Holy, 3=Fire, 4=Nature, 5=Frost, 6=Shadow, 7=Arcane, ADR 0300 D2) — and must NEVER
 -- be wired to the UnitResistance mapping above: they number the same schools
 -- differently (Fire is resist-index 2 but spell-school-index 3), so conflating them
--- is a real, catchable bug (tests/test_addon_stats.py's school-index test).
+-- is a real, catchable bug (tests/addons/capture/test_stats.py's school-index test).
 MOCK.stats = {
     str = 0, agi = 0, sta = 0, int = 0, spi = 0,
     ap = 0, rap = 0,
