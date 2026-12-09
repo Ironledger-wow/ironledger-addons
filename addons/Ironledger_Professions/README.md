@@ -12,7 +12,7 @@ It needs Ironledger_Market and Ironledger_Capture installed and enabled.
 
 `RouteData.lua` is generated, never edited and never committed: every ingest
 (`ironledger-ingest-all`) rewrites it from the checked-in routes and the database
-(`ironledger/ironledger_professions_data.py`). The client reads it at login or `/reload`, so a changed
+(`ironledger/ingest/addon_data/professions_data.py`). The client reads it at login or `/reload`, so a changed
 route, disenchant value or hidden character shows after a `/reload`; skill, known recipes,
 bags and prices are read live.
 

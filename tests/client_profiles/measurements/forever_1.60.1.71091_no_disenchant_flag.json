@@ -1,5 +1,5 @@
 {
-  "_about": "ItemSparse read from the Forever client (product wowf, build 1.60.1.71091) on 2026-11-25 for ADR 0484, decoded with the project's own extractor (ironledger.casc CDN fetch, ironledger.wow_db2.read_wdc5_sparse, hotfix cache overlaid), read-only. Flags[0] bit 0x8000 is the client's ITEM_FLAG_NO_DISENCHANT.",
+  "_about": "ItemSparse read from the Forever client (product wowf, build 1.60.1.71091) on 2026-11-25 for ADR 0484, decoded with the project's own extractor (ironledger.ingest.client.casc CDN fetch, ironledger.ingest.client.wow_db2.read_wdc5_sparse, hotfix cache overlaid), read-only. Flags[0] bit 0x8000 is the client's ITEM_FLAG_NO_DISENCHANT.",
   "product": "wowf",
   "build": "1.60.1.71091",
   "bit": "Flags[0] & 0x8000",

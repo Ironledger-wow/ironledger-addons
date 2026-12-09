@@ -22,7 +22,7 @@
 --                   the last click's lookup armed.
 --
 -- The margin predicate this addon evaluates is duplicated, on purpose, from
--- ironledger/strategies/vendor_flip.py's assess(): Python evaluates history, this addon
+-- ironledger/strategy/plugins/vendor_flip.py's assess(): Python evaluates history, this addon
 -- evaluates live client state Python cannot see. Same expression, evaluated at this
 -- surface's own threshold (fires on ANY positive margin -- the operator is already
 -- standing at the auctioneer with the row verified, where even a few copper of margin

@@ -375,7 +375,7 @@ function Ironledger_Walk.register(kind)
 end
 
 -- ── Terminal steps (ADR 0382) ─────────────────────────────────────────────────
--- Per-build work that cannot run in game. The generated HostSteps.lua (ironledger.host_steps)
+-- Per-build work that cannot run in game. The generated HostSteps.lua (ironledger.ingest.client.host_steps)
 -- names each step, its command and the build it last ran at, keyed by product code; the
 -- window lists them under the walks and says which to run. The file is read when the addon
 -- loads, so a step run in the terminal reads as current after a /reload.
