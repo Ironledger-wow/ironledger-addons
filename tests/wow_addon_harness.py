@@ -90,24 +90,24 @@ def addon_files_from_toc() -> list[Path]:
 
 _toc_addon_files = addon_files_from_toc
 
-_CAPTUREWALK_DIR = Path(__file__).resolve().parent.parent / "addons" / "Ironledger_Walk"
-_CAPTUREWALK_TOC = _CAPTUREWALK_DIR / "Ironledger_Walk.toc"
+_IRONLEDGER_WALK_DIR = Path(__file__).resolve().parent.parent / "addons" / "Ironledger_Walk"
+_IRONLEDGER_WALK_TOC = _IRONLEDGER_WALK_DIR / "Ironledger_Walk.toc"
 
 
-def capture_walk_files_from_toc() -> list[Path]:
+def ironledger_walk_files_from_toc() -> list[Path]:
     """The Ironledger_Walk `.lua` files its toc lists, in toc order (ADR 0377), as paths.
     `HostSteps.lua` (ADR 0382) is skipped: it is generated from the operator's database and
     gitignored (absent on a fresh clone). A missing toc is NOT papered over:
-    reading it raises, so a spec booting `capture_walk=True` before the addon exists reds
+    reading it raises, so a spec booting `ironledger_walk=True` before the addon exists reds
     on the missing file."""
     out = []
-    for line in _CAPTUREWALK_TOC.read_text().splitlines():
+    for line in _IRONLEDGER_WALK_TOC.read_text().splitlines():
         line = line.strip()
         if not line or line.startswith("#") or not line.endswith(".lua"):
             continue
         if line == GENERATED_TOC_ENTRIES["Ironledger_Walk"]:
             continue
-        out.append(toc_entry_path(_CAPTUREWALK_DIR, line))
+        out.append(toc_entry_path(_IRONLEDGER_WALK_DIR, line))
     return out
 
 _LOADOUTS_DIR = Path(__file__).resolve().parent.parent / "addons" / "Ironledger_Loadouts"
@@ -116,7 +116,7 @@ _LOADOUTS_TOC = _LOADOUTS_DIR / "Ironledger_Loadouts.toc"
 
 def loadouts_files_from_toc() -> list[Path]:
     """The Ironledger_Loadouts `.lua` files its toc lists, in toc order (ADR 0417), as paths. A missing
-    toc is NOT papered over (same posture as `capture_walk_files_from_toc`): reading it
+    toc is NOT papered over (same posture as `ironledger_walk_files_from_toc`): reading it
     raises, so a spec booting `loadouts=True` reds on the missing addon."""
     out = []
     for line in _LOADOUTS_TOC.read_text().splitlines():
@@ -143,32 +143,32 @@ def probekit_files_from_toc() -> list[Path]:
     return out
 
 
-_MARKETSCANNER_DIR = Path(__file__).resolve().parent.parent / "addons" / "Ironledger_Market"
-_PROFESSIONROUTE_DIR = Path(__file__).resolve().parent.parent / "addons" / "Ironledger_Professions"
-_PROFESSIONROUTE_TOC = _PROFESSIONROUTE_DIR / "Ironledger_Professions.toc"
+_IRONLEDGER_MARKET_DIR = Path(__file__).resolve().parent.parent / "addons" / "Ironledger_Market"
+_IRONLEDGER_PROFESSIONS_DIR = Path(__file__).resolve().parent.parent / "addons" / "Ironledger_Professions"
+_IRONLEDGER_PROFESSIONS_TOC = _IRONLEDGER_PROFESSIONS_DIR / "Ironledger_Professions.toc"
 
 
-def profession_route_files_from_toc() -> list[Path]:
+def ironledger_professions_files_from_toc() -> list[Path]:
     """The Ironledger_Professions `.lua` files its toc lists, in toc order (ADR 0639 H1), as paths.
     `RouteData.lua` is skipped: it is generated from the database and gitignored (absent on a
     fresh clone), so a boot stages it through `route_data=` / `load_route_data`. A missing toc
-    is NOT papered over (same posture as `capture_walk_files_from_toc`): reading it raises, so a
-    spec booting `profession_route=True` reds on the missing addon."""
+    is NOT papered over (same posture as `ironledger_walk_files_from_toc`): reading it raises, so a
+    spec booting `ironledger_professions=True` reds on the missing addon."""
     out = []
-    for line in _PROFESSIONROUTE_TOC.read_text().splitlines():
+    for line in _IRONLEDGER_PROFESSIONS_TOC.read_text().splitlines():
         line = line.strip()
         if not line or line.startswith("#") or not line.endswith(".lua"):
             continue
         if line == GENERATED_TOC_ENTRIES["Ironledger_Professions"]:
             continue
-        out.append(toc_entry_path(_PROFESSIONROUTE_DIR, line))
+        out.append(toc_entry_path(_IRONLEDGER_PROFESSIONS_DIR, line))
     return out
 
 
-def market_scanner_foundation_file() -> Path:
+def ironledger_market_foundation_file() -> Path:
     """`Ironledger_Market.lua`, the foundation alone (ADR 0639 H1: Ironledger_Professions reads only its
     API, so the AuctionFlipper feature module is not booted beside it)."""
-    return _MARKETSCANNER_DIR / "Ironledger_Market.lua"
+    return _IRONLEDGER_MARKET_DIR / "Ironledger_Market.lua"
 
 
 # Single source of truth for the addon schema version. The addon's `SCHEMA_VERSION`
@@ -3420,7 +3420,7 @@ end
 -- Generic "type a slash command" dispatcher (ADR 0323 harness addition 6, promoted out
 -- of `tests/auctionflipper_mock.py`'s former private copy -- addon-agnostic: it scans
 -- EVERY registered `SLASH_<KEY><n>` global for the typed command, exactly like the
--- real client resolving `/flip` or `/marketscanner` to whichever addon registered it,
+-- real client resolving `/flip` or `/market` to whichever addon registered it,
 -- under whatever internal key name it chose) so a spec can drive a slash entry point
 -- without presupposing the addon's own SlashCmdList key. Returns false when nothing
 -- claimed the command.
@@ -3428,7 +3428,7 @@ end
 -- Splits `cmd` on the FIRST run of whitespace and delivers the tail as the real
 -- client's own `msg` argument (ADR 0323 harness addition, folded into this promotion:
 -- the pre-0323 copy hardcoded `SlashCmdList[base]("", nil)`, which could never
--- deliver an argument -- `/marketscanner interval 10` needs "interval 10" reaching
+-- deliver an argument -- `/market interval 10` needs "interval 10" reaching
 -- the handler). A zero-argument command (every pre-0323 caller, e.g. "/flip") still
 -- resolves `rest` to "" exactly as before -- byte-identical for that case.
 function MOCK_RUN_SLASH(cmd)
@@ -6088,21 +6088,21 @@ class Addon:
                  item_list_receipt: "str | None" = "current",
                  absent_api: tuple = (), absent_events: tuple = (),
                  restricted_events: tuple = (), present_api: tuple = (),
-                 capture_walk: bool = False, start_walk: bool = False,
-                 known_events: tuple = (), capture_walk_only: bool = False,
+                 ironledger_walk: bool = False, start_walk: bool = False,
+                 known_events: tuple = (), ironledger_walk_only: bool = False,
                  defer_addon_loaded: bool = False,
                  currency_catalog: dict[str, "list[int] | str"] | None = None,
                  loadouts: bool = False, loadouts_only: bool = False,
                  probekit_only: bool = False,
                  pre_lua: str | None = None,
-                 profession_route: bool = False, route_data: str | None = None):
+                 ironledger_professions: bool = False, route_data: str | None = None):
         """`pre_lua` (ADR 0613 harness addition): Lua source executed in the fresh runtime
         right before the addon files run (after the client profile is applied), for
         stand-ins the real client has loaded before any addon file runs (`Mixin`,
         `CreateFromMixins`, the Blizzard frame templates and `AuctionHouseFrame`). Defaults
         to `None`, so every earlier caller is byte-for-byte unaffected.
 
-        `profession_route` / `route_data` (ADR 0639 H1/H2 harness additions): boot, in ONE
+        `ironledger_professions` / `route_data` (ADR 0639 H1/H2 harness additions): boot, in ONE
         runtime, Ironledger_Capture's toc files, the Ironledger_Market foundation and Ironledger_Professions's
         toc files (`RouteData.lua` skipped as generated), each addon's files called with its own
         addon-name varargs and its own addon table. `route_data` is the generated `RouteData.lua`
@@ -6115,7 +6115,7 @@ class Addon:
 
         `loadouts` / `loadouts_only` (ADR 0417 harness addition): boot the Ironledger_Loadouts toc files
         beside Ironledger_Capture's (`loadouts`) or alone (`loadouts_only`), mirroring
-        `capture_walk` / `capture_walk_only`. Both default False.
+        `ironledger_walk` / `ironledger_walk_only`. Both default False.
 
         `item_list` / `item_list_receipt` (ADR 0412 harness addition, replacing the retired
         `item_catalog=`): the finished Item list walk the item tooltip walk reads. `item_list` is a
@@ -6132,7 +6132,7 @@ class Addon:
         before the addon chunk runs (list -> comma-joined verbatim, str -> verbatim, `{}` ->
         an empty table, `None` -> the global left entirely undefined).
 
-        `capture_walk_only` (ADR 0382 D2): boot ONLY Ironledger_Walk's toc files, with no
+        `ironledger_walk_only` (ADR 0382 D2): boot ONLY Ironledger_Walk's toc files, with no
         Ironledger_Capture at all (Ironledger_Walk no longer depends on it). `defer_addon_loaded`
         (ADR 0382): skip the automatic ADDON_LOADED(s) after the files run and `saved_vars`
         staging; the spec delivers them itself with :meth:`fire_addon_loaded`, so a foreign
@@ -6145,7 +6145,7 @@ class Addon:
         knows an event the profile measures unknown (e.g. one that knows BOTH spell-learn
         events). Mirror of `absent_events`; default nothing.
 
-        `capture_walk` (ADR 0377): when True and no explicit `addon_path` is given, boot
+        `ironledger_walk` (ADR 0377): when True and no explicit `addon_path` is given, boot
         Ironledger_Capture's toc files THEN Ironledger_Walk's toc files into the one runtime
         (`HostSteps.lua` skipped: it is generated). `start_walk` (ADR
         0377): when True, `login()` also calls `start_walk()` right after PLAYER_LOGIN, so a
@@ -6281,27 +6281,27 @@ class Addon:
                 "Ironledger_CaptureCurrencyCatalog = {%s}" % ", ".join(entries)
             )
         self._start_walk_on_login = start_walk
-        self._profession_route = profession_route
+        self._ironledger_professions = ironledger_professions
         if route_data is not None:
             self.load_route_data(route_data)
         if addon_path is not None:
             self._addon_path = addon_path
-        elif profession_route:
+        elif ironledger_professions:
             self._addon_path = (_toc_addon_files()
-                                + (capture_walk_files_from_toc() if capture_walk else [])
-                                + [market_scanner_foundation_file()]
-                                + profession_route_files_from_toc())
+                                + (ironledger_walk_files_from_toc() if ironledger_walk else [])
+                                + [ironledger_market_foundation_file()]
+                                + ironledger_professions_files_from_toc())
         elif probekit_only:
             self._addon_path = probekit_files_from_toc()
         elif loadouts_only:
             self._addon_path = loadouts_files_from_toc()
         elif loadouts:
             self._addon_path = (_toc_addon_files() + loadouts_files_from_toc()
-                                + (capture_walk_files_from_toc() if (capture_walk or start_walk) else []))
-        elif capture_walk_only:
-            self._addon_path = capture_walk_files_from_toc()
-        elif capture_walk or start_walk:
-            self._addon_path = _toc_addon_files() + capture_walk_files_from_toc()
+                                + (ironledger_walk_files_from_toc() if (ironledger_walk or start_walk) else []))
+        elif ironledger_walk_only:
+            self._addon_path = ironledger_walk_files_from_toc()
+        elif ironledger_walk or start_walk:
+            self._addon_path = _toc_addon_files() + ironledger_walk_files_from_toc()
         else:
             self._addon_path = _toc_addon_files()
         if pre_lua:
@@ -6408,12 +6408,12 @@ class Addon:
             "return f('Ironledger_Loadouts', ns) end")
         self._ns = self.lua.table()
         self._ns_loadouts = self.lua.table()   # ADR 0417: Ironledger_Loadouts gets its own addon table
-        # ADR 0639 H1: a profession_route boot gives Ironledger_Market and Ironledger_Professions their own
+        # ADR 0639 H1: a ironledger_professions boot gives Ironledger_Market and Ironledger_Professions their own
         # addon name and table too; every other boot keeps one shared Ironledger_Capture identity.
         separate = {}
-        if getattr(self, "_profession_route", False):
-            for d, nm in ((_MARKETSCANNER_DIR, "Ironledger_Market"),
-                          (_PROFESSIONROUTE_DIR, "Ironledger_Professions")):
+        if getattr(self, "_ironledger_professions", False):
+            for d, nm in ((_IRONLEDGER_MARKET_DIR, "Ironledger_Market"),
+                          (_IRONLEDGER_PROFESSIONS_DIR, "Ironledger_Professions")):
                 separate[d] = (nm, self.lua.table())
         self._ns_probekit = self.lua.table()   # ADR 0710: Ironledger_ProbeKit gets its own addon table
         run_named = self.lua.eval(
@@ -6617,10 +6617,10 @@ class Addon:
         """The booted `Ironledger_CaptureDB` serialized the way the client writes SavedVariables."""
         return self._serialize_saved_variable("Ironledger_CaptureDB", self.db())
 
-    def capturewalk_saved_variables_text(self) -> str:
+    def ironledger_walk_saved_variables_text(self) -> str:
         """The booted `Ironledger_WalkDB` serialized the same way (ADR 0382: ingest reads
         `Ironledger_Walk.lua`)."""
-        return self._serialize_saved_variable("Ironledger_WalkDB", self.capturewalk_db() or {})
+        return self._serialize_saved_variable("Ironledger_WalkDB", self.ironledger_walk_db() or {})
 
     def saved_vars(self) -> dict:
         """Every SavedVariables global this boot holds, as a `saved_vars=` dict for the NEXT
@@ -6629,7 +6629,7 @@ class Addon:
         out = {}
         if lua_type(self.g.Ironledger_CaptureDB) == "table":
             out["Ironledger_CaptureDB"] = self.db()
-        cw = self.capturewalk_db()
+        cw = self.ironledger_walk_db()
         if cw is not None:
             out["Ironledger_WalkDB"] = cw
         lo = self.loadouts_db()
@@ -7563,9 +7563,9 @@ class Addon:
         walk is Ironledger_Walk's own). With `ids`, the finished Item list walk is first REPLACED
         by those ids (:meth:`set_item_list`, a current receipt); with `ids=None` the staged
         list is walked as it stands. Returns nothing: the caller reads `walk_state()` /
-        `capturewalk_view()`."""
+        `ironledger_walk_view()`."""
         cw = self.g.Ironledger_Walk
-        assert cw is not None, "Ironledger_Walk is not booted (use capture_walk=True)"
+        assert cw is not None, "Ironledger_Walk is not booted (use ironledger_walk=True)"
         if ids is not None:
             self.set_item_list(ids)
         cw.startKind("item_tooltips")
@@ -7587,35 +7587,35 @@ class Addon:
         """`Ironledger_Walk.viewModel(kind_id)` as a Python dict: the engine counts (`state`,
         `total`, `alreadyStored`, `captured`, `finished`, `remaining`, `elapsed`, `skipped`)
         plus the view's own fields."""
-        return self.capturewalk_view(kind_id)
+        return self.ironledger_walk_view(kind_id)
 
-    def capturewalk_view(self, kind_id: str = "item_tooltips") -> dict:
+    def ironledger_walk_view(self, kind_id: str = "item_tooltips") -> dict:
         """`Ironledger_Walk.viewModel(kind_id)` as a Python dict (`skipText` is a 1-keyed dict of
         `{label, count}` dicts, as every Lua array reads back)."""
         view = _to_py(self.g.Ironledger_Walk.viewModel(kind_id))
         assert view is not None, "Ironledger_Walk has no %r kind" % kind_id
         return view
 
-    def capturewalk_db(self):
+    def ironledger_walk_db(self):
         """The `Ironledger_WalkDB` SavedVariables global as plain Python (None if undefined)."""
         raw = self.g.Ironledger_WalkDB
         return None if raw is None else _to_py(raw)
 
-    def capturewalk_walk(self, kind_id: str = "item_tooltips"):
+    def ironledger_walk_walk(self, kind_id: str = "item_tooltips"):
         """`Ironledger_WalkDB.walks[kind_id]` as plain Python, or None when absent."""
-        db = self.capturewalk_db()
+        db = self.ironledger_walk_db()
         walks = db.get("walks") if isinstance(db, dict) else None
         rec = walks.get(kind_id) if isinstance(walks, dict) else None
         return rec if isinstance(rec, dict) else None
 
-    def capturewalk_receipt(self, kind_id: str = "item_tooltips"):
+    def ironledger_walk_receipt(self, kind_id: str = "item_tooltips"):
         """`Ironledger_WalkDB.receipts[kind_id]` as plain Python, or None when absent."""
-        db = self.capturewalk_db()
+        db = self.ironledger_walk_db()
         rec = db.get("receipts") if isinstance(db, dict) else None
         rec = rec.get(kind_id) if isinstance(rec, dict) else None
         return rec if isinstance(rec, dict) else None
 
-    def capturewalk_tick(self, n: int = 1, dt: float | None = None) -> None:
+    def ironledger_walk_tick(self, n: int = 1, dt: float | None = None) -> None:
         """Deliver `n` engine steps to whatever drives Ironledger_Walk's walks: its runner frame's
         `OnUpdate` (the native kinds) AND every repeating ticker (the item walk's 0.2 s
         ticker), once each per step, so a spec does not depend on which one a kind rides."""
@@ -7633,14 +7633,14 @@ class Addon:
             self.g.CW_RUNNER_TICK(dt)
             self.flush_tickers()
 
-    def capturewalk_drain(self, kind_id: str = "item_tooltips", limit: int = 200) -> None:
-        """Step the walk until its state is `done` or `stopped` (`capturewalk_tick` per step);
+    def ironledger_walk_drain(self, kind_id: str = "item_tooltips", limit: int = 200) -> None:
+        """Step the walk until its state is `done` or `stopped` (`ironledger_walk_tick` per step);
         AssertionError past `limit` steps."""
         for _ in range(limit):
-            if self.capturewalk_view(kind_id)["state"] in ("done", "stopped"):
+            if self.ironledger_walk_view(kind_id)["state"] in ("done", "stopped"):
                 return
-            self.capturewalk_tick()
-        raise AssertionError("walk %s did not finish: %r" % (kind_id, self.capturewalk_view(kind_id)))
+            self.ironledger_walk_tick()
+        raise AssertionError("walk %s did not finish: %r" % (kind_id, self.ironledger_walk_view(kind_id)))
 
     # ── ADR 0630 harness additions: the ButtonFrameTemplate stand-in's readers ───────────────
     def same(self, x, y) -> bool:
@@ -10415,7 +10415,7 @@ end
         harness addition 6, promoted out of ``tests/auctionflipper_mock.py``'s former
         private ``MOCK_RUN_SLASH`` copy): scans every registered ``SLASH_<KEY><n>``
         global for ``cmd``, exactly like the real client resolving ``/flip`` or
-        ``/marketscanner`` to whichever addon registered it. Returns ``False`` if
+        ``/market`` to whichever addon registered it. Returns ``False`` if
         nothing claimed the command."""
         return bool(self.g.MOCK_RUN_SLASH(cmd))
 
@@ -10488,15 +10488,15 @@ end
             t["flipPurchase"] = self._taxi_val(value)
         g.Ironledger_Market = t
 
-    def remove_market_scanner(self) -> None:
+    def remove_ironledger_market(self) -> None:
         """Nil the global `Ironledger_Market` (Ironledger_Market not loaded)."""
         self.lua.globals().Ironledger_Market = None
 
-    def set_market_scanner_global(self, value) -> None:
+    def set_ironledger_market_global(self, value) -> None:
         """Make the global `Ironledger_Market` a NON-table value (`"x"`, `5`, `True`)."""
         self.lua.globals().Ironledger_Market = value
 
-    def set_hostile_market_scanner(self) -> None:
+    def set_hostile_ironledger_market(self) -> None:
         """Make `Ironledger_Market` a table whose metatable `__index` raises, so reading
         `Ironledger_Market.flipPurchase` errors."""
         self.lua.execute(
@@ -12200,7 +12200,7 @@ end
     # walk record. `build` is the bare build number ("69913"); the record is keyed by the full
     # "<version>.<build>", so these accessors answer only when the held walk is on that build.
     def _item_walk_part(self, part: str, build: str | None):
-        w = self.capturewalk_walk("item_tooltips")
+        w = self.ironledger_walk_walk("item_tooltips")
         if not isinstance(w, dict):
             return None
         if build is not None and not str(w.get("build", "")).endswith("." + str(build)):
@@ -12221,7 +12221,7 @@ end
         """The item walk's client-strings record `{values, missing}` (ADR 0382 D8); `missing`
         is normalised to a Python list (an empty Lua table -> ``[]``). `None` if the walk or
         record is absent or on another build."""
-        w = self.capturewalk_walk("item_tooltips")
+        w = self.ironledger_walk_walk("item_tooltips")
         if not isinstance(w, dict):
             return None
         if build is not None and not str(w.get("build", "")).endswith("." + str(build)):
@@ -12434,16 +12434,16 @@ def load_addon(player_guid: str = f"Player-{DEFAULT_REALM_ID}-0000A", player_nam
                saved_vars: dict | None = None,
                absent_api: tuple = (), absent_events: tuple = (),
                restricted_events: tuple = (), present_api: tuple = (),
-               capture_walk: bool = False, start_walk: bool = False,
+               ironledger_walk: bool = False, start_walk: bool = False,
                known_events: tuple = (),
                addon_path: "list[Path] | None" = None,
-               capture_walk_only: bool = False,
+               ironledger_walk_only: bool = False,
                defer_addon_loaded: bool = False,
                currency_catalog: dict[str, "list[int] | str"] | None = None,
                loadouts: bool = False, loadouts_only: bool = False,
                probekit_only: bool = False,
                cvars: dict | None = None,
-               profession_route: bool = False, route_data: str | None = None) -> Addon:
+               ironledger_professions: bool = False, route_data: str | None = None) -> Addon:
     """Boot the addon with a player unit already present (the minimum every capture path
     needs: `entry()` reads realm/name/class to key the SavedVariables row). Pass
     ``absent_api=("C_Timer",)`` to model a client build lacking ``C_Timer``
@@ -12460,12 +12460,12 @@ def load_addon(player_guid: str = f"Player-{DEFAULT_REALM_ID}-0000A", player_nam
               saved_vars=saved_vars,
               absent_api=absent_api, absent_events=absent_events,
               restricted_events=restricted_events, present_api=present_api,
-              capture_walk=capture_walk, start_walk=start_walk,
+              ironledger_walk=ironledger_walk, start_walk=start_walk,
               known_events=known_events, addon_path=addon_path,
-              capture_walk_only=capture_walk_only, defer_addon_loaded=defer_addon_loaded,
+              ironledger_walk_only=ironledger_walk_only, defer_addon_loaded=defer_addon_loaded,
               currency_catalog=currency_catalog, loadouts=loadouts,
               loadouts_only=loadouts_only, probekit_only=probekit_only, cvars=cvars,
-              profession_route=profession_route, route_data=route_data)
+              ironledger_professions=ironledger_professions, route_data=route_data)
     a.g.MOCK_SET_REALM(realm)   # wire the advertised realm kwarg to GetRealmName()
     a.add_unit("player", player_guid, player_name, player_class, player_level, player_race,
                player_surname, sex=player_sex, race_id=player_race_id)

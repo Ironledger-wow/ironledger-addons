@@ -40,7 +40,7 @@ end
 --
 -- One job: snapshot THIS character's persistent state into an account-wide
 -- SavedVariables table (`Ironledger_CaptureDB`), refreshed just by playing. It
--- started life as SkillsTracker (skills only, ADR 0031) and was generalized into a
+-- started life as a skills-only capture (ADR 0031) and was generalized into a
 -- single character-state snapshotter (ADR 0036): one addon, one install, one
 -- capture frame, one SavedVariables table with a sub-table per FACET. New facets
 -- are a `["v"]` bump, not a new addon.
@@ -87,7 +87,7 @@ end
 --   ["lootCoords"] — loot coordinate-context stream (ADR 0118; CHAT_MSG_LOOT self "loot" lines, open-world only; {ts, x, y, mapid}, coalesced ≤1/sec, append-only)
 --   ["consumables"]— consumable-use ledger                   (ADR 0122, trigger rewritten by ADR 0352; UNIT_SPELLCAST_SUCCEEDED from player, spellId→candidate-list cache-hit, a shared spell resolved by which candidate's bag count fell at the next BAG_UPDATE_DELAYED; {ts, itemId, itemName, spellId}, ring capped CONSUMABLE_BUFFER_CAP, append-only)
 --   ["destroyed"] — item-destroy event ledger                (ADR 0125/0268 D2; stashed on DELETE_ITEM_CONFIRM, committed on the DeleteCursorItem hook; {ts, itemId, name, qty}, ring capped DESTROY_BUFFER_CAP, append-only)
---   ["bankAlt"]   — the bank-alt mark                          (ADR 0557; the setup window's "Bank alt" checkbox and /chartracker setup; {ts, on}, latest-wins, written only on a change)
+--   ["bankAlt"]   — the bank-alt mark                          (ADR 0557; the setup window's "Bank alt" checkbox and /capture setup; {ts, on}, latest-wins, written only on a change)
 --   ["main"]      — the main mark                              (ADR 0637; the setup window's "Main" checkbox; {ts, on}, latest-wins, written on every click)
 --   ["crafts"]    — craft-cast ledger, spell id keyed          (ADR 0121/0268 D1; UNIT_SPELLCAST_SUCCEEDED from player; {ts, spellId, profession} — profession read live, spellId resolved against the seeded craft_spell map by INGEST, not the addon; ring capped CRAFT_BUFFER_CAP, append-only; v50 PLAYER_LOGIN prunes pre-0268 poisoned entries)
 --   ["groupSessions"]— world group-formation episode ledger    (ADR 0128; always-on GROUP_ROSTER_UPDATE, open-world only (not in any instance); {startTs, endTs, zone, members=[{guid,name,class,level,self}]}, ring capped GROUP_SESSION_CAP, append-only)

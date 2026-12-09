@@ -817,7 +817,7 @@
    45,
    35
   ],
-  "charactertracker_saved": {
+  "ironledger_capture_saved": {
    "spellLearns": "absent",
    "trainerSpend": "absent",
    "caveat": "The absent trainerSpend is by design (ADR 0158 retired the write), not a client finding and not an artefact of the refactor that was mid-edit during that session. The absent spellLearns is expected: the addon listens for LEARNED_SPELL_IN_TAB, which this client does not know."
@@ -1243,7 +1243,7 @@
     "count": 2
    }
   },
-  "charactertracker_saved_slots": [
+  "ironledger_capture_saved_slots": [
    1,
    2,
    3,
@@ -1496,7 +1496,7 @@
   },
   "tree_id": 1089
  },
- "charactertracker_saved": {
+ "ironledger_capture_saved": {
   "stats_degraded": [
    "UnitDefense"
   ],
@@ -1613,7 +1613,7 @@
   },
   "after_buying_one_bank_bag_slot": {
    "_about": "Sixth save: the operator bought one of the eight bank Bag Slots and put a Small Brown Pouch in it.",
-   "charactertracker_bank_containers": {
+   "ironledger_capture_bank_containers": {
     "-1": {
      "size": 32,
      "occupied": 0,
@@ -1669,7 +1669,7 @@
     1827,
     927
    ],
-   "charactertracker_saved": {
+   "ironledger_capture_saved": {
     "spellLearns": "absent (listens for LEARNED_SPELL_IN_TAB, unknown to this client)",
     "trainerSpend": "absent BY DESIGN: ADR 0158 retired that write in favour of Journalator's TrainingCosts"
    }
@@ -1877,7 +1877,7 @@
     "button_12": null
    }
   },
-  "charactertracker_walked": [
+  "walked_by_ironledger_capture": [
    "MultiBarBottomLeft",
    "MultiBarBottomRight",
    "MultiBarLeft",
@@ -2054,7 +2054,7 @@
  },
  "recipes_confirmation": {
   "_about": "Alchemy, First Aid, Cooking and Fishing opened in turn in one session on the committed addon (the recipe-attribution fix, 3f0dd06).",
-  "charactertracker_known_counts": {
+  "ironledger_capture_known_counts": {
    "Alchemy": 9,
    "Cooking": 7,
    "First Aid": 3,

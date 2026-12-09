@@ -2,7 +2,7 @@
 of Ironledger_Market (`addons/Ironledger_Market/Features/AuctionFlipper.lua`, ADR 0323 D1).
 
 A flipper spec boots the foundation and the feature together on the Forever client with
-`tests.marketscanner_mock.boot_market_scanner(with_flipper=True)`, which also executes
+`tests.ironledger_market_mock.boot_ironledger_market(with_flipper=True)`, which also executes
 `ROW_CLICK_LUA` below into the boot. This module holds what those specs share: the Lua
 accessors in `ROW_CLICK_LUA`, the `C_AuctionHouse` search/buy stagers and recorders
 (ADR 0322), and the board readers, which answer from the auction house tab the flipper
@@ -17,13 +17,13 @@ from tests.wow_addon_harness import Addon, _to_py, lua_type
 
 _ADDONS_ROOT = Path(__file__).resolve().parent.parent / "addons"
 # ADR 0323 D1: AuctionFlipper lives under the Ironledger_Market foundation's `Features/`
-# directory; `tests.marketscanner_mock.boot_market_scanner(with_flipper=True)` boots the two
+# directory; `tests.ironledger_market_mock.boot_ironledger_market(with_flipper=True)` boots the two
 # together.
 FOUNDATION_ADDON = _ADDONS_ROOT / "Ironledger_Market" / "Ironledger_Market.lua"
 FLIPPER_ADDON = _ADDONS_ROOT / "Ironledger_Market" / "Features" / "AuctionFlipper.lua"
 
 # Lua stand-ins the flipper boot needs beyond the generic harness, executed into a flipper
-# boot by `tests.marketscanner_mock.boot_market_scanner`.
+# boot by `tests.ironledger_market_mock.boot_ironledger_market`.
 ROW_CLICK_LUA = r"""
 -- ADR 0322 R10 item 4 (red-phase, ADR 0139): `C_AuctionHouse.GetItemKeyInfo(itemKey)`
 -- -- a row's kind, staged per item id, `nil` until staged (the real API's own

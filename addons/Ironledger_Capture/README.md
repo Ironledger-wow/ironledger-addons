@@ -22,8 +22,8 @@ First-party WoW Classic Era addon (ADRs
 [0128](../../docs/decisions/0128-group-formation-world.md) /
 [0126](../../docs/decisions/0126-character-stat-sheet.md)). One addon snapshots
 each character's **persistent state** into account-wide SavedVariables
-(`Ironledger_CaptureDB`), refreshed just by playing. It began as SkillsTracker
-(skills only) and was generalized into a single character-state snapshotter — new
+(`Ironledger_CaptureDB`), refreshed just by playing. It began as a skills-only
+capture and was generalized into a single character-state snapshotter — new
 facets are a schema-version bump, not a new addon.
 
 Sections (each carries its own capture timestamp):
@@ -207,8 +207,8 @@ faction, the newest mark winning, and draws a main's name in its class colour wi
 
 | Command | What it does |
 | --- | --- |
-| `/chartracker` or `/chartracker setup` (or `/ctrack`) | shows the setup window now, even when every check passes, and stops treating the character as a bank alt |
-| `/chartracker help` (or anything else) | lists these commands in chat |
+| `/capture` or `/capture setup` | shows the setup window now, even when every check passes, and stops treating the character as a bank alt |
+| `/capture help` (or anything else) | lists these commands in chat |
 
 | Check | Fails when | To do line | Done line |
 | --- | --- | --- | --- |
@@ -255,12 +255,6 @@ link and the tooltip capture is unavailable:
 cp -rL addons/Ironledger_Capture \
   "~/.wine/drive_c/Program Files (x86)/World of Warcraft/_classic_era_/Interface/AddOns/"
 ```
-
-> **Migrating from SkillsTracker:** repoint the symlink to this folder, update the
-> `[paths] character_savedvars` value in `config.toml`, and log each character in
-> once to regenerate `SavedVariables/Ironledger_Capture.lua`. The old
-> `SkillsTracker.lua` is orphaned and can be deleted — no DB migration is needed
-> (re-ingest is idempotent and latest-wins).
 
 ## Ingest
 

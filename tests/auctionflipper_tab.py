@@ -1148,7 +1148,7 @@ end
 
 def install_tab_stand_ins(a: Addon) -> None:
     """Install the stand-in auction house frame on a booted modern client. Done at boot by
-    `boot_market_scanner` (the stand-ins are in `TAB_LUA`, the frame is created once here)."""
+    `boot_ironledger_market` (the stand-ins are in `TAB_LUA`, the frame is created once here)."""
     a.g.MOCK_INSTALL_AH_FRAME()
 
 
@@ -1746,12 +1746,12 @@ def scan_button_press(a: Addon) -> None:
 
 def scan_answered(a: Addon) -> None:
     """Deliver the auction house's answer to the outstanding scan and let its batches run."""
-    from tests.marketscanner_mock import fire_replicate_update, settle
+    from tests.ironledger_market_mock import fire_replicate_update, settle
     fire_replicate_update(a)
     settle(a)
 
 
 def scan_abandoned(a: Addon) -> None:
     """Let the 60 s answer wait lapse with no answer (ADR 0475 D1)."""
-    from tests.marketscanner_mock import pass_time
+    from tests.ironledger_market_mock import pass_time
     pass_time(a, 60)

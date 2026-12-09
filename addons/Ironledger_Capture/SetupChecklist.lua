@@ -17,7 +17,7 @@
 --   * it is movable by a left-button drag, and the place it is dropped is saved at the root of
 --     Ironledger_CaptureDB (setupWindow), never inside a character entry;
 --   * a "Bank alt" checkbox marks the character (entry ["bankAlt"] = {ts, on}); a marked
---     character never opens the window at login or reload. /chartracker setup clears the mark
+--     character never opens the window at login or reload. /capture setup clears the mark
 --     and shows the window at once;
 --   * a "Main" checkbox (ADR 0637) marks the character (entry ["main"] = {ts, on}); the two boxes
 --     exclude each other, and a main mark never silences the window.
@@ -368,17 +368,16 @@ ns.on("PLAYER_ENTERING_WORLD", function(isInitialLogin, isReloadingUi)
     ns.after(SETTLE_SEC, function() showChecklist(false) end)
 end)
 
--- /chartracker (alias /ctrack): the bare command and "setup" stop treating this character as a
+-- /capture: the bare command and "setup" stop treating this character as a
 -- bank alt and show the window now, even when every check passes; anything else lists the commands.
-SLASH_CHARTRACKER1 = "/chartracker"
-SLASH_CHARTRACKER2 = "/ctrack"
-SlashCmdList["CHARTRACKER"] = function(msg)
+SLASH_IRONLEDGER_CAPTURE1 = "/capture"
+SlashCmdList["IRONLEDGER_CAPTURE"] = function(msg)
     local word = string.lower((tostring(msg or ""):gsub("^%s+", ""):gsub("%s+$", "")))
     if word == "" or word == "setup" then
         setMark(false)
         showChecklist(true)
     else
-        print("/chartracker setup: show the setup window, and stop treating this character as a bank alt")
-        print("/chartracker help: list these commands")
+        print("/capture setup: show the setup window, and stop treating this character as a bank alt")
+        print("/capture help: list these commands")
     end
 end

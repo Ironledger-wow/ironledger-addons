@@ -540,7 +540,7 @@ local function createWindow()
     local frame = CreateFrame("Frame", "Ironledger_WalkFrame", UIParent, "ButtonFrameTemplate")
     frame:SetSize(338, 250)
     -- the title is the template's own TitleContainer.TitleText (PortraitFrameMixin has no SetTitle)
-    frame.TitleContainer.TitleText:SetText("Capture Walk")
+    frame.TitleContainer.TitleText:SetText("Ironledger Walk")
     frame:SetPortraitToAsset("Interface\\Icons\\INV_Misc_Note_01")
     -- no button bar: the Inset runs to the frame's bottom edge
     ButtonFrameTemplate_HideButtonBar(frame)
@@ -582,8 +582,8 @@ end
 
 window = createWindow()
 
-SLASH_CAPTUREWALK1 = "/walk"
-SlashCmdList["CAPTUREWALK"] = toggleWindow
+SLASH_IRONLEDGER_WALK1 = "/walk"
+SlashCmdList["IRONLEDGER_WALK"] = toggleWindow
 
 -- ── Minimap button (ADR 0639 D6: LibMinimapButton-1.0 owns the placement and the drag) ──
 local mapButton = LibStub("LibMinimapButton-1.0"):New("Ironledger_WalkMinimapButton", {
@@ -593,7 +593,7 @@ local mapButton = LibStub("LibMinimapButton-1.0"):New("Ironledger_WalkMinimapBut
     key = "minimapAngle",
     default = 225,
     tooltip = function()
-        GameTooltip:SetText("Capture Walk")
+        GameTooltip:SetText("Ironledger Walk")
         local any = false
         for _, kind in ipairs(Ironledger_Walk.kinds) do
             local vm = Ironledger_Walk.viewModel(kind.id)
@@ -615,9 +615,9 @@ local mapButton = LibStub("LibMinimapButton-1.0"):New("Ironledger_WalkMinimapBut
 -- 0382 D2), so another addon's ADDON_LOADED may arrive first: the handler waits for its own
 -- name, then unregisters itself, so the saved angle is read and the shell repaired exactly
 -- once. Every kind (Walks.lua registers them) exists by then.
-local capturewalkLoadFrame = CreateFrame("Frame")
-capturewalkLoadFrame:RegisterEvent("ADDON_LOADED")
-capturewalkLoadFrame:SetScript("OnEvent", function(self, _, name)
+local ironledgerWalkLoadFrame = CreateFrame("Frame")
+ironledgerWalkLoadFrame:RegisterEvent("ADDON_LOADED")
+ironledgerWalkLoadFrame:SetScript("OnEvent", function(self, _, name)
     if name ~= "Ironledger_Walk" then return end
     Ironledger_WalkDB = type(Ironledger_WalkDB) == "table" and Ironledger_WalkDB or {}
     if type(Ironledger_WalkDB.minimapAngle) ~= "number" then Ironledger_WalkDB.minimapAngle = 225 end
@@ -653,7 +653,7 @@ loginFrame:SetScript("OnEvent", function(self, _, isInitialLogin, isReloadingUi)
         end
         if #stale > 0 then
             window:Show()
-            print("|cff33ff99Capture Walk:|r not current for this build: " .. table.concat(stale, ", "))
+            print("|cff33ff99Ironledger Walk:|r not current for this build: " .. table.concat(stale, ", "))
         end
     end)
 end)

@@ -949,13 +949,13 @@ end)
 -- on-screen buttons. The `interval` subcommand is removed outright (R1): an
 -- unrecognized subcommand (including the old "interval") falls through to the usage
 -- line, which names `scan` only.
-SLASH_MARKETSCANNER1 = "/marketscanner"
-SlashCmdList["MARKETSCANNER"] = function(msg)
+SLASH_IRONLEDGER_MARKET1 = "/market"
+SlashCmdList["IRONLEDGER_MARKET"] = function(msg)
     msg = msg or ""
     local sub = msg:match("^(%S*)") or ""
     if sub == "scan" then
         Ironledger_Market.RequestScan()
     else
-        say("Ironledger_Market: usage - /marketscanner scan.")
+        say("Ironledger_Market: usage - /market scan.")
     end
 end
