@@ -13,7 +13,6 @@ from __future__ import annotations
 from tests.talent_trait_support import (
     CFG, MEASURED_FP, MEASURED_RANKS, TREE, boot as trait_boot, canonical_trait, fp, warlock_nodes,
     with_ranks)
-from tests.wow_addon_harness import load_addon
 
 T0 = 5000.0                 # the frame clock every spec starts from
 WALL = 2000                 # the wall clock (`time()`) of the login read
@@ -36,14 +35,6 @@ def boot(client: str = "forever", **kw):
     """A booted Forever client with the measured Warlock staged and ready, frame clock at `T0`,
     wall clock at 1000."""
     a = trait_boot(client=client, **kw)
-    a.set_gettime(T0)
-    a.set_time(1000)
-    return a
-
-
-def boot_era(**kw):
-    """A booted Classic Era client (the legacy talent arm), frame clock at `T0`."""
-    a = load_addon(client="classic_era", **kw)
     a.set_gettime(T0)
     a.set_time(1000)
     return a
