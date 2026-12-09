@@ -191,8 +191,8 @@ def load_client_profile(name: str) -> dict:
     id, the `GetBuildInfo()` tuple, max level, default faction, and the set of API
     namespaces/functions that client build defines (`api`).
 
-    `FileNotFoundError` for an unknown name (no silent "start as a copy of Era"
-    placeholder — D7 is explicit that a placeholder profile is a test that passes for
+    `FileNotFoundError` for an unknown name (no silent "start as a copy of another
+    profile" placeholder — D7 is explicit that a placeholder profile is a test that passes for
     the wrong reason). `ValueError` when a required scalar key
     (measured/project_id/build/max_level/faction) is missing. A missing `"api"` key
     means `[]` (a client build asserting no togglable namespace/function at all),
@@ -256,11 +256,10 @@ MOCK = {
     inRaid = false,
     groupNum = 0,
     units = {},          -- unit token -> {guid, name, class, level}
-    talentTabs = {},     -- { {id, name, spent, talents={ {name, rank, max, tier, col}, … }}, … }
     money = 0,
     -- Spell learning + trainer spend (ADR 0113). All empty/nil by default, so existing
     -- specs (which never set them) are unaffected — purely additive.
-    spells = {},           -- spellID -> {name, rank}  (legacy GetSpellInfo multi-return source)
+    spells = {},           -- spellID -> {name}  (C_Spell.GetSpellName's registry, set_spell)
     trainerServices = {},  -- trainer service index -> service name (GetTrainerServiceInfo)
     -- Resting location (ADR 0097 / 0112). All nil by default so currentLocation() yields
     -- all-nil exactly as the pre-0112 harness did — existing session/dungeon specs (which
@@ -288,36 +287,9 @@ MOCK = {
     currentQuestID = nil,    -- GetQuestID() — the quest whose reward is being chosen
     questChoiceLink = {},    -- choiceIndex -> item link (GetQuestItemLink("choice", idx))
     -- Consumable-use ledger (ADR 0122). The bag model the at-login/BAG_UPDATE_DELAYED
-    -- spellId→itemId cache is scanned from, the item→use-spell / item→name lookups that
-    -- cache is keyed by. All empty/nil by default so every pre-0122 spec (which never stocks a bag
-    -- or fires a cast) is byte-for-byte unaffected — purely additive.
+    -- spellId→itemId cache is scanned from. Empty by default so every pre-0122 spec (which never
+    -- stocks a bag or fires a cast) is byte-for-byte unaffected — purely additive.
     bags = {},         -- bag(0..4) -> { size = N, slots = { [slot] = {itemID, stackCount, hyperlink} } }
-    itemSpells = {},   -- itemID -> { id = spellID, name = spellName }  (GetItemSpell reverse lookup)
-    itemNames = {},    -- itemID -> itemName                            (GetItemInfo first return)
-    -- itemID -> item link (GetItemInfo 2nd return, ADR 0260). nil (unset) models an item
-    -- link uncached at capture time (D2/R7) — extending GetItemInfo to a 2nd return is
-    -- purely additive: every pre-0260 caller reads only the first return and is unaffected.
-    itemLinks = {},
-    -- Crafting reagent-consumption capture (ADR 0121). The open TradeSkill (Profession)
-    -- or Craft (legacy Enchanting) frame the UNIT_SPELLCAST_SUCCEEDED craft handler reads
-    -- its SELECTED recipe from at cast time. BOTH default to nil (closed), so every pre-0121
-    -- spec — none of which opens a craft frame — is byte-for-byte unaffected: all the
-    -- Get{TradeSkill,Craft}* getters below return nil while their frame is closed, exactly
-    -- as the live client does with no frame open. The addon's own recipe-list capture (ADR
-    -- 0038, snapshotLegacyTradeSkill/snapshotLegacyCraft) stays a no-op because its guards
-    -- (GetNumTradeSkills / GetNumTradeSkills / GetNumCrafts / GetCraftInfo) are LEFT
-    -- UNDEFINED here — we mock only the SELECTION + PRODUCT + REAGENT reads the craft
-    -- event needs, not the recipe enumeration.
-    -- Shape: { profession=, selection=i, recipes = { [i] = {
-    --            productLink=, productQty=, reagents = { {link=, req=}, … } } } }
-    tradeskill = nil,  -- TradeSkill (Profession) frame model (primary path)
-    craft = nil,       -- Craft frame model (Classic Enchanting fallback path)
-    -- Skill-line model (ADR 0116). Ordered flat list mirroring the WoW skill window:
-    -- localized HEADERS ("Professions" / "Secondary Skills") each followed by their skill
-    -- rows. Empty by default so GetNumSkillLines() == 0 — the pre-0116 login-cascade no-op
-    -- every existing spec relies on. Populated via MOCK_SET_SKILL; read via the skill-line
-    -- getters below (GetNumSkillLines / GetSkillLineInfo / ExpandSkillHeader). Purely additive.
-    skillLines = {},
     -- Known flight points (ADR 0127, flight-points half). The taxi-map node list the
     -- addon reads on TAXIMAP_OPENED via NumTaxiNodes()/TaxiNodeName(i)/TaxiNodeGetType(i).
     -- An ordered array of { name = <node name>, type = <"CURRENT"/"REACHABLE"/"NONE"> },
@@ -419,14 +391,6 @@ function MOCK_SET_RAID(b) MOCK.inRaid = b and true or false end
 function MOCK_SET_PET(guid, name)
     MOCK.units["pet"] = { guid = guid, name = name }
 end
-function MOCK_ADD_TALENT_TAB(name, spent, id)
-    MOCK.talentTabs[#MOCK.talentTabs + 1] = { id = id, name = name, spent = spent or 0, talents = {} }
-end
-function MOCK_ADD_TALENT(tabIdx, name, rank, max, tier, col)
-    local tab = MOCK.talentTabs[tabIdx]
-    tab.talents[#tab.talents + 1] = { name = name, rank = rank, max = max, tier = tier, col = col }
-end
-function MOCK_CLEAR_TALENTS() MOCK.talentTabs = {} end
 -- Set the player's resting location (ADR 0097 / 0112). Pass nil x/y/mapid to model an
 -- in-instance ding (zone/subzone readable, coords nil — gotcha 2).
 function MOCK_SET_LOCATION(zone, sub, x, y, mapid)
@@ -505,10 +469,10 @@ function GetTargetTradeMoney()
     if s.err then error("GetTargetTradeMoney (mock trade error)", 0) end
     return s.copper
 end
--- Register a spell so legacy GetSpellInfo(id) resolves it (name, rank). C_Spell is left
--- undefined for spells so the addon's resolver falls through to the legacy multi-return.
-function MOCK_SET_SPELL(id, name, rank)
-    MOCK.spells[id] = { name = name, rank = rank }
+-- Register a spell's name so `C_Spell.GetSpellName(id)` answers it (after the trait / Legacy
+-- node models; see the C_Spell.GetSpellName layer below).
+function MOCK_SET_SPELL(id, name)
+    MOCK.spells[id] = { name = name }
 end
 -- Register a trainer service so GetTrainerServiceInfo(index) returns its name.
 function MOCK_SET_TRAINER_SERVICE(index, name)
@@ -552,88 +516,6 @@ end
 function MOCK_CLEAR_BAG_ITEM(bag, slot)
     local b = MOCK.bags[bag]
     if b then b.slots[slot] = nil end
-end
--- Register an item's use-spell so GetItemSpell(itemID) -> (spellName, spellID) — the
--- reverse lookup that distinguishes an item-use cast from a regular spell cast (a cache
--- miss). An item with no registered use-spell models a non-usable item.
-function MOCK_SET_ITEM_SPELL(itemID, spellID, spellName)
-    MOCK.itemSpells[itemID] = { id = spellID, name = spellName }
-end
--- Register an item's display name so GetItemInfo(itemID) returns it (the itemName stamped
--- onto each ["consumables"] entry at cast time).
-function MOCK_SET_ITEM_NAME(itemID, name) MOCK.itemNames[itemID] = name end
-
--- Crafting-frame setters (ADR 0121). ------------------------------------------
--- Open a TradeSkill (Profession) frame: profession name + SELECTED recipe index.
--- selection may be nil to model an open-but-nothing-selected frame (the getter then
--- returns nil, which the craft handler treats as "no selection" → skip).
-function MOCK_OPEN_TRADESKILL(profession, selection)
-    MOCK.tradeskill = { profession = profession, selection = selection, recipes = {} }
-end
-function MOCK_CLOSE_TRADESKILL() MOCK.tradeskill = nil end
--- Register recipe `i`'s product: its item link + number made (the first GetTradeSkillNumMade
--- return / min). Reagents are added separately (in slot order) via MOCK_TRADESKILL_REAGENT.
-function MOCK_TRADESKILL_RECIPE(i, productLink, productQty)
-    MOCK.tradeskill.recipes[i] = { productLink = productLink, productQty = productQty, reagents = {} }
-end
--- Append reagent slot to recipe `i`: item link + required count (reqCount). Order is the
--- slot order the addon iterates GetTradeSkillReagentInfo(i, j) over.
-function MOCK_TRADESKILL_REAGENT(i, link, req)
-    local r = MOCK.tradeskill.recipes[i].reagents
-    r[#r + 1] = { link = link, req = req }
-end
--- Parallel Craft (legacy Enchanting) frame setters.
-function MOCK_OPEN_CRAFT(profession, selection)
-    MOCK.craft = { profession = profession, selection = selection, recipes = {} }
-end
-function MOCK_CLOSE_CRAFT() MOCK.craft = nil end
--- `spellId`/`name` (ADR 0269 D4) are the recipe's OWN fields — the values
--- `GetCraftItemLink` below synthesizes its enchant link from at call time. `productLink`
--- is kept only as a legacy fallback for `GetCraftInfo`'s display-name read when no `name`
--- is given (pre-0269 fixtures pass `product_name` only); it is NEVER read by
--- `GetCraftItemLink` (D4: the mock must not be satisfiable from a product id).
-function MOCK_CRAFT_RECIPE(i, productLink, productQty, spellId, name)
-    MOCK.craft.recipes[i] = { productLink = productLink, productQty = productQty,
-                              reagents = {}, spellId = spellId, name = name }
-end
-function MOCK_CRAFT_REAGENT(i, link, req)
-    local r = MOCK.craft.recipes[i].reagents
-    r[#r + 1] = { link = link, req = req }
-end
-
--- Skill-line setters (ADR 0116). ---------------------------------------------
--- Upsert one skill row (keyed by name) under a localized header, creating the header on
--- first use. Call again with a higher rank to model a ding the SKILL_LINES_CHANGED diff
--- (the safety-net path) must detect. Order within a header is irrelevant to the addon
--- (snapshotSkills groups by the header it last walked past). MOCK_CLEAR_SKILLS resets.
-function MOCK_SET_SKILL(header, name, rank, max)
-    local hi = nil
-    for i = 1, #MOCK.skillLines do
-        local ln = MOCK.skillLines[i]
-        if ln.isHeader and ln.name == header then hi = i; break end
-    end
-    if not hi then
-        MOCK.skillLines[#MOCK.skillLines + 1] = { name = header, isHeader = true, isExpanded = true }
-        hi = #MOCK.skillLines
-    end
-    for i = hi + 1, #MOCK.skillLines do
-        local ln = MOCK.skillLines[i]
-        if ln.isHeader then break end
-        if ln.name == name then ln.rank = rank; ln.max = max; return end
-    end
-    table.insert(MOCK.skillLines, hi + 1,
-        { name = name, isHeader = false, isExpanded = false, rank = rank, max = max })
-end
-function MOCK_CLEAR_SKILLS() MOCK.skillLines = {} end
--- Collapse a header (ADR 0169): flip an existing header's isExpanded to false so its child
--- rows are HIDDEN from GetNumSkillLines/GetSkillLineInfo (the faithful skill-window behavior
--- the live client exposes) until the addon's walk calls ExpandSkillHeader. Set the header's
--- lines with MOCK_SET_SKILL first, then collapse it. A no-op if the header doesn't exist.
-function MOCK_COLLAPSE_HEADER(header)
-    for i = 1, #MOCK.skillLines do
-        local ln = MOCK.skillLines[i]
-        if ln.isHeader and ln.name == header then ln.isExpanded = false; return end
-    end
 end
 
 -- Flight-point / taxi-node setters (ADR 0127). --------------------------------
@@ -844,25 +726,6 @@ end
 -- `UnitSex(unit) -> 1 unknown | 2 male | 3 female`; nil here when the unit has none staged.
 function UnitSex(u) local x = MOCK.units[u]; return (x and x.sex or nil) end
 
-function GetNumTalentTabs() return #MOCK.talentTabs end
-function GetTalentTabInfo(t)
-    local tab = MOCK.talentTabs[t]; if not tab then return end
-    -- WoW Classic Era (Anniversary, 4.4.0+ API) authoritative return order:
-    --   id, name, description, icon, pointsSpent, background, previewPointsSpent, isUnlocked
-    -- `id` defaults to the tab index when a test doesn't set it, but specs deliberately
-    -- set id ≠ name to expose addons that grab the wrong return slot.
-    local id = tab.id or t
-    return id, tab.name, "", "icon", tab.spent or 0, "bg", 0, true
-end
-function GetNumTalents(t)
-    local tab = MOCK.talentTabs[t]; return tab and #tab.talents or 0
-end
-function GetTalentInfo(t, i)
-    local tab = MOCK.talentTabs[t]; if not tab then return end
-    local tal = tab.talents[i]; if not tal then return end
-    return tal.name, "icon", tal.tier, tal.col, tal.rank, tal.max
-end
-
 -- harmless stubs so teardown paths (PLAYER_LOGOUT → appendMoney/appendSession) don't error
 function GetMoney()
     if MOCK.moneySecret then return MOCK.SECRET_VALUE end
@@ -989,38 +852,15 @@ function GetRestState()
     return state, (state == 1 and "Rested" or "Normal"), 2
 end
 
--- Spell + trainer API the spell-learn / trainer-spend facets read (ADR 0113). --
--- Legacy GetSpellInfo(id): the addon's resolver tries C_Spell.GetSpellInfo first, then
--- falls through to this legacy multi-return (name first, rank second). We deliberately
--- DO NOT define C_Spell.GetSpellInfo, so the resolver exercises the legacy fall-through.
-function GetSpellInfo(id)
-    local s = MOCK.spells[id]
-    if not s then return nil end
-    -- name, rank, icon, castTime, minRange, maxRange, spellId (legacy Classic order)
-    return s.name, s.rank, "icon", 0, 0, 0, id
-end
--- ADR 0260 ground truth (Era 1.15.9, verified in-game 2026-07-24): GetSpellInfo's OWN rank
--- return is ALWAYS nil live (e.g. `GetSpellInfo(5187)` -> `("Healing Touch", nil, …)`); the
--- rank TEXT ("Rank 3") comes from this SEPARATE call. Deliberately independent of
--- MOCK.spells[id].rank (which the legacy GetSpellInfo mock above still serves unchanged,
--- for the ADR 0113 spell-learn facet's own, separately-verified resolver contract) — keyed
--- by its own table so a spec can stage the two sources to DIFFERENT values.
-MOCK.spellSubtext = {}
-function GetSpellSubtext(id) return MOCK.spellSubtext[id] end
-function MOCK_SET_SPELL_SUBTEXT(id, rank) MOCK.spellSubtext[id] = rank end
-
--- ── C_Spell / C_Item modern arms (ADR 0334 D3, harness addition 4) ───────────
--- ONE shared modern lookup surface for BOTH the spell-learn resolver and the
--- action-bar slot entry (D3: neither call site keeps its own inline copy). Modern is
--- preferred wherever it exists; Era measures BOTH arms present (dual-arm), Forever
--- measures ONLY the modern arm (`GetSpellInfo`/`GetSpellSubtext`/`GetItemInfo` all nil
--- there — see `_TOGGLABLE_API` below, which now gates the legacy globals too).
+-- ── C_Spell / C_Item lookups (ADR 0334 D3, harness addition 4) ──────────────
+-- ONE shared lookup surface for BOTH the spell-learn resolver and the action-bar slot
+-- entry (D3: neither call site keeps its own inline copy). Forever has only these
+-- namespaced accessors (the bare `GetSpellInfo`/`GetSpellSubtext`/`GetItemInfo` globals are
+-- measured nil there, and the harness does not define them).
 -- `C_Spell.GetSpellInfo(id)` answers a TABLE (`.name`/`.iconID`/`.spellID`), never a
 -- multi-return, exactly like the real modern accessor; a cache miss returns nil.
 MOCK.spellModern = {}          -- id -> { name = , iconID =  }
-MOCK.spellSubtextModern = {}   -- id -> rank text, kept SEPARATE from the legacy table
-                                -- above so a spec can stage the two arms to DIFFERENT
-                                -- values and prove which one answered (D3).
+MOCK.spellSubtextModern = {}   -- id -> rank text
 MOCK.itemModern = {}           -- id -> { name = , link =  }
 C_Spell = {
     GetSpellInfo = function(id)
@@ -1032,10 +872,9 @@ C_Spell = {
 }
 function MOCK_SET_SPELL_MODERN(id, name, iconID) MOCK.spellModern[id] = { name = name, iconID = iconID } end
 function MOCK_SET_SPELL_SUBTEXT_MODERN(id, rank) MOCK.spellSubtextModern[id] = rank end
--- `C_Item.GetItemInfo(id)` answers the SAME positional shape (name, link, ...) the
--- legacy global does, from a namespace, per D3 — only the first two are modelled
--- (nothing downstream of D3's `itemInfoByID` reads a third).
--- ADR 0323 harness addition 4: the FULL legacy positional shape (name, link, rarity,
+-- `C_Item.GetItemInfo(id)` answers the positional shape (name, link, ...); a row staged
+-- through `set_item_info_modern` models only the first two.
+-- ADR 0323 harness addition 4: the FULL positional shape (name, link, rarity,
 -- level, minLevel, type, subType, stackCount, equipLoc, icon, sellPrice, classID,
 -- subClassID), keyed by whatever `C_Item.GetItemInfo` was actually called with (an
 -- item id OR a link string -- Ironledger_Market calls it by link). Checked FIRST so a
@@ -1072,9 +911,8 @@ function MOCK_CLEAR_ITEM_INFO_FULL(key) MOCK.itemInfoFull[key] = nil end
 -- positional returns, in the measured order; a refusal (the server throttle) produces
 -- NO event of any kind, so this models only the REQUEST half as a call-recording
 -- counter -- a spec drives the "was it answered" half itself by choosing whether to
--- `FIRE("REPLICATE_ITEM_LIST_UPDATE")` afterward. Absent on every `classic_era*`
--- profile (via `_TOGGLABLE_API` below, mirroring every other togglable namespace),
--- present on `forever.json`.
+-- `FIRE("REPLICATE_ITEM_LIST_UPDATE")` afterward. Togglable via `_TOGGLABLE_API` below,
+-- mirroring every other togglable namespace; present on `forever.json`.
 MOCK.replicateCalls = 0
 MOCK.getNumReplicateItemsCalls = 0   -- ADR 0323 R2: proves an unrequested answer is
                                       -- never even READ (no GetNumReplicateItems call)
@@ -1123,8 +961,7 @@ function MOCK_GET_REPLICATE_ITEM_INFO_CALL_COUNT() return MOCK.getReplicateItemI
 -- Added onto the SAME `C_AuctionHouse` table defined above (ADR 0323 harness addition
 -- 2) -- whole-namespace togglable via `_TOGGLABLE_API`'s existing "C_AuctionHouse"
 -- entry, so every field below is present together on a client whose profile lists
--- "C_AuctionHouse" (Forever) and absent together on one that doesn't (every
--- `classic_era*` profile). Shapes pinned against
+-- "C_AuctionHouse" (Forever) and absent together on one that doesn't. Shapes pinned against
 -- `tests/client_profiles/measurements/forever_beta_1.60.1.70291_auction_shapes.json`
 -- (search results, owned rows, time-left bands) and
 -- `forever_beta_1.60.1.69913_ledger_pass.json` (`auction.commodity_purchase`,
@@ -1335,7 +1172,7 @@ end
 -- ── Item tooltip capture (ADR 0345 harness addition) ─────────────────────────
 -- C_Item.RequestLoadItemDataByID / C_Item.IsItemDataCachedByID / C_TooltipInfo.GetItemByID
 -- are the three APIs the item-tooltip walk facet needs (0345 D2), each measured present on
--- the Forever beta and absent on Classic Era (existence-gated per 0321 D1) -- so all three
+-- the Forever beta (existence-gated per 0321 D1) -- so all three
 -- are dotted _TOGGLABLE_API entries below, nilled off C_Item/C_TooltipInfo individually on
 -- any profile that omits them, never a whole-namespace toggle (C_Item.GetItemInfo, ADR
 -- 0334, must stay independently controllable on the SAME namespace table).
@@ -1648,8 +1485,7 @@ LOOT_ITEM_PUSHED_SELF  = "You receive item: %s."
 -- Quest API the ["quests"] capture reads (ADR 0096 / 0160). The login capture reads the
 -- lifetime completed-quest SET SYNCHRONOUSLY via the MODERN core
 -- C_QuestLog.GetAllCompletedQuestIDs() (an array of ids). Legacy GetQuestsCompleted is
--- intentionally LEFT UNDEFINED so the modern path is the one under test, mirroring the live
--- Era 1.15 client. GetQuestID/GetQuestItemLink/GetQuestReward feed the reward-choice hook
+-- intentionally LEFT UNDEFINED so the modern path is the one under test. GetQuestID/GetQuestItemLink/GetQuestReward feed the reward-choice hook
 -- the addon installs at FILE-LOAD time (so GetQuestReward must exist before the addon
 -- loads — the prelude runs first). These are bare globals, exactly as the live client
 -- exposes them.
@@ -1658,32 +1494,27 @@ function GetQuestID() return MOCK.currentQuestID end
 function GetQuestItemLink(which, idx) return MOCK.questChoiceLink[idx] end
 function GetQuestReward(choiceIndex) end   -- base fn so the addon's hooksecurefunc post-hook wraps it
 
--- Active quest-log walk (ADR 0211; API VERIFIED IN-GAME — see the ADR amendment). Classic
--- Era 1.15 exposes the ENUMERATION + title/status through the LEGACY GLOBAL functions
--- GetNumQuestLogEntries()/GetQuestLogTitle(i) — NOT C_QuestLog (only GetQuestObjectives was
--- modernized). The original mock modeled C_QuestLog.GetNumQuestLogEntries/GetInfo/IsComplete/
--- IsFailed, which the real client LACKS, so the suite passed against an API that doesn't exist.
--- MOCK.questLog is an ORDERED ARRAY mirroring the entries GetNumQuestLogEntries()/
--- GetQuestLogTitle(i) enumerate: a HEADER entry {isHeader=true, title=<zone label>}; a real
+-- Active quest-log walk (ADRs 0211, 0350): the C_QuestLog enumeration (GetNumQuestLogEntries /
+-- GetInfo / IsComplete / IsFailed / GetQuestObjectives), measured on Forever.
+-- MOCK.questLog is an ORDERED ARRAY mirroring the entries C_QuestLog.GetNumQuestLogEntries()/
+-- GetInfo(i) enumerate: a HEADER entry {isHeader=true, title=<zone label>}; a real
 -- QUEST entry {isHeader=false, questID=, title=, level=, frequency=, complete=, failed=,
 -- objectives={ {text=,type=,numFulfilled=,numRequired=, finished=}, … }}; or the bare value
--- `false` for an UNREADABLE slot (GetQuestLogTitle(i) returns nil — the "nil mid-walk"
--- resilience case). `false` (not nil) keeps the slot inside the `#` sequence so
--- GetNumQuestLogEntries() still counts it, exactly like a real unreadable index.
+-- `false` for an UNREADABLE slot (GetInfo(i) returns nil — the "nil mid-walk" resilience
+-- case). `false` (not nil) keeps the slot inside the `#` sequence so the entry count still
+-- includes it, exactly like a real unreadable index.
 -- MOCK.questLogObjErrors[questID]=true makes GetQuestObjectives(questID) error() (the inner-
 -- pcall-degrades-one-quest case). MOCK.questLogApiAbsent, toggled via
--- MOCK_SET_QUESTLOG_API_ABSENT, NILS OUT the walk surface (the two globals + GetQuestObjectives)
--- entirely (not "return nil") so the addon's up-front guard sees a client build that lacks the
--- API, per ADR 0211's up-front-guard contract. `GetAllCompletedQuestIDs` above is left
--- untouched. All empty/false by default, so pre-0211 specs (none of which touch questlog) are
--- byte-for-byte unaffected.
+-- MOCK_SET_QUESTLOG_API_ABSENT, NILS OUT the walk surface entirely (not "return nil") so the
+-- addon's up-front guard sees a client build that lacks the API, per ADR 0211's up-front-guard
+-- contract. `GetAllCompletedQuestIDs` above is left untouched. All empty/false by default, so
+-- pre-0211 specs (none of which touch questlog) are byte-for-byte unaffected.
 MOCK.questLog = {}
 MOCK.questLogObjErrors = {}
 MOCK.questLogApiAbsent = false
--- ADR 0350 D5: ONE staged log serves BOTH arms. A header entry is {isHeader, title,
--- isCollapsed}; a quest entry may also carry isTask/isHidden/isBounty/isCollapsed
--- (namespace-only flags the legacy arm ignores), `infoOverrides` (merged into the
--- namespace GetInfo table) and `infoDeletes` (keys removed from it). Status faults:
+-- ADR 0350 D5: a header entry is {isHeader, title, isCollapsed}; a quest entry may also
+-- carry isTask/isHidden/isBounty/isCollapsed, `infoOverrides` (merged into the
+-- GetInfo table) and `infoDeletes` (keys removed from it). Status faults:
 -- questLogStatusErr[questID][which] makes C_QuestLog.IsComplete/IsFailed error;
 -- questLogStatusRaw[questID][complete|failed] = {v=<lua value>} overrides the answer.
 -- questLogCount overrides the namespace count read; questLogEnumErr is a GetInfo index
@@ -1701,35 +1532,22 @@ local function _QL_findQuest(questID)
     end
     return nil
 end
--- Frequency (test-author friendly name, or a raw int passed through) -> each arm's own
--- numbering: Era's legacy GetQuestLogTitle is 1/2/3; the namespace Enum.QuestFrequency is
--- 0-based (Default=0, Daily=1, Weekly=2, ResetByScheduler=3).
-local _QL_FREQ_TO_INT = { default = 1, daily = 2, weekly = 3 }
+-- Frequency (test-author friendly name, or a raw int passed through) -> the client's
+-- 0-based Enum.QuestFrequency (Default=0, Daily=1, Weekly=2, ResetByScheduler=3).
 local _QL_FREQ_NS_INT = { default = 0, daily = 1, weekly = 2, resetbyscheduler = 3 }
 local function _QL_freq(map, f)
     if type(f) == "number" then return f end
     if f == nil then return nil end
     return map[f]
 end
-local function _QL_GetNumQuestLogEntries()
-    -- Classic Era GLOBAL: (numEntries, numQuests). numEntries counts headers + unreadable
-    -- slots (the whole array); numQuests counts real quests only.
+local function _QL_counts()
+    -- (numEntries, numQuests): numEntries counts headers + unreadable slots (the whole
+    -- array); numQuests counts real quests only.
     local nq = 0
     for _, e in ipairs(MOCK.questLog) do
         if e ~= false and not e.isHeader then nq = nq + 1 end
     end
     return #MOCK.questLog, nq
-end
-local function _QL_GetQuestLogTitle(i)
-    -- Classic Era GLOBAL, POSITIONAL return (verified in-game, ADR 0211 amendment):
-    --   title, level, suggestedGroup, isHeader, isCollapsed, isComplete, frequency, questID
-    -- isComplete: 1 complete / -1 failed / nil in-progress. frequency: 1/2/3 int.
-    local e = MOCK.questLog[i]
-    if e == nil or e == false then return nil end            -- unreadable slot -> nil
-    if e.isHeader then return e.title, nil, nil, true, false end
-    local isComplete = (e.complete and 1) or (e.failed and -1) or nil
-    return e.title, e.level, nil, false, false, isComplete,
-           _QL_freq(_QL_FREQ_TO_INT, e.frequency), e.questID
 end
 local function _QL_NS_GetNumQuestLogEntries()
     if MOCK.questLogEnumErr == "count" then
@@ -1740,12 +1558,12 @@ local function _QL_NS_GetNumQuestLogEntries()
         if c.nilCount then return nil end
         local second = c.second
         if second == nil then
-            local _, nq = _QL_GetNumQuestLogEntries()
+            local _, nq = _QL_counts()
             second = nq
         end
         return c.first, second
     end
-    return _QL_GetNumQuestLogEntries()
+    return _QL_counts()
 end
 local function _QL_NS_GetInfo(i)
     if MOCK.questLogEnumErr == i then
@@ -1793,11 +1611,8 @@ local function _QL_GetQuestObjectives(questID)
     local e = _QL_findQuest(questID)
     return (e and e.objectives) or {}
 end
--- BOTH arms are defined here; MOCK_APPLY_API_PROFILE (ADR 0321 D6, ADR 0350 D5) nils
--- whichever arm the booted client profile does not list. Era lists the two legacy globals,
--- Forever lists the four C_QuestLog names; GetQuestObjectives is defined on both, always.
-GetNumQuestLogEntries = _QL_GetNumQuestLogEntries
-GetQuestLogTitle      = _QL_GetQuestLogTitle
+-- The four C_QuestLog names are togglable (ADR 0321 D6, ADR 0350 D5: MOCK_APPLY_API_PROFILE
+-- nils any the booted profile does not list); GetQuestObjectives is always defined.
 C_QuestLog.GetNumQuestLogEntries = _QL_NS_GetNumQuestLogEntries
 C_QuestLog.GetInfo       = _QL_NS_GetInfo
 C_QuestLog.IsComplete    = _QL_NS_IsComplete
@@ -1811,21 +1626,13 @@ C_QuestLog.ExpandQuestHeader = _QL_toggleSpy
 C_QuestLog.CollapseQuestHeader = _QL_toggleSpy
 
 local _QL_API_NAMES = {
-    { nil, "GetNumQuestLogEntries" }, { nil, "GetQuestLogTitle" },
     { "C_QuestLog", "GetNumQuestLogEntries" }, { "C_QuestLog", "GetInfo" },
     { "C_QuestLog", "IsComplete" }, { "C_QuestLog", "IsFailed" },
     { "C_QuestLog", "GetQuestObjectives" },
 }
-local function _QL_apiGet(ns, field)
-    if ns then return _G[ns] and _G[ns][field] end
-    return _G[field]
-end
+local function _QL_apiGet(ns, field) return _G[ns] and _G[ns][field] end
 local function _QL_apiSet(ns, field, v)
-    if ns then
-        if _G[ns] then _G[ns][field] = v end
-    else
-        _G[field] = v
-    end
+    if _G[ns] then _G[ns][field] = v end
 end
 
 function MOCK_CLEAR_QUEST_LOG() MOCK.questLog = {} end
@@ -1871,9 +1678,9 @@ end
 function MOCK_SET_QUEST_ENUM_ERROR(index)
     if index == nil then MOCK.questLogEnumErr = "count" else MOCK.questLogEnumErr = index end
 end
--- "Quest-log API absent" (ADR 0350 D5): removes BOTH arms' accessors plus GetQuestObjectives;
--- restore puts back ONLY what the booted profile (and any later drop_api) left defined,
--- recorded at the moment of removal, so a Forever boot never grows the Era globals.
+-- "Quest-log API absent" (ADR 0350 D5): removes the C_QuestLog walk accessors plus
+-- GetQuestObjectives; restore puts back ONLY what the booted profile (and any later drop_api)
+-- left defined, recorded at the moment of removal.
 function MOCK_SET_QUESTLOG_API_ABSENT(b)
     MOCK.questLogApiAbsent = b and true or false
     if MOCK.questLogApiAbsent then
@@ -1896,66 +1703,13 @@ function MOCK_SET_QUESTLOG_API_ABSENT(b)
     end
 end
 
--- Login-cascade no-op stubs (ADR 0096 / 0160). PLAYER_LOGIN seeds EVERY readable section
--- (skills, bags, gear, …) before it reaches captureQuestsCompleted at the tail. These three
--- globals — absent from the pre-0160 harness, whose specs never fired PLAYER_LOGIN — let the
--- real login() driver run END-TO-END with the unrelated skills/bags/gear captures harmlessly
--- no-opping (0 skill lines, 0 container slots, no equipped links) so the quest capture
--- actually executes. captureReputation is pcall-guarded and captureTalents/appendMoney
--- already have mocks, so no further stubs are needed. Purely additive: no existing spec
--- fires PLAYER_LOGIN, so defining these changes nothing for them.
--- Skill-line reads (ADR 0116, collapsed-header model added by ADR 0169). MOCK.skillLines
--- defaults to empty, so GetNumSkillLines() returns 0 — the pre-0116 login-cascade no-op (0
--- skill lines). The skill window enumerates only VISIBLE rows: a header is always visible,
--- but a child row is hidden while its owning header is COLLAPSED (isExpanded == false), exactly
--- as the live client hides it — so the addon MUST ExpandSkillHeader before it can read the
--- children. `_visibleSkillLines()` computes that visible projection from the flat model, and
--- the getters index into it (headers default expanded, so a spec that never collapses one sees
--- the full list unchanged — pre-0169 skill/skill-event specs are byte-for-byte unaffected).
--- GetSkillLineInfo mirrors the live Classic multi-return the addon's snapshotSkills unpacks:
--- name, isHeader, isExpanded, rank(=skillRank), _, _, maxRank (slots 4 and 7). ExpandSkillHeader
--- expands the header at the given VISIBLE index (or ALL headers when index 0, the expand-all
--- convention), un-hiding its children on the next read.
-local function _visibleSkillLines()
-    local vis, shown = {}, true
-    for i = 1, #MOCK.skillLines do
-        local ln = MOCK.skillLines[i]
-        if ln.isHeader then
-            shown = (ln.isExpanded ~= false)
-            vis[#vis + 1] = ln
-        elseif shown then
-            vis[#vis + 1] = ln
-        end
-    end
-    return vis
-end
-function GetNumSkillLines() return #_visibleSkillLines() end
-function GetSkillLineInfo(i)
-    local ln = _visibleSkillLines()[i]
-    if not ln then return end
-    return ln.name, ln.isHeader or false, ln.isExpanded, ln.rank, 0, 0, ln.max
-end
-function ExpandSkillHeader(i)
-    if i == 0 then
-        for _, ln in ipairs(MOCK.skillLines) do
-            if ln.isHeader then ln.isExpanded = true end
-        end
-        return
-    end
-    local ln = _visibleSkillLines()[i]
-    if ln and ln.isHeader then ln.isExpanded = true end
-end
-
--- ── modern skill-line model: C_SkillInfo (ADR 0331 D3) ───────────────────────
--- A SEPARATE flat model from the legacy MOCK.skillLines above (its own staging API —
--- `set_modern_skill_line`/`clear_modern_skills` — so a spec can stage BOTH arms at once
--- to prove precedence, the "modern preferred over legacy" test). Each row is the
+-- ── skill-line model: C_SkillInfo (ADR 0331 D3) ─────────────────────────────
+-- A flat model staged through `set_modern_skill_line`/`clear_modern_skills`. Each row is the
 -- MEASURED C_SkillInfo.GetSkillLineInfo(index) struct shape verbatim: skillID, name,
--- isHeader, isCollapsed, rank, maxRank, parentSkillLineID, skillLineCategoryID. Visible
--- rows are computed the SAME way as the legacy model above (a collapsed header hides its
--- children until C_SkillInfo.ExpandSkillHeader(index) — a VISIBLE LIST INDEX, per the
--- ADR's own citation of the client's SkillsFrame.lua `luaIndex` convention), so the
--- addon's modern arm must expand-then-read exactly like the legacy walk.
+-- isHeader, isCollapsed, rank, maxRank, parentSkillLineID, skillLineCategoryID. The skill
+-- window enumerates only VISIBLE rows: a collapsed header hides its children until
+-- C_SkillInfo.ExpandSkillHeader(index) — a VISIBLE LIST INDEX, per the ADR's own citation of
+-- the client's SkillsFrame.lua `luaIndex` convention — so the addon must expand-then-read.
 MOCK.modernSkillLines = {}
 function MOCK_CLEAR_MODERN_SKILLS() MOCK.modernSkillLines = {} end
 function MOCK_ADD_MODERN_SKILL_LINE(skillID, name, rank, maxRank, categoryID,
@@ -2160,7 +1914,7 @@ Enum = { BagIndex = {}, EditModeSystem = {},
          TooltipDataType = { Item = 0, Spell = 1, Unit = 2 },
          -- ADR 0491 H1: the client's tooltip line-type enum. SellPrice = 11 is the measured
          -- value (the "Sell Price:" line's type); existence-gated per profile like
-         -- TooltipDataType (absent on Era).
+         -- TooltipDataType.
          TooltipDataLineType = { SellPrice = 11 } }
 NUM_TOTAL_EQUIPPED_BAG_SLOTS = nil
 -- `Enum.AuctionHouseTimeLeftBand` (ADR 0323 harness addition 3) is deliberately NOT
@@ -2219,23 +1973,14 @@ function MOCK_SET_BAG_SIZE(bag, size)
     if not MOCK.bags[bag] then MOCK.bags[bag] = { size = size, slots = {} } end
     MOCK.bags[bag].size = size
 end
--- Consumable-use lookups (ADR 0122). GetItemSpell(itemID) is the reverse lookup mapping a
--- usable item to its cast spell — (spellName, spellID) for a registered item, nil for a
--- non-usable one (a cache miss). GetItemInfo(itemID) returns the item's display name as its
--- first value (the itemName stamped on each use entry). Both nil/empty by default.
--- ADR 0352 H1: per-arm failure staging (itemID -> true makes that arm RAISE) and the MODERN arm
--- `C_Item.GetItemSpell(itemID)` -> (spellName, spellID), the same order as the legacy global.
--- Backed by its own table so a spec can stage the two arms to DIFFERENT spells.
+-- Consumable-use lookup (ADRs 0122, 0352 H1): `C_Item.GetItemSpell(itemID)` is the reverse
+-- lookup mapping a usable item to its cast spell — (spellName, spellID) for a registered item,
+-- nil for a non-usable one (a cache miss). Empty by default; an itemID in
+-- MOCK.itemSpellFail makes it RAISE.
 MOCK.itemSpellsModern = {}   -- itemID -> { id = spellID, name = spellName }
-MOCK.itemSpellFail = { modern = {}, legacy = {} }
-function GetItemSpell(itemID)
-    if MOCK.itemSpellFail.legacy[itemID] then error("GetItemSpell failed") end
-    local s = MOCK.itemSpells[itemID]
-    if not s then return nil end
-    return s.name, s.id   -- (spellName, spellID) — Classic return order
-end
+MOCK.itemSpellFail = {}
 C_Item.GetItemSpell = function(itemID)
-    if MOCK.itemSpellFail.modern[itemID] then error("C_Item.GetItemSpell failed") end
+    if MOCK.itemSpellFail[itemID] then error("C_Item.GetItemSpell failed") end
     local s = MOCK.itemSpellsModern[itemID]
     if not s then return nil end
     return s.name, s.id
@@ -2243,13 +1988,9 @@ end
 function MOCK_SET_ITEM_SPELL_MODERN(itemID, spellID, spellName)
     MOCK.itemSpellsModern[itemID] = { id = spellID, name = spellName }
 end
--- ADR 0352 H2: make one arm ("modern" | "legacy") answer NOTHING for an item, or RAISE for it.
-function MOCK_CLEAR_ITEM_SPELL(itemID, arm)
-    if arm == "modern" then MOCK.itemSpellsModern[itemID] = nil else MOCK.itemSpells[itemID] = nil end
-end
-function MOCK_SET_ITEM_SPELL_FAIL(itemID, arm)
-    MOCK.itemSpellFail[arm][itemID] = true
-end
+-- ADR 0352 H2: make the lookup answer NOTHING for an item, or RAISE for it.
+function MOCK_CLEAR_ITEM_SPELL(itemID) MOCK.itemSpellsModern[itemID] = nil end
+function MOCK_SET_ITEM_SPELL_FAIL(itemID) MOCK.itemSpellFail[itemID] = true end
 -- ADR 0352 H4: pure bag-state mutators (NO event fired; the spec fires BAG_UPDATE_DELAYED).
 function MOCK_SET_BAG_COUNT(bag, slot, count) MOCK.bags[bag].slots[slot].stackCount = count end
 function MOCK_CLEAR_BAG_SLOT(bag, slot) MOCK.bags[bag].slots[slot] = nil end   -- size kept
@@ -2331,10 +2072,6 @@ function MOCK_CLEAR_INBOX_MONEY(mailIndex)
     m.money = 0
     return paid
 end
--- ADR 0260: 2nd return is the item's full link (nil while uncached — R7 no-fabrication).
-function GetItemInfo(itemID) return MOCK.itemNames[itemID], MOCK.itemLinks[itemID] end
-function MOCK_SET_ITEM_LINK(itemID, link) MOCK.itemLinks[itemID] = link end
-
 -- ── vendor ledger surface (ADR 0337 harness additions) ───────────────────────────────────
 -- Measured on the Forever beta (forever_beta_1.60.1.69913_ledger_pass.json `vendor`):
 -- BuyMerchantItem(index, qty), GetMerchantItemID(index), C_MerchantFrame.GetItemInfo(index) ->
@@ -2345,7 +2082,7 @@ function MOCK_SET_ITEM_LINK(itemID, link) MOCK.itemLinks[itemID] = link end
 -- money: a spec drives set_money + player_money itself. Every accessor read is counted.
 MOCK.merchant = {}
 MOCK.buyback = {}
-MOCK.sellPrice = {}        -- itemID -> the 11th GetItemInfo return (nil = uncached)
+MOCK.sellPrice = {}        -- itemID -> the 11th C_Item.GetItemInfo return (nil = uncached)
 MOCK.numJunk = 0
 MOCK.vendorReads = 0
 MOCK.vendorErr = false
@@ -2393,16 +2130,8 @@ C_MerchantFrame = {
     GetNumJunkItems = function() _vendorRead("C_MerchantFrame.GetNumJunkItems"); return MOCK.numJunk end,
 }
 C_Container.UseContainerItem = function(bag, slot, ...) MOCK.useCalls = MOCK.useCalls + 1 end
--- The sell price rides the 11th return of BOTH item-info arms; the first two returns stay
--- whatever the arm already answered. Reads are counted (a vendor-ledger spec diffs the counter).
-local _baseGetItemInfo = GetItemInfo
-function GetItemInfo(itemID)
-    MOCK.vendorReads = MOCK.vendorReads + 1
-    local sp = MOCK.sellPrice[itemID]
-    if sp == nil then return _baseGetItemInfo(itemID) end
-    local name, link = _baseGetItemInfo(itemID)
-    return name, link, nil, nil, nil, nil, nil, nil, nil, nil, sp
-end
+-- The sell price rides the 11th return of C_Item.GetItemInfo; the first two returns stay
+-- whatever it already answered. Reads are counted (a vendor-ledger spec diffs the counter).
 local _baseCItemGetItemInfo = C_Item.GetItemInfo
 C_Item.GetItemInfo = function(id)
     MOCK.vendorReads = MOCK.vendorReads + 1
@@ -2413,7 +2142,7 @@ C_Item.GetItemInfo = function(id)
 end
 
 -- ── item facts (ADR 0412 harness addition) ─────────────────────────────────────────────────
--- `C_Item.GetItemInfo` / `GetItemInfo` answer the 12 positional returns for an id a spec staged
+-- `C_Item.GetItemInfo` answers the 12 positional returns for an id a spec staged
 -- through `set_item_facts`: name, link, rarity, itemLevel, itemMinLevel, itemType, itemSubType,
 -- itemStackCount, itemEquipLoc, itemTexture, sellPrice, classID. The slots the walk must NOT read
 -- carry decoy values (rarity 55, texture 77, classID 66) so an off-by-one read shows. A nil fact
@@ -2432,20 +2161,13 @@ local function _factsRow(id)
 end
 local function _factsName(id)
     local meta = MOCK.itemMeta and MOCK.itemMeta[id]
-    return (meta and meta.name) or MOCK.itemNames[id]
-end
-local _prevGetItemInfo = GetItemInfo
-function GetItemInfo(id)
-    local f = _factsRow(id)
-    if not f then return _prevGetItemInfo(id) end
-    return _factsName(id), MOCK.itemLinks[id], 55, f.itemLevel, f.minLevel, "DecoyType",
-           "DecoySubType", f.stack, "INVTYPE_DECOY", 77, f.sellPrice, 66
+    return meta and meta.name
 end
 local _prevCItemGetItemInfo = C_Item.GetItemInfo
 C_Item.GetItemInfo = function(id)
     local f = _factsRow(id)
     if not f then return _prevCItemGetItemInfo(id) end
-    return _factsName(id), MOCK.itemLinks[id], 55, f.itemLevel, f.minLevel, "DecoyType",
+    return _factsName(id), nil, 55, f.itemLevel, f.minLevel, "DecoyType",
            "DecoySubType", f.stack, "INVTYPE_DECOY", 77, f.sellPrice, 66
 end
 
@@ -2648,7 +2370,7 @@ function MOCK_LOOT_ERR(name, flag) MOCK.lootErr[name] = flag and true or nil end
 -- ADR 0430 (rolled loot slot): GetLootRollItemLink(rollID), the roll's item link. Staged per roll
 -- id from Python (`Addon.start_loot_roll`); nil for an unstaged id. A staged value may be a
 -- string, nil, MOCK.SECRET_VALUE, or the sentinel "__error__" (the call raises). Togglable
--- (`absent_api=("GetLootRollItemLink",)`); Forever lists it, Era does not.
+-- (`absent_api=("GetLootRollItemLink",)`); Forever lists it.
 MOCK.rollLinks = {}
 function MOCK_ROLL_ITEM(rollID, link) MOCK.rollLinks[rollID] = link end
 function GetLootRollItemLink(rollID)
@@ -2657,137 +2379,10 @@ function GetLootRollItemLink(rollID)
     return v
 end
 
--- Crafting-frame reads the UNIT_SPELLCAST_SUCCEEDED craft handler queries (ADR 0121).
--- All return nil while the corresponding frame is closed (MOCK.tradeskill / MOCK.craft
--- nil), so a cast with no craft frame open reads no product → the handler skips. The
--- reagent name is parsed out of the reagent link ([Name]) so it matches what the ingest
--- resolves. GetTradeSkillReagentInfo returns (name, texture, reqCount, playerCount) — the
--- authentic Classic order — and Get*NumMade returns (min, max), the handler using the
--- FIRST return. Only the SELECTION/PRODUCT/REAGENT reads are mocked; the recipe-list
--- enumeration APIs (GetNumTradeSkills/GetTradeSkillInfo/GetNumCrafts/GetCraftInfo) are
--- deliberately UNDEFINED so the ADR 0038 recipe capture stays a no-op (no regression).
-local function _linkName(link)
-    return link and link:match("|h%[(.-)%]|h") or nil
-end
-function GetTradeSkillLine()
-    return MOCK.tradeskill and MOCK.tradeskill.profession or nil
-end
-function GetTradeSkillSelectionIndex()
-    return MOCK.tradeskill and MOCK.tradeskill.selection or nil
-end
-function GetTradeSkillItemLink(i)
-    local ts = MOCK.tradeskill; if not ts then return nil end
-    local r = ts.recipes[i]; return r and r.productLink or nil
-end
-function GetTradeSkillNumMade(i)
-    local ts = MOCK.tradeskill; if not ts then return nil end
-    local r = ts.recipes[i]; if not r then return nil end
-    local q = r.productQty or 1
-    return q, q   -- (minMade, maxMade) — handler reads the first return
-end
-function GetTradeSkillNumReagents(i)
-    local ts = MOCK.tradeskill; if not ts then return nil end
-    local r = ts.recipes[i]; if not r then return nil end
-    return #r.reagents
-end
-function GetTradeSkillReagentInfo(i, j)
-    local ts = MOCK.tradeskill; if not ts then return nil end
-    local r = ts.recipes[i]; if not r then return nil end
-    local g = r.reagents[j]; if not g then return nil end
-    return _linkName(g.link), "texture", g.req, 99   -- name, texture, reqCount, playerCount
-end
-function GetTradeSkillReagentItemLink(i, j)
-    local ts = MOCK.tradeskill; if not ts then return nil end
-    local r = ts.recipes[i]; if not r then return nil end
-    local g = r.reagents[j]; return g and g.link or nil
-end
-function GetCraftDisplaySkillLine()
-    return MOCK.craft and MOCK.craft.profession or nil
-end
-function GetCraftSelectionIndex()
-    return MOCK.craft and MOCK.craft.selection or nil
-end
--- ADR 0269 D4: synthesize an ENCHANT link from the recipe's OWN spellId/name at call
--- time — never return a stored item-link (today's pre-0269 behaviour, `r.productLink`
--- verbatim). This mirrors the live probe (2026-08-04): every Craft-frame entry, including
--- the four that genuinely create items, answers an `|Henchant:<spell>|h[<name>]|h` link,
--- which the addon's `itemIdFromLink` (matches `|Hitem:` only) can never parse. No spec can
--- hand this mock a `|Hitem:` link — `product_id` has no bearing on what this returns.
-function GetCraftItemLink(i)
-    local cf = MOCK.craft; if not cf then return nil end
-    local r = cf.recipes[i]; if not r then return nil end
-    return "|Henchant:" .. tostring(r.spellId or 0) .. "|h[" .. (r.name or "") .. "]|h"
-end
--- ADR 0269 D4 point 3: DEFINED (not absent), returns nil for every index — matching the
--- live probe's finding that the API exists but answers nil to addon callers. The counter
--- is a call-count SPY (D4 point 4): because the return is unconditionally nil, no
--- return-value assertion could ever detect a future re-introduced
--- `... or spellIdFromLink(GetCraftRecipeLink(i))` fallback (D1: the call must be DELETED,
--- not kept as a dead fallback) — only counting invocations can.
-MOCK.craftRecipeLinkCalls = 0
-function GetCraftRecipeLink(i)
-    MOCK.craftRecipeLinkCalls = MOCK.craftRecipeLinkCalls + 1
-    return nil
-end
-function GetCraftNumMade(i)
-    local cf = MOCK.craft; if not cf then return nil end
-    local r = cf.recipes[i]; if not r then return nil end
-    return r.productQty or 1
-end
-function GetCraftNumReagents(i)
-    local cf = MOCK.craft; if not cf then return nil end
-    local r = cf.recipes[i]; if not r then return nil end
-    return #r.reagents
-end
-function GetCraftReagentInfo(i, j)
-    local cf = MOCK.craft; if not cf then return nil end
-    local r = cf.recipes[i]; if not r then return nil end
-    local g = r.reagents[j]; if not g then return nil end
-    return _linkName(g.link), "texture", g.req, 99   -- name, texture, reqCount, playerCount
-end
-function GetCraftReagentItemLink(i, j)
-    local cf = MOCK.craft; if not cf then return nil end
-    local r = cf.recipes[i]; if not r then return nil end
-    local g = r.reagents[j]; return g and g.link or nil
-end
-
--- Recipe-ENUMERATION surfaces (ADR 0038 captureRecipes / ADR 0268 D4 guard-symmetry).
--- Distinct from the SELECTION+product/reagent reads the craft-event handler (ADR 0121/
--- 0268 D1) uses on the SAME MOCK.tradeskill/MOCK.craft tables above — these additional
--- getters expose the FULL recipe list each frame's captureRecipes() enumeration walks.
--- Reusing the existing recipe tables means `open_tradeskill()`/`open_craft()` (already
--- used to drive the craft-event tests) also drive these enumeration reads, with no new
--- Python-side recipe-staging method needed. Recipe *names* are recovered from each
--- recipe's product link (`_linkName`), matching what `_load_recipes` encodes there.
-function GetNumTradeSkills()
-    local ts = MOCK.tradeskill; if not ts then return 0 end
-    return #ts.recipes
-end
-function GetTradeSkillInfo(i)
-    local ts = MOCK.tradeskill; if not ts then return nil end
-    local r = ts.recipes[i]; if not r then return nil end
-    return _linkName(r.productLink) or "Recipe", nil   -- name, skillType (never "header")
-end
-function GetNumCrafts()
-    local cf = MOCK.craft; if not cf then return 0 end
-    return #cf.recipes
-end
-function GetCraftInfo(i)
-    local cf = MOCK.craft; if not cf then return nil end
-    local r = cf.recipes[i]; if not r then return nil end
-    -- ADR 0269: prefer the recipe's own `name` (set whenever `product_id` is absent, i.e.
-    -- a pure enchant with no product link to recover a name from); falls back to the
-    -- product-link-derived name for pre-0269 fixtures that only set `product_id`.
-    return r.name or _linkName(r.productLink) or "Recipe", "texture", nil   -- name, subText, craftType
-end
-
--- Unified C_TradeSkillUI recipe-ENUMERATION path (ADR 0038 modern path; ADR 0268 D4
--- guard target). A SEPARATE mock table (MOCK.tradeSkillUI) from the legacy
--- GetTradeSkillLine()/MOCK.tradeskill model above, so a spec can stage the modern path
--- without disturbing the legacy SELECTION/product mocks the craft-event tests use.
--- GetRecipeItemLink is deliberately left undefined (existence-guarded in the addon), so
--- a captured recipe's `item` defaults to 0 — minimal fidelity, sufficient for the D4
--- guard-symmetry property this mock exists to test.
+-- C_TradeSkillUI recipe-ENUMERATION path (ADR 0038; ADR 0268 D4 guard target), staged in
+-- MOCK.tradeSkillUI. GetRecipeItemLink is deliberately left undefined (existence-guarded in
+-- the addon), so a captured recipe's `item` defaults to 0 — minimal fidelity, sufficient for
+-- the D4 guard-symmetry property this mock exists to test.
 -- {id, learned, name, professionId?} — `professionId` models the recipe's OWNING
 -- profession (ADR 0331 D3 amendment: `C_TradeSkillUI.IsRecipeInSkillLine`'s truth
 -- source); omitted (nil), a recipe is treated as owned by whichever profession is
@@ -2872,11 +2467,6 @@ C_TradeSkillUI = {
         if staged == MOCK_NIL_ANSWER then return nil end
         if staged ~= nil then return staged end
         return _nonRecipeProfessionInfo()
-    end,
-    GetTradeSkillLine = function()
-        local t = MOCK.tradeSkillUI
-        if not t then return nil, nil end
-        return nil, t.profession   -- (id, name) — the addon reads only the 2nd return
     end,
     GetAllRecipeIDs = function()
         local t = MOCK.tradeSkillUI
@@ -3890,43 +3480,21 @@ function MOCK_CLEAR_PETITION() MOCK.petition = nil end
 function MOCK_SET_PETITION_ARITY(n) MOCK.petitionArity = n end
 -- Models a client build lacking the petition-read API entirely: nils GetPetitionInfo,
 -- the accessor the PETITION_SHOW handler depends on (mirrors MOCK_SET_QUESTLOG_API_ABSENT
--- / set_pvp_api_absent -- nil the global outright, not "return nil").
+-- -- nil the global outright, not "return nil").
 function MOCK_PETITION_API_ABSENT() GetPetitionInfo = nil end
 
 -- ── PvP record: honor kills, rank standing, battlegrounds (ADR 0124) ─────────
 -- Purely ADDITIVE. Every field defaults to empty/absent so pre-0124 specs (which never
 -- touch PvP) are byte-for-byte unaffected: no PvP event is registered by the pre-0124
--- addon, so a FIRE of one is a no-op, and the getters below just sit unused. The
--- green-phase PvP capture must read the REAL Era honor globals defined here.
---   * MOCK.pvpApiAbsent = true makes the CORE rank reads (UnitPVPRank / GetPVPRankInfo)
---     ERROR, so the addon's pcall guard fails and the standing snapshot is skipped
---     WITHOUT clobbering any prior snapshot (ADR 0124 pcall-guard requirement).
+-- addon, so a FIRE of one is a no-op, and the getters below just sit unused.
 --   * MOCK.bg is nil until a scoreboard is staged, so GetBattlefieldWinner() returns nil
 --     (BG not ended / no BG) — the mid-BG / no-op read.
 MOCK.pvp = {
-    rank = 0, rankName = nil, rankProgress = 0,
-    honorThisWeek = 0, honorLastWeek = 0, honorCurrency = 0,
+    rank = 0, honorThisWeek = 0, honorLastWeek = 0,
     kills = 0, killsToday = 0, killsYesterday = 0,
 }
-MOCK.pvpApiAbsent = false
 MOCK.bg = nil   -- {map, winner(0/1/nil), objectives, honorEarned, kills, deaths, healingDone, damageDone}
 
--- Setters (called from Python). Any nil arg leaves that standing field at its default.
-function MOCK_SET_PVP_STANDING(rank, rankName, rankProgress, honorThisWeek,
-                              honorLastWeek, honorCurrency, kills, killsToday,
-                              killsYesterday)
-    local p = MOCK.pvp
-    if rank ~= nil then p.rank = rank end
-    if rankName ~= nil then p.rankName = rankName end
-    if rankProgress ~= nil then p.rankProgress = rankProgress end
-    if honorThisWeek ~= nil then p.honorThisWeek = honorThisWeek end
-    if honorLastWeek ~= nil then p.honorLastWeek = honorLastWeek end
-    if honorCurrency ~= nil then p.honorCurrency = honorCurrency end
-    if kills ~= nil then p.kills = kills end
-    if killsToday ~= nil then p.killsToday = killsToday end
-    if killsYesterday ~= nil then p.killsYesterday = killsYesterday end
-end
-function MOCK_SET_PVP_API_ABSENT(b) MOCK.pvpApiAbsent = b and true or false end
 function MOCK_SET_BG_SCORE(map, winner, objectives, honorEarned, kills, deaths,
                           healingDone, damageDone)
     MOCK.bg = { map = map, winner = winner, objectives = objectives or 0,
@@ -3935,29 +3503,13 @@ function MOCK_SET_BG_SCORE(map, winner, objectives, honorEarned, kills, deaths,
 end
 function MOCK_CLEAR_BG() MOCK.bg = nil end
 
--- Real Era honor globals the standing snapshot reads (ADR 0124). The two CORE rank reads
--- ERROR when MOCK.pvpApiAbsent is set, so the addon's pcall guard fails → skip. The rest
--- source from MOCK.pvp. Return positions are the harness-pinned contract (see interface
--- spec); the green-phase addon must read through these slots:
---   UnitPVPRank("player")  -> rank
---   GetPVPRankInfo(rank)   -> (rankName, rankNumber)
---   GetPVPRankProgress()   -> rankProgress (0..1)
---   GetHonorCurrency()     -> honorCurrency
+-- The honor tallies (ADR 0124), sourced from MOCK.pvp. Return positions are the
+-- harness-pinned contract (see interface spec):
 --   GetPVPThisWeekStats()  -> (killsThisWeek, honorThisWeek)
 --   GetPVPLastWeekStats()  -> (killsLastWeek, honorLastWeek, standing)
 --   GetPVPSessionStats()   -> (killsToday,    honorToday)
 --   GetPVPYesterdayStats() -> (killsYesterday, dishonorable, honorYesterday)
 --   GetPVPLifetimeStats()  -> (kills,          dishonorable, highestRank)
-function UnitPVPRank(unit)
-    if MOCK.pvpApiAbsent then error("UnitPVPRank unavailable on this client") end
-    return MOCK.pvp.rank
-end
-function GetPVPRankInfo(rank, unit)
-    if MOCK.pvpApiAbsent then error("GetPVPRankInfo unavailable on this client") end
-    return MOCK.pvp.rankName, rank
-end
-function GetPVPRankProgress() return MOCK.pvp.rankProgress end
-function GetHonorCurrency() return MOCK.pvp.honorCurrency end
 function GetPVPThisWeekStats()  return MOCK.pvp.kills, MOCK.pvp.honorThisWeek end
 function GetPVPLastWeekStats()  return MOCK.pvp.kills, MOCK.pvp.honorLastWeek, MOCK.pvp.rank end
 -- ADR 0357 harness addition: a staged override per tally accessor (`lifetime`/`today`/
@@ -4034,7 +3586,7 @@ MOCK.SECRET_VALUE = setmetatable({ __secret__ = true }, {
 -- `issecretvalue(v)` (ADR 0332 D1): true iff `v` IS the sentinel above. A bare global,
 -- like `WOW_PROJECT_ID` -- present here unconditionally, then toggled off per client
 -- profile via `_TOGGLABLE_API`/`MOCK_APPLY_API_PROFILE` below, so a profile that omits
--- "issecretvalue" from its `api` list (every classic_era* profile) correctly nils it
+-- "issecretvalue" from its `api` list (`all_absent`) correctly nils it
 -- back out, modelling a client with no secret-value system at all.
 function issecretvalue(v) return v == MOCK.SECRET_VALUE end
 
@@ -4073,8 +3625,8 @@ function MOCK_SET_BIND_LOCATION(v, raises) MOCK.bind = v; MOCK.bindRaises = rais
 -- table whose `repairCost` is the staged value (absent when none is staged, as measured for an
 -- item with nothing to repair). `GetInventoryAlertStatus(index)` -> 0/1/2 over the eleven alert
 -- slots; `C_GameRules.IsGameRuleActive(Enum.GameRule.RepairArmorDisabled)` -> MOCK.repairDisabled.
--- `GetInventoryItemID(unit, slot)` reads the equipped link. All are plain definitions, so an
--- Era profile has them too and `absent_api=` removes any one.
+-- `GetInventoryItemID(unit, slot)` reads the equipped link. All are plain definitions, so
+-- every profile has them and `absent_api=` removes any one.
 MOCK.durab = {}
 MOCK.durabLoaded = true
 MOCK.durabReads = 0
@@ -4169,11 +3721,11 @@ end
 -- Purely ADDITIVE otherwise. Every field defaults to a non-zero value (see
 -- `_STAT_DEFAULTS`/`_SCHOOL_STAT_DEFAULTS` below) so a bare `set_stats()` + trigger +
 -- `flush_timers()` writes a COMPLETE snapshot. The green-phase stat-sheet capture
--- must read the REAL Era stat APIs defined here; because it is DEBOUNCED (ADR 0126),
+-- reads the stat APIs defined here; because it is DEBOUNCED (ADR 0126),
 -- a spec arms the snapshot with a trigger (PLAYER_EQUIPMENT_CHANGED / UNIT_STATS /
 -- COMBAT_RATING_UPDATE / PLAYER_LOGIN) then delivers the one-shot timer via FLUSH_TIMERS().
 --
--- Multi-return APIs (UnitStat/UnitAttackPower/UnitArmor/UnitDefense) answer DISTINCT values
+-- Multi-return APIs (UnitStat/UnitAttackPower/UnitArmor/UnitDefenseSkill) answer DISTINCT values
 -- per slot, so reading the wrong one FAILS a spec (GitHub #28). They used to mirror one value
 -- into every slot, which made the base-vs-effective choice unwriteable as a test and is how
 -- `armor` shipped understated for two months across ADRs 0126 and 0300 (#24).
@@ -4217,8 +3769,7 @@ MOCK.stats = {
     },
 }
 -- Accessor names (or "Name(school)" for the two per-school ones, ADR 0300 R4) mapped
--- to true make that accessor ERROR — the pcall-skip path (mirrors MOCK.pvpApiAbsent's
--- UnitPVPRank error pattern, MOCK_SET_PVP_API_ABSENT precedent).
+-- to true make that accessor ERROR — the pcall-skip path.
 MOCK.statApiAbsent = {}
 -- Accessor names (same keying as MOCK.statApiAbsent — bare name or "Name(school)")
 -- mapped to true make that accessor return MOCK.SECRET_VALUE in place of EVERY
@@ -4242,7 +3793,7 @@ function MOCK_CLEAR_STAT_API_ABSENT(name) MOCK.statApiAbsent[name] = nil end
 function MOCK_SET_STAT_SECRET(name) MOCK.statSecret[name] = true end
 function MOCK_CLEAR_STAT_SECRET(name) MOCK.statSecret[name] = nil end
 
--- Real Era stat APIs the snapshot reads (ADR 0126/0300 "Implementation impact"). Return
+-- The stat APIs the snapshot reads (ADR 0126/0300 "Implementation impact"). Return
 -- positions are the harness-pinned contract (see the interface spec); the green-phase
 -- reads through them. Each now checks MOCK.statSecret FIRST (ADR 0332 D4): a secreted
 -- accessor's CALL still succeeds (unlike statApiAbsent, which errors) — it just answers
@@ -4347,17 +3898,10 @@ function GetSpellCritChance(school)    -- Era 1.15.9 base client: spell crit % f
     return s and s.critPct or 0
 end
 
--- base, modifier — the displayed defense is their SUM, so the base is derived back off it.
-function UnitDefense(unit)
-    if MOCK.statSecret["UnitDefense"] then
-        return MOCK.SECRET_VALUE, MOCK.SECRET_VALUE
-    end
-    if MOCK.statApiAbsent["UnitDefense"] then error("UnitDefense unavailable on this client") end
-    return MOCK.stats.defense - MOCK.stats.defenseModifier, MOCK.stats.defenseModifier
-end
 -- ADR 0415: Forever's defense accessor (skill rank, gear modifier; measured 53,0 / 53,1 in the
--- ledger pass `defense_skill`); absent on Era (1.15.9 facet pass). `MOCK.stats.defenseSkillAnswer`
--- is an optional raw override ({nil, 0} / {53}) for the non-number-answer specs.
+-- ledger pass `defense_skill`); the displayed defense is their SUM, so the rank is derived back
+-- off it. `MOCK.stats.defenseSkillAnswer` is an optional raw override ({nil, 0} / {53}) for the
+-- non-number-answer specs.
 function UnitDefenseSkill(unit)
     if MOCK.statSecret["UnitDefenseSkill"] then return MOCK.SECRET_VALUE, MOCK.SECRET_VALUE end
     if MOCK.statApiAbsent["UnitDefenseSkill"] then error("UnitDefenseSkill unavailable on this client") end
@@ -5265,9 +4809,9 @@ end
 -- `layoutsKeyPresent=false` models a flat table with NO `layouts` key at all (distinct
 -- from an explicit empty `{}`, which IS present -- zero layouts is a captured state,
 -- D4). `apiAbsent` nils the WHOLE `C_EditMode` global (existence-guard path, mirrors
--- `MOCK_SET_QUESTLOG_API_ABSENT`/`MOCK_SET_PVP_API_ABSENT`); `apiError` makes
--- `GetLayouts()` error() while `C_EditMode` itself stays defined (pcall-guard path,
--- mirrors `MOCK.pvpApiAbsent`'s `UnitPVPRank` error pattern) — the two are deliberately
+-- `MOCK_SET_QUESTLOG_API_ABSENT`); `apiError` makes
+-- `GetLayouts()` error() while `C_EditMode` itself stays defined (pcall-guard path) — the
+-- two are deliberately
 -- distinct failure modes. `readCallCount` lets a spec assert the "never polled" contract.
 MOCK.editMode = { activeLayout = nil, layouts = {}, layoutsKeyPresent = true,
                   apiAbsent = false, apiError = false, readCallCount = 0, active = false }
@@ -5477,8 +5021,8 @@ end
 -- ── Legacy System mock (ADR 0375 harness addition, red-phase #1) ────────────────
 -- `Constants.LegacyConsts` / `C_Traits` / `C_MajorFactions` are the three surfaces ADR
 -- 0375's capture gates on (D1) and reads (D2/D3/D4); all three are whole-namespace
--- togglable below (`_TOGGLABLE_API`), ABSENT by construction on every `classic_era*`
--- profile and PRESENT on `forever` (forever.json's own `api` list). Achievement/Legacy
+-- togglable below (`_TOGGLABLE_API`) and PRESENT on `forever` (forever.json's own `api`
+-- list). Achievement/Legacy
 -- Challenges enumeration (`GetCategoryList` and its siblings) is a generic, un-gated
 -- Blizzard API that exists on every client (achievements predate Legacy), so those bare
 -- globals stay UNCONDITIONAL here, exactly like `C_Timer`/`print`.
@@ -5565,8 +5109,7 @@ end
 
 -- ── PvP rank points (ADR 0357 harness addition) ───────────────────────────────
 -- The Forever rank system, measured in forever_beta_1.60.1.70291_pvp_probe.json. All of it is
--- existence-gated through `_TOGGLABLE_API` below (present on `forever`, absent on every
--- `classic_era*` profile). `C_MajorFactions.GetMajorFactionProgressionInfo` answers a staged
+-- existence-gated through `_TOGGLABLE_API` below (present on `forever`). `C_MajorFactions.GetMajorFactionProgressionInfo` answers a staged
 -- table ONLY for faction 2800 (nil for any other id); unstaged it answers nil.
 MOCK.rankPoints = nil      -- nil | table | "raise"
 MOCK.arenaSeason = 1       -- value | "raise"
@@ -5813,7 +5356,7 @@ end
 -- `C_DeathRecap.GetRecapEvents(...)` answers the staged recap, NEWEST FIRST, as a fresh copy per
 -- call: MOCK.recap.mode is "list" (answers MOCK.recap.entries), "nil" (answers nothing) or "error"
 -- (raises). Every call's arguments are recorded. Existence-gated through `_TOGGLABLE_API`, so a
--- profile without `C_DeathRecap` in its `api` has the namespace nilled (Era), and `present_api`
+-- profile without `C_DeathRecap` in its `api` has the namespace nilled, and `present_api`
 -- puts it back.
 MOCK.recap = { mode = "list", entries = {}, calls = {} }
 C_DeathRecap = {
@@ -6158,7 +5701,7 @@ end
 -- absent; a field may be the secret sentinel), or NOTHING for an id never staged (measured:
 -- it answers exactly the client's own nine). Every call is recorded in MOCK.currency.calls (the
 -- id asked, in order); an id marked `raises` errors. Existence-gated through `_TOGGLABLE_API`:
--- present on `forever`, absent on every `classic_era*` profile.
+-- present on `forever`.
 MOCK.currency = { info = {}, raises = {}, calls = {} }
 C_CurrencyInfo = C_CurrencyInfo or {}
 C_CurrencyInfo.GetCurrencyInfo = function(id)
@@ -6177,7 +5720,7 @@ function MOCK_CURRENCY_RESET_CALLS() MOCK.currency.calls = {} end
 -- are the matching roll-info TABLE (LootHistoryDocumentation.lua:154-156), and a staged value equal
 -- to the sentinel string below reads as MOCK.SECRET_VALUE. `GetInfoForEncounter` answers nil for an
 -- encounter with no staged drop unless it was named explicitly (a `false` entry answers nil too).
--- Existence-gated through `_TOGGLABLE_API`: present on `forever`, absent on every `classic_era*`.
+-- Existence-gated through `_TOGGLABLE_API`: present on `forever`.
 MOCK.lh = { drops = {}, encounters = {}, nowMs = nil, raises = {}, calls = {} }
 local LH_SECRET = "<<secret>>"
 local function lh_val(v) if v == LH_SECRET then return MOCK.SECRET_VALUE end return v end
@@ -6268,142 +5811,104 @@ local _TOGGLABLE_API = {
     "C_Reputation.GetFactionDataByIndex", "C_Reputation.ExpandAllFactionHeaders",
     "C_QuestLog.GetAllCompletedQuestIDs", "C_Spell.GetSpellInfo", "C_TradeSkillUI",
     "GetAuctionItemInfo", "GetNumAuctionItems", "QueryAuctionItems", "PlaceAuctionBid",
-    "GetTradeSkillInfo", "GetCraftInfo", "WOW_PROJECT_ID", "GetBuildInfo",
-    -- ADR 0331 D3/D4/D5: the accessors measured absent on the Forever beta client.
-    -- "C_SkillInfo" is NAMESPACE-LEVEL (absent means the bare global is nil, mirroring
-    -- "C_TradeSkillUI" above) — its own methods are never toggled individually.
-    "GetNumSkillLines", "GetSkillLineInfo", "ExpandSkillHeader", "GetTradeSkillLine",
-    "CombatLogGetCurrentEventInfo", "C_TradeSkillUI.GetTradeSkillLine",
-    "C_TradeSkillUI.GetBaseProfessionInfo", "C_SkillInfo",
-    -- ADR 0331 D2: measured absent on Forever alongside the rest of this family
-    -- (forever_beta_1.60.1.69913.json's `exists` map) — the consumable-use cache's
-    -- own reverse-lookup accessors.
-    "GetItemSpell", "GetItemInfo",
+    "WOW_PROJECT_ID", "GetBuildInfo",
+    -- ADR 0331 D3/D4/D5. "C_SkillInfo" is NAMESPACE-LEVEL (absent means the bare global is
+    -- nil, mirroring "C_TradeSkillUI" above) — its own methods are never toggled individually.
+    "CombatLogGetCurrentEventInfo", "C_TradeSkillUI.GetBaseProfessionInfo", "C_SkillInfo",
     -- ADR 0331 D3 amendment: measured PRESENT on Forever (the `C_TradeSkillUI` namespace
-    -- list in forever_beta_1.60.1.69913.json), unmeasured on Era — the harness-derived
-    -- Era profiles simply don't list it, so it's absent there by construction.
+    -- list in forever_beta_1.60.1.69913.json).
     "C_TradeSkillUI.IsRecipeInSkillLine",
     -- ADR 0443 D1: measured PRESENT on Forever (forever_beta_1.60.1.69913.json's
-    -- `C_TradeSkillUI` namespace list), absent on every Era-family profile.
+    -- `C_TradeSkillUI` namespace list).
     "C_TradeSkillUI.IsTradeSkillLinked", "C_TradeSkillUI.IsTradeSkillGuild",
     "C_TradeSkillUI.IsNPCCrafting",
-    -- ADR 0332 D1/D4: measured PRESENT on the Forever beta (ADR 0332 Context); the
-    -- Classic Era client has no secret-value system at all, so every classic_era*
-    -- profile simply omits it, leaving it nil there by construction (D1's own rule:
-    -- detection is by existence).
+    -- ADR 0332 D1/D4: measured PRESENT on the Forever beta (ADR 0332 Context); detection
+    -- is by existence.
     "issecretvalue",
-    -- GitHub #44: measured ABSENT on the Forever beta
-    -- (forever_beta_1.60.1.69913.json's `exists` map: "UnitDefense": "nil", `values`:
-    -- "UnitDefense": "ABSENT") — every classic_era* profile lists it present (measured/
-    -- harness-derived, unchanged from every pre-#44 caller), `forever.json` omits it.
-    "UnitDefense",
     -- ADR 0415: Forever's defense accessor, measured in the ledger pass (`defense_skill`:
-    -- 53,0 / 53,1); ABSENT on Era (1.15.9 facet pass), so only forever.json lists it.
+    -- 53,0 / 53,1).
     "UnitDefenseSkill",
-    -- ADR 0334 D3/D7, harness addition 4: the shared spell/item lookup helper's two
-    -- arms. "C_Spell.GetSpellInfo" is already registered above (ADR 0321-era entry);
-    -- its modern sibling "C_Spell.GetSpellSubtext" and the item-side modern accessor
-    -- join it here. The LEGACY globals "GetSpellInfo"/"GetSpellSubtext" become
-    -- togglable for the FIRST time — previously unconditional bare globals, now
-    -- measured ABSENT on Forever (forever_beta_1.60.1.69913_facet_pass.json's
-    -- `action.exists`) alongside the already-toggled legacy "GetItemInfo" above.
-    "C_Spell.GetSpellSubtext", "C_Item.GetItemInfo", "GetSpellInfo", "GetSpellSubtext",
+    -- ADR 0334 D3/D7, harness addition 4: the shared spell/item lookup helper's accessors
+    -- ("C_Spell.GetSpellInfo" is registered above).
+    "C_Spell.GetSpellSubtext", "C_Item.GetItemInfo",
     -- ADR 0345 D2/harness addition: the three item-tooltip-walk APIs, measured present
-    -- on the Forever beta (forever_beta_1.60.1.69913.json) and absent from every
-    -- classic_era* profile (existence-gated, 0321 D1).
+    -- on the Forever beta (forever_beta_1.60.1.69913.json) (existence-gated, 0321 D1).
     "C_TooltipInfo.GetItemByID", "C_Item.RequestLoadItemDataByID",
     "C_Item.IsItemDataCachedByID",
-    -- ADR 0374: measured present on the Forever beta (forever_beta_1.60.1.69913.json), absent
-    -- from every classic_era* profile.
+    -- ADR 0374: measured present on the Forever beta (forever_beta_1.60.1.69913.json).
     "C_Item.GetItemNameByID", "C_Item.GetItemQualityByID", "C_Item.GetItemIconByID",
-    "C_Item.GetDetailedItemLevelInfo",   -- ADR 0607 H2: present on Forever, absent on Era
+    "C_Item.GetDetailedItemLevelInfo",   -- ADR 0607 H2: present on Forever
     "C_Spell.IsSpellDataCached", "C_Spell.RequestLoadSpellData", "C_TooltipInfo.GetHyperlink",
     -- ADR 0352 H1: measured PRESENT on the Forever beta (forever_beta_1.60.1.70205_capture_probe.json
-    -- `item_spells`), absent on Era (unmeasured, out of scope): the item -> use-spell modern arm.
+    -- `item_spells`): the item -> use-spell modern arm.
     "C_Item.GetItemSpell",
-    -- ADR 0350 D5: the quest-log walk's two arms. Era lists the two legacy globals,
-    -- Forever lists the four C_QuestLog names (each measured; no profile defines an
-    -- accessor its client lacks). C_QuestLog.GetQuestObjectives stays UNCONDITIONAL.
-    "GetNumQuestLogEntries", "GetQuestLogTitle",
+    -- ADR 0350 D5: the quest-log walk, the four C_QuestLog names (each measured on Forever).
+    -- C_QuestLog.GetQuestObjectives stays UNCONDITIONAL.
     "C_QuestLog.GetNumQuestLogEntries", "C_QuestLog.GetInfo",
     "C_QuestLog.IsComplete", "C_QuestLog.IsFailed",
-    -- ADR 0353 harness addition: the accessors a facet's requirement row names that the
-    -- Forever beta lacks (measured: forever_beta_1.60.1.69913.json's `exists` map) and the
-    -- Era client has. Every classic_era* profile lists them present, forever.json omits
-    -- them (so Forever reports the facets and Era reports {}).
-    "GetCraftDisplaySkillLine", "GetNumTalentTabs", "GetTalentTabInfo", "GetTalentInfo",
-    "UnitPVPRank", "GetPVPRankInfo",
     -- ADR 0349 H1: measured PRESENT on the Forever beta (forever_beta_1.60.1.70205_capture_probe.json
-    -- `recipe_id_sweep`), absent on Era (ADR 0269): the id-keyed profession read.
+    -- `recipe_id_sweep`): the id-keyed profession read.
     "C_TradeSkillUI.GetProfessionInfoByRecipeID",
     -- ADR 0351 H11: the cursor-load surface, measured PRESENT on the Forever beta
     -- (forever_beta_1.60.1.70205_capture_probe.json `cursor_event_order`); the legacy
-    -- globals PickupContainerItem/SplitContainerItem are measured ABSENT there. Era
-    -- profiles do not list them (unmeasured and out of scope, ADR 0351 D6).
+    -- globals PickupContainerItem/SplitContainerItem are measured ABSENT there.
     "C_Cursor", "C_Cursor.GetCursorItem", "C_Item.GetStackCount",
     "C_Container.PickupContainerItem", "C_Container.SplitContainerItem",
     "DeleteCursorItem",
     -- ADR 0323 D3/D6 (harness addition 2): the modern replicate-scan surface, measured
-    -- PRESENT on the Forever beta (issue #32) and absent from every `classic_era*`
-    -- profile (unmeasured there; the legacy client has no such namespace at all).
+    -- PRESENT on the Forever beta (issue #32).
     "C_AuctionHouse",
     -- ADR 0336 (loot ledger): the loot-window accessors, measured PRESENT on the Forever beta
-    -- (forever_beta_1.60.1.69913_ledger_pass.json `loot`), unmeasured on Era (out of scope).
+    -- (forever_beta_1.60.1.69913_ledger_pass.json `loot`).
     "GetNumLootItems", "GetLootSlotType", "GetLootSlotInfo", "GetLootSlotLink",
     "GetLootSourceInfo",
     -- ADR 0430: the roll's item link (the group loot frame's own read).
     "GetLootRollItemLink",
     -- ADR 0376: the client's tooltip-data kind enum; measured PRESENT on the Forever beta,
-    -- absent from every classic_era* profile.
+    --.
     "Enum.TooltipDataType",
     -- ADR 0491 H1: the tooltip line-type enum (SellPrice), same gate.
     "Enum.TooltipDataLineType",
     -- ADR 0375 (Legacy System capture, red-phase #1): the three whole-namespace/dotted
     -- surfaces the facet's D1 existence gate (Constants.LegacyConsts AND
     -- C_Traits.GetConfigIDByTreeID) and D3 account reads (C_MajorFactions) depend on.
-    -- Measured present on the Forever beta (forever_beta_1.60.1.70291_legacy.json),
-    -- absent from every `classic_era*` profile (Legacy does not exist pre-Cataclysm).
+    -- Measured present on the Forever beta (forever_beta_1.60.1.70291_legacy.json).
     "Constants.LegacyConsts", "C_Traits", "C_MajorFactions",
     -- ADR 0357: the Forever PvP rank-points surface, measured PRESENT on the Forever beta
-    -- (forever_beta_1.60.1.70291_pvp_probe.json `api_existence`), absent from every
-    -- `classic_era*` profile (unmeasured there; Era keeps the UnitPVPRank arm).
+    -- (forever_beta_1.60.1.70291_pvp_probe.json `api_existence`).
     "C_MajorFactions.GetMajorFactionProgressionInfo", "C_MajorFactions.GetMajorFactionData",
     "Enum.PvPRanks", "PVP_RANK_0_NAME", "GetText", "GetCurrentArenaSeason",
     -- ADR 0379 (Legacy System tooltips): the trait-entry tooltip read, measured present on
-    -- the Forever beta (forever_beta_1.60.1.70291_legacy.json `trait_tooltips`), absent from
-    -- every `classic_era*` profile (Legacy does not exist pre-Cataclysm, same gate as above).
+    -- the Forever beta (forever_beta_1.60.1.70291_legacy.json `trait_tooltips`).
     "C_TooltipInfo.GetTraitEntry",
     -- ADR 0380 D3 (Legacy System Stage B -- every node's drawing-state inputs): the per-node
     -- cost and per-tree display-metadata reads, measured present on the Forever beta
-    -- (forever_beta_1.60.1.70291_legacy.json `visual_states`), absent from every
-    -- `classic_era*` profile (same Legacy existence gate as above).
+    -- (forever_beta_1.60.1.70291_legacy.json `visual_states`).
     "C_Traits.GetNodeCost", "C_Traits.GetTreeInfo",
     -- ADR 0336 (taxi ledger): the fare accessor, the flight call the ledger post-hooks and the
     -- modern node list, measured PRESENT on the Forever beta (forever_beta_1.60.1.69977_ledger_pass.json
-    -- `taxi`), unmeasured on Era (out of scope). TaxiNodeName/TaxiNodeGetType/NumTaxiNodes stay
+    -- `taxi`). TaxiNodeName/TaxiNodeGetType/NumTaxiNodes stay
     -- unconditional (the 0127 flight-points facet predates this).
     "TakeTaxiNode", "TaxiNodeCost", "C_TaxiMap", "C_TaxiMap.GetAllTaxiNodes",
     -- ADR 0336 (repair ledger): the repair-all call the ledger post-hooks and its cost accessor,
-    -- measured PRESENT on the Forever beta (forever_beta_1.60.1.69913_ledger_pass.json `repair`),
-    -- unmeasured on Era (out of scope).
+    -- measured PRESENT on the Forever beta (forever_beta_1.60.1.69913_ledger_pass.json `repair`).
     "RepairAllItems", "GetRepairAllCost",
     -- ADR 0337 (vendor ledger): the buy / sell / buyback / sell-junk calls the ledger post-hooks
     -- and their accessors, measured PRESENT on the Forever beta (forever_beta_1.60.1.69913_
-    -- ledger_pass.json `vendor`), unmeasured on Era (out of scope). `GetMerchantItemInfo` is
+    -- ledger_pass.json `vendor`). `GetMerchantItemInfo` is
     -- measured ABSENT and is never defined by the harness.
     "BuyMerchantItem", "GetMerchantItemID", "BuybackItem", "GetBuybackItemInfo",
     "GetBuybackItemLink", "C_MerchantFrame", "C_MerchantFrame.GetItemInfo",
     "C_MerchantFrame.SellAllJunkItems", "C_MerchantFrame.GetNumJunkItems",
     "C_Container.UseContainerItem",
     -- ADR 0337 (sent-mail ledger): the send call the ledger post-hooks and its four frame
-    -- accessors, measured PRESENT on the Forever beta (69913 ledger_pass `mail_sent`),
-    -- unmeasured on Era (out of scope).
+    -- accessors, measured PRESENT on the Forever beta (69913 ledger_pass `mail_sent`).
     "SendMail", "GetSendMailMoney", "GetSendMailCOD", "GetSendMailPrice", "GetSendMailItem",
     -- ADR 0366 (trades ledger): the four trade-window accessors, measured PRESENT on the Forever
-    -- beta (forever_beta_1.60.1.70338_trade_partner_side.json), unmeasured on Era (out of scope).
+    -- beta (forever_beta_1.60.1.70338_trade_partner_side.json).
     "GetTradePlayerItemInfo", "GetTradeTargetItemInfo", "GetPlayerTradeMoney", "GetTargetTradeMoney",
     -- ADR 0336 (trainer ledger): the per-service cost and skill-line accessors, measured PRESENT on
-    -- the Forever beta (forever_beta_1.60.1.69913_ledger_pass.json `trainer_spend`), unmeasured on Era.
+    -- the Forever beta (forever_beta_1.60.1.69913_ledger_pass.json `trainer_spend`).
     "GetTrainerServiceCost", "GetTrainerServiceSkillLine",
     -- ADR 0578 (trainer catalog): measured PRESENT on the Forever beta at a skinning trainer.
     "IsTradeskillTrainer", "GetNumTrainerServices", "GetTrainerServiceSkillReq",
@@ -6411,18 +5916,16 @@ local _TOGGLABLE_API = {
     -- ADR 0356 (talents read from the trait tree): the class-talent readers and the spec-group
     -- accessors, measured PRESENT on the Forever beta (forever_beta_1.60.1.70291_talents_probe.json
     -- `api_existence`; `GetNumSpecGroups` is the GLOBAL, C_SpecializationInfo.GetNumSpecGroups is
-    -- measured nil), absent from every `classic_era*` profile (Era keeps the legacy talent
-    -- globals; C_Traits.GetConfigInfo is a function there but C_ClassTalents.GetActiveConfigID
-    -- is nil).
+    -- measured nil).
     "C_ClassTalents", "C_ClassTalents.GetActiveConfigID", "C_SpecializationInfo",
     "C_SpecializationInfo.GetActiveSpecGroup", "C_SpecializationInfo.GetCombatConfigIDForSpecGroup",
     "GetNumSpecGroups", "C_Spell.GetSpellName",
     -- ADR 0355: the death recap, measured present on the Forever beta (69913 `namespaces`,
-    -- 70291 kill probe `api_existence`), absent from every `classic_era*` profile.
+    -- 70291 kill probe `api_existence`).
     "C_DeathRecap", "C_DeathRecap.GetRecapEvents",
     -- ADR 0359: the saved-equipment-set namespace, measured PRESENT on the Forever beta
     -- (forever_beta_1.60.1.70291_loadout_probe.json `api_existence`, the whole namespace in
-    -- the ClientProbe) and listed on Classic Era too (D11); absent from `all_absent`.
+    -- the ClientProbe); absent from `all_absent`.
     "C_EquipmentSet", "C_EquipmentSet.AssignSpecToEquipmentSet",
     "C_EquipmentSet.CanUseEquipmentSets", "C_EquipmentSet.ClearIgnoredSlotsForSave",
     "C_EquipmentSet.CreateEquipmentSet", "C_EquipmentSet.DeleteEquipmentSet",
@@ -6442,12 +5945,11 @@ local _TOGGLABLE_API = {
     "C_Traits.ConfigHasStagedChanges",
     -- ADR 0323 R11: the modern replicate-scan reader's "does this item exist at
     -- all" accessor, existence-gated alongside the rest of the modern-only
-    -- C_Item/C_AuctionHouse family (0321 D1) -- present on Forever, absent from
-    -- every `classic_era*` profile.
+    -- C_Item/C_AuctionHouse family (0321 D1) -- present on Forever.
     "C_Item.DoesItemExistByID",
     -- ADR 0337 (auction ledger): the post and cancel calls the ledger post-hooks, the item id
     -- of the posted location and the mail invoice accessor, measured PRESENT on the Forever
-    -- beta (69913 ledger_pass `auction`), unmeasured on Era (out of scope). The owner list
+    -- beta (69913 ledger_pass `auction`). The owner list
     -- (`C_AuctionHouse.GetOwnedAuctions`) stays governed by the namespace entry, as 0322 left it.
     "C_AuctionHouse.PostItem", "C_AuctionHouse.PostCommodity", "C_AuctionHouse.CancelAuction",
     "C_Item.GetItemID", "C_Item.GetItemLink", "GetInboxInvoiceInfo",
@@ -6457,28 +5959,27 @@ local _TOGGLABLE_API = {
     "C_AuctionHouse.ConfirmCommoditiesPurchase", "C_AuctionHouse.CancelCommoditiesPurchase",
     "C_AuctionHouse.GetItemSearchResultInfo", "C_AuctionHouse.GetNumItemSearchResults",
     -- ADR 0394 (pets): the pet identity, spellbook, action-bar and stat-sheet accessors, measured
-    -- PRESENT on the Forever beta (forever_beta_1.60.1.70338_warlock_pets.json), unmeasured on Era
-    -- (out of scope). UnitArmor / UnitAttackPower / UnitResistance / UnitHealthMax / UnitPowerMax
+    -- PRESENT on the Forever beta (forever_beta_1.60.1.70338_warlock_pets.json). UnitArmor / UnitAttackPower / UnitResistance / UnitHealthMax / UnitPowerMax
     -- are older, unconditional globals and stay out of this list.
     "HasPetUI", "UnitCreatureFamily", "GetPetActionInfo", "UnitDamage", "UnitAttackSpeed",
     "UnitSpellHaste", "GetPetSpellBonusDamage", "GetPetHitChanceModifier",
     "GetPetSpellHitChanceModifier", "GetPetMeleeHaste", "C_SpellBook",
     "C_SpellBook.HasPetSpells", "C_SpellBook.GetSpellBookItemInfo",
     -- ADR 0397 (Hunter pet facets): the pet XP / loyalty / happiness / training / diet accessors
-    -- and the stable read, measured PRESENT on the Forever beta (ADR 0397 Measured), absent on Era.
+    -- and the stable read, measured PRESENT on the Forever beta (ADR 0397 Measured).
     "GetPetExperience", "C_PetInfo", "C_PetInfo.GetPetLoyalty", "C_PetInfo.GetPetHappiness",
     "C_PetInfo.GetPetTrainingPoints", "C_PetInfo.GetPetFoodTypes", "C_StableInfo",
     "C_StableInfo.GetStablePetInfo", "C_StableInfo.GetNumStableSlots",
     "C_StableInfo.GetActivePetList", "C_StableInfo.GetStabledPetList",
     -- ADR 0396 (currencies): the by-id currency read, measured PRESENT on the Forever beta
-    -- (forever_beta_1.60.1.70338_currencies.json), unmeasured on Era (out of scope).
+    -- (forever_beta_1.60.1.70338_currencies.json).
     "C_CurrencyInfo", "C_CurrencyInfo.GetCurrencyInfo",
     -- ADR 0395 (map exploration): the zone enumeration and the explored-overlay read, measured
-    -- in the Forever beta UI source (build 1.60.1.70338), absent from the Era profiles.
+    -- in the Forever beta UI source (build 1.60.1.70338).
     "C_Map.GetFallbackWorldMapID", "C_Map.GetMapChildrenInfo", "C_MapExplorationInfo",
     "C_MapExplorationInfo.GetExploredMapTextures",
     -- ADR 0392 (group loot rolls): the loot history, measured PRESENT on the Forever beta
-    -- (forever_beta_1.60.1.70338_loot_rolls.json), unmeasured on Era (out of scope).
+    -- (forever_beta_1.60.1.70338_loot_rolls.json).
     "C_LootHistory", "C_LootHistory.GetSortedInfoForDrop", "C_LootHistory.GetSortedDropsForEncounter",
     "C_LootHistory.GetInfoForEncounter", "C_LootHistory.GetAllEncounterInfos",
     "C_LootHistory.GetLootHistoryTime",
@@ -6654,7 +6155,7 @@ class Addon:
 
         `present_api` (ADR 0352 H5): extra API names (dotted or bare) added to the profile's
         own `api` list, so the existence pass leaves them in place (mirror of `absent_api`;
-        e.g. `C_Item.GetItemSpell` on an Era boot to stage both resolver arms). Default nothing.
+        e.g. a name a hand-built profile omits). Default nothing.
 
         `absent_api` / `absent_events` (ADR 0353 harness addition): extra API names
         (dotted or bare; a dotted name whose namespace is already absent is a no-op) nilled
@@ -6723,7 +6224,7 @@ class Addon:
         g.MOCK_SET_MAX_LEVEL(profile["max_level"])
         g.MOCK_SET_FACTION(profile["faction"])
         # ADR 0383 R4: on a client with a secret-value system (Forever) `UnitHealth` answers the
-        # secret sentinel at every read (measured); on Era it answers a number.
+        # secret sentinel at every read (measured); on a profile without one, a number.
         g.MOCK.healthDefaultSecret = "issecretvalue" in profile["api"]
         # WOW_PROJECT_ID is a bare global (not behind a MOCK_* setter — mirrors how the
         # real client publishes it), set BEFORE the api-existence pass below so a profile
@@ -7350,19 +6851,6 @@ class Addon:
     def set_raid(self, is_raid: bool) -> None:
         self.g.MOCK_SET_RAID(is_raid)
 
-    def add_talent_tab(self, name: str, spent: int, tab_id: int | None = None) -> None:
-        """Register a mock talent tab. `tab_id` mirrors the real client's tab *id*
-        (e.g. Assassination=182), which `GetTalentTabInfo` returns SEPARATELY from the
-        display `name` — set it distinct from `name` to expose a wrong-slot read."""
-        self.g.MOCK_ADD_TALENT_TAB(name, spent, tab_id)
-
-    def add_talent(self, tab_index: int, name: str, rank: int, max_rank: int,
-                   tier: int, col: int) -> None:
-        self.g.MOCK_ADD_TALENT(tab_index, name, rank, max_rank, tier, col)
-
-    def clear_talents(self) -> None:
-        self.g.MOCK_CLEAR_TALENTS()
-
     def set_level(self, level: int, unit: str = "player") -> None:
         """Mutate a unit's `UnitLevel` in place between events — e.g. drop the player to a
         stale one-lower value to simulate the logout-teardown read (ADR 0080)."""
@@ -7414,25 +6902,12 @@ class Addon:
         model a purchase."""
         self.g.MOCK_SET_MONEY(copper)
 
-    def set_spell(self, spell_id: int, name: str, rank: str | None = None) -> None:
-        """Register a spell so the addon's resolver (legacy `GetSpellInfo(id)`) returns
-        `(name, rank)` for it (ADR 0113). `rank` may be a rank string ("Rank 2") or None.
-        NOTE (ground truth, verified in-game 2026-07-24): the REAL Era 1.15.9 client's
-        `GetSpellInfo` rank return is ALWAYS nil — this `rank` arg exists only to preserve
-        the ADR 0113 spell-learn facet's own, separately-verified resolver contract
-        unchanged. The action-bar facet's rank TEXT (ADR 0260 D5) comes from the
-        independent `GetSpellSubtext` call — stage it with `set_spell_subtext`."""
-        self.g.MOCK_SET_SPELL(spell_id, name, rank)
-
-    def set_spell_subtext(self, spell_id: int, rank: str | None) -> None:
-        """Register a spell's rank TEXT via `GetSpellSubtext(id)` — the REAL Era 1.15.9
-        source of rank text (ground truth, verified in-game 2026-07-24: `GetSpellInfo`'s
-        own rank return is ALWAYS nil, e.g. `GetSpellInfo(5187)` -> `("Healing Touch", nil,
-        …)` while `GetSpellSubtext(5187)` -> `"Rank 3"`). Deliberately INDEPENDENT of
-        `set_spell`'s `rank` arg (which feeds only the unrelated legacy `GetSpellInfo` mock,
-        ADR 0113's concern) — so a spec can stage a DIFFERENT (or absent) `GetSpellInfo`
-        rank to prove an implementation reads the correct API."""
-        self.g.MOCK_SET_SPELL_SUBTEXT(spell_id, rank)
+    def set_spell(self, spell_id: int, name: str) -> None:
+        """Register a spell's name for `C_Spell.GetSpellName(id)` (the death recap's and the
+        trait walk's name read). The spell resolver's `C_Spell.GetSpellInfo` /
+        `GetSpellSubtext` are staged separately, with `set_spell_modern` /
+        `set_spell_subtext_modern`."""
+        self.g.MOCK_SET_SPELL(spell_id, name)
 
     def set_trainer_service(self, index: int, name, cost=None, skill_line=None,
                             raises: bool = False) -> None:
@@ -8329,39 +7804,24 @@ class Addon:
     # consumable-use ledger (ADR 0122) --------------------------------------
     def stock_consumable(self, item_id: int, spell_id: int, *, item_name: str,
                          spell_name: str | None = None, bag: int = 0, slot: int = 1,
-                         stack: int = 1, arm: str = "both") -> None:
-        """Put a usable consumable in a bag slot and register its use-spell + display name,
-        so a cache rebuild (`bag_update()` / `login()`) maps `spell_id -> item_id` (ADR
-        0122). Register the item BEFORE firing the rebuild. `arm` (ADR 0352 H2): "both"
-        (default) registers the legacy `GetItemSpell`/`GetItemInfo` AND the modern
-        `C_Item.GetItemSpell`/`C_Item.GetItemInfo` answers (the name is identical on both);
-        "legacy" or "modern" registers one arm only."""
+                         stack: int = 1) -> None:
+        """Put a usable consumable in a bag slot and register its use-spell
+        (`C_Item.GetItemSpell`) + display name (`C_Item.GetItemInfo`), so a cache rebuild
+        (`bag_update()` / `login()`) maps `spell_id -> item_id` (ADR 0122). Register the item
+        BEFORE firing the rebuild."""
         link = "|Hitem:%d:0|h[%s]|h" % (item_id, item_name)
         self.g.MOCK_SET_BAG_ITEM(bag, slot, item_id, stack, link)
-        if arm in ("both", "legacy"):
-            self.g.MOCK_SET_ITEM_SPELL(item_id, spell_id, spell_name or item_name)
-            self.g.MOCK_SET_ITEM_NAME(item_id, item_name)
-        if arm in ("both", "modern"):
-            self.g.MOCK_SET_ITEM_SPELL_MODERN(item_id, spell_id, spell_name or item_name)
-            self.g.MOCK_SET_ITEM_INFO_MODERN(item_id, item_name, None)
+        self.g.MOCK_SET_ITEM_SPELL_MODERN(item_id, spell_id, spell_name or item_name)
+        self.g.MOCK_SET_ITEM_INFO_MODERN(item_id, item_name, None)
 
-    def set_item_spell_nothing(self, item_id: int, arm: str = "both") -> None:
-        """ADR 0352 H2: make `arm` ("modern" | "legacy" | "both") answer NOTHING for the item's
-        use-spell (the lookup's `MayReturnNothing` case)."""
-        for a in (("modern", "legacy") if arm == "both" else (arm,)):
-            self.g.MOCK_CLEAR_ITEM_SPELL(item_id, a)
+    def set_item_spell_nothing(self, item_id: int) -> None:
+        """ADR 0352 H2: make `C_Item.GetItemSpell` answer NOTHING for the item's use-spell (the
+        lookup's `MayReturnNothing` case)."""
+        self.g.MOCK_CLEAR_ITEM_SPELL(item_id)
 
-    def set_item_spell_error(self, item_id: int, arm: str) -> None:
-        """ADR 0352 H2: make `arm` ("modern" | "legacy") RAISE when asked for the item's use-spell."""
-        self.g.MOCK_SET_ITEM_SPELL_FAIL(item_id, arm)
-
-    def register_non_usable_item(self, item_id: int, *, item_name: str, bag: int = 0,
-                                 slot: int = 1, stack: int = 1) -> None:
-        """Stock a bag item that has NO use-spell (GetItemSpell returns nil) — a regular
-        (non-consumable) bag item the cache must NOT record (ADR 0122 gotcha 2)."""
-        link = "|Hitem:%d:0|h[%s]|h" % (item_id, item_name)
-        self.g.MOCK_SET_BAG_ITEM(bag, slot, item_id, stack, link)
-        self.g.MOCK_SET_ITEM_NAME(item_id, item_name)
+    def set_item_spell_error(self, item_id: int) -> None:
+        """ADR 0352 H2: make `C_Item.GetItemSpell` RAISE when asked for the item's use-spell."""
+        self.g.MOCK_SET_ITEM_SPELL_FAIL(item_id)
 
     def bag_update(self) -> None:
         """Fire BAG_UPDATE_DELAYED — the spellId→itemId cache-refresh trigger (ADR 0122)."""
@@ -8394,78 +7854,12 @@ class Addon:
         return [raw[k] for k in sorted(raw)]
 
     # crafting reagent-consumption capture (ADR 0121) ------------------------
-    def open_tradeskill(self, profession: str, recipes: list[dict],
-                        selection: int | None = 1) -> None:
-        """Open a TradeSkill (Profession) frame with `recipes` and `selection` selected
-        (ADR 0121, primary path). Each recipe dict is
-        ``{product_id, product_qty, reagents=[{id, qty}]}`` (product_name / name optional).
-        Product + reagent item links are synthesized from the ids so ``itemIdFromLink``
-        resolves them. `selection` (1-based) is the SELECTED recipe index; pass ``None`` to
-        model an open-but-nothing-selected frame. Leaving this uncalled = frame closed (all
-        getters return nil)."""
-        self.g.MOCK_OPEN_TRADESKILL(profession, selection)
-        self._load_recipes(recipes, self.g.MOCK_TRADESKILL_RECIPE,
-                           self.g.MOCK_TRADESKILL_REAGENT)
-
-    def open_craft(self, profession: str, recipes: list[dict],
-                   selection: int | None = 1) -> None:
-        """Open a legacy Craft frame (Classic Enchanting fallback path, ADR 0121) — the
-        parallel of ``open_tradeskill`` reading the ``GetCraft*`` API family.
-
-        ADR 0269 D4 recipe-dict schema (distinct from ``open_tradeskill``'s): each dict is
-        ``{"spell_id": <int, REQUIRED>, "product_id"?: <int>, "name"|"product_name"?: <str>,
-        "product_qty"?: <int>, "reagents"?: [{"id", "qty", "name"?}, …]}``.
-
-        ``spell_id`` is REQUIRED — raise loudly if a recipe dict omits it, so a silent
-        0-fallback can't quietly re-open the exact capture gap this ADR closes.
-        ``product_id`` is now OPTIONAL: all five live-probed Craft recipes create no item,
-        and the pre-0269 harness could not express a pure enchant at all. ``name`` (or the
-        legacy ``product_name``) is the display text baked into the synthesized enchant
-        link's ``[…]`` body and into ``GetCraftInfo``'s name return — it is NOT derived
-        from ``product_id`` (``GetCraftItemLink`` ignores ``product_id`` entirely; see the
-        Lua prelude)."""
-        self.g.MOCK_OPEN_CRAFT(profession, selection)
-        for i, r in enumerate(recipes, start=1):
-            if "spell_id" not in r:
-                raise KeyError(
-                    "open_craft() recipe dict missing required 'spell_id' (ADR 0269 D4) — "
-                    "a silent 0-fallback would re-open the exact capture gap this ADR closes")
-            spell_id = r["spell_id"]
-            name = r.get("name", r.get("product_name", "Recipe"))
-            product_id = r.get("product_id")
-            plink = self._link(product_id, name) if product_id is not None else None
-            self.g.MOCK_CRAFT_RECIPE(i, plink, r.get("product_qty", 1), spell_id, name)
-            for g in r.get("reagents", []):
-                self.g.MOCK_CRAFT_REAGENT(i, self._link(g["id"], g.get("name", "Reagent")),
-                                         g["qty"])
-
-    def craft_recipe_link_call_count(self) -> int:
-        """How many times the mock's ``GetCraftRecipeLink`` has been invoked since
-        ``load_addon()`` (ADR 0269 D4 point 4). Load-bearing regression guard for D1
-        ("the ``GetCraftRecipeLink`` call is deleted, not kept as a fallback"): because the
-        API is unconditionally nil, no return-value assertion could ever detect a future
-        re-introduced ``... or spellIdFromLink(GetCraftRecipeLink(i))`` fallback — only a
-        call-count spy can. Mirrors ``chat_logging_calls()``."""
-        return int(self.g.MOCK.craftRecipeLinkCalls)
-
-    @staticmethod
-    def _link(item_id: int, item_name: str) -> str:
-        return "|Hitem:%d:0|h[%s]|h" % (item_id, item_name)
-
-    def _load_recipes(self, recipes, set_recipe, add_reagent) -> None:
-        for i, r in enumerate(recipes, start=1):
-            plink = self._link(r["product_id"], r.get("product_name", "Product"))
-            set_recipe(i, plink, r.get("product_qty", 1))
-            for g in r.get("reagents", []):
-                add_reagent(i, self._link(g["id"], g.get("name", "Reagent")), g["qty"])
-
     def craft(self, spell_id: int = 0, unit: str = "player") -> None:
         """Fire UNIT_SPELLCAST_SUCCEEDED(unit, castGUID, spellID) — a completed cast (ADR
         0121, signature/body rewritten by ADR 0268 D1). The handler gates on
-        ``unit == "player"``, then reads the live profession (``GetTradeSkillLine()``,
-        falling back to ``GetCraftDisplaySkillLine()``); ``spell_id`` is now emitted
-        VERBATIM as the row's ``spellId`` (no frame/selection read, no product/reagent
-        resolution — that is ingest's job against the seeded spell map)."""
+        ``unit == "player"``, then reads the profession from the cast spell id (ADR 0349);
+        ``spell_id`` is emitted VERBATIM as the row's ``spellId`` (no frame/selection read,
+        no product/reagent resolution — that is ingest's job against the seeded spell map)."""
         self.fire("UNIT_SPELLCAST_SUCCEEDED", unit, "Cast-1", spell_id)
 
     def crafts(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
@@ -8547,14 +7941,12 @@ class Addon:
 
     def open_tradeskill_ui(self, profession: str | None,
                           recipes: list[dict] | None = None) -> None:
-        """Open the MODERN ``C_TradeSkillUI`` recipe-enumeration frame (ADR 0038's unified
-        path; ADR 0268 D4 guard target) — independent of ``open_tradeskill()``'s legacy
-        ``GetTradeSkillLine()``/selection model. ``recipes`` is a list of ``{"recipe_id",
+        """Open the ``C_TradeSkillUI`` recipe-enumeration frame (ADR 0038; ADR 0268 D4 guard
+        target). ``recipes`` is a list of ``{"recipe_id",
         "learned"?, "name"?, "profession_id"?}``; each recipe's product link is left
         unmocked (``GetRecipeItemLink`` is not defined), so a captured ``item`` defaults to
-        0. ``profession=None`` models the frame closed/not-ready (``GetTradeSkillLine()``
-        answers a nil profession). ``profession_id`` (ADR 0331 D3 amendment) stages the
-        recipe's OWNING profession id for ``C_TradeSkillUI.IsRecipeInSkillLine`` — models
+        0. ``profession=None`` models the frame closed/not-ready. ``profession_id`` (ADR 0331
+        D3 amendment) stages the recipe's OWNING profession id for ``C_TradeSkillUI.IsRecipeInSkillLine`` — models
         the measured stale-list defect when it disagrees with the currently-staged base
         profession (``set_base_profession_info``); omitted, the recipe is treated as owned
         by whichever profession is CURRENTLY staged there, so every pre-amendment call site
@@ -8567,8 +7959,7 @@ class Addon:
         self.g.MOCK_OPEN_TRADESKILLUI(profession, self._py_to_lua(payload))
 
     def close_tradeskill_ui(self) -> None:
-        """Close the modern ``C_TradeSkillUI`` frame (``GetTradeSkillLine()`` -> nil
-        profession afterward)."""
+        """Close the ``C_TradeSkillUI`` frame."""
         self.g.MOCK_CLOSE_TRADESKILLUI()
 
     def set_trade_skill_window_kind(self, *, linked=False, guild=False, npc=False) -> None:
@@ -8984,26 +8375,6 @@ class Addon:
         return [raw[k] for k in sorted(raw)]
 
     # skill-up event stream (ADR 0116) --------------------------------------
-    def set_skill(self, name: str, rank: int, max_rank: int = 300, *,
-                  header: str = "Professions") -> None:
-        """Upsert one skill line's rank/max under a localized header ("Professions" for
-        primary professions, "Secondary Skills" for Cooking/First Aid/Fishing) the way the
-        skill window exposes it (ADR 0116). Call again with a higher rank to model a ding the
-        SKILL_LINES_CHANGED safety-net diff must detect. Leaving this uncalled = 0 skill lines
-        (the pre-0116 login-cascade no-op)."""
-        self.g.MOCK_SET_SKILL(header, name, rank, max_rank)
-
-    def clear_skills(self) -> None:
-        self.g.MOCK_CLEAR_SKILLS()
-
-    def collapse_header(self, header: str) -> None:
-        """Collapse a skill-window header so its child rows are HIDDEN from
-        GetNumSkillLines/GetSkillLineInfo until the addon's walk calls ExpandSkillHeader —
-        the live client's real collapsed-header behavior (ADR 0169). Set the header's lines
-        with ``set_skill(..., header=<header>)`` first, then collapse it. A header defaults to
-        EXPANDED, so a spec that never calls this sees the full skill list (pre-0169 behavior)."""
-        self.g.MOCK_COLLAPSE_HEADER(header)
-
     def weapon_skills(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
         """The character's ``["weapon_skills"]`` latest-wins facet (ADR 0169): the lines under
         the "Weapon Skills" header, in the SAME name-keyed ``{<skill>: {rank, max}}`` shape as
@@ -10081,8 +9452,8 @@ end
                 f"returns_nil/raises)")
 
     def break_accessor(self, dotted_name: str, message: str) -> None:
-        """Replace the named global (``"GetNumSkillLines"``) or namespaced function
-        (``"C_TradeSkillUI.GetTradeSkillLine"``) with one that raises `message` when
+        """Replace the named global (``"GetMoney"``) or namespaced function
+        (``"C_SkillInfo.GetNumSkillLines"``) with one that raises `message` when
         called — a generic fault injector for any capture accessor (ADR 0331 D1/D2
         tests), sparing a spec a one-off ``a.lua.execute(...)`` override. A no-op if the
         namespace itself doesn't resolve (mirrors `_nilTogglableApi`'s own guard)."""
@@ -10171,8 +9542,8 @@ end
 
     def define_global_function(self, name: str, returns) -> None:
         """Define (or restore) the bare global ``name`` as a function that answers
-        ``returns`` -- e.g. ``define_global_function("GetTradeSkillLine", "Tailoring")`` on a
-        Forever boot, which measured the legacy accessor absent."""
+        ``returns`` -- e.g. ``define_global_function("GetTradeSkillLine", "Tailoring")``, a
+        global the Forever client lacks, to prove the addon never reads it."""
         self.g[name] = self.lua.eval("function(v) return function() return v end end")(returns)
 
     # reading ----------------------------------------------------------------
@@ -10309,18 +9680,12 @@ end
                  failed: bool | None = False, *, task: bool = False, hidden: bool = False,
                  bounty: bool = False, collapsed: bool = False,
                  info_overrides: dict | None = None) -> None:
-        """Stage one real quest-log entry (ADR 0211/0350). Both arms serve it: the legacy
-        ``GetQuestLogTitle`` (1/2/3 frequency, ``isComplete`` 1/-1/nil) and the namespace
-        ``C_QuestLog.GetInfo`` (0-based frequency, ``isTask``/``isHidden``/``isBounty``/
-        ``isCollapsed`` booleans; ``IsComplete``/``IsFailed`` answer booleans from
-        ``complete``/``failed``). ``frequency`` is a name (``"default"``/``"daily"``/
-        ``"weekly"``/``"resetbyscheduler"``) or a raw int passed through on both arms;
-        ``"resetbyscheduler"`` has no legacy number, so staging it on a client without the
-        namespace arm raises ``ValueError``. ``info_overrides`` merges into the namespace
-        ``GetInfo`` table (``None`` deletes the key); the legacy arm ignores the flags and
-        the overrides. Any field left ``None`` models the live API's nil return."""
-        if frequency == "resetbyscheduler" and not self.api_exists("C_QuestLog.GetInfo"):
-            raise ValueError("'resetbyscheduler' has no legacy GetQuestLogTitle number")
+        """Stage one real quest-log entry (ADR 0211/0350), served by ``C_QuestLog.GetInfo``
+        (0-based frequency, ``isTask``/``isHidden``/``isBounty``/``isCollapsed`` booleans;
+        ``IsComplete``/``IsFailed`` answer booleans from ``complete``/``failed``).
+        ``frequency`` is a name (``"default"``/``"daily"``/``"weekly"``/``"resetbyscheduler"``)
+        or a raw int passed through. ``info_overrides`` merges into the ``GetInfo`` table
+        (``None`` deletes the key). Any field left ``None`` models the live API's nil return."""
         ov, dl = self._split_overrides(info_overrides)
         self.g.MOCK_ADD_QUEST(quest_id, title, level, frequency, complete, failed,
                               task, hidden, bounty, collapsed, ov, dl)
@@ -10339,7 +9704,7 @@ end
                                         finished, objective_type)
 
     def add_unreadable_quest_slot(self) -> None:
-        """Stage an UNREADABLE log slot (``GetQuestLogTitle(i)`` / ``GetInfo(i)`` return nil
+        """Stage an UNREADABLE log slot (``C_QuestLog.GetInfo(i)`` returns nil
         for it) -- the "nil mid-walk" resilience case (ADR 0211): the walk must skip it and
         keep reading past it."""
         self.g.MOCK_ADD_UNREADABLE_ENTRY()
@@ -10591,8 +9956,8 @@ end
         return bool(self.g.MOCK_API_EXISTS(dotted))
 
     def set_questlog_api_absent(self, absent: bool = True) -> None:
-        """Nil out the whole quest-log walk surface -- BOTH arms (the legacy globals and the
-        ``C_QuestLog`` namespace names) plus ``C_QuestLog.GetQuestObjectives`` -- modelling a
+        """Nil out the whole quest-log walk surface -- the ``C_QuestLog`` walk accessors plus
+        ``C_QuestLog.GetQuestObjectives`` -- modelling a
         client build without it; the up-front guard must return WITHOUT writing. Restoring
         puts back only what the booted profile defined (ADR 0350 D5)."""
         self.g.MOCK_SET_QUESTLOG_API_ABSENT(absent)
@@ -10701,19 +10066,6 @@ end
             msg = "%s dies, honorable kill (Estimated Honor Points: %d)" % (victim, honor)
         self.honor_gain(msg)
 
-    def set_pvp_standing(self, *, rank: int = 8, rank_name: str = "Knight",
-                         rank_progress: float = 0.5, honor_this_week: int = 12000,
-                         honor_last_week: int = 20000, honor_currency: int = 3500,
-                         kills: int = 4200, kills_today: int = 30,
-                         kills_yesterday: int = 45) -> None:
-        """Stage a readable PvP standing snapshot (ADR 0124) the addon reads through the
-        Era honor globals. Defaults are a full, non-zero snapshot so a bare
-        ``set_pvp_standing()`` + trigger writes a complete row; pass any field to override.
-        Mirrors ``set_pvp_api_absent`` (the pcall-skip path)."""
-        self.g.MOCK_SET_PVP_STANDING(rank, rank_name, rank_progress, honor_this_week,
-                                     honor_last_week, honor_currency, kills, kills_today,
-                                     kills_yesterday)
-
     # ADR 0357 harness additions: the Forever rank-points surface --------------
     def set_rank_points(self, renown_level=0, earned=0, threshold=750, week_cap=None,
                         season_cap=14) -> None:
@@ -10768,12 +10120,6 @@ end
         """Make one tally accessor (``"lifetime"``/``"today"``/``"yesterday"``) RAISE."""
         self.g.MOCK_SET_PVP_TALLY_RAISES(which, raises)
 
-    def set_pvp_api_absent(self, absent: bool = True) -> None:
-        """Make the CORE rank reads (``UnitPVPRank`` / ``GetPVPRankInfo``) ERROR, modelling
-        a client build without the Era honor API (ADR 0124). The addon's pcall guard must
-        then skip the standing snapshot WITHOUT clobbering any prior snapshot."""
-        self.g.MOCK_SET_PVP_API_ABSENT(absent)
-
     def honor_xp_update(self) -> None:
         """Fire HONOR_XP_UPDATE — a standing-snapshot refresh trigger (ADR 0124)."""
         self.fire("HONOR_XP_UPDATE")
@@ -10819,8 +10165,8 @@ end
 
     def pvp_standing(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
         """The character's ``["pvpStanding"]`` latest-wins snapshot (ADR 0124) as a Python
-        dict ``{ts, rank, rankName, rankProgress, honorThisWeek, honorLastWeek,
-        honorCurrency, kills, killsToday, killsYesterday}``, or None if no snapshot has been
+        dict ``{ts, rank, rankName, rankPoints, rankPointsNeeded, weekRankCap, seasonRankCap,
+        season, kills, killsToday, killsYesterday}`` (ADR 0357), or None if no snapshot has been
         written yet (the section is unwritten). Mirrors ``flightpoints()``."""
         raw = self.char(realm, name).get("pvpStanding")
         return raw if isinstance(raw, dict) else None
@@ -10873,17 +10219,17 @@ end
 
     def set_stats(self, **overrides) -> None:
         """Stage the readable character stat sheet (ADR 0126/0300) the debounced capture
-        reads through the Era stat APIs (``UnitStat`` / ``UnitAttackPower`` /
+        reads through the client's stat APIs (``UnitStat`` / ``UnitAttackPower`` /
         ``UnitRangedAttackPower`` / ``GetCritChance`` / ``GetRangedCritChance`` /
         ``GetHitModifier`` / ``GetSpellHitModifier`` / ``GetDodgeChance`` /
-        ``GetParryChance`` / ``GetBlockChance`` / ``UnitDefense`` / ``UnitArmor`` /
+        ``GetParryChance`` / ``GetBlockChance`` / ``UnitDefenseSkill`` / ``UnitArmor`` /
         ``UnitResistance`` / ``UnitHealthMax`` / ``UnitPowerMax``). Defaults are a full
         non-zero sheet — including all seven spell schools (``set_school_stat``'s defaults,
         reseeded on every call so a bare ``set_stats()`` stays complete); pass any field name
         (see ``_STAT_DEFAULTS``) to override. Resistances land at the pinned WoW school
         indices. An unknown keyword (e.g. the retired ``sp``/``critPct``/``hitPct``) raises
         ``TypeError`` rather than silently doing nothing — ADR 0300 D6's whole point is that a
-        stale mock must not manufacture a green. Mirrors ``set_pvp_standing``."""
+        stale mock must not manufacture a green."""
         invalid = set(overrides) - set(self._STAT_DEFAULTS)
         if invalid:
             raise TypeError(
@@ -10911,16 +10257,16 @@ end
         self.g.MOCK_SET_SCHOOL_STAT(school, spell_power, crit_pct)
 
     def set_stat_api_absent(self, *names: str) -> None:
-        """Make one or more Era stat accessors ERROR (ADR 0300 D6/D8), modelling a client
+        """Make one or more stat accessors ERROR (ADR 0300 D6/D8), modelling a client
         build without that API — the addon's per-read pcall guard must then nil just that
         field and append its name to the snapshot's ``degraded`` list, without skipping the
         rest of the snapshot. Each ``name`` is the bare accessor name for a zero-arg
         accessor (``"GetCritChance"``) or ``"Name(school)"`` for a per-school one
         (``"GetSpellBonusDamage(3)"``) — the exact string ADR 0300 R4 requires the addon to
-        append to ``degraded``. Mirrors ``set_pvp_api_absent``. GitHub #44: this same keying
+        append to ``degraded``. GitHub #44: this same keying
         also covers the eight multi-return accessors `captureStats` reads through a raw
         `pcall` rather than `readStat()` — ``"UnitStat(1)"``..``"UnitStat(5)"``,
-        ``"UnitAttackPower"``, ``"UnitRangedAttackPower"``, ``"UnitDefense"``,
+        ``"UnitAttackPower"``, ``"UnitRangedAttackPower"``, ``"UnitDefenseSkill"``,
         ``"UnitArmor"``, ``"UnitResistance(2)"``..``"UnitResistance(6)"``,
         ``"UnitHealthMax"``, ``"UnitPowerMax(0)"`` — so a spec can model one of those going
         absent independent of its siblings, the same way it already could for the seven
@@ -10951,7 +10297,7 @@ end
     def set_unit_health(self, value) -> None:
         """Stage `UnitHealth("player")`: an int, `"secret"` (the sentinel), or `None` to restore
         the default. The default is the secret sentinel on a profile that lists `issecretvalue`
-        (Forever: measured secret at every read), a number on Era (0 dead/ghost, 100 alive)."""
+        (Forever: measured secret at every read), else a number (0 dead/ghost, 100 alive)."""
         self.g.MOCK_SET_UNIT_HEALTH(value)
 
     def set_life_api_error(self, *names: str, flag: bool = True) -> None:
@@ -10974,7 +10320,7 @@ end
         self.fire(event, *args)
 
     def set_stat_secret(self, *names: str) -> None:
-        """Make one or more Era stat accessors answer ``MOCK.SECRET_VALUE`` in place of
+        """Make one or more stat accessors answer ``MOCK.SECRET_VALUE`` in place of
         EVERY numeric value they normally return, on every call (ADR 0332 D1/D4) — the
         call itself still SUCCEEDS (unlike ``set_stat_api_absent``, which makes the call
         error), it just hands back the sentinel. Whole-accessor granularity, keyed
@@ -10997,7 +10343,7 @@ end
     _STAT_ACCESSOR_NAMES = (
         "UnitStat", "UnitAttackPower", "UnitRangedAttackPower",
         "GetCritChance", "GetRangedCritChance", "GetHitModifier", "GetSpellHitModifier",
-        "UnitDefense", "UnitDefenseSkill", "GetDodgeChance", "GetParryChance", "GetBlockChance",
+        "UnitDefenseSkill", "GetDodgeChance", "GetParryChance", "GetBlockChance",
         "UnitArmor", "UnitResistance", "UnitHealthMax", "UnitPowerMax",
         *(f"GetSpellBonusDamage({school})" for school in range(1, 8)),
         *(f"GetSpellCritChance({school})" for school in range(1, 8)),
@@ -12656,30 +12002,19 @@ end
         raw = _to_py(self.g.MOCK_EDITMODE_CONVERT_CALLS())
         return [raw[k] for k in sorted(raw)] if isinstance(raw, dict) else []
 
-    def set_item_info(self, item_id: int, name: str, link: str | None = None) -> None:
-        """Register an item's ``GetItemInfo(itemID)`` name + (optionally) link — the
-        fixture an occupied item slot resolves against. ``link=None`` models an item link
-        uncached at capture time (D2/R7: no fabrication)."""
-        self.g.MOCK_SET_ITEM_NAME(item_id, name)
-        if link is not None:
-            self.g.MOCK_SET_ITEM_LINK(item_id, link)
-
     def set_spell_modern(self, spell_id: int, name: str, icon_id=None) -> None:
-        """Register a spell on the MODERN arm — ``C_Spell.GetSpellInfo(id)`` (ADR 0334
-        D3, harness addition 4) — a table return (``.name``/``.iconID``), independent of
-        the legacy ``set_spell`` table so a spec can stage the two arms to DIFFERENT
-        values and prove which one answered."""
+        """Register a spell for ``C_Spell.GetSpellInfo(id)`` (ADR 0334 D3, harness addition 4)
+        — a table return (``.name``/``.iconID``), independent of ``set_spell``'s
+        ``C_Spell.GetSpellName`` registry."""
         self.g.MOCK_SET_SPELL_MODERN(spell_id, name, icon_id)
 
     def set_spell_subtext_modern(self, spell_id: int, rank: str | None) -> None:
-        """Register a spell's rank TEXT on the MODERN arm — ``C_Spell.GetSpellSubtext(id)``
-        (ADR 0334 D3) — kept independent of the legacy ``set_spell_subtext`` table."""
+        """Register a spell's rank TEXT for ``C_Spell.GetSpellSubtext(id)`` (ADR 0334 D3)."""
         self.g.MOCK_SET_SPELL_SUBTEXT_MODERN(spell_id, rank)
 
     def set_item_info_modern(self, item_id: int, name: str, link: str | None = None) -> None:
-        """Register an item on the MODERN arm — ``C_Item.GetItemInfo(id)`` (ADR 0334 D3,
-        harness addition 4) — the SAME positional (name, link) shape the legacy global
-        answers, from a namespace, independent of the legacy ``set_item_info`` table."""
+        """Register an item's (name, link) for ``C_Item.GetItemInfo(id)`` (ADR 0334 D3,
+        harness addition 4). ``link=None`` models an item link uncached at capture time."""
         self.g.MOCK_SET_ITEM_INFO_MODERN(item_id, name, link)
 
     # item-tooltip walk (ADR 0345 harness addition) --------------------------
@@ -12785,7 +12120,7 @@ end
 
     def set_item_facts(self, item_id: int, item_level=None, min_level=None, stack=None,
                        sell_price=None) -> None:
-        """Back ``C_Item.GetItemInfo(item_id)`` (and the legacy global) with the full 12-slot
+        """Back ``C_Item.GetItemInfo(item_id)`` with the full 12-slot
         answer whose 4th, 5th, 8th and 11th returns are `item_level`, `min_level`, `stack` and
         `sell_price` (ADR 0412). ``None`` leaves that slot nil (the client did not answer it); a
         raw value (``a.g.MOCK.SECRET_VALUE``, a string, a boolean) passes through. Every other
@@ -12794,7 +12129,7 @@ end
         self.g.MOCK_SET_ITEM_FACTS(item_id, item_level, min_level, stack, sell_price)
 
     def set_item_facts_error(self, item_id: int) -> None:
-        """Make ``C_Item.GetItemInfo(item_id)`` (and the legacy global) RAISE from here on."""
+        """Make ``C_Item.GetItemInfo(item_id)`` RAISE from here on."""
         self.g.MOCK_SET_ITEM_FACTS_ERROR(item_id)
 
     def set_item_use_spell(self, item_id: int, spell_id, name: str = "Spell") -> None:
@@ -12926,7 +12261,7 @@ end
 
     def set_edit_mode_api_absent(self, absent: bool = True) -> None:
         """Nil out the whole ``C_EditMode`` global (D8 existence-guard path). Mirrors
-        ``set_pvp_api_absent``/``set_questlog_api_absent``."""
+        ``set_questlog_api_absent``."""
         self.g.MOCK_SET_EDITMODE_API_ABSENT(absent)
 
     def set_edit_mode_error(self, error: bool = True) -> None:

@@ -2481,7 +2481,7 @@ end
 -- canonical training-spend source), so its absence from a saved file is by design.
 --
 -- Spell learns: synchronous resolver via the shared `spellInfoByID` above (ADR 0334
--- D3 — modern C_Spell preferred, legacy GetSpellInfo fallback); source heuristic:
+-- D3, C_Spell); source heuristic:
 -- "trainer" when the trainer frame bracket is open, "unknown" otherwise (gotcha 1:
 -- best-effort). PURE log[#log+1] append — NO same-second coalescing (gotcha 2: a
 -- multi-service session fires several LEARNED_SPELL_IN_SKILL_LINE in one second; each is
