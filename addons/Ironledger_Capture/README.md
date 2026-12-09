@@ -101,22 +101,16 @@ don't contaminate it), within-second summed like loot. Both bounded ring buffers
 (session ~1000, repairs ~500 rows/character). All append-only sections are CAPTURE only
 and never an engine input (ADRs 0026/0034).
 
-`quests` (ADR 0096) carries two shapes that merge into one host-side `character_quest`
-ledger. `completed` is the **lifetime set** of completed quest ids (ids only — no date or
-reward), read **synchronously on login** via `C_QuestLog.GetAllCompletedQuestIDs()` (modern
-client core; legacy fallback `GetQuestsCompleted()`), snapshotted latest-wins and only when
-**non-empty** (an empty read must never clobber a known set). The old async
-`QueryQuestsCompleted()`/`QUEST_QUERY_COMPLETE` API was removed in 5.0.4 and registering that
-dead event would brick the addon, so it's gone (and the event-registration loop is
-`pcall`-guarded against any such API drift). `turnins` is an
-append-only ring buffer (~2000 rows/character) of `{ ts, id, xp, money, choice }` — each
-`QUEST_TURNED_IN` with the **exact** realized reward at the moment of completion. `choice`
-is the picked reward item id when the quest offered a choice (the turn-in event carries no
-choice, so it's observed via a `GetQuestReward` hook); nil for no-choice / fixed-only quests.
-Host-side these merge: live turn-ins keep their real date + reward; set-only (backfilled)
-quests are dated with a stable per-character anchor (so they cluster at the character's
-first capture) and their money **derived** from the quest catalog. Capture only; never an
-engine input.
+`quests` (ADR 0096) lands in the host-side `character_quest` ledger. `completed` is the
+**lifetime set** of completed quest ids (ids only — no date or reward), read **synchronously
+on login** via `C_QuestLog.GetAllCompletedQuestIDs()` (modern client core; legacy fallback
+`GetQuestsCompleted()`), snapshotted latest-wins and only when **non-empty** (an empty read
+must never clobber a known set). The old async `QueryQuestsCompleted()`/`QUEST_QUERY_COMPLETE`
+API was removed in 5.0.4 and registering that dead event would brick the addon, so it's gone
+(and the event-registration loop is `pcall`-guarded against any such API drift). Host-side
+each id is dated with a stable per-character anchor (so the set clusters at the character's
+first capture) and carries no reward; dated turn-ins and their rewards are `questTurnIns`
+(`journal_quest`, ADR 0336). Capture only; never an engine input.
 
 `trades` (ADR 0107) is an **append-only** ledger of completed **face-to-face trades** — the
 one transfer channel no other facet sees (an AH sale is the auction ledger, a mailed item is
