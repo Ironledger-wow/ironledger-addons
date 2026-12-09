@@ -45,7 +45,7 @@ LuaRuntime = _lua.LuaRuntime
 lua_type = _lua.lua_type
 LuaError = _lua.LuaError
 
-from tests.suite_defaults import CLIENT as DEFAULT_CLIENT, REALM as DEFAULT_REALM
+from tests.suite_defaults import CLIENT as DEFAULT_CLIENT, REALM as DEFAULT_REALM, REALM_ID as DEFAULT_REALM_ID
 
 _ADDON = Path(__file__).resolve().parent.parent / "addons" / "Ironledger_Capture" / "Ironledger_Capture.lua"
 _TOC = _ADDON.parent / "Ironledger_Capture.toc"
@@ -13296,7 +13296,7 @@ end
         return out
 
 
-def load_addon(player_guid: str = "Player-4620-0000A", player_name: str = "Bob",
+def load_addon(player_guid: str = f"Player-{DEFAULT_REALM_ID}-0000A", player_name: str = "Bob",
                player_class: str = "DRUID", player_level: int = 21,
                realm: str = DEFAULT_REALM, client: str = DEFAULT_CLIENT,
                player_race: str | None = None,
