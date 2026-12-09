@@ -1,5 +1,5 @@
 {
-  "_about": "In-game measurement on the Forever beta client (wow_classic_beta 1.60.1.70338), 2026-10-12, by ProbeKit (a throwaway read-only addon). PKCD() built one Cooldown frame (the client's CooldownFrameTemplate, countdown numbers shown) per probe value with cd:SetCooldown(now - 10, left + 10), let the engine draw for 0.5 s, then logged each frame's GetCountdownFontString():GetText() beside the exact seconds left at that moment. Taken for ADR 0393 D8 (the countdown text on the hearthstone icon).",
+  "_about": "In-game measurement on the Forever beta client (wow_classic_beta 1.60.1.70338), 2026-10-12, by Ironledger_ProbeKit (a throwaway read-only addon). PKCD() built one Cooldown frame (the client's CooldownFrameTemplate, countdown numbers shown) per probe value with cd:SetCooldown(now - 10, left + 10), let the engine draw for 0.5 s, then logged each frame's GetCountdownFontString():GetText() beside the exact seconds left at that moment. Taken for ADR 0393 D8 (the countdown text on the hearthstone icon).",
   "product": "wow_classic_beta",
   "build": "1.60.1.70338",
   "findings": {

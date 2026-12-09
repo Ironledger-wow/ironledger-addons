@@ -11,7 +11,7 @@ stand-ins, the browse half of `C_AuctionHouse` (`SendBrowseQuery`, `GetBrowseRes
 
 The REAL vendored LibStub and LibAHTab run unmodified on top of it (never mocked): the
 stand-ins are exactly what LibAHTab itself touches, read from
-`addons/MarketScanner/Libs/LibAHTab/LibAHTab.lua`. Note LibAHTab never adds its tab to
+`addons/Ironledger_Market/Libs/LibAHTab/LibAHTab.lua`. Note LibAHTab never adds its tab to
 `AuctionHouseFrame.Tabs`: its tabs live in `LibStub("LibAHTab-1-0").internalState.Tabs`.
 
 Two further capabilities live here:

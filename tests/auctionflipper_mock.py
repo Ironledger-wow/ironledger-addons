@@ -44,17 +44,17 @@ The four corrected shapes:
    test buys exactly one listing per press, so one auction is the whole ladder a
    candidate is evaluated against).
 
-Scoped to THESE specs, deliberately NOT folded into the CharacterTracker harness
+Scoped to THESE specs, deliberately NOT folded into the Ironledger_Capture harness
 (`tests/wow_addon_harness.py`): this feature's WoW API surface (the AHDB accessors, the
 live "list" browse results QueryAuctionItems/PlaceAuctionBid work against) is unrelated
-to CharacterTracker's SavedVariables capture, and bolting it onto that already-large
+to Ironledger_Capture's SavedVariables capture, and bolting it onto that already-large
 module would grow it for a concern only these specs exercise. It DOES reuse
 `wow_addon_harness.Addon`/`_to_py` — the generic mock client (`CreateFrame`/`FIRE`/
 `IS_REGISTERED`, `C_Timer`, `GetMoney`/`MOCK_SET_MONEY`, `GetRealmName`/`MOCK_SET_REALM`,
 `UnitFactionGroup` -> "Alliance") is already addon-agnostic, and `Addon.__init__`/
 `Addon.reload` now take an `addon_path` (ADR 0291's harness addition #1) so a SECOND
 addon file boots into that same generic mock client, in its own fresh `LuaRuntime`
-(every `Addon()` already gets one — no cross-contamination with CharacterTracker specs).
+(every `Addon()` already gets one — no cross-contamination with Ironledger_Capture specs).
 
 Remaining (unaffected by the correction) mocked surfaces:
   * `GetNumAuctionItems("list")` / `GetAuctionItemInfo("list", i)` /
@@ -63,7 +63,7 @@ Remaining (unaffected by the correction) mocked surfaces:
     `_BID_MOCK` / `test_addon_auction_endings.py`'s `_AUCTION_MOCK` (this module follows
     that idiom, per the plan). Already faithful to the real client (see the source's own
     "doc" comment at `MoLibAH.lua:7-9`) — not one of the four corrected shapes.
-  * `QueryAuctionItems(...)` / `CanSendAuctionQuery()` mirror the CharacterTracker
+  * `QueryAuctionItems(...)` / `CanSendAuctionQuery()` mirror the Ironledger_Capture
     owner/bidder specs' idiom: a call-recording no-op + a settable throttle gate.
   * `PlaceAuctionBid(type, index, amount)` records every call's args, so a spec can
     assert the call COUNT (zero, or exactly one) and its exact arguments — the addon's
@@ -105,13 +105,13 @@ from tests.suite_defaults import REALM, REALM_ID
 from tests.wow_addon_harness import Addon, _to_py, lua_type, load_client_profile
 
 _ADDONS_ROOT = Path(__file__).resolve().parent.parent / "addons"
-# ADR 0323 D1: AuctionFlipper moves under the MarketScanner foundation's `Features/`
+# ADR 0323 D1: AuctionFlipper moves under the Ironledger_Market foundation's `Features/`
 # directory; `addons/AuctionFlipper/` is retired (green phase). Booting these two
 # paths together (via `Addon`'s new list-form `addon_path`, ADR 0323 harness addition
 # 1) is `boot_flipper()`'s job below — every test in this module still calls that one
 # function, so re-pointing it here is the whole migration for this file.
-FOUNDATION_ADDON = _ADDONS_ROOT / "MarketScanner" / "MarketScanner.lua"
-FLIPPER_ADDON = _ADDONS_ROOT / "MarketScanner" / "Features" / "AuctionFlipper.lua"
+FOUNDATION_ADDON = _ADDONS_ROOT / "Ironledger_Market" / "Ironledger_Market.lua"
+FLIPPER_ADDON = _ADDONS_ROOT / "Ironledger_Market" / "Features" / "AuctionFlipper.lua"
 
 # Templated from the named client profile's `project_id` (ADR 0321 D6) — only needs to
 # match between the `AuctionDBSaved["itemDB_" .. WOW_PROJECT_ID]` key the mock builds
@@ -1207,7 +1207,7 @@ function GetAuctionItemInfo(which, i)
     -- name, texture, count, quality, canUse, level, levelColHeader, minBid,
     -- minIncrement, buyoutPrice, bidAmount, highBidder, bidderFullName, owner,
     -- ownerFullName, saleStatus, itemId, hasAllInfo (same authentic order the
-    -- CharacterTracker owner/bidder mocks already use).
+    -- Ironledger_Capture owner/bidder mocks already use).
     return a.name, "tex", a.count, 2, true, 1, "REQ", 0, 1,
            a.buyout, 0, nil, nil, "Seller", "Seller", 0, a.item, true
 end
@@ -1262,7 +1262,7 @@ function PlaceAuctionBid(btype, index, amount)
     FLIPPER_BID_CALLS[#FLIPPER_BID_CALLS + 1] = { type = btype, index = index, amount = amount }
 end
 -- MOCK_RUN_SLASH used to be defined here; ADR 0323 harness addition 6 promoted it into
--- the shared `_PRELUDE` (tests/wow_addon_harness.py) since MarketScanner needs the
+-- the shared `_PRELUDE` (tests/wow_addon_harness.py) since Ironledger_Market needs the
 -- identical capability for its own on-request command -- this module's own
 -- `run_slash_flip()` below keeps working unchanged against the promoted copy.
 """
@@ -1282,8 +1282,8 @@ _FLIPPER_MOCK = _flipper_mock_lua(WOW_PROJECT_ID)
 
 def boot_flipper(realm: str = REALM, money: int = 10_000_000,
                   client: str = "classic_era", realm_id: int | None = REALM_ID) -> Addon:
-    """Boot the real AuctionFlipper addon (FileNotFoundError today: `addons/MarketScanner/`
-    doesn't exist yet — ADR 0323 D1 moved it under the MarketScanner foundation's
+    """Boot the real AuctionFlipper addon (FileNotFoundError today: `addons/Ironledger_Market/`
+    doesn't exist yet — ADR 0323 D1 moved it under the Ironledger_Market foundation's
     `Features/` directory) with the AHDB + live-list + PlaceAuctionBid mock injected.
     `money` defaults generously high (a spec testing D7 affordability overrides it
     explicitly) so a spec unrelated to affordability never accidentally trips the
@@ -1294,7 +1294,7 @@ def boot_flipper(realm: str = REALM, money: int = 10_000_000,
     shared `_PRELUDE` and reads the profile's faction (the PLAYER's own faction, not
     AHDB's per-scan `faction` field — F1/D7 deliberately never gates on it).
 
-    ADR 0323 D1/D7: boots the FOUNDATION (`MarketScanner.lua`) and the moved feature
+    ADR 0323 D1/D7: boots the FOUNDATION (`Ironledger_Market.lua`) and the moved feature
     (`Features/AuctionFlipper.lua`) together, in toc order, via `Addon`'s list-form
     `addon_path` (harness addition 1) — every existing call site in this module is
     unaffected by the move; only this one function threads the new path."""
@@ -1312,9 +1312,9 @@ def boot_ahdb_mock() -> Addon:
     """Boot ONLY the mocked AHDB surface (`AuctionDBSaved`/`AuctionDB`), with NO
     AuctionFlipper addon loaded — used solely by `tests/test_auctionflipper_mock_fidelity.py`,
     which must be able to inspect the modeled shapes even before `addons/AuctionFlipper/`
-    exists. Rides the harness's DEFAULT addon (CharacterTracker, which already exists)
-    purely as a vehicle for the shared generic mock WoW client (`_PRELUDE`); CharacterTracker
-    itself is never exercised — no CharacterTracker-specific setter is ever called."""
+    exists. Rides the harness's DEFAULT addon (Ironledger_Capture, which already exists)
+    purely as a vehicle for the shared generic mock WoW client (`_PRELUDE`); Ironledger_Capture
+    itself is never exercised — no Ironledger_Capture-specific setter is ever called."""
     a = Addon()
     a.lua.execute(_FLIPPER_MOCK)
     return a
@@ -1443,7 +1443,7 @@ _UNSET = object()   # distinguishes "total not given" (-> len(rows)) from an exp
 def set_live_list(a: Addon, rows: list[dict], total: int | None = _UNSET) -> None:
     """Stage the LIVE browse "list" results `Verify()`/`Execute()` read. Each row:
     `{item, link, name, count, buyout}` (a total buyout, not per-unit) — same shape as
-    the CharacterTracker owner/bidder mocks.
+    the Ironledger_Capture owner/bidder mocks.
 
     `total` models the real client's `GetNumAuctionItems("list")` second return,
     `totalAuctions` (ADR 0304 D7). Omitted, it DEFAULTS to `len(rows)` -- a COMPLETE
@@ -1893,7 +1893,7 @@ def search_exhausted(a: Addon) -> bool:
 
 # ── ADR 0322 -- the modern (C_AuctionHouse) search/buy arm ------------------------
 # Thin Python wrappers over the harness-level mock added to tests/wow_addon_harness.py
-# _PRELUDE (additive, shared by CharacterTracker's own D2 owned-auctions spec --
+# _PRELUDE (additive, shared by Ironledger_Capture's own D2 owned-auctions spec --
 # that module reads the SAME C_AuctionHouse global directly rather than through a
 # second, AuctionFlipper-flavoured copy of these wrappers).
 
@@ -2021,7 +2021,7 @@ def modern_bid_calls(a: Addon) -> list[dict]:
 
 def flip_marks(a: Addon) -> list[dict]:
     """ADR 0623: every recorded `C_AuctionHouse` purchase/search call's `{call, marker}`, where
-    `marker` is `MarketScanner.flipPurchase` at call time (nil -> None), in call order."""
+    `marker` is `Ironledger_Market.flipPurchase` at call time (nil -> None), in call order."""
     return a.flip_marks()
 
 

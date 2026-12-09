@@ -1,5 +1,5 @@
 {
-  "_provenance": "The launch client's own trait-group listing for each class tree (ADR 0463 D8), as CharacterTracker captured it into character_talent on game 'wowf' (build 1.60.1.71139): per class token, each tree's tab_index (1-based, the client's order), its tab name and its trait group id. Extracted 2026-12-03 from the eight classes captured so far; no Druid has been captured on the launch client, so that class is absent.",
+  "_provenance": "The launch client's own trait-group listing for each class tree (ADR 0463 D8), as Ironledger_Capture captured it into character_talent on game 'wowf' (build 1.60.1.71139): per class token, each tree's tab_index (1-based, the client's order), its tab name and its trait group id. Extracted 2026-12-03 from the eight classes captured so far; no Druid has been captured on the launch client, so that class is absent.",
   "client_build": "1.60.1.71139",
   "trees": [
     {

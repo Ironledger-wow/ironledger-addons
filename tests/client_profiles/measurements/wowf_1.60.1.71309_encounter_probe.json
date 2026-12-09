@@ -1,7 +1,7 @@
 {
  "adr": "0593",
  "client": "wowf 1.60.1 (build 71309, the build both characters reported at their latest capture; the entries carry no build)",
- "source": "CharacterTrackerDB.probes.encounters (EncounterProbe.lua), saved 2026-12-08, the 200 newest entries",
+ "source": "Ironledger_CaptureDB.probes.encounters (EncounterProbe.lua), saved 2026-12-08, the 200 newest entries",
  "runs": [
   {
    "character": "Buckin Totemz",

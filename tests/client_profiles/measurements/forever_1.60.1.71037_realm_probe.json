@@ -1,5 +1,5 @@
 {
-  "_about": "In-game /run reading taken by the operator on 2026-11-22 on the Forever launch client (product wowf), character My Bankhole, for ADR 0481 (the realm read). Build taken from the CharacterTracker client stamp written by that client earlier the same day (1.60.1.71037). Two readings: a first unbracketed line (print(GetRealmName(), GetNormalizedRealmName(), GetRealmID())) that printed only '0', then the bracketed line below, transcribed verbatim from a chat-frame screenshot. Brackets make an empty string visible; print shows nil as the word 'nil'.",
+  "_about": "In-game /run reading taken by the operator on 2026-11-22 on the Forever launch client (product wowf), character My Bankhole, for ADR 0481 (the realm read). Build taken from the Ironledger_Capture client stamp written by that client earlier the same day (1.60.1.71037). Two readings: a first unbracketed line (print(GetRealmName(), GetNormalizedRealmName(), GetRealmID())) that printed only '0', then the bracketed line below, transcribed verbatim from a chat-frame screenshot. Brackets make an empty string visible; print shows nil as the word 'nil'.",
   "product": "wowf",
   "build": "1.60.1.71037",
   "line": "/run local _,r=UnitFullName(\"player\") print(\"[\"..tostring(GetRealmName())..\"]\",\"[\"..tostring(GetNormalizedRealmName())..\"]\",\"[\"..tostring(r)..\"]\",GetRealmID(),RegionalUniqueNamesEnabled and RegionalUniqueNamesEnabled())",
@@ -10,7 +10,7 @@
     "UnitFullName_player_second_return": "Bankhole (the character's surname, not a realm)",
     "GetRealmID": 0,
     "RegionalUniqueNamesEnabled": true,
-    "player_guid_realm_id": "6923 (Player-6923-..., read from the CharacterTracker entries the same client wrote; CharacterTracker realmIdFromGUID)"
+    "player_guid_realm_id": "6923 (Player-6923-..., read from the Ironledger_Capture entries the same client wrote; Ironledger_Capture realmIdFromGUID)"
   },
   "conclusion": "With regional unique names enabled, no realm-name call answers on this build: both name calls answer the empty string, UnitFullName's second return is the surname, and GetRealmID answers 0. The realm id embedded in the player's GUID is the only realm identity the client still exposes."
 }

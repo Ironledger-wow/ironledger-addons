@@ -1,5 +1,5 @@
 {
-  "_about": "In-game measurement on the Forever beta client (wow_classic_beta 1.60.1.70338), 2026-10-11, by ProbeKit (a throwaway read-only addon: listeners logging each event's arguments, a C_LootHistory.GetSortedInfoForDrop snapshot on every LOOT_HISTORY_UPDATE_DROP, and macros reading GetLootHistoryTime/GetAllEncounterInfos/GetSortedDropsForEncounter). Two group-loot rolls in a two-player party on trash in Durotar. Player names are replaced by <self>/<partner>; a player GUID keeps only its type and realm id. Taken for ADR 0392 D10.",
+  "_about": "In-game measurement on the Forever beta client (wow_classic_beta 1.60.1.70338), 2026-10-11, by Ironledger_ProbeKit (a throwaway read-only addon: listeners logging each event's arguments, a C_LootHistory.GetSortedInfoForDrop snapshot on every LOOT_HISTORY_UPDATE_DROP, and macros reading GetLootHistoryTime/GetAllEncounterInfos/GetSortedDropsForEncounter). Two group-loot rolls in a two-player party on trash in Durotar. Player names are replaced by <self>/<partner>; a player GUID keeps only its type and realm id. Taken for ADR 0392 D10.",
   "product": "wow_classic_beta",
   "build": "1.60.1.70338",
   "findings": {

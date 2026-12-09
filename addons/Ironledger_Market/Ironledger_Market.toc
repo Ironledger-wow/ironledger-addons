@@ -1,0 +1,12 @@
+## Interface: 11509, 16001
+## Title: Ironledger_Market
+## Notes: Scans the auction house (full snapshot, on a schedule and on request), holds the latest scan in memory, and powers market features -- AuctionFlipper is the first.
+## Version: 1.0.0
+## SavedVariables: Ironledger_MarketDB, AuctionFlipperDB
+
+Libs/LibStub/LibStub.lua
+Libs/LibAHTab/LibAHTab.lua
+BonusSuffix.lua
+Ironledger_Market.lua
+Features/AuctionFlipper.lua
+Features/AuctionFlipperTemplates.xml

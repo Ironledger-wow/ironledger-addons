@@ -1,7 +1,0 @@
-## Interface: 11509, 16001
-## Title: Loadouts
-## Notes: Keeps each character's macros so another character can load them from the macro window.
-## Version: 1.0.0
-## SavedVariables: LoadoutsDB
-
-Loadouts.lua

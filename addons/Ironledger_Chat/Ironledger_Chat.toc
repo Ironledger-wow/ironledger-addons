@@ -1,0 +1,5 @@
+## Interface: 11509
+## Title: Ironledger_Chat
+## Notes: Alerts on chat advertisements you are watching for.
+## SavedVariablesPerCharacter: Ironledger_ChatCharDB
+Ironledger_Chat.lua

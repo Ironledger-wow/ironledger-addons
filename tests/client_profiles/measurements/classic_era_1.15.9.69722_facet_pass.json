@@ -1,5 +1,5 @@
 {
- "_about": "First probe measurement of the Classic Era client (1.15.9.69722, interface 11509, WOW_PROJECT_ID 2), 2026-09-20, one login on a level 1 priest, taken with the same ClientProbe facet pass used on the Forever beta. Source for the Era questions on ADR 0333 (Q5) and ADR 0334 (Q1). It was also the first Era launch since the Forever beta was installed: CharacterTracker's 6.1 MB saved file was read at launch and written back at logout, so the beta's saved-variables bug (issue #47) does not affect this client.",
+ "_about": "First probe measurement of the Classic Era client (1.15.9.69722, interface 11509, WOW_PROJECT_ID 2), 2026-09-20, one login on a level 1 priest, taken with the same ClientProbe facet pass used on the Forever beta. Source for the Era questions on ADR 0333 (Q5) and ADR 0334 (Q1). It was also the first Era launch since the Forever beta was installed: Ironledger_Capture's 6.1 MB saved file was read at launch and written back at logout, so the beta's saved-variables bug (issue #47) does not affect this client.",
  "product": "wow_classic_era",
  "containers": {
   "bag_constants": {

@@ -1,5 +1,5 @@
 {
- "_about": "Fourth in-game measurement of the Forever beta client (1.60.1.69913), 2026-09-20, level 9 druid, one session: login, two open-world fights with a consumable used, three subzone crossings, one bank visit, one /reload. Taken by the ClientProbe facet pass written for issue #44 (read-only getters, each under pcall), beside what CharacterTracker at 0f3a953 saved in the same session. Cast GUIDs are dropped. Source for the modern arms of the action-bar, bank, quest-log, defense and zone facets, and for where the restricted-value system reaches.",
+ "_about": "Fourth in-game measurement of the Forever beta client (1.60.1.69913), 2026-09-20, level 9 druid, one session: login, two open-world fights with a consumable used, three subzone crossings, one bank visit, one /reload. Taken by the ClientProbe facet pass written for issue #44 (read-only getters, each under pcall), beside what Ironledger_Capture at 0f3a953 saved in the same session. Cast GUIDs are dropped. Source for the modern arms of the action-bar, bank, quest-log, defense and zone facets, and for where the restricted-value system reaches.",
  "product": "wow_classic_beta",
  "event_registration": {
   "BANKFRAME_OPENED": "known",
@@ -1885,7 +1885,7 @@
   ]
  },
  "editmode": {
-  "_about": "C_EditMode.GetLayouts() answers a FLAT table. CharacterTracker reads raw.layoutInfo and each layout's name/type, so it wrote no editmode key in any session. character_editmode_system holds no row for any game.",
+  "_about": "C_EditMode.GetLayouts() answers a FLAT table. Ironledger_Capture reads raw.layoutInfo and each layout's name/type, so it wrote no editmode key in any session. character_editmode_system holds no row for any game.",
   "top_keys": {
    "layouts": "table",
    "activeLayout": "number"

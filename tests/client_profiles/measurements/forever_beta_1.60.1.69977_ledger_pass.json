@@ -269,7 +269,7 @@
     "rows": "GetReplicateItemInfo's owner and ownerFullName were nil on all 25 rows LedgerProbe kept from each answer, as on build 69913; at least 40 of the first 4,000 rows carried a stack count above 1."
   },
   "posting_durations": {
-    "_about": "ADR 0398 Q1. Taken on a later build than the rest of this file, 1.60.1.70338, on 2026-10-11 on a Horde character on Classic Beta PvP 2, by the operator. Two buyout-only posts of 1 Malachite (item 774), at duration 1 and duration 3, recorded by CharacterTracker v93's auctionLedger (post time, auction id, duration argument); 392 and 382 s later C_AuctionHouse.GetOwnedAuctionInfo was read for each owned row. Full length = timeLeftSeconds + (read time - post time).",
+    "_about": "ADR 0398 Q1. Taken on a later build than the rest of this file, 1.60.1.70338, on 2026-10-11 on a Horde character on Classic Beta PvP 2, by the operator. Two buyout-only posts of 1 Malachite (item 774), at duration 1 and duration 3, recorded by Ironledger_Capture v93's auctionLedger (post time, auction id, duration argument); 392 and 382 s later C_AuctionHouse.GetOwnedAuctionInfo was read for each owned row. Full length = timeLeftSeconds + (read time - post time).",
     "read_call": "/run local n=C_AuctionHouse.GetNumOwnedAuctions() print(time(),n) for i=1,n do local a=C_AuctionHouse.GetOwnedAuctionInfo(i) if a then print(i,a.auctionID,a.itemKey.itemID,a.quantity,a.timeLeftSeconds,a.timeLeft) end end",
     "read_time": 1791774294,
     "rows": [

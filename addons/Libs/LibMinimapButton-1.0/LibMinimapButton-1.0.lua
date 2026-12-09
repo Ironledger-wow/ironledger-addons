@@ -1,5 +1,5 @@
 -- LibMinimapButton-1.0 (ADR 0639 D6): the one embedded library that builds a draggable minimap
--- button for the first-party addons. The behaviour is CaptureWalk's own button, lifted whole:
+-- button for the first-party addons. The behaviour is Ironledger_Walk's own button, lifted whole:
 -- a 31 x 31 Button on the Minimap, placed on a ring of radius `Minimap:GetWidth() / 2 + 10` by an
 -- angle in degrees, dragged by an OnUpdate that reads the cursor about the Minimap's centre, the
 -- angle saved when the drag stops. It owns no storage of its own: the caller's `getDB` answers
