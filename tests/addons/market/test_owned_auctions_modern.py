@@ -4,7 +4,7 @@ synthesized/ratified `0322_red_plan.md` section 1.8 verbatim.
 
 D2's whole point: the modern arm emits the SAME `["auctions"]` shape
 (`{ts=, list={ {item=, link=, name=, count=, buyout=, bid=, timeleft=}, ... } }`) the
-legacy "owner" list capture already writes (ADR 0048/0288), so `ironledger/ingest/capture/auctions.py`
+legacy "owner" list capture already writes (ADR 0048/0288), so `backend/ironledger/ingest/capture/auctions.py`
 needs ZERO change. `captureAuctions()` has no modern arm at all today: it reads only
 `GetNumAuctionItems`/`GetAuctionItemInfo` (legacy, absent on Forever) and the addon
 never registers for `OWNED_AUCTIONS_UPDATED` or calls `C_AuctionHouse.QueryOwnedAuctions`

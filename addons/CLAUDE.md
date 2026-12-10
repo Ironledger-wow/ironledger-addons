@@ -8,7 +8,7 @@ the documents linked here.
 
 | Addon | What it does | Governing ADRs |
 |---|---|---|
-| `Ironledger_Capture/` | Snapshots each character's state and ledgers into account-wide SavedVariables; one module per facet, ingested by `ironledger/ingest_*.py` | 0036, then each facet's own ADR |
+| `Ironledger_Capture/` | Snapshots each character's state and ledgers into account-wide SavedVariables; one module per facet, ingested by `backend/ironledger/ingest_*.py` | 0036, then each facet's own ADR |
 | `Ironledger_Market/` | The market-data foundation: scans the realm's auction house with `ReplicateItems` into `Ironledger_MarketDB` in AHDB's record shape, read by `ingest.market.ahdb` (a `[[sources]]` block's `market` key in `config.toml` names the file). `Features/AuctionFlipper` is the execution part, and only a feature module may call a purchase API | 0323, 0291, 0305 |
 | `Ironledger_Walk/` | What the game is at a build: walks of item tooltips, Legacy trees, challenges and items | 0377, 0382 |
 | `Ironledger_Loadouts/` | Keeps each character's macros so another character can load them | 0417 |

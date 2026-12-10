@@ -1,6 +1,6 @@
 """Red-phase specs (ADR 0639 D2, the planner port): the generator of `addons/Ironledger_Professions/RouteData.lua`.
 
-`ironledger/ingest/addon_data/professions_data.py` renders every Forever product's fixed planner inputs into one Lua
+`backend/ironledger/ingest/addon_data/professions_data.py` renders every Forever product's fixed planner inputs into one Lua
 file the addon reads at login: per profession its route bounds, its guide candidates (with the best
 main rank), the spells any guide lists as main, its gap-fill candidates and its one-level craft
 intermediates; the craft spells all of them name; trainer terms; the items those name; the typical

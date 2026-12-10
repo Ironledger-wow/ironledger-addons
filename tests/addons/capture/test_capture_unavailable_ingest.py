@@ -2,10 +2,10 @@
 addon's `unavailable` report on the `character` row.
 
 Ratified interface:
-  * `character.capture_unavailable TEXT` (nullable, no default) in `ironledger/db/schema.sql`;
+  * `character.capture_unavailable TEXT` (nullable, no default) in `backend/ironledger/db/schema.sql`;
     `ensure_schema` adds it to a legacy table and reports `"character.capture_unavailable"`
     in the `added` list (the `race` precedent, ADR 0339).
-  * `ironledger/ingest/capture/skills.py::to_rows` character tuple gains `capture_unavailable` at index 12
+  * `backend/ironledger/ingest/capture/skills.py::to_rows` character tuple gains `capture_unavailable` at index 12
     (after `race` at 11); `ts` moves to index 13. Value: `None` when the entry has no
     `unavailable` key or it is not a table; otherwise
     `json.dumps({k: sorted(set(values))}, sort_keys=True)` (default separators); an empty

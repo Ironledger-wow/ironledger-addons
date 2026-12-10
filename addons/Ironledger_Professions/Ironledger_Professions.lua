@@ -1,6 +1,6 @@
 -- Ironledger_Professions (ADR 0639): a window that plans the logged-in character's profession from
 -- its current skill to the route's end, in game. The planner is a port of the dashboard's cost
--- planner (ironledger/query/layer.py `route_for_profession` and its helpers, ADR 0585 with 0573, 0577, 0594,
+-- planner (backend/ironledger/query/layer.py `route_for_profession` and its helpers, ADR 0585 with 0573, 0577, 0594,
 -- 0598 and 0602), held equal to the Python by the shared cases under tests/fixtures/ironledger_professions/
 -- (ADR 0639 D7): the Python is the reference, so every list order, tie chain and rounding below is
 -- Python's as written. Money is exact: rationals over arbitrary-precision integers, rounded half

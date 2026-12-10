@@ -679,9 +679,9 @@ def test_the_foundations_file_gains_nothing_and_the_record_is_a_separate_table()
 
 
 def test_the_record_is_not_ingested():
-    """[GUARD] D4 (L2): it is working state, not captured data -- nothing under ironledger/ names
+    """[GUARD] D4 (L2): it is working state, not captured data -- nothing under backend/ironledger/ names
     the global."""
-    hits = [str(p) for p in (ROOT / "ironledger").rglob("*.py")
+    hits = [str(p) for p in (ROOT / "backend" / "ironledger").rglob("*.py")
             if "AuctionFlipperDB" in p.read_text(errors="ignore")]
     assert hits == []
 

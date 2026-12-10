@@ -7,7 +7,7 @@ on what it writes to ``Ironledger_CaptureDB``.
 
 SCOPE RE-CUT (ADR 0158): ADR 0127 originally bundled TWO captures — known flight points
 AND taxi spend. The taxi-spend half is now CANONICAL to Journalator (``journal_taxi`` /
-``ironledger/ingest_taxi.py``, ADR 0158), so it is RETIRED here and MUST NOT be built. Only the
+``backend/ironledger/ingest_taxi.py``, ADR 0158), so it is RETIRED here and MUST NOT be built. Only the
 addon-only flight-points-known snapshot survives — that is all these specs cover.
 
 DATA-SHAPE REFINEMENT (see the agent return note): the ADR keyed flight points by

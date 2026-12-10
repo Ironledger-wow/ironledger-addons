@@ -4,9 +4,9 @@ client-profile mechanism: `load_client_profile`, `Addon(client=...)`, and the fo
 
 This file validates the TEST INFRASTRUCTURE itself (ADR 0139's "add any test
 infrastructure the plan names first... validate it works" — the harness is
-red-phase's to build for this ADR, unlike `ironledger/`/`addons/`). Most cases here
+red-phase's to build for this ADR, unlike `backend/ironledger/`/`addons/`). Most cases here
 therefore pass immediately once the harness is built (there is no addon-Lua or
-`ironledger/` feature gating them) — see the per-test docstrings for the two genuinely
+`backend/ironledger/` feature gating them) — see the per-test docstrings for the two genuinely
 addon-Lua-gated exceptions bundled in for convenience (`test_addon_client_stamp.py`
 is the primary home for those). `test_addon_c_timer_kwarg_raises_type_error` is
 GENUINELY red-to-green ACROSS this pass: today's unmodified harness accepts

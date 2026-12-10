@@ -37,7 +37,7 @@ from tests.wow_addon_harness import (addon_dir, SCHEMA_VERSION, addon_files_from
                                      load_client_profile)
 
 LUA_DIR = addon_dir()
-APP_DIR = REPO_ROOT / "ironledger"
+APP_DIR = REPO_ROOT / "backend" / "ironledger"
 
 MOB_A = "Creature-0-4621-2991-81990-251707-000030B2CF"      # npc 251707
 MOB_B = "Creature-0-4621-2991-81990-252802-000030B1E6"      # npc 252802
@@ -573,7 +573,7 @@ def test_schema_version_is_bumped_and_written():
 def test_shared_helpers_have_one_definition_and_neither_ledger_keeps_an_inline_copy():
     """[RED] CLAUDE.md duplication rule (LR10): the event registration, number cleaner, map read
     and ring append live ONCE in `ns` (published by Ironledger_Capture.lua); the Lua-array reader and
-    content-key digest live ONCE in `ironledger/ingest/common.py`. Neither ledger file nor either ingest
+    content-key digest live ONCE in `backend/ironledger/ingest/common.py`. Neither ledger file nor either ingest
     module keeps a second inline copy, and all of them use the shared names."""
     core = (LUA_DIR / "Ironledger_Capture.lua").read_text()
     quest = (LUA_DIR / "QuestLedger.lua").read_text()

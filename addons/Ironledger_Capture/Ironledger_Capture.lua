@@ -143,50 +143,50 @@ end
 --
 -- The Python side parses this one file into the SQLite system of record (ADR 0003)
 -- via decoupled ingests that own disjoint sub-tables and disjoint output tables:
--- ironledger/ingest/capture/skills.py (["skills"] -> character/character_skill),
--- ironledger/ingest/capture/inventory.py (["bags"]/["bank"] -> character_inventory),
--- ironledger/ingest/capture/recipes.py (["recipes"] -> character_recipe),
--- ironledger/ingest/capture/money.py (["money"] -> character_money),
--- ironledger/ingest/capture/auctions.py (["auctions"] -> character_auction),
--- ironledger/ingest/capture/auction_endings.py (["auctionEndings"] -> character_auction_ending,
+-- backend/ironledger/ingest/capture/skills.py (["skills"] -> character/character_skill),
+-- backend/ironledger/ingest/capture/inventory.py (["bags"]/["bank"] -> character_inventory),
+-- backend/ironledger/ingest/capture/recipes.py (["recipes"] -> character_recipe),
+-- backend/ironledger/ingest/capture/money.py (["money"] -> character_money),
+-- backend/ironledger/ingest/capture/auctions.py (["auctions"] -> character_auction),
+-- backend/ironledger/ingest/capture/auction_endings.py (["auctionEndings"] -> character_auction_ending,
 --   ADR 0288: the price an expiry/cancellation ended at),
--- ironledger/ingest/capture/gear.py (["gear"] -> character_gear),
--- ironledger/ingest/capture/mail_inbox.py (["mail"] -> character_mail),
--- ironledger/ingest/capture/loot.py (["loot"] -> character_loot),
--- ironledger/ingest/capture/session.py (["session"] -> character_session),
--- ironledger/ingest_repairs.py (["repairs"] -> character_repair),
--- ironledger/ingest/capture/quests.py (["quests"] -> character_quest),
--- ironledger/ingest/capture/reputation.py (["reputation"] -> character_reputation),
--- ironledger/ingest_trades.py (["trades"] -> character_trade/character_trade_item),
--- ironledger/ingest/capture/dungeon.py (["dungeons"] -> character_dungeon/_member/_kill),
--- ironledger/ingest/capture/talents.py (["talents"] -> character_talent/_rank),
--- ironledger/ingest/capture/levelup.py (["levelups"] -> character_levelup),
--- ironledger/ingest/capture/training.py (["spellLearns"]/["trainerSpend"] -> character_spell_learn/character_training_spend),
--- ironledger/ingest/capture/xp.py (["xp_gains"] -> character_xp),
--- ironledger/ingest/capture/death.py (["deaths"] -> character_death),
--- ironledger/ingest/capture/equipment_sets.py (["equipmentSets"] -> character_equipment_set/_item/character_loadout, ADR 0359),
--- ironledger/ingest/capture/equipment_swaps.py (["equipmentSwaps"] -> character_equipment_swap, ADR 0359).
--- ironledger/ingest/capture/consumables.py (["consumables"] -> character_consumable_use),
--- ironledger/ingest/capture/craft.py (["crafts"] -> character_craft/character_craft_reagent),
--- ironledger/ingest/capture/group.py (["groupSessions"] -> character_group_session/character_group_member),
--- ironledger/ingest/capture/skill_events.py (["skill_events"] -> character_skill_event).
--- ironledger/ingest/capture/flightpoints.py (["flightpoints"] -> character_flightpoint).
--- ironledger/ingest/capture/mail_received.py (["mailReceived"] -> character_mail_received_item).
--- ironledger/ingest/capture/mail_money.py (["mailMoney"] -> character_mail_money).
--- ironledger/ingest/capture/respec.py (["respecs"] -> character_respec/character_respec_prior_talent).
--- ironledger/ingest/capture/guild.py (["guild"]/["guildRoster"] -> character_guild/guild_member).
--- ironledger/ingest/capture/pvp.py (["pvpKills"]/["pvpStanding"]/["bgResults"] -> character_pvp_kill/character_pvp_standing/character_bg_result).
--- ironledger/ingest/capture/stats.py (["stats"] -> character_stats, the resolved stat-sheet snapshot).
--- ironledger/ingest/capture/pets.py (["pets"] -> character_pet/character_pet_spell/character_pet_action_slot/
+-- backend/ironledger/ingest/capture/gear.py (["gear"] -> character_gear),
+-- backend/ironledger/ingest/capture/mail_inbox.py (["mail"] -> character_mail),
+-- backend/ironledger/ingest/capture/loot.py (["loot"] -> character_loot),
+-- backend/ironledger/ingest/capture/session.py (["session"] -> character_session),
+-- backend/ironledger/ingest_repairs.py (["repairs"] -> character_repair),
+-- backend/ironledger/ingest/capture/quests.py (["quests"] -> character_quest),
+-- backend/ironledger/ingest/capture/reputation.py (["reputation"] -> character_reputation),
+-- backend/ironledger/ingest_trades.py (["trades"] -> character_trade/character_trade_item),
+-- backend/ironledger/ingest/capture/dungeon.py (["dungeons"] -> character_dungeon/_member/_kill),
+-- backend/ironledger/ingest/capture/talents.py (["talents"] -> character_talent/_rank),
+-- backend/ironledger/ingest/capture/levelup.py (["levelups"] -> character_levelup),
+-- backend/ironledger/ingest/capture/training.py (["spellLearns"]/["trainerSpend"] -> character_spell_learn/character_training_spend),
+-- backend/ironledger/ingest/capture/xp.py (["xp_gains"] -> character_xp),
+-- backend/ironledger/ingest/capture/death.py (["deaths"] -> character_death),
+-- backend/ironledger/ingest/capture/equipment_sets.py (["equipmentSets"] -> character_equipment_set/_item/character_loadout, ADR 0359),
+-- backend/ironledger/ingest/capture/equipment_swaps.py (["equipmentSwaps"] -> character_equipment_swap, ADR 0359).
+-- backend/ironledger/ingest/capture/consumables.py (["consumables"] -> character_consumable_use),
+-- backend/ironledger/ingest/capture/craft.py (["crafts"] -> character_craft/character_craft_reagent),
+-- backend/ironledger/ingest/capture/group.py (["groupSessions"] -> character_group_session/character_group_member),
+-- backend/ironledger/ingest/capture/skill_events.py (["skill_events"] -> character_skill_event).
+-- backend/ironledger/ingest/capture/flightpoints.py (["flightpoints"] -> character_flightpoint).
+-- backend/ironledger/ingest/capture/mail_received.py (["mailReceived"] -> character_mail_received_item).
+-- backend/ironledger/ingest/capture/mail_money.py (["mailMoney"] -> character_mail_money).
+-- backend/ironledger/ingest/capture/respec.py (["respecs"] -> character_respec/character_respec_prior_talent).
+-- backend/ironledger/ingest/capture/guild.py (["guild"]/["guildRoster"] -> character_guild/guild_member).
+-- backend/ironledger/ingest/capture/pvp.py (["pvpKills"]/["pvpStanding"]/["bgResults"] -> character_pvp_kill/character_pvp_standing/character_bg_result).
+-- backend/ironledger/ingest/capture/stats.py (["stats"] -> character_stats, the resolved stat-sheet snapshot).
+-- backend/ironledger/ingest/capture/pets.py (["pets"] -> character_pet/character_pet_spell/character_pet_action_slot/
 --   character_pet_stats, ADR 0394).
--- ironledger/ingest/capture/currency.py (["currencies"] -> character_currency/account_currency, ADR 0396).
--- ironledger/ingest/capture/exploration.py (["exploration"] -> character_map_exploration, ADR 0395).
--- ironledger/ingest/capture/loot_rolls.py (["lootRolls"] -> character_loot_roll/character_loot_roll_entry, ADR 0392).
--- ironledger/ingest/capture/weapon_skills.py (["weapon_skills"] -> character_weapon_skill).
--- ironledger/ingest/capture/actionbars.py (["actionbars"]/["uiframes"]/["editmode"] -> character_action_slot/
+-- backend/ironledger/ingest/capture/currency.py (["currencies"] -> character_currency/account_currency, ADR 0396).
+-- backend/ironledger/ingest/capture/exploration.py (["exploration"] -> character_map_exploration, ADR 0395).
+-- backend/ironledger/ingest/capture/loot_rolls.py (["lootRolls"] -> character_loot_roll/character_loot_roll_entry, ADR 0392).
+-- backend/ironledger/ingest/capture/weapon_skills.py (["weapon_skills"] -> character_weapon_skill).
+-- backend/ironledger/ingest/capture/actionbars.py (["actionbars"]/["uiframes"]/["editmode"] -> character_action_slot/
 --   character_action_bar/character_ui_viewport/character_editmode_system, ADR 0260).
--- ironledger/ingest/capture/quest_turnins.py (["questTurnIns"] -> journal_quest/journal_quest_reward, ADR 0336).
--- ironledger/ingest/walk/item_tooltips.py (["linkTooltips"] -> item_link_tooltip, ADR 0374 D9 -- ACCOUNT-WIDE,
+-- backend/ironledger/ingest/capture/quest_turnins.py (["questTurnIns"] -> journal_quest/journal_quest_reward, ADR 0336).
+-- backend/ironledger/ingest/walk/item_tooltips.py (["linkTooltips"] -> item_link_tooltip, ADR 0374 D9 -- ACCOUNT-WIDE,
 --   a sibling of ["chars"], not nested under any one character; the item tooltip walk itself
 --   is Ironledger_Walk's since ADR 0382, and its retired sections are deleted at ADDON_LOADED).
 -- We own this schema, so it is shaped for a clean line-oriented parse (mirrors how we
@@ -879,7 +879,7 @@ end
 -- ── own auctions (ADRs 0048, 0322 D2) ────────────────────────────────────────
 -- `Enum.AuctionHouseTimeLeftBand` is a NAME -> int table whose names (not its
 -- numeric ids, which the client could renumber) are the stable fact; mapped onto
--- the 1-4 band scale `ironledger/ingest/capture/auctions.py` expects (ADR 0323 D4's own
+-- the 1-4 band scale `backend/ironledger/ingest/capture/auctions.py` expects (ADR 0323 D4's own
 -- rule, reused here rather than invented fresh). 0 is "unknown".
 local TIMELEFT_BAND_NAME_TO_LEGACY = { Short = 1, Medium = 2, Long = 3, VeryLong = 4 }
 
@@ -4869,7 +4869,7 @@ end
 -- Append-only ledger: one entry per PETITION_SHOW..close cycle, signed or not. The
 -- operator buys signatures on the market (leaving a guild, signing, taking payment),
 -- and the payment shows up as an ordinary journal_trade row with nothing to explain it
--- (the trade-proximity marker that reads this facet lives in ironledger/query/layer.py).
+-- (the trade-proximity marker that reads this facet lives in backend/ironledger/query/layer.py).
 --
 -- State machine (ADR 0312 D1):
 --   pendingCharter  -- the open record between PETITION_SHOW and its commit; nil

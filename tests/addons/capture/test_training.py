@@ -283,7 +283,7 @@ def test_round_trip_spell_learns_into_ingest_parser():
     """Case 14 — feed the addon-emitted char section straight into the real ingest parser
     `spell_learns_from_chars` and assert the parsed rows match what the addon wrote (addon
     logic + ingest pinned together). The import REDs with ImportError until the implementer
-    writes ironledger/ingest/capture/training.py — the right-reason red, exactly like test_addon_levelup."""
+    writes backend/ironledger/ingest/capture/training.py — the right-reason red, exactly like test_addon_levelup."""
     from ironledger.ingest.capture.training import spell_learns_from_chars
 
     a = _boot()

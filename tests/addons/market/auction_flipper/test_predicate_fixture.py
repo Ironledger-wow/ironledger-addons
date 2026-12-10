@@ -20,13 +20,13 @@ evaluated at EACH ROW'S OWN stated `min_unit_margin` (not a single hardcoded con
 so the same file exercises Python's real deployed threshold (100, via rows named
 `python_*`) and the addon's real deployed threshold (0, via rows named `addon_*`) without
 drift. Every row's `buyout_total` is EXACTLY divisible by `quantity` — this shared file
-does not exercise `ironledger/strategy/plugins/vendor_flip.py`'s own per-level floor-division idiom
+does not exercise `backend/ironledger/strategy/plugins/vendor_flip.py`'s own per-level floor-division idiom
 (`PriceLevel.ppu = buyout // qty`, an existing/unrelated Python quirk `assess()` already
 has), only the D6 margin comparison itself; test 9's separate, Lua-only spec (in
 `tests/addons/market/auction_flipper/test_staging.py`) is what proves the addon reads `buyoutTotal`
 raw rather than re-deriving it from AHDB's rounded `minBuyout * quantity`.
 
-`ironledger/strategy/plugins/vendor_flip.py` is UNTOUCHED (ADR 0291 Implementation impact: "the Python
+`backend/ironledger/strategy/plugins/vendor_flip.py` is UNTOUCHED (ADR 0291 Implementation impact: "the Python
 pipeline is unchanged") — this file drives the EXISTING `VendorFlip().assess()` through a
 tiny STUB `MarketView` (duck-typing `vendor_price`/`name`/`order_book` only, the three
 methods `assess()` calls) built fresh per fixture row, never a real DB.
