@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Ironledger_ProbeKit
 ## Notes: Read-only listener for the in-game tests still pending, with a Pending tests window.
-## Version: 2.1.0
+## Version: 2.2.0
 ## SavedVariables: Ironledger_ProbeKitDB
 
 Ironledger_ProbeKit.lua

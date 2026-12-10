@@ -42,6 +42,12 @@ EXPECTED = [
                "Log out, log in the other character, wait a minute, and press Probe snapshot.",
                "Log out."],
      "saves": "Saved when you log out."},
+    {"adr": "0736", "name": "Vendor stock", "who": "Any character.",
+     "steps": ["Open a trade supplies or general goods vendor that sells Empty Vial or Coarse Thread.",
+               "Open an alchemy supplier that sells Peacebloom in limited stock (the number shown on "
+               "its icon).",
+               "Log out."],
+     "saves": "Recorded on its own when a vendor window opens, and saved when you log out."},
 ]
 
 
@@ -62,7 +68,7 @@ def test_every_entry_names_a_proposed_adr():
 
 
 def test_entries_match_the_plan():
-    """[RED] The five entries, exactly, in order (pins the operator-facing copy)."""
+    """[RED] The entries, exactly, in order (pins the operator-facing copy)."""
     got = pending()
     assert [{k: e.get(k) for k in ("adr", "name", "who", "steps", "saves")} for e in got] == EXPECTED
 

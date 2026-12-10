@@ -1,6 +1,7 @@
--- Ironledger_ProbeKit 2.1: a read-only measurement listener (ADR 0710), and the home of the "Pending tests"
+-- Ironledger_ProbeKit 2.2: a read-only measurement listener (ADR 0710), and the home of the "Pending tests"
 -- window (Window.lua, listing Tests.lua). It records for ADR 0402 (currency change payload),
--- ADR 0378 (honorable kill) and ADR 0464 Q1 (Hardcore pool), and only what those need (0710 D2).
+-- ADR 0378 (honorable kill), ADR 0464 Q1 (Hardcore pool) and ADR 0736 (a merchant's stock), and only
+-- what those need (0710 D2).
 -- Calls no action API. Every row: {wall time, character, realm, GetTime(), inCombat, tag, values...}.
 -- A secret value is recorded as "<secret>" and never touched otherwise.
 
@@ -126,6 +127,29 @@ local function readCurrency(id, why)
     safe("currency:" .. id .. ":" .. why, C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo, id)
 end
 
+-- ADR 0736: each merchant row's stock, read as the client's merchant frame reads it
+-- (Blizzard_UIPanels_Game/Mainline/MerchantFrame.lua:278-300): one row per item,
+-- {npc guid, index, item id, numAvailable, name}.
+local function readStock(why)
+    local tag = "stock:" .. why
+    local okN, n = pcall(GetMerchantNumItems)
+    if not okN then log(tag, { "<error>", tostring(n) }); return end
+    if type(n) ~= "number" or isSecret(n) then return end
+    local npc = UnitGUID("npc")
+    for i = 1, n do
+        local okId, id = pcall(GetMerchantItemID, i)
+        local okInfo, info = pcall(C_MerchantFrame.GetItemInfo, i)
+        if not okId then
+            log(tag, { "<error>", tostring(id) })
+        elseif not okInfo then
+            log(tag, { "<error>", tostring(info) })
+        else
+            local t = type(info) == "table" and info or {}
+            log(tag, pack(npc, i, id, t.numAvailable, t.name))
+        end
+    end
+end
+
 local function readAll(why)
     readHardcore(why)
     readStanding(why)
@@ -142,6 +166,8 @@ local EVENTS = {
     "MAJOR_FACTION_RENOWN_LEVEL_CHANGED", "PLAYER_PVP_KILLS_CHANGED", "PLAYER_PVP_RANK_CHANGED",
     -- 0464
     "GAME_RULES_CHANGED",
+    -- 0736
+    "MERCHANT_SHOW",
     -- lifecycle
     "PLAYER_LOGIN", "PLAYER_REGEN_ENABLED",
 }
@@ -190,6 +216,8 @@ f:SetScript("OnEvent", function(_, event, ...)
 
     if event == "PLAYER_LOGIN" then
         readAll(event)
+    elseif event == "MERCHANT_SHOW" then
+        readStock(event); delayed(event, readStock)
     elseif event == "GAME_RULES_CHANGED" then
         readHardcore(event); delayed(event, readHardcore)
     elseif STANDING_EVENTS[event] then

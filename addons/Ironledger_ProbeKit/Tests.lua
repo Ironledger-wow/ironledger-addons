@@ -63,4 +63,15 @@ ns.tests = {
         },
         saves = "Saved when you log out.",
     },
+    {
+        adr = "0736",
+        name = "Vendor stock",
+        who = "Any character.",
+        steps = {
+            "Open a trade supplies or general goods vendor that sells Empty Vial or Coarse Thread.",
+            "Open an alchemy supplier that sells Peacebloom in limited stock (the number shown on its icon).",
+            "Log out.",
+        },
+        saves = "Recorded on its own when a vendor window opens, and saved when you log out.",
+    },
 }

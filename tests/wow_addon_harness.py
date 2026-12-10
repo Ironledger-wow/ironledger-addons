@@ -2094,9 +2094,18 @@ local function _vendorRead(what)
     MOCK.vendorReads = MOCK.vendorReads + 1
     if MOCK.vendorErr then error(what .. " (mock vendor error)", 0) end
 end
-function MOCK_SET_MERCHANT_ITEM(index, itemId, price, stackCount, name, ext)
+-- `numAvailable` (ADR 0736): the row's stock, -1 (unlimited, the default) or a count.
+function MOCK_SET_MERCHANT_ITEM(index, itemId, price, stackCount, name, ext, numAvailable)
     MOCK.merchant[index] = { itemId = itemId, price = price, stackCount = stackCount,
-                             name = name, ext = ext and true or false }
+                             name = name, ext = ext and true or false,
+                             numAvailable = numAvailable == nil and -1 or numAvailable }
+end
+-- The merchant's row count, as `MerchantFrame.lua` loops it: the highest staged index.
+function GetMerchantNumItems()
+    _vendorRead("GetMerchantNumItems")
+    local n = 0
+    for i in pairs(MOCK.merchant) do if i > n then n = i end end
+    return n
 end
 function MOCK_SET_BUYBACK_ITEM(index, name, price, quantity, link)
     MOCK.buyback[index] = { name = name, price = price, quantity = quantity, link = link }
@@ -2124,7 +2133,7 @@ C_MerchantFrame = {
         _vendorRead("C_MerchantFrame.GetItemInfo")
         local m = MOCK.merchant[index]; if not m then return nil end
         return { name = m.name, price = m.price, stackCount = m.stackCount,
-                 hasExtendedCost = m.ext, numAvailable = -1, isUsable = true }
+                 hasExtendedCost = m.ext, numAvailable = m.numAvailable, isUsable = true }
     end,
     SellAllJunkItems = function() MOCK.junkCalls = MOCK.junkCalls + 1 end,
     GetNumJunkItems = function() _vendorRead("C_MerchantFrame.GetNumJunkItems"); return MOCK.numJunk end,
@@ -8529,12 +8538,14 @@ class Addon:
 
     # vendor ledger (ADR 0337) -------------------------------------------------
     def set_merchant_item(self, index: int, item_id, price, stack_count=1, name: str = "Item",
-                          extended_cost: bool = False) -> None:
+                          extended_cost: bool = False, num_available: int = -1) -> None:
         """Stage merchant row `index`: ``GetMerchantItemID(index)`` -> `item_id` and
         ``C_MerchantFrame.GetItemInfo(index)`` -> a table with `price` (copper per STACK),
-        `stackCount` and `hasExtendedCost`. Any of `item_id` / `price` / `stack_count` may be
-        ``None`` (nil) to model an unreadable row. Moves no money."""
-        self.g.MOCK_SET_MERCHANT_ITEM(index, item_id, price, stack_count, name, extended_cost)
+        `stackCount`, `hasExtendedCost` and `numAvailable` (-1 unlimited, else the stock, ADR
+        0736); ``GetMerchantNumItems()`` answers the highest staged index. Any of `item_id` /
+        `price` / `stack_count` may be ``None`` (nil) to model an unreadable row. Moves no money."""
+        self.g.MOCK_SET_MERCHANT_ITEM(index, item_id, price, stack_count, name, extended_cost,
+                                      num_available)
 
     def buy_merchant_item(self, index: int, quantity=1) -> None:
         """Call the global ``BuyMerchantItem(index, quantity)`` directly (the post-hook fires;
