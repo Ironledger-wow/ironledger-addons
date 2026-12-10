@@ -233,28 +233,18 @@ press time, shot time and the crop as fractions of the screen); the ingest cuts 
 the client's own screenshot file. The addon only draws and takes screenshots: no setting is
 changed.
 
-## Install (manual)
+## Install
 
-Symlink (preferred — edits here go live on `/reload`) or copy this folder into the
-client's AddOns directory, then log each character in once:
-
-```sh
-ln -s "$PWD/addons/Ironledger_Capture" \
-  "~/.wine/drive_c/Program Files (x86)/World of Warcraft/_classic_era_/Interface/AddOns/Ironledger_Capture"
-```
+`scripts/dev ironledger-addons install` puts this addon, and every other, into the game
+([how](../../docs/reference/driving-the-system.md#install-the-addons-into-the-game), ADR 0735); log
+each character in once afterwards.
 
 A character contributes skills/bags after it logs in since install; bank contents
 after it next visits a bank; a profession's recipes after that window is opened.
 
 The addon embeds the shared tooltip library (`LibCaptureTooltip-1.0`, with LibStub) through
-`Libs`, a relative symlink to `addons/Libs`; Ironledger_Walk embeds it the same way. A symlinked
-install follows it as is. A **copy** install must dereference it, or the copy holds a dangling
-link and the tooltip capture is unavailable:
-
-```sh
-cp -rL addons/Ironledger_Capture \
-  "~/.wine/drive_c/Program Files (x86)/World of Warcraft/_classic_era_/Interface/AddOns/"
-```
+`Libs`, a relative symlink to `addons/Libs`; Ironledger_Walk embeds it the same way. The
+installer's build resolves that link, so each installed addon carries its own copy.
 
 ## Ingest
 

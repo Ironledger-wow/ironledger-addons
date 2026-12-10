@@ -20,6 +20,8 @@ Each addon's `.toc` names what it saves; some carry a `README.md`.
 
 ## Where to look
 
+- **How the addons reach the game** (`ironledger-addons install`, never a hand-made link or copy):
+  [`docs/reference/driving-the-system.md`](../docs/reference/driving-the-system.md#install-the-addons-into-the-game).
 - **What each facet captures, on which trigger, into which table:** add or change a row in
   [`docs/architecture/data_sources.yaml`](../docs/architecture/data_sources.yaml) first, never only the
   rendered `docs/DATA_SOURCES.md`.

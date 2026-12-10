@@ -1741,12 +1741,12 @@ def test_the_generated_host_steps_file_drives_the_window_for_each_recorded_state
     """The Python generator and the addon agree on the file: record, read the generated text,
     load it into the addon and read the status the window shows."""
     import ironledger.ingest.client.host_steps as hs
-    from ironledger.store.paths import host_steps_lua_path
+    from ironledger.store.paths import host_steps_lua_paths
 
     hs.record(suite_defaults.GAME, "crafts", "1.60.1.70338")
     hs.record_addon_run(suite_defaults.GAME, "questie",
                         {"QuestieDB": "1.0.4", "Questie": "12.1.0"})
-    text = host_steps_lua_path().read_text(encoding="utf-8")
+    text = host_steps_lua_paths()[0].read_text(encoding="utf-8")
     a = boot()
     installed(a)
     lua(a, text + "\nIronledger_Walk.buildHostSteps()")
@@ -1758,7 +1758,7 @@ def test_the_generated_host_steps_file_drives_the_window_for_each_recorded_state
                         {"QuestieDB": "1.0.6", "Questie": "12.1.0"})
     b = boot()
     installed(b)
-    lua(b, host_steps_lua_path().read_text(encoding="utf-8") + "\nIronledger_Walk.buildHostSteps()")
+    lua(b, host_steps_lua_paths()[0].read_text(encoding="utf-8") + "\nIronledger_Walk.buildHostSteps()")
     assert ("Quest data", True) in host(b)
 
 

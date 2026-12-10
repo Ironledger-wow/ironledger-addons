@@ -8,9 +8,9 @@ floor of each auction-house recipe item per realm id and faction; the Enchanting
 hidden characters per realm id and faction.
 
   render_lua(conn) -> str          pure and deterministic (no timestamp, no random order)
-  write_lua(conn, out=None) -> Path   temp file + replace; `out=None` is
-                                   `ironledger.store.paths.ironledger_professions_data_lua_path()`
-                                   (`IRONLEDGER_PROFESSIONS_LUA` overrides it)
+  write_lua(conn, out=None, *, cfg=None) -> WriteReport   temp file + replace; `out=None` is
+                                   `ironledger.store.paths.ironledger_professions_data_lua_paths(cfg)`
+                                   (`IRONLEDGER_PROFESSIONS_LUA` overrides it; ADR 0735 D6)
   ironledger.ingest.run_all.main              calls write_lua after the host-steps block, never fatal
 
 Binding shape (plan section 1; full words, an unknown fact is an ABSENT key, never 0 or ""):
@@ -62,6 +62,12 @@ def _prd():
 
 def _render(db) -> str:
     return _prd().render_lua(db)
+
+
+def _written(*paths):
+    """ADR 0735 D6: what a writer that wrote `paths` and skipped nothing returns."""
+    from ironledger.ingest.addon_data.write import WriteReport
+    return WriteReport(written=tuple(paths), skipped=())
 
 
 def _data(db) -> dict:
@@ -629,8 +635,8 @@ def test_generator_with_no_routes_is_valid_lua(db, monkeypatch, tmp_path):
     write replaces the first."""
     monkeypatch.setattr(query_layer, "PROFESSION_GUIDES_DIR", tmp_path / "no_guides")
     out = tmp_path / "RouteData.lua"
-    path = _prd().write_lua(db, out)
-    assert path == out and out.is_file()
+    report = _prd().write_lua(db, out)
+    assert report.written == (out,) and out.is_file()
     assert load_route_data(out.read_text(encoding="utf-8")) == {}
     out.write_text("stale")
     _prd().write_lua(db, out)
@@ -707,15 +713,19 @@ def test_the_hand_written_world_is_the_generators_output(db, monkeypatch, tmp_pa
 
 
 def test_the_path_override_and_default(monkeypatch, tmp_path):
-    """[GUARD] `IRONLEDGER_PROFESSIONS_LUA` points the path at a temp file; unset it is the addon's own
-    RouteData.lua, which git ignores."""
+    """[GUARD] `IRONLEDGER_PROFESSIONS_LUA` points the path at a temp file; unset it is each declared
+    install's own Ironledger_Professions/RouteData.lua (ADR 0735 D6), and the checkout's copy (which
+    the first copy install takes) stays ignored by git."""
     from ironledger.store import paths
 
     monkeypatch.setenv("IRONLEDGER_PROFESSIONS_LUA", str(tmp_path / "X.lua"))
-    assert paths.ironledger_professions_data_lua_path() == tmp_path / "X.lua"
+    assert paths.ironledger_professions_data_lua_paths() == [tmp_path / "X.lua"]
     monkeypatch.delenv("IRONLEDGER_PROFESSIONS_LUA")
-    assert paths.ironledger_professions_data_lua_path() == (
-        paths.ROOT / "addons" / "Ironledger_Professions" / "RouteData.lua")
+    monkeypatch.delenv("WOW_INSTALL_ROOT", raising=False)
+    install = tmp_path / "wow"
+    cfg = {"sources": [{"product": GAME, "install": str(install), "account": "ACC"}]}
+    assert paths.ironledger_professions_data_lua_paths(cfg) == [
+        install / "Interface" / "AddOns" / "Ironledger_Professions" / "RouteData.lua"]
     ignored = (paths.ROOT / ".gitignore").read_text().splitlines()
     assert "addons/Ironledger_Professions/RouteData.lua" in [ln.strip() for ln in ignored]
 
@@ -728,8 +738,8 @@ def test_write_lua_honours_the_override_and_returns_the_path(db, monkeypatch, tm
     target = tmp_path / "elsewhere" / "RouteData.lua"
     target.parent.mkdir()
     monkeypatch.setenv("IRONLEDGER_PROFESSIONS_LUA", str(target))
-    path = _prd().write_lua(db)
-    assert path == target
+    report = _prd().write_lua(db)
+    assert report.written == (target,)
     assert target.read_text(encoding="utf-8") == _render(db)
 
 
@@ -748,7 +758,7 @@ def _drive_ingest(monkeypatch, tmp_path, capsys, calls, *, write_lua):
 
     def host_write(conn, *a, **k):
         calls.append("host_steps")
-        return tmp_path / "HostSteps.lua"
+        return _written(tmp_path / "HostSteps.lua")
 
     monkeypatch.setattr(hs, "write_lua", host_write)
     monkeypatch.setattr(prd, "write_lua", write_lua)
@@ -761,7 +771,7 @@ def test_ingest_all_writes_route_data_last(monkeypatch, tmp_path, capsys):
     """[GUARD] One write, after every ingest the run made and after the host-steps write, and the
     summary names the file."""
     calls: list = []
-    written = tmp_path / "RouteData.lua"
+    written = _written(tmp_path / "RouteData.lua")
 
     def route_write(conn, *a, **k):
         calls.append("route_data")
@@ -770,7 +780,7 @@ def test_ingest_all_writes_route_data_last(monkeypatch, tmp_path, capsys):
     rc, summary = _drive_ingest(monkeypatch, tmp_path, capsys, calls, write_lua=route_write)
     assert calls.count("route_data") == 1 and calls[-1] == "route_data"
     assert calls.index("host_steps") < calls.index("route_data")
-    assert summary["ironledger_professions"] == str(written)
+    assert summary["ironledger_professions"] == [str(p) for p in written.written]
     assert "ironledger_professions_error" not in summary
 
 
@@ -778,7 +788,7 @@ def test_a_failing_route_data_write_is_reported_never_fatal(monkeypatch, tmp_pat
     """[GUARD] A write that raises is `ironledger_professions_error`; `ok`, `errors` and the exit code
     are exactly a clean run's."""
     def fine(conn, *a, **k):
-        return tmp_path / "RouteData.lua"
+        return _written(tmp_path / "RouteData.lua")
 
     def broken(conn, *a, **k):
         raise OSError("no addon folder")
