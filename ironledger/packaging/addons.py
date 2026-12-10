@@ -468,7 +468,7 @@ def main(argv: list[str] | None = None, *, cfg: dict | None = None,
     error."""
     parser = argparse.ArgumentParser(
         prog="ironledger-addons",
-        description="Build the Ironledger addons and install them into the game (ADR 0735).")
+        description="Build the Ironledger addons and install them into the game.")
     sub = parser.add_subparsers(dest="command", required=True)
     install_p = sub.add_parser("install", help="Install the addons into each declared install.")
     install_p.add_argument("--install", type=Path, metavar="PATH",
