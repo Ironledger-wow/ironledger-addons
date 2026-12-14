@@ -1,4 +1,5 @@
-"""Build the first-party addons and install them into each game install (ADR 0735).
+"""Build the first-party addons and install them into each game install (Ironledger ADR 0735,
+PLAT-0012).
 
 `ironledger-addons install` builds every `addons/Ironledger_<Job>/` into `build/addons/` (links
 resolved to real files, `*.md` left out, one `## X-Ironledger-Build` line in each root `.toc`) and
@@ -15,6 +16,11 @@ taken from the checkout when the game folder has none.
 
 Every filesystem move goes through `os` / `shutil` module attributes (`os.rename(...)`,
 `shutil.copytree(...)`), so a spec can make one of them fail.
+
+The game folders come from `~/.config/ironledger-addons/installs.toml` (PLAT-0012 D2), one
+`[[installs]]` entry each with a `product` and a `path`; `$WOW_INSTALL_ROOT/<product>` stands in
+for a path when that variable is set. `ironledger-addons build` builds alone, optionally into a zip,
+for a release (D4). Nothing here imports `ironledger`.
 """
 from __future__ import annotations
 
@@ -24,13 +30,13 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
+import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from importlib import metadata
 from pathlib import Path
 from typing import Callable
 
-from ironledger.store import paths
 
 TOC_KEY = "X-Ironledger-Build"
 MANIFEST_NAME = ".ironledger-install.json"
@@ -39,6 +45,12 @@ GENERATED = {"Ironledger_Professions": ("RouteData.lua",), "Ironledger_Walk": ("
 UNKNOWN_COMMIT = "unknown"
 MODES = ("copy", "link")
 _MANIFEST_KEYS = {"build", "mode", "checkout", "installed_at", "addons"}
+# The Forever products these addons are built for: what an undeclared `--install` folder's
+# `.flavor.info` must name. `ironledger`'s `client_products.json` is the ingest's registry of them.
+FOREVER_PRODUCTS = frozenset({"wowf"})
+# This checkout: the package lives at its root, installed editable (PLAT-0012 D1).
+CHECKOUT = Path(__file__).resolve().parent.parent
+EXAMPLE = '[[installs]]\nproduct = "wowf"\npath = "/path/to/World of Warcraft/_forever_"'
 
 
 class PackagingError(Exception):
@@ -48,8 +60,8 @@ class PackagingError(Exception):
 # ---- the build id -----------------------------------------------------------------------------
 
 def build_id(version: str, commit: str | None, dirty: bool) -> str:
-    """`<version>+<short commit>`, `.dirty` added when `addons/` holds uncommitted changes, and
-    `<version>+unknown` when no commit is known (dirty is then meaningless)."""
+    """`<version>+<commit>` (PLAT-0012 D3), `.dirty` added when `addons/` holds uncommitted
+    changes, and `<version>+unknown` when no commit is known (dirty is then meaningless)."""
     if not commit:
         return f"{version}+{UNKNOWN_COMMIT}"
     return f"{version}+{commit}" + (".dirty" if dirty else "")
@@ -59,22 +71,33 @@ def _has_commit(build: str) -> bool:
     return not build.endswith(f"+{UNKNOWN_COMMIT}")
 
 
+def _version_key(tag: str) -> tuple[int, ...] | None:
+    parts = tag.removeprefix("v").split(".")
+    if not tag.startswith("v") or len(parts) != 3 or not all(p.isdigit() for p in parts):
+        return None
+    return tuple(int(p) for p in parts)
+
+
+def newest_version(tags: list[str]) -> str:
+    """The highest `v<major>.<minor>.<patch>` of `tags`, without its `v`; `0.0.0` when none is
+    (the rule the release job uses to find a commit's version)."""
+    keyed = [(k, t) for t in tags if (k := _version_key(t.strip())) is not None]
+    return max(keyed)[1].removeprefix("v") if keyed else "0.0.0"
+
+
 def revision(checkout: Path) -> tuple[str, str | None, bool]:
-    """(package version, short commit or None, whether `addons/` holds uncommitted changes),
-    read from the installed package metadata and git. Never raises."""
+    """(the newest version tag reachable from HEAD, without its `v`, or `0.0.0`; the first 8 hex
+    of HEAD's commit, or None; whether `addons/` holds uncommitted changes), read from git.
+    Never raises."""
+    version, commit, dirty = "0.0.0", None, False
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", str(checkout), *args], capture_output=True, text=True,
+                              check=True).stdout
     try:
-        version = metadata.version("ironledger")
-    except metadata.PackageNotFoundError:
-        version = "0.0.0"
-    commit: str | None = None
-    dirty = False
-    try:
-        head = subprocess.run(["git", "-C", str(checkout), "rev-parse", "--short", "HEAD"],
-                              capture_output=True, text=True, check=True)
-        commit = head.stdout.strip() or None
-        changes = subprocess.run(["git", "-C", str(checkout), "status", "--porcelain", "--",
-                                  "addons"], capture_output=True, text=True, check=True)
-        dirty = bool(changes.stdout.strip())
+        commit = git("rev-parse", "HEAD").strip()[:8] or None
+        version = newest_version(git("tag", "--merged", "HEAD", "--list", "v*").splitlines())
+        dirty = bool(git("status", "--porcelain", "--", "addons").strip())
     except (OSError, subprocess.SubprocessError):
         pass
     return version, commit, dirty
@@ -178,6 +201,18 @@ def build_addons(checkout: Path, build: str, out: Path | None = None) -> Path:
     return out
 
 
+def zip_addons(built: Path, dest: Path) -> Path:
+    """Zip the built addons at `built` into `dest` (PLAT-0012 D4): each `Ironledger_<Job>/` at the
+    zip's root, so a player unzips it into `Interface/AddOns`. Entries are sorted, and replace any
+    `dest` there was. Returns `dest`."""
+    built, dest = Path(built), Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
+        for path in sorted(built.rglob("*")):
+            z.write(path, path.relative_to(built).as_posix())
+    return dest
+
+
 # ---- targets ----------------------------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -186,35 +221,88 @@ class Target:
     product: str
 
 
+def config_path() -> Path:
+    """`installs.toml`, under `$XDG_CONFIG_HOME` or `~/.config` (PLAT-0012 D2)."""
+    base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+    return Path(base) / "ironledger-addons" / "installs.toml"
+
+
+def load_config(path: Path | None = None) -> dict:
+    """The parsed `installs.toml`, or `{}` when there is none; a file that cannot be read is a
+    PackagingError naming it."""
+    path = Path(path) if path is not None else config_path()
+    if not path.is_file():
+        return {}
+    try:
+        cfg = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise PackagingError(f"{path} cannot be read: {e}") from e
+    for entry in cfg.get("installs") or []:
+        if not isinstance(entry, dict) or not isinstance(entry.get("product"), str) \
+                or not isinstance(entry.get("path"), str):
+            raise PackagingError(f"{path}: each [[installs]] entry needs a product and a path")
+    return cfg
+
+
+def resolved_install(entry: dict) -> Path:
+    """The folder one `[[installs]]` entry names: `$WOW_INSTALL_ROOT/<product>` when that variable
+    is set, else its `path` as written, `~` expanded."""
+    root = os.environ.get("WOW_INSTALL_ROOT")
+    if root:
+        return Path(root) / entry["product"]
+    return Path(entry["path"]).expanduser()
+
+
+def flavor_info_product(flavor_path: Path) -> str:
+    """The product a `.flavor.info` names (Ironledger ADR 0320 D7: its second line), or "" when
+    it has no second line. The caller checks that the file is there."""
+    lines = flavor_path.read_text().splitlines()
+    return lines[1].strip() if len(lines) > 1 else ""
+
+
+def flavor_error(install: Path, product: str) -> str | None:
+    """None when `install`'s `.flavor.info` names `product`; else an error naming both. `install`
+    is assumed to exist (the caller checks that first)."""
+    flavor_path = install / ".flavor.info"
+    if not flavor_path.exists():
+        return (f"{product}: install {install} exists but has no .flavor.info "
+                f"(is the addon/client actually there?)")
+    actual = flavor_info_product(flavor_path)
+    if actual != product:
+        return (f"{product}: declared product {product!r} but the install's own "
+                f".flavor.info says {actual!r}")
+    return None
+
+
 def _flavor_product(install: Path) -> str | None:
     flavor = install / ".flavor.info"
-    return paths.flavor_info_product(flavor) if flavor.is_file() else None
+    return flavor_info_product(flavor) if flavor.is_file() else None
 
 
 def resolve_targets(cfg: dict, install: Path | None = None) -> list[Target]:
-    """Without `install`, one target per declared `[[sources]]` install (resolved by
-    `paths.resolved_install`, so `WOW_INSTALL_ROOT` holds), in declared order, without repeats.
-    With it, exactly that folder: its product is the declared source's that resolves to it, else
-    its own `.flavor.info`'s when that is a Forever product; otherwise it is refused."""
-    sources = (cfg or {}).get("sources") or []
+    """Without `install`, one target per declared `[[installs]]` entry (`WOW_INSTALL_ROOT`
+    included), in declared order, without repeats. With it, exactly that folder: its product is
+    the declared entry's that resolves to it, else its own `.flavor.info`'s when that is a Forever
+    product; otherwise it is refused."""
+    entries = (cfg or {}).get("installs") or []
     if install is None:
-        if not sources:
-            raise PackagingError("no [[sources]] install is declared and no --install was given")
+        if not entries:
+            raise PackagingError(f"no game folder is declared in {config_path()} and no --install "
+                                 f"was given; declare one as\n{EXAMPLE}")
         targets: list[Target] = []
-        for source in sources:
-            target = Target(paths.resolved_install(source), source["product"])
+        for entry in entries:
+            target = Target(resolved_install(entry), entry["product"])
             if target.path not in [t.path for t in targets]:
                 targets.append(target)
         return targets
     install = Path(install)
-    for source in sources:
-        if paths.resolved_install(source).resolve() == install.resolve():
-            return [Target(install, source["product"])]
+    for entry in entries:
+        if resolved_install(entry).resolve() == install.resolve():
+            return [Target(install, entry["product"])]
     product = _flavor_product(install)
     if product is None:
         raise PackagingError(f"{install} is not a declared install and has no .flavor.info")
-    from ironledger.query.scope import forever_products
-    if product not in forever_products():
+    if product not in FOREVER_PRODUCTS:
         raise PackagingError(f"{install} is not a declared install and its .flavor.info names "
                              f"{product!r}, which is not a Forever product")
     return [Target(install, product)]
@@ -224,7 +312,7 @@ def _refusal(target: Target) -> str | None:
     """Why `target` cannot be installed into or checked, or None."""
     if not target.path.is_dir():
         return f"{target.path}: the install folder does not exist"
-    return paths.flavor_error(target.path, target.product)
+    return flavor_error(target.path, target.product)
 
 
 # ---- the install ------------------------------------------------------------------------------
@@ -463,7 +551,8 @@ def main(argv: list[str] | None = None, *, cfg: dict | None = None,
          checkout: Path | None = None,
          revision: Callable[[Path], tuple[str, str | None, bool]] | None = None,
          now: Callable[[], datetime] | None = None) -> int:
-    """`ironledger-addons install [--install PATH] [--link]` and `status [--install PATH]`.
+    """`ironledger-addons install [--install PATH] [--link]`, `status [--install PATH]` and
+    `build [--version VERSION] [--zip FILE]`.
     Exit 0 when all is well, 1 on a refusal, a failed target or an unsound install, 2 on a usage
     error."""
     parser = argparse.ArgumentParser(
@@ -478,13 +567,26 @@ def main(argv: list[str] | None = None, *, cfg: dict | None = None,
     status_p = sub.add_parser("status", help="Report what is installed, and whether it is sound.")
     status_p.add_argument("--install", type=Path, metavar="PATH",
                           help="Check this game folder only.")
+    build_p = sub.add_parser("build", help="Build the addons into build/addons, for a release.")
+    build_p.add_argument("--version", metavar="VERSION",
+                         help="The release's version, without its v (default: the newest tag).")
+    build_p.add_argument("--zip", type=Path, metavar="FILE", help="Also zip the build into FILE.")
     args = parser.parse_args(argv)
 
-    checkout = Path(checkout) if checkout is not None else paths.ROOT
+    checkout = Path(checkout) if checkout is not None else CHECKOUT
     revision = revision or _git_revision
-    build = build_id(*revision(checkout))
+    version, commit, dirty = revision(checkout)
+    if args.command == "build" and args.version:
+        version = args.version
+    build = build_id(version, commit, dirty)
     try:
-        cfg = cfg if cfg is not None else paths.load_config()
+        if args.command == "build":
+            built = build_addons(checkout, build)
+            print(f"{built}: built {', '.join(discover_addons(checkout))} (build {build})")
+            if args.zip is not None:
+                print(f"{zip_addons(built, args.zip)}: zipped")
+            return 0
+        cfg = cfg if cfg is not None else load_config()
         targets = resolve_targets(cfg, args.install)
         if args.command == "status":
             rc = 0
