@@ -27,8 +27,6 @@ must stay green once it lands.
 """
 from __future__ import annotations
 
-from ironledger.store.paths import ROOT as REPO_ROOT
-
 import re
 from pathlib import Path
 
@@ -37,7 +35,6 @@ from tests.wow_addon_harness import (addon_dir, SCHEMA_VERSION, addon_files_from
                                      load_client_profile)
 
 LUA_DIR = addon_dir()
-APP_DIR = REPO_ROOT / "backend" / "ironledger"
 
 MOB_A = "Creature-0-4621-2991-81990-251707-000030B2CF"      # npc 251707
 MOB_B = "Creature-0-4621-2991-81990-252802-000030B1E6"      # npc 252802
@@ -572,9 +569,9 @@ def test_schema_version_is_bumped_and_written():
 
 def test_shared_helpers_have_one_definition_and_neither_ledger_keeps_an_inline_copy():
     """[RED] CLAUDE.md duplication rule (LR10): the event registration, number cleaner, map read
-    and ring append live ONCE in `ns` (published by Ironledger_Capture.lua); the Lua-array reader and
-    content-key digest live ONCE in `backend/ironledger/ingest/common.py`. Neither ledger file nor either ingest
-    module keeps a second inline copy, and all of them use the shared names."""
+    and ring append live ONCE in `ns` (published by Ironledger_Capture.lua). Neither ledger file
+    keeps a second inline copy, and both use the shared names. (The ingest half of this rule is
+    `ironledger`'s spec, PLAT-0006 D1.)"""
     core = (LUA_DIR / "Ironledger_Capture.lua").read_text()
     quest = (LUA_DIR / "QuestLedger.lua").read_text()
     loot = (LUA_DIR / "LootLedger.lua").read_text()
@@ -587,21 +584,11 @@ def test_shared_helpers_have_one_definition_and_neither_ledger_keeps_an_inline_c
         assert not re.search(r"local function (on|clean|currentMapId)\b", text)
         assert "table.remove(" not in text, "the ring trim lives in ns.ringAppend"
 
-    common = (APP_DIR / "ingest/common.py").read_text()
-    assert len(re.findall(r"^def ordered_entries\b", common, re.M)) == 1
-    assert len(re.findall(r"^def ct_event_key\b", common, re.M)) == 1
-    for module in ("ingest/capture/quest_turnins.py", "ingest/capture/loot_ledger.py"):
-        text = (APP_DIR / module).read_text()
-        assert not re.search(r"^def (_ordered|ordered_entries|_event_key|ct_event_key)\b",
-                             text, re.M), module
-        assert "hashlib" not in text, module
-        assert "ordered_entries" in text and "ct_event_key" in text, module
-
 
 def test_shared_ledger_hook_helper_has_one_definition():
     """[RED] ADR 0336 taxi (R5): `ns.onHook` (the hooksecurefunc counterpart of `ns.on`) is
     defined ONCE, in Ironledger_Capture.lua; the taxi ledger file uses the shared names and keeps
-    no inline copy, and its ingest module reuses `ct_event_key` instead of a second digest."""
+    no inline copy."""
     core = (LUA_DIR / "Ironledger_Capture.lua").read_text()
     taxi = (LUA_DIR / "TaxiLedger.lua").read_text()
     assert len(re.findall(r"(?:function\s+ns\.onHook\b|ns\.onHook\s*=)", core)) == 1
@@ -610,24 +597,15 @@ def test_shared_ledger_hook_helper_has_one_definition():
         assert re.search(rf"ns\.{name}\(", taxi), name
     assert not re.search(r"local function (on|onHook|clean|currentMapId)\b", taxi)
     assert "hooksecurefunc" not in taxi and "table.remove(" not in taxi
-    text = (APP_DIR / "ingest/capture/taxi_ledger.py").read_text()
-    assert not re.search(r"^def (_ordered|ordered_entries|_event_key|ct_event_key)\b", text, re.M)
-    assert "hashlib" not in text
-    assert "ct_event_key" in text
 
 
 def test_repair_ledger_uses_the_shared_helpers_and_keeps_no_inline_copy():
     """[RED] ADR 0336 repair (R3/L6): RepairLedger.lua reaches the shared `ns.on` /
     `ns.onHook` / `ns.ringAppend` / `ns.cleanNumber` and defines none of them, installs no raw
-    `hooksecurefunc`, trims no ring by hand; its ingest module reuses `ct_event_key`
-    instead of a second digest."""
+    `hooksecurefunc`, trims no ring by hand."""
     repair = (LUA_DIR / "RepairLedger.lua").read_text()
     for name in ("on", "onHook", "cleanNumber", "ringAppend"):
         assert not re.search(rf"function\s+ns\.{name}\b|ns\.{name}\s*=", repair), name
         assert re.search(rf"ns\.{name}\(", repair), name
     assert not re.search(r"local function (on|onHook|clean|currentMapId)\b", repair)
     assert "hooksecurefunc" not in repair and "table.remove(" not in repair
-    text = (APP_DIR / "ingest/capture/repair_ledger.py").read_text()
-    assert not re.search(r"^def (_ordered|ordered_entries|_event_key|ct_event_key)\b", text, re.M)
-    assert "hashlib" not in text
-    assert "ct_event_key" in text

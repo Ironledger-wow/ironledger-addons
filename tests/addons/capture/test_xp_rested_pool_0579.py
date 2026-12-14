@@ -10,7 +10,7 @@ Tags: [RED] fails now because the feature is missing; [GUARD] passes now and mus
 """
 from __future__ import annotations
 
-from ironledger.store.paths import ROOT as REPO_ROOT
+from tests import REPO_ROOT
 
 from pathlib import Path
 

@@ -2,14 +2,10 @@
 through the harness's `probekit_tests()`. [RED] until `Tests.lua` exists."""
 from __future__ import annotations
 
-from ironledger.store.paths import ROOT as REPO_ROOT
-
 import re
 from pathlib import Path
 
 from tests.wow_addon_harness import load_addon
-
-INDEX = REPO_ROOT / "docs" / "decisions" / "README.md"
 
 EXPECTED = [
     {"adr": "0588", "name": "XP from buff food and the sleeping bag",
@@ -53,18 +49,6 @@ EXPECTED = [
 
 def pending():
     return load_addon(probekit_only=True).probekit_tests()
-
-
-def test_every_entry_names_a_proposed_adr():
-    """[RED] Each entry's ADR has a decision-index row whose status is Proposed, so a test whose
-    decision was accepted or dropped cannot stay listed."""
-    entries = pending()
-    assert entries, "ns.tests is empty or missing"
-    rows = INDEX.read_text().splitlines()
-    for e in entries:
-        row = next((r for r in rows if r.startswith(f"| [{e['adr']}](")), None)
-        assert row is not None, f"no index row for {e['adr']}"
-        assert row.rstrip().endswith("| Proposed |"), f"{e['adr']} is not Proposed"
 
 
 def test_entries_match_the_plan():

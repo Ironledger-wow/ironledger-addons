@@ -49,7 +49,7 @@ Two design notes carried over from the ratified test-design plan:
 """
 from __future__ import annotations
 
-from ironledger.store.paths import ROOT as REPO_ROOT
+from tests import REPO_ROOT
 
 from pathlib import Path
 

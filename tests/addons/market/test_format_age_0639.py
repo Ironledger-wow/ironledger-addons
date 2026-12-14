@@ -9,7 +9,7 @@ guard and stay green.
 """
 from __future__ import annotations
 
-from ironledger.store.paths import ROOT as REPO_ROOT
+from tests import REPO_ROOT
 
 from pathlib import Path
 

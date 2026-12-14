@@ -8,7 +8,7 @@ the `Ironledger_ProbeKitTestsFrame` window.
 """
 from __future__ import annotations
 
-from ironledger.store.paths import ROOT as REPO_ROOT
+from tests import REPO_ROOT
 
 import re
 from pathlib import Path

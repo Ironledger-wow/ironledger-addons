@@ -23,7 +23,7 @@ Test-infrastructure (tests/wow_addon_harness.py, ADR 0352 H1-H5): ``C_Item.GetIt
 """
 from __future__ import annotations
 
-from ironledger.store.paths import ROOT as REPO_ROOT
+from tests import REPO_ROOT
 
 import json
 from pathlib import Path
