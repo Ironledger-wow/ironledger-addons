@@ -16,7 +16,7 @@ are copper; the sword sells to a vendor for 500c unless a test says otherwise.
 """
 from __future__ import annotations
 
-from ironledger.store.paths import ROOT as REPO_ROOT
+from tests import REPO_ROOT
 
 from pathlib import Path
 

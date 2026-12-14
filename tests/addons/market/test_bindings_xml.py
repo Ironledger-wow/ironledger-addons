@@ -17,7 +17,7 @@ confidence in that case, the same way `test_there_is_at_least_one_first_party_to
 """
 from __future__ import annotations
 
-from ironledger.store.paths import ROOT as REPO_ROOT
+from tests import REPO_ROOT
 
 import xml.etree.ElementTree as ET
 from pathlib import Path

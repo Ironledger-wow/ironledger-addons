@@ -1,0 +1,35 @@
+# CI (PLAT-0012): every job is one of ironledger-platform's shared workflows, at the tag
+# ironledger-platform.version pins. The specs run on every push and pull request; on master, a release
+# is published and the built addons attached to it as one zip.
+
+name: test
+
+on:
+  push:
+    branches: [master, dev, "feature/**", "hotfix/**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    uses: Ironledger-wow/ironledger-platform/.forgejo/workflows/specs.yml@v0.6.1
+    secrets: inherit
+
+  release:
+    needs: test
+    uses: Ironledger-wow/ironledger-platform/.forgejo/workflows/release.yml@v0.6.1
+    secrets: inherit
+
+  attach:
+    needs: release
+    uses: Ironledger-wow/ironledger-platform/.forgejo/workflows/attach.yml@v0.6.1
+    with:
+      image: python:3.11-bookworm
+      build: python3 -m ironledger_addons build --version "$VERSION" --zip "dist/Ironledger-addons-$VERSION.zip"
+      files: dist/Ironledger-addons-*.zip
+    secrets: inherit
+
+  backmerge:
+    needs: test
+    uses: Ironledger-wow/ironledger-platform/.forgejo/workflows/backmerge.yml@v0.6.1
+    secrets: inherit

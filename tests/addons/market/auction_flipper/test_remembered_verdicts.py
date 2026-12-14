@@ -26,7 +26,7 @@ Lens origin tags: L1 = contract, L2 = adversarial, L3 = stateful.
 """
 from __future__ import annotations
 
-from ironledger.store.paths import ROOT as REPO_ROOT
+from tests import REPO_ROOT
 
 import copy
 import pathlib

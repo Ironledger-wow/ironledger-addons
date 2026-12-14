@@ -14,7 +14,7 @@ this file, at collection: a gate that skips is how the 0331 regression shipped.
 """
 from __future__ import annotations
 
-from ironledger.store.paths import ROOT as REPO_ROOT
+from tests import REPO_ROOT
 
 import ast
 import warnings

@@ -1,0 +1,15 @@
+# The development image: Python 3.11 with the package installed editable and its test extra. Run
+# through scripts/dev, which mounts the checkout at its own absolute path (REPO), so the editable
+# install resolves to the mounted source. Built by scripts/dev when its inputs change; never by hand.
+FROM python:3.11-slim
+
+# git: the agent artifacts spec asks git what it ignores.
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+
+ARG REPO
+WORKDIR $REPO
+# The dependency set alone: pyproject and an empty package for setuptools to find. The real source
+# arrives with the mount at run time, at this same path.
+COPY pyproject.toml ./
+RUN mkdir -p ironledger_addons && touch ironledger_addons/__init__.py \
+ && pip install --no-cache-dir -e ".[test]"

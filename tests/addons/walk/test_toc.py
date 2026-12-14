@@ -9,7 +9,7 @@ D2: `addons/Ironledger_Capture/Ironledger_Capture.toc` no longer lists `ItemCata
 """
 from __future__ import annotations
 
-from ironledger.store.paths import ROOT as REPO_ROOT
+from tests import REPO_ROOT
 
 from pathlib import Path
 
