@@ -1,0 +1,16 @@
+# An agent's files (ironledger-platform's docs/reference/ground-rules.md, PLAT-0002): its temporary files in
+# .claude/artifacts/scratch/ and its screenshots in .claude/artifacts/screenshots/, never committed.
+.claude/artifacts/
+
+# The files the ingest generates into the addons (Ironledger ADRs 0376 D6, 0396), never tracked.
+addons/Ironledger_Walk/HostSteps.lua
+addons/Ironledger_Professions/RouteData.lua
+addons/Ironledger_Capture/CurrencyCatalog.lua
+
+# What `ironledger-addons build` writes (PLAT-0012 D4), never tracked.
+build/
+dist/
+
+# Python's own caches and the editable install's metadata, never tracked.
+__pycache__/
+*.egg-info/
