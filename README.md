@@ -12,15 +12,16 @@ characters, scan the auction house, plan your professions and more; Ironledger r
 | `Ironledger_Professions` | A window that plans the character's profession route, priced from the latest scan |
 | `Ironledger_ProbeKit` | Lists the in-game tests still pending, and listens while you run them |
 
-## Install a release
+## Install them
 
-Each release on clio carries `Ironledger-addons-<version>.zip`. Unzip it into your game's
-`Interface/AddOns` folder (in the Forever client, `_forever_/Interface/AddOns`). Each addon's `.toc`
-names its build, `## X-Ironledger-Build: <version>+<commit>`.
+Players install the addons through the Ironledger desktop app, which installs the release's
+`Ironledger-addons-<version>.zip` into the game. Each release on clio carries that zip. Each addon's
+`.toc` names its build, `## X-Ironledger-Build: <version>+<commit>`.
 
-## Install from a checkout
+## Install from a checkout (developers)
 
-`ironledger-addons install` builds every addon (links resolved, `*.md` left out, the build stamped in each
+`ironledger-addons install` is for developing the addons: it installs from a checkout, never from a
+release. It builds every addon (links resolved, `*.md` left out, the build stamped in each
 `.toc`) and swaps it whole into each game folder you declare, in
 `~/.config/ironledger-addons/installs.toml`:
 
@@ -40,8 +41,10 @@ ironledger-addons status                          # what is installed, and wheth
 
 It owns every `Interface/AddOns` entry named `Ironledger_*`, and never touches `WTF/`, saved variables or
 any other addon. `$WOW_INSTALL_ROOT/<product>` stands in for each declared path when it is set. The files
-`ironledger`'s ingest generates into an addon (`HostSteps.lua`, `RouteData.lua`, `CurrencyCatalog.lua`) are
-carried from the installed copy into the new one.
+`ironledger`'s ingest writes into an installed addon (`HostSteps.lua`, `RouteData.lua`) are carried from
+the installed copy into the new one; git ignores them (PLAT-0014 D1). The two built from the game client,
+`Ironledger_Market/BonusSuffix.lua` and `Ironledger_Capture/CurrencyCatalog.lua`, are committed here and
+ship in every build (PLAT-0014 D2).
 
 A build is named `<version>+<commit>`: the newest `v*` tag reachable from the checkout (or `0.0.0`) and
 the first 8 hex of its commit, with `.dirty` when `addons/` holds uncommitted changes.

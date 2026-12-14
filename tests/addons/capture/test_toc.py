@@ -25,7 +25,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.wow_addon_harness import GENERATED_TOC_ENTRIES, toc_entry_path
+from tests.wow_addon_harness import CURRENCY_CATALOG, GENERATED_TOC_ENTRIES, toc_entry_path
 
 ADDONS = REPO_ROOT / "addons"
 _GITIGNORE = ADDONS.parent / ".gitignore"
@@ -75,3 +75,15 @@ def test_a_generated_toc_entry_is_listed_and_gitignored(folder: str, entry: str)
     assert entry in _load_lines(ADDONS / folder / f"{folder}.toc")
     ignored = {line.strip() for line in _GITIGNORE.read_text().splitlines()}
     assert f"addons/{folder}/{entry}" in ignored
+
+
+def test_the_currency_catalog_is_committed_and_listed():
+    """PLAT-0014 D2: Ironledger_Capture's currency catalog is built from the game client and
+    committed, so every clone and every release zip holds it; git does not ignore it."""
+    folder = "Ironledger_Capture"
+    assert CURRENCY_CATALOG in _load_lines(ADDONS / folder / f"{folder}.toc")
+    assert CURRENCY_CATALOG not in GENERATED_TOC_ENTRIES.values()
+    body = (ADDONS / folder / CURRENCY_CATALOG).read_text(encoding="utf-8")
+    assert "Ironledger_CaptureCurrencyCatalog = {" in body
+    ignored = {line.strip() for line in _GITIGNORE.read_text().splitlines()}
+    assert f"addons/{folder}/{CURRENCY_CATALOG}" not in ignored

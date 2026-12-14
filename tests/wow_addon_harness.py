@@ -64,13 +64,17 @@ def toc_entry_path(addon_folder: Path, entry: str) -> Path:
     return addon_folder.joinpath(*entry.split("\\"))
 
 
-# The toc entries a build generates and git ignores (absent on a fresh clone), by addon folder:
-# Ironledger_Walk's walk list (ADR 0382) and Ironledger_Capture's currency catalog (ADR 0396).
+# The toc entries the ingest writes into an installed addon and git ignores (absent on a fresh
+# clone), by addon folder: Ironledger_Walk's walk list (ADR 0382) and Ironledger_Professions's
+# route data (ADR 0639). PLAT-0014 D1.
 GENERATED_TOC_ENTRIES = {
     "Ironledger_Walk": "HostSteps.lua",
-    "Ironledger_Capture": "CurrencyCatalog.lua",
-    "Ironledger_Professions": "RouteData.lua",   # ADR 0639: generated from the database, gitignored
+    "Ironledger_Professions": "RouteData.lua",
 }
+
+# Ironledger_Capture's currency catalog (ADR 0396): generated from the game client and committed
+# (PLAT-0014 D2). A spec stages its global through `currency_catalog=`, so the boot skips it.
+CURRENCY_CATALOG = "CurrencyCatalog.lua"
 
 
 def addon_files_from_toc() -> list[Path]:
@@ -82,7 +86,7 @@ def addon_files_from_toc() -> list[Path]:
         line = line.strip()
         if not line or line.startswith("#") or not line.endswith(".lua"):
             continue
-        if line == GENERATED_TOC_ENTRIES["Ironledger_Capture"]:
+        if line == CURRENCY_CATALOG:
             continue   # ADR 0396: `currency_catalog=` stages the global
         out.append(toc_entry_path(_ADDON.parent, line))
     return out
