@@ -279,12 +279,14 @@ def test_build_binary_and_zero_byte_files_preserved(tmp_path):
 
 def test_build_excludes_generated_gitignored_files_includes_committed_bonus_suffix(tmp_path):
     """D4: RouteData.lua and HostSteps.lua are not part of the build; the committed
-    BonusSuffix.lua ships like any other file."""
+    BonusSuffix.lua and CurrencyCatalog.lua (PLAT-0014 D2) ship like any other file."""
     co = make_checkout(tmp_path / "co", extra_files={
         "Ironledger_Professions/RouteData.lua": "-- route",
         "Ironledger_Walk/HostSteps.lua": "-- steps",
-        "Ironledger_Market/BonusSuffix.lua": "-- bonus"})
+        "Ironledger_Market/BonusSuffix.lua": "-- bonus",
+        "Ironledger_Capture/CurrencyCatalog.lua": "-- catalog"})
     out = _a().build_addons(co, B, tmp_path / "build")
     assert not (out / "Ironledger_Professions" / "RouteData.lua").exists()
     assert not (out / "Ironledger_Walk" / "HostSteps.lua").exists()
     assert (out / "Ironledger_Market" / "BonusSuffix.lua").read_text() == "-- bonus"
+    assert (out / "Ironledger_Capture" / "CurrencyCatalog.lua").read_text() == "-- catalog"
