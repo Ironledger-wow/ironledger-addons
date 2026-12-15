@@ -60,6 +60,9 @@ The specs boot the real addon under a mock client in Lua (`lupa`), and need noth
 specs that boot an addon and then ingest what it saved are `ironledger`'s, run against the addons release
 it pins (PLAT-0006).
 
+`tests/test_lua_copy.py` holds every string literal in the addons' Lua, comments aside, to the shared copy
+rules: no em dash and no internal document reference (an ADR or PLAT- number) in what a player reads.
+
 ## Release it
 
 The release workflow is `ironledger-platform`'s: a feature merges into `dev`; a release pull request
