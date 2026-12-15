@@ -2,21 +2,34 @@
 # Run a development command in the ironledger-addons-dev image: the host keeps no Python toolchain for
 # this project. Usage: scripts/dev <command> [args...], e.g. `scripts/dev python -m pytest -q`.
 #
-# The image is (re)built when it is missing or when Dockerfile.dev or pyproject.toml changed since
-# it was built, or the checkout moved (the hash of the checkout's path and those files is the image's
-# addons.dev.hash label), so a run never uses stale dependencies. The checkout and /tmp are mounted at
-# their own paths; the command runs as the calling user, in the calling directory.
+# Each checkout and worktree has its own tag of the image, from its path (PLAT-0016): the tag is (re)built
+# when it is missing or when Dockerfile.dev or pyproject.toml changed since it was built (the hash of the
+# checkout's path and those files is the image's addons.dev.hash label), so a run never uses stale
+# dependencies. The checkout and /tmp are mounted at their own paths; the command runs as the calling user,
+# in the calling directory.
 set -euo pipefail
 
 repo="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 image=ironledger-addons-dev
 
+# PLAT-0016 D1: this checkout's tag is the first 12 hex digits of the SHA-256 of its path; a build labels it
+# with the path too.
+tag="$(echo "$repo" | sha256sum | cut -c1-12)"
 hash="$({ echo "$repo"; cat "$repo/Dockerfile.dev" "$repo/pyproject.toml"; } | sha256sum | cut -c1-16)"
-have="$(docker image inspect -f '{{index .Config.Labels "addons.dev.hash"}}' "$image" 2>/dev/null || true)"
+have="$(docker image inspect -f '{{index .Config.Labels "addons.dev.hash"}}' "$image:$tag" 2>/dev/null || true)"
 if [ "$have" != "$hash" ]; then
-    echo "scripts/dev: building $image" >&2
-    docker build --quiet --label "addons.dev.hash=$hash" --build-arg "REPO=$repo" \
-        -f "$repo/Dockerfile.dev" -t "$image" "$repo" >&2
+    echo "scripts/dev: building $image:$tag" >&2
+    docker build --quiet --label "addons.dev.hash=$hash" --label "addons.dev.path=$repo" --build-arg "REPO=$repo" \
+        -f "$repo/Dockerfile.dev" -t "$image:$tag" "$repo" >&2
+    # PLAT-0016 D2: a build removes every other tag whose checkout is gone, or that has no path label; one a
+    # running container still uses will not go, and goes at a later build.
+    for other in $(docker image ls --format '{{.Tag}}' "$image"); do
+        [ "$other" != "$tag" ] || continue
+        path="$(docker image inspect -f '{{index .Config.Labels "addons.dev.path"}}' "$image:$other" 2>/dev/null || true)"
+        if [ -z "$path" ] || [ ! -d "$path" ]; then
+            docker image rm "$image:$other" >/dev/null 2>&1 || true
+        fi
+    done
 fi
 
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/ironledger-addons-dev"
@@ -24,6 +37,14 @@ mkdir -p "$cache"
 
 args=(run --rm -i --init -u "$(id -u):$(id -g)" --network host
       -v "$repo:$repo" -v /tmp:/tmp -v "$cache:/cache" -e HOME=/cache -w "$PWD")
+# PLAT-0016 D3: a worktree's git metadata is in the main checkout's .git, mounted at its own path so git
+# works in the container; $main is the main checkout (the checkout itself outside a worktree), for own lines.
+common="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+main="$repo"
+if [ -n "$common" ] && [ "$common" != "$repo/.git" ]; then
+    main="$(dirname "$common")"
+    args+=(-v "$common:$common")
+fi
 # A caller outside the checkout and /tmp still gets its own directory.
 case "$PWD/" in
     "$repo"/*|/tmp/*) ;;
@@ -31,4 +52,4 @@ case "$PWD/" in
 esac
 if [ -t 0 ] && [ -t 1 ]; then args+=(-t); fi
 
-exec docker "${args[@]}" "$image" "$@"
+exec docker "${args[@]}" "$image:$tag" "$@"
