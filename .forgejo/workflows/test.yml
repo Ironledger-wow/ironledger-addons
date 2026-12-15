@@ -1,12 +1,12 @@
 # CI (PLAT-0012): every job is one of ironledger-platform's shared workflows, at the tag
-# ironledger-platform.version pins. The specs run on every push and pull request; on master, a release
+# ironledger-platform.version pins. The specs run on every pull request and a push to dev or master; on master, a release
 # is published and the built addons attached to it as one zip.
 
 name: test
 
 on:
   push:
-    branches: [master, dev, "feature/**", "hotfix/**"]
+    branches: [master, dev]   # a feature or hotfix branch is tested by its pull request's run, not twice
   pull_request:
   workflow_dispatch:
 
