@@ -12,17 +12,17 @@ on:
 
 jobs:
   test:
-    uses: Ironledger-wow/ironledger-platform/.forgejo/workflows/specs.yml@v0.6.1
+    uses: Ironledger-wow/ironledger-platform/.forgejo/workflows/specs.yml@v0.14.0
     secrets: inherit
 
   release:
     needs: test
-    uses: Ironledger-wow/ironledger-platform/.forgejo/workflows/release.yml@v0.6.1
+    uses: Ironledger-wow/ironledger-platform/.forgejo/workflows/release.yml@v0.14.0
     secrets: inherit
 
   attach:
     needs: release
-    uses: Ironledger-wow/ironledger-platform/.forgejo/workflows/attach.yml@v0.6.1
+    uses: Ironledger-wow/ironledger-platform/.forgejo/workflows/attach.yml@v0.14.0
     with:
       image: python:3.11-bookworm
       build: python3 -m ironledger_addons build --version "$VERSION" --zip "dist/Ironledger-addons-$VERSION.zip"
@@ -31,5 +31,5 @@ jobs:
 
   backmerge:
     needs: test
-    uses: Ironledger-wow/ironledger-platform/.forgejo/workflows/backmerge.yml@v0.6.1
+    uses: Ironledger-wow/ironledger-platform/.forgejo/workflows/backmerge.yml@v0.14.0
     secrets: inherit
