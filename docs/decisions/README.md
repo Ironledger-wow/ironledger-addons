@@ -10,3 +10,4 @@ A decision about what the addons capture is made with `ironledger`, which ingest
 |---|---|---|
 | [0001](0001-the-scan-window-says-when-the-server-will-not-answer.md) | The scan window says when the server will not answer: a press inside the 15 minutes is sent with a warning, a failed automatic scan shows "No answer", and the refusal sentence carries the countdown and fits its line | Accepted |
 | [0002](0002-the-next-scan-waits-15-minutes-from-the-last-answer.md) | The next scan waits 15 minutes from when the last scan was recorded, not from its send; an unanswered send still waits 15 minutes from itself | Accepted |
+| [0003](0003-the-item-count-groups-items-as-the-auction-house-does.md) | The Vendor Flips summary counts items as the auction house groups them (item ID, item level and suffix), not by base item ID or by v4key; the scan record's `itemsCount` is unchanged | Accepted |

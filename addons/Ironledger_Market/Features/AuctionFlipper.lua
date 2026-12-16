@@ -1324,6 +1324,31 @@ local function variantKeyOf(link)
     return level, suffix
 end
 
+-- ADR 0003 D1/D2 -- the key a listing counts under in the summary's item count: the auction
+-- house's own item key (ADR 0607 D1: item id, level, suffix), as the client groups its rows.
+-- A link whose key can't be read counts by its payload up to its bonus ids (the modifier
+-- pairs after them, such as type 28, are not part of the client's key); no link counts by
+-- the item id. `cache` holds each link's answer for one pass (D3).
+local function itemCountKey(itemId, link, cache)
+    if type(link) ~= "string" then return "i" .. tostring(itemId) end
+    local known = cache[link]
+    if known then return known end
+    local level, suffix = variantKeyOf(link)
+    if level then
+        known = itemId .. ":" .. level .. ":" .. suffix
+    else
+        local payload = link:match("|Hitem:([^|]*)|h") or link
+        local fields = {}
+        for field in (payload .. ":"):gmatch("([^:]*):") do fields[#fields + 1] = field end
+        local numBonus = tonumber(fields[13]) or 0
+        local kept = {}
+        for k = 1, math.min(#fields, 13 + numBonus) do kept[k] = fields[k] end
+        known = "link:" .. table.concat(kept, ":")
+    end
+    cache[link] = known
+    return known
+end
+
 -- Rank of each pinned rejected reason by how close it is to a buy -- higher
 -- ranks a listing CLOSER to qualifying (R5: "unaffordable" over "below margin"
 -- over "no buyout"), so the item's reported reason is its MOST PROMISING
@@ -2707,6 +2732,8 @@ function AuctionFlipper.Stage(quiet)
     -- second walk over the catalog): every listing the latest scan actually holds for
     -- an item, and how many distinct items hold at least one.
     local totalListings, totalItems, unaffordableCount = 0, 0, 0
+    -- ADR 0003 D1/D3 -- the item keys counted so far, and each link's key, for this pass.
+    local countedKeys, countKeyOf = {}, {}
 
     -- The item UNIVERSE comes from the foundation's own catalog (D5), never a scan
     -- entry's `items` field (no such concept exists any more) -- identity is always
@@ -2723,7 +2750,13 @@ function AuctionFlipper.Stage(quiet)
                 local listingCount = (type(listings) == "table") and #listings or 0
                 if listingCount > 0 then
                     totalListings = totalListings + listingCount
-                    totalItems = totalItems + 1
+                    for _, listing in ipairs(listings) do
+                        local key = itemCountKey(itemId, listing.link, countKeyOf)
+                        if not countedKeys[key] then
+                            countedKeys[key] = true
+                            totalItems = totalItems + 1
+                        end
+                    end
                 end
 
                 -- ADR 0323 R9.2 -- margin is judged against the client's CURRENT

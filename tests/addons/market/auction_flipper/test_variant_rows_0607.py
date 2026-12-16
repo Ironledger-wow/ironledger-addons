@@ -267,14 +267,15 @@ def test_unknown_variant_ranks_below_price_reasons():
 # ── counts and Can't afford ──────────────────────────────────────────────────────────
 
 def test_rows_per_variant_count_in_scan_summary_flip_count():
-    """[RED] I6: the summary's flip count counts rows (Gorilla, Monkey, leggings: 3), while
-    the scan's listing and item counts stay as the scan holds them."""
+    """[RED] I6: the summary's flip count counts rows (Gorilla, Monkey, leggings: 3). The item
+    count counts auction house item keys too, so the same 3 (ADR 0003 D1; it was 2, one per
+    item ID, before)."""
     a = _boot_with([(GORILLA, 1, 100), (GORILLA, 1, 120), (MONKEY, 1, 90),
                     (LEGGINGS_LINK, 1, 100)])
 
     text = scan_summary_text(a).removesuffix(" Next scan in 15m 0s.")
 
-    assert text == "4 listings, 2 items. 3 flips."
+    assert text == "4 listings, 3 items. 3 flips."
 
 
 def test_cant_afford_section_is_keyed_per_variant():
