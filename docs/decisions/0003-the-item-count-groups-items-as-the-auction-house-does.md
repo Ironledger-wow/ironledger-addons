@@ -1,6 +1,6 @@
 # 0003. The summary's item count groups items as the auction house does
 
-- **Status:** Accepted
+- **Status:** Accepted; D2 amended by [ADR 0004](0004-an-item-whose-level-is-not-read-yet-counts-once.md)
 - **Date:** 2026-12-15
 - **Deciders:** the operator (2026-12-15, after comparing the copies of one pattern in game: "let's group the
   as the auction house does it"; on this ADR: "i accept 0003"), Claude Code

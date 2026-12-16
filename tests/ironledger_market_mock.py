@@ -209,14 +209,16 @@ _plain_link = link
 
 
 def forever_link(item_id: int, name: str = "Item", *, bonus=(), modifiers=(),
-                 quality: str = "ffffffff") -> str:
+                 quality: str = "ffffffff", context: int | None = None) -> str:
     """ADR 0607 H5: a Forever item link in the client's own shape. After the item id come
     eleven empty header fields (enchant, gems, suffix, unique id, link level, spec, modifier
     mask, context) and then numBonusIDs, that many bonus ids, numModifiers and the
     `type:value` pairs (measured: `item:4566::::::::16:1490:::1:12918`). No `bonus` and no
     `modifiers` leaves the tail empty (a plain item); `modifiers` without `bonus` writes
     numBonusIDs 0. `item_link_to_v4key` reduces `forever_link(3196, bonus=(12723,))` to
-    `"i3196@1:12723"` and, with `modifiers=((28, 5240),)`, to `"i3196@1:12723:1:28:5240"`."""
+    `"i3196@1:12723"` and, with `modifiers=((28, 5240),)`, to `"i3196@1:12723:1:28:5240"`.
+    `context` fills the item context, the last header field (measured:
+    `item:4575::::::::1:1489::1:1:12741:1:28:5240`)."""
     tail: list[str] = []
     if bonus or modifiers:
         tail.append(str(len(bonus)))
@@ -225,7 +227,10 @@ def forever_link(item_id: int, name: str = "Item", *, bonus=(), modifiers=(),
         tail.append(str(len(modifiers)))
         for mod_type, mod_value in modifiers:
             tail.extend([str(mod_type), str(mod_value)])
-    return (f"|c{quality}|Hitem:{item_id}" + ":" * 12 + ":".join(tail)
+    header = [""] * 11
+    if context is not None:
+        header[10] = str(context)
+    return (f"|c{quality}|Hitem:{item_id}:" + ":".join(header) + ":" + ":".join(tail)
             + f"|h[{name}]|h|r")
 
 
