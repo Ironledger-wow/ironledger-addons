@@ -1,11 +1,12 @@
--- Ironledger_Capture boss-encounter probe recorder (ADR 0709, "Before acceptance").
+-- Ironledger_ProbeKit boss-encounter probe recorder (ADR 0709, "Before acceptance"); moved from
+-- Ironledger_Capture by this repository's ADR 0008 D3, so it never ships in a release.
 --
 -- TEMPORARY. ADR 0593 used this recorder to measure boss kills in Forever dungeons (17 fights, all
 -- won: ENCOUNTER_START and ENCOUNTER_END once each, readable, success = 1; BOSS_KILL never fired).
 -- It stays only for ADR 0709, which needs one lost boss fight to see what the client sends for a
 -- wipe, and is removed (file, .toc line and its spec) when 0709 is built or rejected.
 --
--- It appends to `Ironledger_CaptureDB.probes.encounters` (a ROOT section, the PROBE_CAP newest) one
+-- It appends to `Ironledger_ProbeKitDB.probes.encounters` (a ROOT section, the PROBE_CAP newest) one
 -- entry on each ENCOUNTER_START and ENCOUNTER_END: the event, a per-load sequence number, time(),
 -- GetTime(), the event's arguments in order as `args` (a table argument as a list of its elements'
 -- plain fields, one level deep), the instance (GetInstanceInfo's name, type, difficulty id and
@@ -79,12 +80,7 @@ local function record(event, n, ...)
     if not ok then entry["error"] = tostring(err) end
     seq = seq + 1
     entry["seq"] = seq
-    pcall(function()
-        ns.entry()   -- guarantees Ironledger_CaptureDB exists
-        local probes = Ironledger_CaptureDB["probes"]
-        if type(probes) ~= "table" then probes = {}; Ironledger_CaptureDB["probes"] = probes end
-        ns.ringAppendTo(probes, "encounters", entry, PROBE_CAP)
-    end)
+    pcall(ns.probeAppend, "encounters", entry, PROBE_CAP)
 end
 
 for _, event in ipairs({ "ENCOUNTER_START", "ENCOUNTER_END" }) do

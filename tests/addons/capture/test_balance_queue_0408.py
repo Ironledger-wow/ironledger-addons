@@ -527,6 +527,6 @@ def test_schema_version_is_at_least_104_and_stamped_on_the_db():
 
 
 def test_toc_minor_version_bumped():
-    """[RED] D2v."""
+    """[RED] D2v, AMENDED by this repository's ADR 0008 (the recorders left Capture): 4.17.0."""
     lines = (addon_dir() / "Ironledger_Capture.toc").read_text(encoding="utf-8").splitlines()
-    assert [ln.strip() for ln in lines if ln.startswith("## Version:")] == ["## Version: 4.16.0"]
+    assert [ln.strip() for ln in lines if ln.startswith("## Version:")] == ["## Version: 4.17.0"]

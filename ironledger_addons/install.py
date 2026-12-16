@@ -39,6 +39,7 @@ from typing import Callable
 
 
 TOC_KEY = "X-Ironledger-Build"
+DEV_KEY = "X-Ironledger-Dev"     # ADR 0008 D1: `## X-Ironledger-Dev: true` marks a dev-only addon
 MANIFEST_NAME = ".ironledger-install.json"
 PREFIX = "Ironledger_"
 GENERATED = {"Ironledger_Professions": ("RouteData.lua",), "Ironledger_Walk": ("HostSteps.lua",)}
@@ -119,6 +120,19 @@ def discover_addons(checkout: Path) -> list[str]:
                   and (base / name / f"{name}.toc").is_file())
 
 
+def is_dev_only(checkout: Path, name: str) -> bool:
+    """ADR 0008 D1: the addon's root `.toc` carries the header line `## X-Ironledger-Dev: true`."""
+    toc = Path(checkout) / "addons" / name / f"{name}.toc"
+    want = f"## {DEV_KEY}: true"
+    text = toc.read_bytes().decode("utf-8", "replace").lstrip("\ufeff")
+    return any(line.strip() == want for line in text.splitlines())
+
+
+def release_addons(checkout: Path) -> list[str]:
+    """The addons a release holds: every addon but the dev-only ones (ADR 0008 D2)."""
+    return [n for n in discover_addons(checkout) if not is_dev_only(checkout, n)]
+
+
 def _require_addons(checkout: Path) -> list[str]:
     names = discover_addons(checkout)
     if not names:
@@ -185,13 +199,17 @@ def _copy_resolved(src: Path, dst: Path, addon: str, root: Path, ancestors: froz
             shutil.copy2(path, dst / name)
 
 
-def build_addons(checkout: Path, build: str, out: Path | None = None) -> Path:
+def build_addons(checkout: Path, build: str, out: Path | None = None, *,
+                 release: bool = False) -> Path:
     """Build every addon of `checkout` into `out` (default `build/addons/`), rebuilt from scratch:
     links resolved, `*.md` and the generated files left out, each root `.toc` stamped with
-    `build`. Never writes under the checkout's `addons/`. Returns `out`."""
+    `build`. With `release`, the dev-only addons are left out (ADR 0008 D2). Never writes under
+    the checkout's `addons/`. Returns `out`."""
     checkout = Path(checkout)
     out = Path(out) if out is not None else checkout / "build" / "addons"
     names = _require_addons(checkout)
+    if release:
+        names = [n for n in names if not is_dev_only(checkout, n)]
     if os.path.lexists(out):
         _remove(out)
     out.mkdir(parents=True)
@@ -567,7 +585,8 @@ def main(argv: list[str] | None = None, *, cfg: dict | None = None,
     status_p = sub.add_parser("status", help="Report what is installed, and whether it is sound.")
     status_p.add_argument("--install", type=Path, metavar="PATH",
                           help="Check this game folder only.")
-    build_p = sub.add_parser("build", help="Build the addons into build/addons, for a release.")
+    build_p = sub.add_parser("build", help="Build the addons into build/addons, for a release "
+                                           "(dev-only addons left out).")
     build_p.add_argument("--version", metavar="VERSION",
                          help="The release's version, without its v (default: the newest tag).")
     build_p.add_argument("--zip", type=Path, metavar="FILE", help="Also zip the build into FILE.")
@@ -581,8 +600,8 @@ def main(argv: list[str] | None = None, *, cfg: dict | None = None,
     build = build_id(version, commit, dirty)
     try:
         if args.command == "build":
-            built = build_addons(checkout, build)
-            print(f"{built}: built {', '.join(discover_addons(checkout))} (build {build})")
+            built = build_addons(checkout, build, release=True)
+            print(f"{built}: built {', '.join(release_addons(checkout))} (build {build})")
             if args.zip is not None:
                 print(f"{zip_addons(built, args.zip)}: zipped")
             return 0
