@@ -189,8 +189,11 @@ def test_request_scan_emits_exactly_one_began_line_with_the_last_answer_age():
     request_scan(a)
 
     new_msgs = a.print_calls()[before:]
-    assert len(new_msgs) == 1
-    (line,) = new_msgs
+    # ADR 0001 D1: this press follows the last scan inside the server's 15 minutes, so
+    # the began line is followed by the warning (pinned in test_scan_refusals_0001.py).
+    assert len(new_msgs) == 2
+    line = new_msgs[0]
+    assert "inside the server's 15 minutes" in new_msgs[1]
     assert "Ironledger_Market" in line
     assert "scan" in line
     assert "began" in line

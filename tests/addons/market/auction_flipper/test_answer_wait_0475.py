@@ -51,9 +51,8 @@ FRESH = "|cff19ff19"
 AGING = "|cffffd100"
 STALE = "|cffff1919"
 BASE = "1 listing, 1 item. 1 flip."
-NO_ANSWER_SUMMARY = (
-    "The auction house did not answer. It refuses scans sent too soon after "
-    "the last one; try again in a few minutes.")
+# ADR 0001 D3: the "No answer" summary; the countdown sentence follows it.
+NO_ANSWER_SUMMARY = "No answer. The server answers one scan every 15 minutes."
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────────
@@ -768,7 +767,7 @@ def _btn_label(a):
 
 def test_pressed_request_scanning_until_59s_no_answer_red_at_60s():
     """[RED] D1/0388 R5: a pressed request reads 'Scanning, Ns' through 59 and the red
-    'No answer' (refusal summary, Scan enabled) at 60."""
+    'No answer' (no-answer summary and countdown, Scan enabled) at 60."""
     a = _flipper(940)
     open_ah_idle(a)   # on-open attempt sent 940, abandoned 1000
     b = _btn(a)
@@ -782,14 +781,15 @@ def test_pressed_request_scanning_until_59s_no_answer_red_at_60s():
     pass_time(a, 1)
 
     assert scan_age_text(a) == f"{STALE}No answer|r"
-    assert scan_summary_text(a) == NO_ANSWER_SUMMARY
+    assert scan_summary_text(a) == NO_ANSWER_SUMMARY + " Next scan in 14m 0s."   # ADR 0001 D3
     assert _btn_label(a) == "Scan"
     assert _btn_enabled(a) is True
 
 
-def test_automatic_unanswered_returns_to_age_and_counts_to_anchor_plus_900():
-    """[RED] D4: an unanswered automatic attempt reads 'Scanning, Ns' through 59, then
-    the last scan's age with the countdown to anchor + 900 (never red)."""
+def test_automatic_unanswered_reads_no_answer_and_counts_to_anchor_plus_900():
+    """[RED] D4, amended by ADR 0001 D2: an unanswered automatic attempt reads
+    'Scanning, Ns' through 59, then the red 'No answer' with the countdown to
+    anchor + 900."""
     a = _flipper_landed_at(1000)
 
     pass_time(a, 900)
@@ -798,15 +798,15 @@ def test_automatic_unanswered_returns_to_age_and_counts_to_anchor_plus_900():
     assert scan_age_text(a) == f"{AGING}Scanning, 59s|r"
     pass_time(a, 1)   # 1960
 
-    assert scan_age_text(a) == f"{AGING}16m ago|r"
-    assert scan_summary_text(a) == BASE + " Next scan in 14m 0s."
+    assert scan_age_text(a) == f"{STALE}No answer|r"
+    assert scan_summary_text(a) == NO_ANSWER_SUMMARY + " Next scan in 14m 0s."
     assert _btn_label(a) == "Scan"
     assert _btn_enabled(a) is True
 
 
-def test_first_open_unanswered_counts_to_anchor_plus_900_no_red():
-    """[RED] D4: with no previous scan, 'Scanning, 30s' at 1030 with no countdown; at
-    1060 the bare countdown, never the red state."""
+def test_first_open_unanswered_reads_no_answer_and_counts_to_anchor_plus_900():
+    """[RED] D4, amended by ADR 0001 D2: with no previous scan, 'Scanning, 30s' at 1030
+    with no countdown; at 1060 the red 'No answer' and the countdown."""
     a = _flipper(1000)
     a.fire("AUCTION_HOUSE_SHOW")
 
@@ -815,9 +815,8 @@ def test_first_open_unanswered_counts_to_anchor_plus_900_no_red():
     assert "Next scan" not in (scan_summary_text(a) or "")
     pass_time(a, 30)
 
-    assert scan_summary_text(a) == "Next scan in 14m 0s."
-    label = scan_age_text(a)
-    assert "No answer" not in label and "Scanning" not in label
+    assert scan_summary_text(a) == NO_ANSWER_SUMMARY + " Next scan in 14m 0s."
+    assert scan_age_text(a) == f"{STALE}No answer|r"
     assert _btn_enabled(a) is True
 
 
@@ -861,7 +860,7 @@ def test_countdown_measured_from_send_not_finish():
 
 def test_no_automatic_retry_after_pressed_refusal_red_sticky():
     """[RED] R5/D2: a pressed refusal stays red with no retry; the next request is the
-    automatic one at anchor + 900, which when abandoned is the age form, not red."""
+    automatic one at anchor + 900, which when abandoned is red too (ADR 0001 D2)."""
     a = _flipper(940)
     open_ah_idle(a)
     b = _btn(a)
@@ -881,18 +880,19 @@ def test_no_automatic_retry_after_pressed_refusal_red_sticky():
     assert scan_age_text(a) == f"{AGING}Scanning, 0s|r"
     pass_time(a, 60)   # 1960
 
-    label = scan_age_text(a)
-    assert "No answer" not in label and "Scanning" not in label
-    assert STALE not in label
-    assert scan_summary_text(a) == "Next scan in 14m 0s."
+    assert scan_age_text(a) == f"{STALE}No answer|r"
+    assert scan_summary_text(a) == NO_ANSWER_SUMMARY + " Next scan in 14m 0s."
 
 
 def test_age_label_stays_last_recorded_scan_through_unanswered_sends():
-    """[RED] D4: unanswered sends at 1900 and 2800 never change the age label's source:
-    it is always the last recorded scan's (1000)."""
+    """[RED] D4, amended by ADR 0001 D2: unanswered sends at 1900 and 2800 read the red
+    'No answer', and never change the age's source: the press after them still names the
+    last recorded scan's (1000)."""
     a = _flipper_landed_at(1000)
 
     pass_time(a, 960)   # 1960: the 1900 send abandoned
-    assert scan_age_text(a) == f"{AGING}16m ago|r"
+    assert scan_age_text(a) == f"{STALE}No answer|r"
     pass_time(a, 900)   # 2860: the 2800 send abandoned
-    assert scan_age_text(a) == f"{STALE}31m ago|r"
+    assert scan_age_text(a) == f"{STALE}No answer|r"
+    a.run_slash("/market scan")   # 2860: the anchor (2800) is 60 s old
+    assert "Ironledger_Market: scan began. Last answer landed 31m ago." in a.chat_lines()

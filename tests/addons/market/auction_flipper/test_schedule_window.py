@@ -31,9 +31,8 @@ STALE = "|cffff1919"
 
 LINEN = 2589
 BASE = "1 listing, 1 item. 1 flip."
-NO_ANSWER_SUMMARY = (
-    "The auction house did not answer. It refuses scans sent too soon after "
-    "the last one; try again in a few minutes.")
+# ADR 0001 D3: the "No answer" summary; the countdown sentence follows it.
+NO_ANSWER_SUMMARY = "No answer. The server answers one scan every 15 minutes."
 
 
 def _scan_button(a):
@@ -86,10 +85,10 @@ def test_summary_counts_down_to_the_next_scan_after_a_landing():
         assert scan_summary_text(a) == f"{BASE} Next scan in {tail}.", t
 
 
-def test_automatic_attempt_shows_scanning_and_no_countdown_then_abandons_to_age_and_countdown():
-    """[RED] ADR 0388 D4/R2/R5: an automatic attempt reads 'Scanning, Ns' with a
-    disabled button and no countdown; abandoned, the label returns to the previous
-    scan's age (never 'No answer'), the summary is base + countdown, the button
+def test_automatic_attempt_shows_scanning_and_no_countdown_then_abandons_to_no_answer():
+    """[RED] ADR 0388 D4/R2/R5, amended by ADR 0001 D2: an automatic attempt reads
+    'Scanning, Ns' with a disabled button and no countdown; abandoned, the label reads
+    the red 'No answer', the summary is the no-answer wording + countdown, the button
     re-enables."""
     a = _landed_at(1000)
 
@@ -102,17 +101,15 @@ def test_automatic_attempt_shows_scanning_and_no_countdown_then_abandons_to_age_
     pass_time(a, 5)
     assert scan_age_text(a) == f"{AGING}Scanning, 5s|r"
     pass_time(a, 55)   # 1960: abandoned at 1960 (ADR 0475 D1)
-    assert scan_age_text(a) == f"{AGING}16m ago|r"   # 960 s old: past one interval
-    assert "No answer" not in scan_age_text(a)
-    assert scan_summary_text(a) == BASE + " Next scan in 14m 0s."   # anchor 1900 + 900 - 1960
-    assert "did not answer" not in scan_summary_text(a)
+    assert scan_age_text(a) == f"{STALE}No answer|r"
+    assert scan_summary_text(a) == NO_ANSWER_SUMMARY + " Next scan in 14m 0s."   # anchor 1900 + 900 - 1960
     assert _button_label(a) == "Scan"
     assert _button_enabled(a) is True
 
 
-def test_first_open_refusal_shows_bare_countdown_and_no_red():
-    """[RED] ADR 0388 D4/R5: with no previous scan an abandoned on-open attempt shows
-    the bare countdown sentence and the no-scan label, never the red refusal."""
+def test_first_open_refusal_shows_no_answer_and_countdown():
+    """[RED] ADR 0388 D4/R5, amended by ADR 0001 D2: with no previous scan an abandoned
+    on-open attempt shows the red 'No answer' and the no-answer wording + countdown."""
     a = boot_ironledger_market(client="forever", with_flipper=True)
     a.set_time(1000)
     a.fire("AUCTION_HOUSE_SHOW")
@@ -121,16 +118,15 @@ def test_first_open_refusal_shows_bare_countdown_and_no_red():
     assert scan_age_text(a) == f"{AGING}Scanning, 0s|r"
     pass_time(a, 60)
 
-    assert scan_summary_text(a) == "Next scan in 14m 0s."   # ADR 0475: anchor 1000 + 900 - 1060
-    label = scan_age_text(a)
-    assert "No answer" not in label and "Scanning" not in label
+    assert scan_summary_text(a) == NO_ANSWER_SUMMARY + " Next scan in 14m 0s."   # ADR 0475: anchor 1000 + 900 - 1060
+    assert scan_age_text(a) == f"{STALE}No answer|r"
     assert _button_enabled(a) is True
 
 
 def test_pressed_refusal_keeps_exact_red_no_answer_and_refusal_summary():
-    """[GUARD->RED migration] ADR 0388 R5 / 0323 R6: a PRESSED request that goes
-    unanswered still reads the red 'No answer' and the exact refusal summary, with no
-    countdown appended."""
+    """[GUARD->RED migration] ADR 0388 R5 / 0323 R6, amended by ADR 0001 D3: a PRESSED
+    request that goes unanswered reads the red 'No answer' and the exact no-answer
+    summary, with the countdown to the next scan appended."""
     a = boot_ironledger_market(client="forever", with_flipper=True)
     a.set_time(940)
     open_ah_idle(a)   # on-open attempt sent 940, abandoned at 1000
@@ -140,8 +136,7 @@ def test_pressed_refusal_keeps_exact_red_no_answer_and_refusal_summary():
     pass_time(a, 60)   # 1060
 
     assert scan_age_text(a) == f"{STALE}No answer|r"
-    assert scan_summary_text(a) == NO_ANSWER_SUMMARY
-    assert "Next scan" not in scan_summary_text(a)
+    assert scan_summary_text(a) == NO_ANSWER_SUMMARY + " Next scan in 14m 0s."   # anchor 1000 + 900 - 1060
     assert _button_label(a) == "Scan"
     assert _button_enabled(a) is True
 

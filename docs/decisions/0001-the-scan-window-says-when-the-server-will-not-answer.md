@@ -1,9 +1,10 @@
 # 0001. The scan window says when the server will not answer
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-15
 - **Deciders:** the operator (2026-12-15, after two scans got no answer: a pressed scan inside the 15
-  minutes "Keep it, allow early tries", with a warning; a failed automatic scan "Yes, say it"), Claude Code
+  minutes "Keep it, allow early tries", with a warning; a failed automatic scan "Yes, say it"; on this ADR:
+  "Yes", then the warning's wording "Inside 15 minutes"), Claude Code
 - **Amends:** Ironledger ADR 0475 D3 and R5, Ironledger ADR 0388 D4
 - **Issue:** #31
 
@@ -32,9 +33,9 @@ So the scan itself works. What failed is what the window says:
 - **D1. A press inside the 15 minutes still sends, and says first that the server may not answer.**
   Amends Ironledger ADR 0475 D3.
   - The press sends as today, and moves the anchor (Ironledger ADR 0475 D2).
-  - While it waits for the answer, the summary line reads "Sent 4m after the last scan. The server
-    answers one scan every 15 minutes, so it may not answer." The time is the press's send time minus
-    the anchor it replaced, in the window's own age format.
+  - While it waits for the answer, the summary line reads "Sent 4m after the last scan, inside the
+    server's 15 minutes. It may not answer." The time is the press's send time minus the anchor it
+    replaced, in the window's own age format.
   - A press with no anchor, or at or after anchor + 15 minutes, reads as today.
   - The `/market scan` command is the same request and prints the same sentence in chat.
 - **D2. A failed automatic scan says so.** Amends Ironledger ADR 0388 D4.
@@ -46,8 +47,9 @@ So the scan itself works. What failed is what the window says:
   - The summary line reads "No answer. The server answers one scan every 15 minutes. Next scan in
     11m 2s." The countdown is to the anchor + 15 minutes (Ironledger ADR 0388 R5's format) and ticks as
     the countdown does today.
-  - Every summary sentence fits its line at the window's default width. A spec pins the longest one
-    against that width.
+  - Every summary sentence fits its line at the window's default width. In game on 2026-12-15 the line
+    held 97 characters beside the "No answer" label before it was cut off. "Scanning, 101s" is wider, so a
+    spec pins every sentence of D1 and D3, at its longest values, to 85 characters or fewer.
   - The red state stays until the next request, as today.
 
 ## Consequences

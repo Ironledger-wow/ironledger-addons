@@ -433,9 +433,13 @@ Ironledger_Market.RealmIdentity = realmIdentity
 -- is the ONLY place that sets `requestOutstanding`, so `handleReplicateUpdate` can tell
 -- its own request's answer apart from one nobody here asked for; R6: it also stamps
 -- `requestStartedAt`, the clock `GetRequestState()` below counts up against.
+local readAnchor   -- defined below with the schedule; a send reads the anchor it replaces.
+local requestReplacedAnchor = nil   -- ADR 0001 D1: the anchor the outstanding request replaced.
+
 local function sendRequest(automatic)
     if not ahOpen then return false end
     if requestOutstanding then return false end
+    requestReplacedAnchor = readAnchor()
     requestReplicateScan()
     requestOutstanding = true
     requestAutomatic = automatic
@@ -474,6 +478,9 @@ function Ironledger_Market.RequestScan()
     else
         say("Ironledger_Market: scan began. No answer has landed yet.")
     end
+    -- ADR 0001 D1: a press inside the server's 15 minutes is sent, and says so.
+    local early = Ironledger_Market.EarlySendWarning()
+    if early then say("Ironledger_Market: " .. early) end
 end
 
 -- ADR 0323 R6 / ADR 0475 D1: abandon an outstanding request once it has run past
@@ -504,10 +511,22 @@ function Ironledger_Market.GetRequestState()
     }
 end
 
+-- ADR 0001 D1: a press sent inside the server's 15 minutes says so while it waits; nil for an
+-- automatic attempt, a send with no anchor before it, or one at or after the 15 minutes.
+function Ironledger_Market.EarlySendWarning()
+    abandonTimedOutRequest()
+    if not requestOutstanding or requestAutomatic then return nil end
+    if not (requestStartedAt and requestReplacedAnchor) then return nil end
+    local gap = requestStartedAt - requestReplacedAnchor
+    if gap < 0 or gap >= SCAN_INTERVAL_SECONDS then return nil end
+    return "Sent " .. formatAgeSeconds(gap) .. " after the last scan, inside the server's 15 minutes. "
+        .. "It may not answer."
+end
+
 -- ADR 0388 R3 / 0475 D2: this realm's anchor (server time the last request was sent),
 -- read defensively: not a positive number -> absent; later than now -> now.
 local futureAnchor = nil
-local function readAnchor()
+function readAnchor()
     local realmId = realmIdentity()
     if not (realmId and type(Ironledger_MarketDB) == "table"
             and type(Ironledger_MarketDB.scanAnchor) == "table") then

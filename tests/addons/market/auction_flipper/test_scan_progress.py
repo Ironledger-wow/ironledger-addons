@@ -233,9 +233,8 @@ def test_no_answer_after_sixty_seconds_reads_no_answer_in_red():
     pass_time(a, 1)
 
     assert scan_age_text(a) == f"{STALE}No answer|r"
-    assert scan_summary_text(a) == (
-        "The auction house did not answer. It refuses scans sent too soon after "
-        "the last one; try again in a few minutes.")
+    assert scan_summary_text(a) == (   # ADR 0001 D3; anchor 1000 + 900 - 1060
+        "No answer. The server answers one scan every 15 minutes. Next scan in 14m 0s.")
     assert _scan_button_enabled(a) is True
     assert _scan_button_label(a) == "Scan"
 
