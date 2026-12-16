@@ -199,9 +199,10 @@ def test_an_hour_unanswered_sends_once_per_900s():
 
 
 # ── 5-10: the read is on no clock ────────────────────────────────────────────────
-def test_incident_answer_then_long_read_is_recorded_anchor_is_send():
+def test_incident_answer_then_long_read_is_recorded_anchor_is_the_read_end():
     """[RED] D1/R1/R3: answered at 1059, a read that outlasts the old deadline stays
-    outstanding from the send and is recorded when it ends; the anchor is the SEND."""
+    outstanding from the send and is recorded when it ends. Amended by addons ADR 0002 D1:
+    the anchor then moves to the read's end (1260), not the send."""
     a = _shown(1000)
     before = len(a.print_calls())
     tick_to(a, 1059)
@@ -222,12 +223,12 @@ def test_incident_answer_then_long_read_is_recorded_anchor_is_send():
     assert len(scans(a)) == 1 and scans(a)[0]["count"] == 600
     assert len(_finished(a.print_calls()[before:])) == 1
     assert get_scan_state(a) == {"state": "ok", "ts": 1260}
-    assert raw_anchor(a, REALM_ID) == 1000
+    assert raw_anchor(a, REALM_ID) == 1260
     assert get_schedule_state(a) == {"open": True, "outstanding": False, "automatic": False,
-                                     "anchor": 1000, "nextDue": 1900}
-    tick_to(a, 1899)
+                                     "anchor": 1260, "nextDue": 2160}
+    tick_to(a, 2159)
     assert replicate_call_count(a) == 1
-    tick_to(a, 1900)
+    tick_to(a, 2160)
     assert replicate_call_count(a) == 2
 
 
@@ -300,8 +301,8 @@ def test_5000_row_read_with_pending_items_far_past_60s(how):
         assert "2 late" in line
     else:
         assert "late" not in line
-    assert raw_anchor(a, REALM_ID) == 1000
-    assert get_schedule_state(a)["nextDue"] == 1900
+    assert raw_anchor(a, REALM_ID) == 1124   # addons ADR 0002 D1: the read's end
+    assert get_schedule_state(a)["nextDue"] == 2024
     assert a.item_load_requests() == [300007, 304990]
 
 
@@ -639,8 +640,9 @@ def test_pressed_send_moves_anchor_at_once_and_unanswered_waits_from_it():
     assert replicate_call_count(a) == 3
 
 
-def test_pressed_send_answered_anchor_is_the_send_not_the_answer():
-    """[RED] D3: a press at 1300 answered at 1307 anchors at 1300; next due 2200."""
+def test_pressed_send_answered_anchor_moves_to_the_recorded_scan():
+    """[RED] D3, amended by addons ADR 0002 D1: a press at 1300 anchors at 1300; its answer,
+    recorded at 1307, moves the anchor to 1307; next due 2207."""
     a = _landed_at(1000)
     pass_time(a, 300)
     request_scan(a)
@@ -649,8 +651,8 @@ def test_pressed_send_answered_anchor_is_the_send_not_the_answer():
 
     _answer(a)
 
-    assert raw_anchor(a, REALM_ID) == 1300
-    assert get_schedule_state(a)["nextDue"] == 2200
+    assert raw_anchor(a, REALM_ID) == 1307
+    assert get_schedule_state(a)["nextDue"] == 2207
 
 
 def test_press_after_unanswered_automatic_sends_and_resets_clock():
@@ -822,7 +824,8 @@ def test_first_open_unanswered_reads_no_answer_and_counts_to_anchor_plus_900():
 
 def test_window_scanning_count_grows_through_a_long_read_never_no_answer():
     """[RED] R1: 'Scanning, Ns' counts from the send through the read (130 s at 1130),
-    never 'No answer'; the landing reads fresh with the countdown to 1900."""
+    never 'No answer'; the landing at 1131 reads fresh with the countdown to 2031 (addons
+    ADR 0002 D1)."""
     a = _flipper(1000)
     a.fire("AUCTION_HOUSE_SHOW")
     tick_to(a, 1059)
@@ -841,11 +844,12 @@ def test_window_scanning_count_grows_through_a_long_read_never_no_answer():
     a.flush_tickers()
 
     assert scan_age_text(a) == f"{FRESH}0s ago|r"
-    assert "Next scan in 12m 49s." in scan_summary_text(a)
+    assert "Next scan in 15m 0s." in scan_summary_text(a)
 
 
-def test_countdown_measured_from_send_not_finish():
-    """[RED] D4: sent 1000, answered 1059, finished 1200: the countdown is to 1900."""
+def test_countdown_measured_from_the_read_end():
+    """[RED] D4, amended by addons ADR 0002 D1: sent 1000, answered 1059, finished 1200:
+    the countdown is to 2100."""
     a = _flipper(1000)
     a.fire("AUCTION_HOUSE_SHOW")
     tick_to(a, 1059)
@@ -855,7 +859,7 @@ def test_countdown_measured_from_send_not_finish():
     settle(a)
     a.flush_tickers()
 
-    assert scan_summary_text(a).endswith("Next scan in 11m 40s.")
+    assert scan_summary_text(a).endswith("Next scan in 15m 0s.")
 
 
 def test_no_automatic_retry_after_pressed_refusal_red_sticky():

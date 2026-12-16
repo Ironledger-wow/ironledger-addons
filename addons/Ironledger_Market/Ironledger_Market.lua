@@ -434,6 +434,16 @@ Ironledger_Market.RealmIdentity = realmIdentity
 -- its own request's answer apart from one nobody here asked for; R6: it also stamps
 -- `requestStartedAt`, the clock `GetRequestState()` below counts up against.
 local readAnchor   -- defined below with the schedule; a send reads the anchor it replaces.
+
+-- ADR 0475 D2/R6, ADR 0002: write this realm's anchor, the server time the next automatic
+-- attempt is counted from. A non-table scanAnchor is replaced; Ironledger_MarketDB itself
+-- may not exist yet.
+local function writeAnchor(realmId, t)
+    if not (realmId and t) then return end
+    if type(Ironledger_MarketDB) ~= "table" then Ironledger_MarketDB = {} end
+    if type(Ironledger_MarketDB.scanAnchor) ~= "table" then Ironledger_MarketDB.scanAnchor = {} end
+    Ironledger_MarketDB.scanAnchor[realmId] = t
+end
 local requestReplacedAnchor = nil   -- ADR 0001 D1: the anchor the outstanding request replaced.
 
 local function sendRequest(automatic)
@@ -445,14 +455,9 @@ local function sendRequest(automatic)
     requestAutomatic = automatic
     requestStartedAt = GetServerTime and GetServerTime() or nil
     -- ADR 0475 D2/R6: the anchor moves at every actual send, answered or not, so the
-    -- 15 minutes hold through a reopen, /reload and a relog. A non-table scanAnchor
-    -- is replaced; Ironledger_MarketDB itself may not exist yet.
-    local realmId = realmIdentity()
-    if requestStartedAt and realmId then
-        if type(Ironledger_MarketDB) ~= "table" then Ironledger_MarketDB = {} end
-        if type(Ironledger_MarketDB.scanAnchor) ~= "table" then Ironledger_MarketDB.scanAnchor = {} end
-        Ironledger_MarketDB.scanAnchor[realmId] = requestStartedAt
-    end
+    -- 15 minutes hold through a reopen, /reload and a relog. ADR 0002 D1 moves it again
+    -- when the answer's scan is recorded.
+    writeAnchor(realmIdentity(), requestStartedAt)
     return true
 end
 
@@ -758,6 +763,9 @@ local function finishScanRead(rs)
         data = dataBlob,
     }
     ah[#ah + 1] = record
+    -- ADR 0002 D1: the server's 15 minutes run from its answer, not our send, so the next
+    -- automatic attempt waits 900 s from the end of this read.
+    writeAnchor(realmId, record.ts)
 
     latestScan = {
         ts = record.ts,
