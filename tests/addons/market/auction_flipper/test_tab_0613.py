@@ -301,9 +301,10 @@ def test_the_tab_draws_nothing_of_its_own():
 
 
 def test_the_summary_state_and_age_text_render_on_the_tab():
-    """[RED] D2: the summary line, the state line and the scan age keep their meaning."""
+    """[RED] D2: the summary line, the state line and the scan age keep their meaning. The board's
+    Gorilla and Monkey are two items: the summary counts auction house item keys (ADR 0003 D1)."""
     a = _board()
-    assert scan_summary_text(a) == "2 listings, 1 item. 2 flips. Next scan in 15m 0s."
+    assert scan_summary_text(a) == "2 listings, 2 items. 2 flips. Next scan in 15m 0s."
     assert state_line_text(a) == "Click a row to search the auction house for it."
     # The age keeps its freshness band (D2), coloured from Blizzard's own palette (D3), so only
     # the text under the colour escape is pinned here.
