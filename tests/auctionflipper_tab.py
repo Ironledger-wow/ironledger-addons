@@ -259,6 +259,15 @@ function MOCK_SCROLLBOX_LINE_CLICK(sb, i, button)
 end
 
 -- ── the item list stand-in: `AuctionHouseItemListTemplate` ─────────────────────────────────
+-- A frame is drawn only while it and every parent up to UIParent are shown.
+function MOCK_TAB_EFFECTIVELY_SHOWN(f)
+    while type(f) == "table" and f ~= UIParent do
+        if not rawget(f, "_shown") then return false end
+        f = rawget(f, "_parent")
+    end
+    return true
+end
+
 local function applyItemList(f)
     f._list = { providerSets = 0, layoutSets = 0, selectionSets = 0, highlightSets = 0,
                 refresh = 0, dirty = 0 }
@@ -301,7 +310,13 @@ local function applyItemList(f)
     end
     f.GetSelectedEntry = function(self) return self.selectedRowData end
     f.DirtyScrollFrame = function(self) self._list.dirty = self._list.dirty + 1 end
+    -- Blizzard_AuctionHouseItemList.lua:335-338: a shown, initialized list with no data provider
+    -- raises the client's own error ("Data provider not set") the moment it refreshes (#33).
     f.RefreshScrollFrame = function(self)
+        if rawget(self, "isInitialized") and MOCK_TAB_EFFECTIVELY_SHOWN(self)
+           and not rawget(self, "getNumEntries") then
+            error("Data provider not set. Use AuctionHouseItemListMixin:SetDataProvider.")
+        end
         self._list.refresh = self._list.refresh + 1
         self:UpdateTableBuilderLayout()
         MOCK_SCROLLBOX_SYNC(self.ScrollBox)
@@ -478,6 +493,12 @@ function CreateFrame(kind, name, parent, template)
     if type(template) == "string" then
         local seen = {}
         for tname in string.gmatch(template, "[^,%s]+") do applyTemplate(f, tname, seen) end
+        -- Blizzard_AuctionHouseItemList.lua:233-236: the list's OnShow (Init, the layout, a
+        -- refresh) runs inside CreateFrame when the new list is drawn at once, that is when every
+        -- parent is shown, before the caller can set its data provider (#33).
+        if rawget(f, "_list") and MOCK_TAB_EFFECTIVELY_SHOWN(f) then
+            f:Init(); f:UpdateTableBuilderLayout(); f:RefreshScrollFrame()
+        end
     end
     return f
 end

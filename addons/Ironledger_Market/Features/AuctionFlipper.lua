@@ -931,6 +931,11 @@ local function buildTab()
     if tab then return tab end
 
     tab = CreateFrame("Frame", "AuctionFlipperTab", AuctionHouseFrame)
+    -- Hidden until LibAHTab selects it (#33). A list created under a shown frame runs its OnShow
+    -- inside CreateFrame, and that refresh raises "Data provider not set" before the provider
+    -- below is set (Blizzard_AuctionHouseItemList.lua:233-236, 338). Shown later, each list
+    -- refreshes with its provider. LibAHTab's CreateTab hides the frame anyway.
+    tab:Hide()
     tab:SetPoint("TOP", AuctionHouseFrame, "TOP", 0, -40)
     tab:SetPoint("LEFT", AuctionHouseFrame, "LEFT", 0, 0)
     tab:SetPoint("BOTTOMRIGHT", AuctionHouseFrame, "BOTTOMRIGHT", -4, 27)
