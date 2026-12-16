@@ -76,8 +76,12 @@ def test_completed_trade_keeps_character_identity_section():
     """Sanity / regression guard: removing the trade capture must not break the addon. The
     same completed-trade flow still produces a well-formed character row (the kept identity
     section entry() writes: realm/name/class/level), proving the addon ran end-to-end and
-    only the ``["trades"]`` section is absent. This stays green now AND after green-phase."""
+    only the ``["trades"]`` section is absent. This stays green now AND after green-phase.
+
+    AMENDED by issue #50: the character row is seeded at login, as it is in game before any
+    trade; Capture's own UI_INFO_MESSAGE handler, kept only to seed it, is gone."""
     a = load_addon()
+    a.login()
     _drive_complete_trade(a)
     char = a.char()
     assert char.get("name") == "Bob"
