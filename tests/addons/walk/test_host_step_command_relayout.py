@@ -101,4 +101,26 @@ def test_a_box_drawn_twice_lays_the_rows_out_from_its_last_height():
     b = box(a, LONG)
     a.editbox_drawn(b, GROWN)
     a.editbox_drawn(b, 36)
-    assert top(line_starting(a, "Item icons")) == top(b) - (36 + 2)
+    assert top(line_starting(a, "Item icons")) == top(b) - (36 + BORDER + GAP)
+
+
+# ── #29: the row below a grown box starts below the box's border, not the box ────────────────────
+BORDER = 5          # the input-box border art sits 5 px outside the box on every side
+GAP = 4             # the space between the border's bottom and the next row's top
+
+
+def test_the_row_below_a_grown_box_starts_below_its_border_29():
+    """#29: in game the grown box's bottom border ran along the top of "Item icons". The next row's
+    top is the border's 5 px and a gap below the box's bottom."""
+    a = booted(LONG)
+    b = box(a, LONG)
+    a.editbox_drawn(b, GROWN)
+    assert top(line_starting(a, "Item icons")) <= bottom(b) - BORDER - GAP
+
+
+def test_a_box_one_pixel_past_two_lines_clears_its_border_29():
+    """#29: the border rule holds from the first grown height on, not only for tall boxes."""
+    a = booted(LONG)
+    b = box(a, LONG)
+    a.editbox_drawn(b, 25)
+    assert top(line_starting(a, "Item icons")) <= bottom(b) - BORDER - GAP
