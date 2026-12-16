@@ -2,7 +2,7 @@
 
 The summary line's item count is the number of distinct client item keys (item ID, item
 level, suffix: Ironledger ADR 0607 D1) with at least one listing (D1). A listing whose key
-can't be read counts by its link up to its bonus IDs (D2). The scan record's `itemsCount`
+can't be read counts as ADR 0004 says (it amends D2). The scan record's `itemsCount`
 stays AHDB's v4key count (D4).
 """
 from __future__ import annotations
@@ -48,9 +48,9 @@ def test_copies_differing_only_in_a_type_28_modifier_count_as_one_item():
     assert _counts(a) == "2 listings, 1 item."
 
 
-def test_an_unread_key_counts_by_its_link_up_to_its_bonus_ids():
-    """D2: two unmapped links differing only in their modifier are one item; the unmapped
-    variant and Gorilla of the same item ID stay two."""
+def test_an_unread_suffix_counts_by_its_item_id_and_bonus_ids():
+    """D2, as ADR 0004 D2 amends it: two unmapped links differing only in their modifier are
+    one item; the unmapped variant and Gorilla of the same item ID stay two."""
     first, second = _unmapped(), _unmapped(modifiers=((28, 5240),))
     levels = {GORILLA: 18, first: 18, second: 18}
     a = boot_board([(first, 1, 100), (second, 1, 100), (GORILLA, 1, 100)], levels=levels)
