@@ -38,10 +38,9 @@ local MIN_UNIT_MARGIN = 0
 
 local NO_FLIP_MESSAGE = "Nothing to flip."
 
--- ADR 0323 R6: the summary line's own wording once a requested scan has run past
--- the foundation's 60s timeout with no answer.
-local NO_ANSWER_SUMMARY = "The auction house did not answer. It refuses scans sent "
-    .. "too soon after the last one; try again in a few minutes."
+-- ADR 0001 D3 (amending 0323 R6, 0475 R5): the summary line's wording once a scan, pressed or
+-- automatic, has run past the foundation's 60s timeout with no answer; the countdown follows it.
+local NO_ANSWER_SUMMARY = "No answer. The server answers one scan every 15 minutes."
 
 local MESSAGE_CAP = 50
 
@@ -1100,10 +1099,6 @@ local setScanSummaryText
 -- re-derived from the age alone, since nothing else distinguishes "never asked" from
 -- "asked and refused".
 local pendingScanStartedAt, scanRequestTimedOut = nil, false
--- ADR 0388 D4: whether the request this file is waiting on was the schedule's own
--- (read off GetRequestState().automatic while it is outstanding). An abandoned
--- AUTOMATIC attempt is never a "No answer": that red state is for a press.
-local pendingScanAutomatic = false
 -- ADR 0388 R5: the summary's counts text (set when a scan lands), kept apart from the
 -- rendered line so the per-second repaint never destroys it.
 local scanSummaryBase = ""
@@ -1122,19 +1117,25 @@ local function formatNextScanSentence(remaining)
     return "Next scan in " .. math.floor(remaining / 60) .. "m " .. (remaining % 60) .. "s."
 end
 
--- ADR 0388 R5: draws the summary line: the pressed refusal wording exactly as pinned
--- (no countdown) while that state shows; otherwise the base counts text plus, when the
--- auction house is open and nothing is outstanding and a next attempt is due, the
--- countdown sentence.
+-- ADR 0388 R5, ADR 0001 D1 and D3: draws the summary line. While a press sent inside the
+-- server's 15 minutes waits, the warning alone; otherwise the base counts text, or the
+-- "No answer" wording while that state shows, plus, when the auction house is open and
+-- nothing is outstanding and a next attempt is due, the countdown sentence.
 local function renderScanSummary()
     local surface = board()
     if not surface or not surface.scanSummaryText then return end
-    if scanRequestTimedOut then
-        surface.scanSummaryText:SetText(NO_ANSWER_SUMMARY)
+    local sched = Ironledger_Market.GetScheduleState and Ironledger_Market.GetScheduleState()
+    -- ADR 0001 D1: a press sent inside the 15 minutes says so while it waits.
+    local early = sched and sched.outstanding and Ironledger_Market.EarlySendWarning
+        and Ironledger_Market.EarlySendWarning()
+    if early then
+        surface.scanSummaryText:SetText(early)
         return
     end
     local text = scanSummaryBase
-    local sched = Ironledger_Market.GetScheduleState and Ironledger_Market.GetScheduleState()
+    if scanRequestTimedOut and not (sched and sched.outstanding) then
+        text = NO_ANSWER_SUMMARY
+    end
     if sched and sched.open and not sched.outstanding and sched.nextDue ~= nil then
         local sentence = formatNextScanSentence(sched.nextDue - GetServerTime())
         text = (text ~= "") and (text .. " " .. sentence) or sentence
@@ -1206,7 +1207,6 @@ local function repaintScanAge()
 
     if reqState.outstanding then
         pendingScanStartedAt = reqState.startedAt
-        pendingScanAutomatic = reqState.automatic == true
         local elapsed = pendingScanStartedAt and (now - pendingScanStartedAt) or 0
         if elapsed < 0 then elapsed = 0 end
         setScanButtonState(true)
@@ -1225,8 +1225,8 @@ local function repaintScanAge()
         local landed = scanState.state == "ok" and scanState.ts
             and scanState.ts >= pendingScanStartedAt
         pendingScanStartedAt = nil
-        scanRequestTimedOut = not landed and not pendingScanAutomatic
-        pendingScanAutomatic = false
+        -- ADR 0001 D2 (amending 0388 D4): an unanswered automatic attempt is a "No answer" too.
+        scanRequestTimedOut = not landed
     end
 
     setScanButtonState(false)
@@ -2880,7 +2880,6 @@ button:SetScript("OnEvent", function(self, event, ...)
         -- answer is gone.
         if pendingScanStartedAt ~= nil then
             pendingScanStartedAt = nil
-            pendingScanAutomatic = false
             AuctionFlipper.RepaintScanAge()
         end
         -- ADR 0388 R5: closed, the summary is the base text only (no countdown).
