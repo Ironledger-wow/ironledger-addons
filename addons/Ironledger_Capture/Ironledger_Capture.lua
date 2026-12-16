@@ -2492,9 +2492,8 @@ end
 -- multi-service session fires several LEARNED_SPELL_IN_SKILL_LINE in one second; each is
 -- its own entry).
 --
--- Trainer bracket: TRAINER_SHOW/TRAINER_CLOSED still set `trainerOpen`, which is all
--- the source heuristic above needs. The money diff and the BuyTrainerService
--- service-name hook are leftovers of the retired spend write and feed nothing.
+-- Trainer bracket: TRAINER_SHOW/TRAINER_CLOSED set `trainerOpen`, which is all the
+-- source heuristic above needs.
 --
 -- ATTRIBUTION / DISPLAY only — NEVER an engine input (ADRs 0026/0034 backtest purity).
 
@@ -2508,8 +2507,6 @@ local onTrainerClosed
 do
     -- Trainer-bracket state (shared with onSpellLearned for the source heuristic).
     local trainerOpen = false
-    local trainerOpenMoney = nil
-    local trainerPendingService = nil
 
     -- ADR 0358: args are (spellID, skillLineIndex, isGuildPerkSpell); only the spellID
     -- is stored. A non-number spellID writes nothing.
@@ -2525,25 +2522,12 @@ do
 
     onTrainerShow = function()
         trainerOpen = true
-        trainerOpenMoney = GetMoney()
-        trainerPendingService = nil
     end
 
+    -- ADR 0158: the trainerSpend write is retired (TrainerLedger.lua's ledger, ADR 0336);
+    -- the bracket flag is all onSpellLearned's source="trainer" heuristic needs.
     onTrainerClosed = function()
-        -- ADR 0158: trainerSpend write retired (TrainerLedger.lua's ledger, ADR 0336).
-        -- Keep the bracket flag so onSpellLearned's source="trainer" heuristic still works.
         trainerOpen = false
-        trainerOpenMoney = nil
-        trainerPendingService = nil
-    end
-
-    -- Hook BuyTrainerService to capture the service name before money moves.
-    -- Guarded exactly like the GetQuestReward hook (only installs if both exist).
-    if BuyTrainerService and hooksecurefunc then
-        hooksecurefunc("BuyTrainerService", function(index)
-            local name = GetTrainerServiceInfo and (GetTrainerServiceInfo(index)) or nil
-            trainerPendingService = name or trainerPendingService
-        end)
     end
 end
 
@@ -3018,15 +3002,9 @@ do
 end
 
 -- ── trade-window (ADR 0158: capture retired) ─────────────────────────────────
--- Face-to-face trades are TradeLedger.lua's first-party ledger (ADR 0366). The
--- ["trades"] section is no longer written.
--- UI_INFO_MESSAGE is kept so the addon still seeds the character identity section when
--- a trade completes — the regression guard (test_completed_trade_keeps_character_identity_section)
--- verifies this. TRADE_SHOW/TRADE_ACCEPT_UPDATE/TRADE_CLOSED handlers are removed.
-local function onTradeComplete(arg1, arg2)
-    if arg1 ~= ERR_TRADE_COMPLETE and arg2 ~= ERR_TRADE_COMPLETE then return end
-    entry()  -- seed character identity; no ["trades"] write (ADR 0158)
-end
+-- Face-to-face trades are TradeLedger.lua's first-party ledger (ADR 0366), whose commit
+-- seeds the character row like every ledger write. The ["trades"] section is no longer
+-- written, and this file handles no trade event.
 
 -- ── talent allocation (ADR 0108, ADR 0356) ───────────────────────────────────────
 -- Latest-wins snapshot of THIS character's full talent build(s) — per-tab points spent
@@ -3409,16 +3387,11 @@ end
 -- carries no item quantities (loot stays the single character_loot row, merely
 -- instanceId-stamped).
 --
--- GROUP_ROSTER_UPDATE is STATIC (ADR 0128 —
--- previously it was the sole DYNAMIC_EVENTS member, registered only while a run was open):
--- the world group-formation episode capture (below) needs it live outside instances too,
--- so it is now registered at load and stays registered before/during/after a run. This
--- leaves DYNAMIC_EVENTS empty; openNewRun/commitRun's register/unregister loops over it
--- become harmless no-ops, kept for shape symmetry should a future facet need per-run
--- dynamic registration again. `frame` is forward-declared here and created with the main
--- dispatch frame below.
+-- GROUP_ROSTER_UPDATE is STATIC (ADR 0128): the world group-formation episode capture
+-- (below) needs it live outside instances too, so it is registered at load and stays
+-- registered before, during and after a run; no event is registered per run. `frame` is
+-- forward-declared here and created with the main dispatch frame below.
 local frame
-local DYNAMIC_EVENTS = {}
 -- Forward-declared (ADR 0124): onEnteringWorld below calls it as a PLAYER_ENTERING_WORLD
 -- fallback refresh, but the PvP section (which defines it) lives further down the file
 -- alongside the other append-only ledgers it shares tuning with.
@@ -3728,14 +3701,11 @@ function consumableUse.settle()
 end
 
 -- Close the open run: stamp leftTs + the played class/spec, serialize the member map to an
--- array, append to ["dungeons"], and tear down the per-run subscriptions.
+-- array, and append to ["dungeons"].
 local function commitRun()
     if not openRun then return end
     local r = openRun
     openRun = nil
-    if frame then
-        for e in pairs(DYNAMIC_EVENTS) do pcall(frame.UnregisterEvent, frame, e) end
-    end
     r.leftTs = time()
     r.pclass = select(2, UnitClass("player"))   -- class token (ADR 0054)
     r.pspec, r.pspecPts = dominantSpec()
@@ -3753,14 +3723,11 @@ local function commitRun()
     c["openRun"] = nil   -- ADR 0136: every clean close clears the write-through slot (no orphan)
 end
 
--- Open a new run for `inst`, seed its roster, and register the per-run events.
+-- Open a new run for `inst` and seed its roster.
 local function openNewRun(inst)
     openRun = { ["id"] = inst.id, ["name"] = inst.name, ["type"] = inst.type,
                 ["difficulty"] = inst.difficulty, ["enteredTs"] = time(),
                 ["members"] = {} }
-    if frame then
-        for e in pairs(DYNAMIC_EVENTS) do pcall(frame.RegisterEvent, frame, e) end
-    end
     refreshRunRoster()
     writeThroughOpenRun()   -- ADR 0136: seed the SV slot the instant the run opens
 end
@@ -3814,9 +3781,6 @@ local function recoverOpenRun()
         openRun = { ["id"] = slot["id"], ["name"] = slot["name"], ["type"] = slot["type"],
                     ["difficulty"] = slot["difficulty"], ["enteredTs"] = slot["enteredTs"],
                     ["members"] = deserializeRunMembers(slot["members"]) }
-        if frame then
-            for e in pairs(DYNAMIC_EVENTS) do pcall(frame.RegisterEvent, frame, e) end
-        end
         return
     end
 
@@ -5604,10 +5568,6 @@ local handlers = {
         guarded(captureReputation)
         if capture.loginFired then guarded(captureStanding) end
     end,
-    -- Trade completion (ADR 0158: retired capture): seeds the character identity section
-    -- so the addon still produces a well-formed character row when a trade completes;
-    -- no ["trades"] write. TRADE_SHOW/TRADE_ACCEPT_UPDATE/TRADE_CLOSED handlers removed.
-    UI_INFO_MESSAGE = onTradeComplete,
     -- Level-up ding (ADR 0112): synchronous PLAYER_LEVEL_UP capture — appends one entry to
     -- ["levelups"] with the Classic Era arg order (talentPts at arg4, stat deltas at args5–9).
     PLAYER_LEVEL_UP = onLevelUp,
@@ -5626,7 +5586,7 @@ local handlers = {
     -- GROUP_ROSTER_UPDATE refreshes the member set. Talents (login seed above) also refresh
     -- on each point spent / talent update.
     PLAYER_ENTERING_WORLD = onEnteringWorld,
-    -- GROUP_ROSTER_UPDATE is now STATIC (ADR 0128, previously the sole DYNAMIC_EVENTS member):
+    -- GROUP_ROSTER_UPDATE is STATIC (ADR 0128):
     -- refresh the dungeon-run roster when a run is open (0108 preserved), THEN always drive the
     -- world group-formation episode state machine (0128) — the two are independent consumers
     -- of the same event, never mutually exclusive.
@@ -5700,9 +5660,9 @@ local handlers = {
     UI_SCALE_CHANGED = armActionBarsSnapshot,
     DISPLAY_SIZE_CHANGED = armActionBarsSnapshot,
     EDIT_MODE_LAYOUTS_UPDATED = captureEditMode,
-    -- Guild/arena charter petitions (ADR 0312): STATIC, registered at load, never in
-    -- DYNAMIC_EVENTS -- the charter market runs in the open world just as often as
-    -- inside a party, so the frame must stay live before/during/after a dungeon run.
+    -- Guild/arena charter petitions (ADR 0312): STATIC, registered at load -- the charter
+    -- market runs in the open world just as often as inside a party, so the frame must stay
+    -- live before/during/after a dungeon run.
     PETITION_SHOW = onPetitionShow,
     PETITION_CLOSED = onPetitionClosed,
 }
@@ -5818,14 +5778,10 @@ for event in pairs(handlers) do
     -- pcall so an event THIS client doesn't know (API drift across client builds)
     -- is skipped rather than erroring out the whole file load — a dead QUEST_QUERY_COMPLETE
     -- registration silently bricked the addon (kept it at the prior schema) before this guard.
-    -- DYNAMIC_EVENTS (roster, ADR 0108) are NOT registered here — the run state machine
-    -- registers/unregisters them per run.
-    -- Whether each static registration took is recorded for the `event:` requirements.
-    if not DYNAMIC_EVENTS[event] then
-        local ok = pcall(frame.RegisterEvent, frame, event)
-        local okRegistered, registered = pcall(frame.IsEventRegistered, frame, event)
-        capture.events[event] = ok and okRegistered and registered == true or false
-    end
+    -- Whether each registration took is recorded for the `event:` requirements.
+    local ok = pcall(frame.RegisterEvent, frame, event)
+    local okRegistered, registered = pcall(frame.IsEventRegistered, frame, event)
+    capture.events[event] = ok and okRegistered and registered == true or false
 end
 -- Forward the event payload (…) to handlers. Most sections ignore it (their data is
 -- pulled fresh from the API), but CHAT_MSG_LOOT (ADR 0070) needs the message text.
