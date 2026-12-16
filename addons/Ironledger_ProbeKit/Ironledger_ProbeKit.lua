@@ -1,4 +1,4 @@
--- Ironledger_ProbeKit 2.4: a read-only measurement listener (ADR 0710), and the home of the "Pending tests"
+-- Ironledger_ProbeKit 2.5: a read-only measurement listener (ADR 0710), and the home of the "Pending tests"
 -- window (Window.lua, listing Tests.lua). It records for ADR 0402 (currency change payload),
 -- ADR 0378 (honorable kill), ADR 0464 Q1 (Hardcore pool) and ADR 0736 (a merchant's stock), and only
 -- what those need (0710 D2).
@@ -15,7 +15,7 @@ end
 
 -- This repository's ADR 0008: ProbeKit is the dev-only home of every measuring tool, and never
 -- ships in a release. Its recorders (XpBuffProbe.lua for ADR 0588, EncounterProbe.lua for ADR
--- 0709, AhStackProbe.lua for this repository's issue #51) use these: `ns.on` registers an event handler, `ns.probeAppend` keeps the `cap` newest
+-- 0709) use these: `ns.on` registers an event handler, `ns.probeAppend` keeps the `cap` newest
 -- entries of `Ironledger_ProbeKitDB.probes[section]`.
 ns.isSecret = isSecret
 local listeners = {}

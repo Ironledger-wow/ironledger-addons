@@ -2322,9 +2322,11 @@ end
 -- identical one-auction listings -- `buyoutAmount` is ONE auction's buyout,
 -- `quantity` counts units across the whole group, never one auction's own units).
 -- So the margin check below is judged on ONE auction, never scaled by the
--- group's `quantity`: a non-stacking item's auction is one unit, and a stacking
--- item's own per-auction unit count is unmeasured, so EVERY item's margin is judged
--- on a single unit -- `buyout < vendorPrice` -- the cautious formula for either case.
+-- group's `quantity`. This repository's ADR 0009 (measured 2026-12-16): an item that
+-- stacks answers as a commodity (judged per unit by the commodity path), and a
+-- non-commodity's auction is one unit, so `buyout < vendorPrice` is the exact margin
+-- of every buy here. An item that stacks and is not a commodity (none seen) keeps the
+-- same one-unit judgement (0009 D3): it can miss a flip, never buy one at a loss.
 -- The window never checks the bags (ADR 0476): the client refuses a buy that does
 -- not fit.
 -- Pick the live result with the greatest one-auction margin that clears every

@@ -7,17 +7,6 @@ local _, ns = ...
 
 ns.tests = {
     {
-        adr = "addons#51",
-        name = "Auction stacks",
-        who = "Any character at an auction house.",
-        steps = {
-            "Open the auction house, search Lesser Healing Potion, and open it so its auctions are listed.",
-            "Do the same for Heavy Linen Bandage, then for Mutton Chop.",
-            "Buy nothing. Close the auction house and log out.",
-        },
-        saves = "Recorded on its own each time auctions are listed, and saved when you log out.",
-    },
-    {
         adr = "0588",
         name = "XP from buff food and the sleeping bag",
         who = "A character with a Cozy Sleeping Bag. Being rested is fine.",

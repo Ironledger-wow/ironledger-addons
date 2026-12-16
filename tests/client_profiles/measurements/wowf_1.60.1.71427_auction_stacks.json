@@ -1,0 +1,239 @@
+{
+ "_about": "Issue #51, ADR 0009: what the client answers when a stacking item is searched at the auction house.",
+ "client": "wowf 1.60.1 (build 71427)",
+ "source": "Ironledger_ProbeKitDB.probes.ahStacks (AhStackProbe.lua, removed by ADR 0009 D5), saved 2026-12-16. Each search answered COMMODITY_SEARCH_RESULTS_UPDATED twice with identical tiers; one of each pair is kept.",
+ "_how": "Each item searched and opened in the Blizzard auction house UI; nothing bought.",
+ "items": [
+  {
+   "item_id": 858,
+   "name": "Lesser Healing Potion",
+   "isCommodity": true,
+   "stackCount": 5,
+   "vendorPrice": 25,
+   "GetNumCommoditySearchResults": 18,
+   "tiers": [
+    {
+     "unitPrice": 25,
+     "quantity": 1784,
+     "totalNumberOfOwners": 380,
+     "timeLeftSeconds": 86383
+    },
+    {
+     "unitPrice": 26,
+     "quantity": 2,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 27030
+    },
+    {
+     "unitPrice": 27,
+     "quantity": 20,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 63361
+    },
+    {
+     "unitPrice": 28,
+     "quantity": 1,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 68200
+    },
+    {
+     "unitPrice": 29,
+     "quantity": 5,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 75223
+    },
+    {
+     "unitPrice": 33,
+     "quantity": 7,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 26303
+    },
+    {
+     "unitPrice": 38,
+     "quantity": 11,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 71729
+    },
+    {
+     "unitPrice": 50,
+     "quantity": 10,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 63454
+    },
+    {
+     "unitPrice": 60,
+     "quantity": 4,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 18422
+    },
+    {
+     "unitPrice": 100,
+     "quantity": 10,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 10757
+    },
+    {
+     "unitPrice": 125,
+     "quantity": 47,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 37204
+    },
+    {
+     "unitPrice": 296,
+     "quantity": 5,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 56455
+    },
+    {
+     "unitPrice": 900,
+     "quantity": 3,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 22307
+    },
+    {
+     "unitPrice": 2225,
+     "quantity": 1,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 13494
+    },
+    {
+     "unitPrice": 10024,
+     "quantity": 3,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 13571
+    },
+    {
+     "unitPrice": 100025,
+     "quantity": 5,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 79160
+    },
+    {
+     "unitPrice": 102424,
+     "quantity": 1,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 33565
+    },
+    {
+     "unitPrice": 21434440024,
+     "quantity": 1,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 7902
+    }
+   ],
+   "scan_2026_12_16_10_02": {
+    "auctions": 373,
+    "units": 1703,
+    "cheapest_per_unit": 25,
+    "auction_sizes": "1 to 15"
+   }
+  },
+  {
+   "item_id": 2581,
+   "name": "Heavy Linen Bandage",
+   "isCommodity": true,
+   "stackCount": 20,
+   "vendorPrice": 20,
+   "GetNumCommoditySearchResults": 7,
+   "tiers": [
+    {
+     "unitPrice": 20,
+     "quantity": 5663,
+     "totalNumberOfOwners": 272,
+     "timeLeftSeconds": 86384
+    },
+    {
+     "unitPrice": 21,
+     "quantity": 8,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 7961
+    },
+    {
+     "unitPrice": 22,
+     "quantity": 36,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 18362
+    },
+    {
+     "unitPrice": 30,
+     "quantity": 47,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 35187
+    },
+    {
+     "unitPrice": 61,
+     "quantity": 20,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 9763
+    },
+    {
+     "unitPrice": 101,
+     "quantity": 41,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 26567
+    },
+    {
+     "unitPrice": 540,
+     "quantity": 20,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 23579
+    }
+   ],
+   "scan_2026_12_16_10_02": {
+    "auctions": 276,
+    "units": 5706,
+    "cheapest_per_unit": 20,
+    "auction_sizes": "4 to 20"
+   }
+  },
+  {
+   "item_id": 3770,
+   "name": "Mutton Chop",
+   "isCommodity": true,
+   "stackCount": 20,
+   "vendorPrice": 25,
+   "GetNumCommoditySearchResults": 4,
+   "tiers": [
+    {
+     "unitPrice": 25,
+     "quantity": 774,
+     "totalNumberOfOwners": 245,
+     "timeLeftSeconds": 85512
+    },
+    {
+     "unitPrice": 28,
+     "quantity": 1,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 12575
+    },
+    {
+     "unitPrice": 38,
+     "quantity": 10,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 75264
+    },
+    {
+     "unitPrice": 1719,
+     "quantity": 5,
+     "totalNumberOfOwners": 1,
+     "timeLeftSeconds": 31693
+    }
+   ],
+   "scan_2026_12_16_10_02": {
+    "auctions": 249,
+    "units": 772,
+    "cheapest_per_unit": 25,
+    "auction_sizes": "1 to 9"
+   }
+  }
+ ],
+ "scan_checks": {
+  "_how": "release database, ahdb_listing joined to ahdb_item, 2026-12-16",
+  "scans": 125,
+  "listings_of_more_than_one_unit_for_an_item_that_stacks_to_1": 0,
+  "latest_scan_listings_of_stacking_items": 105652,
+  "latest_scan_stacking_items": 1374,
+  "latest_scan_stacking_listings_with_suffix_or_bonus_ids": 0
+ },
+ "_note": "Every stacking item searched is a commodity, its tiers priced per unit; the tiers' units match the scan's listings of the same morning. With the two non-commodities of forever_beta_1.60.1.70291_auction_shapes.json (stack 1 each), a non-commodity's auction is one unit (ADR 0009 D2)."
+}
