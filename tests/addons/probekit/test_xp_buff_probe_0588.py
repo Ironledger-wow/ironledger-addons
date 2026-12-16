@@ -1,7 +1,8 @@
-"""ADR 0588 "Before acceptance" -- the temporary XP-buff probe recorder (Ironledger_Capture).
+"""ADR 0588 "Before acceptance" -- the temporary XP-buff probe recorder, in Ironledger_ProbeKit
+(ADR 0008 D3: moved from Ironledger_Capture).
 
 On CHAT_MSG_COMBAT_XP_GAIN, PLAYER_XP_UPDATE (player), PLAYER_LOGOUT, and UNIT_AURA (player) when
-the buffs or their stacks changed, the addon appends to `Ironledger_CaptureDB.probes.xpBuffs` (300
+the buffs or their stacks changed, the addon appends to `Ironledger_ProbeKitDB.probes.xpBuffs` (300
 newest) the event, a sequence number, time(), GetTime(), the bar, the rested pool, the chat line
 and the player's buffs (spell id, name, stacks, duration, expiry, points). Silent in chat. Removed
 when ADR 0588 is built.
@@ -17,7 +18,7 @@ BAG = {"spellId": 5678, "name": "Cozy Sleeping Bag", "applications": 1, "duratio
 
 
 def _boot():
-    a = load_addon()
+    a = load_addon(probekit_only=True)
     a.set_level(35)
     a.set_xp(1000, 80000)
     a.set_rested(10836, resting=False, reststate=1)
@@ -25,7 +26,7 @@ def _boot():
 
 
 def _probe(a):
-    raw = a.db().get("probes", {}).get("xpBuffs", {})
+    raw = (a.probekit_db() or {}).get("probes", {}).get("xpBuffs", {})
     return [raw[k] for k in sorted(raw)] if isinstance(raw, dict) else list(raw)
 
 

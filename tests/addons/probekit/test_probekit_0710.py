@@ -318,7 +318,9 @@ def test_toc_lists_three_files_and_notes_name_no_adr():
     Notes line (operator-facing in the AddOns list) names no ADR and no decision number."""
     lines = [l.strip() for l in TOC.read_text().splitlines()]
     files = [l for l in lines if l.endswith(".lua")]
-    assert files == ["Ironledger_ProbeKit.lua", "Tests.lua", "Window.lua"]
+    # This repository's ADR 0008 D3: the two recorders moved in after ProbeKit's helpers.
+    assert files == ["Ironledger_ProbeKit.lua", "XpBuffProbe.lua", "EncounterProbe.lua",
+                     "Tests.lua", "Window.lua"]
     assert "## SavedVariables: Ironledger_ProbeKitDB" in lines
     notes = next(l for l in lines if l.startswith("## Notes:"))
     assert "ADR" not in notes.upper()

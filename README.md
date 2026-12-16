@@ -10,18 +10,19 @@ characters, scan the auction house, plan your professions and more; Ironledger r
 | `Ironledger_Walk` | Walks what the game is at a build: item tooltips, Legacy trees, challenges and items |
 | `Ironledger_Loadouts` | Keeps each character's macros so another character can load them |
 | `Ironledger_Professions` | A window that plans the character's profession route, priced from the latest scan |
-| `Ironledger_ProbeKit` | Lists the in-game tests still pending, and listens while you run them |
+| `Ironledger_ProbeKit` | Lists the in-game tests still pending, and listens while you run them. Dev-only: never in a release (ADR 0008) |
 
 ## Install them
 
 Players install the addons through the Ironledger desktop app, which installs the release's
 `Ironledger-addons-<version>.zip` into the game. Each release on clio carries that zip. Each addon's
-`.toc` names its build, `## X-Ironledger-Build: <version>+<commit>`.
+`.toc` names its build, `## X-Ironledger-Build: <version>+<commit>`. The zip leaves out every addon
+whose `.toc` carries `## X-Ironledger-Dev: true`, the tools for measuring the client (ADR 0008).
 
 ## Install from a checkout (developers)
 
 `ironledger-addons install` is for developing the addons: it installs from a checkout, never from a
-release. It builds every addon (links resolved, `*.md` left out, the build stamped in each
+release. It builds every addon, the dev-only ones too (links resolved, `*.md` left out, the build stamped in each
 `.toc`) and swaps it whole into each game folder you declare, in
 `~/.config/ironledger-addons/installs.toml`:
 

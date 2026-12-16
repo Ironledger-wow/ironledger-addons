@@ -1,6 +1,7 @@
-"""ADR 0709 "Before acceptance" -- the temporary boss-encounter probe recorder (Ironledger_Capture).
+"""ADR 0709 "Before acceptance" -- the temporary boss-encounter probe recorder, in Ironledger_ProbeKit
+(ADR 0008 D3: moved from Ironledger_Capture).
 
-On ENCOUNTER_START and ENCOUNTER_END the addon appends to `Ironledger_CaptureDB.probes.encounters`
+On ENCOUNTER_START and ENCOUNTER_END the addon appends to `Ironledger_ProbeKitDB.probes.encounters`
 (200 newest) the event, a sequence number, time(), GetTime(), the event's arguments, the instance,
 and a secret marker. Nothing else is recorded (0593's measurement no longer needs kill lines, zone
 entries or BOSS_KILL). Silent in chat. Removed when ADR 0709 is built or rejected.
@@ -11,14 +12,14 @@ from tests.wow_addon_harness import load_addon
 
 
 def _boot():
-    a = load_addon()
+    a = load_addon(probekit_only=True)
     a.set_level(25)
     a.set_xp(1000, 30000)
     return a
 
 
 def _probe(a):
-    raw = a.db().get("probes", {}).get("encounters", {})
+    raw = (a.probekit_db() or {}).get("probes", {}).get("encounters", {})
     return [raw[k] for k in sorted(raw)] if isinstance(raw, dict) else list(raw)
 
 

@@ -1,4 +1,5 @@
--- Ironledger_Capture XP-buff probe recorder (ADR 0588, "Before acceptance").
+-- Ironledger_ProbeKit XP-buff probe recorder (ADR 0588, "Before acceptance"); moved from
+-- Ironledger_Capture by this repository's ADR 0008 D3, so it never ships in a release.
 --
 -- TEMPORARY. This module exists only while ADR 0588 is Proposed and is removed (file, .toc line
 -- and its spec) when 0588 is built. Buff food ("experience gained from kills is increased by 5%")
@@ -10,7 +11,7 @@
 --     whether any of it reads as a secret value;
 --   * how much each buff adds to a kill, alone, stacked, together, and beside rested XP.
 --
--- It appends to `Ironledger_CaptureDB.probes.xpBuffs` (a ROOT section, the PROBE_CAP newest) one
+-- It appends to `Ironledger_ProbeKitDB.probes.xpBuffs` (a ROOT section, the PROBE_CAP newest) one
 -- entry on each CHAT_MSG_COMBAT_XP_GAIN, PLAYER_XP_UPDATE (player), PLAYER_LOGOUT, and on
 -- UNIT_AURA (player) only when the set of buffs or their stacks changed: the event, a per-load
 -- sequence number, time(), GetTime(), UnitLevel/UnitXP/UnitXPMax("player"), GetXPExhaustion(),
@@ -101,12 +102,7 @@ local function record(event, msg, onlyIfChanged)
     if not ok then entry["error"] = tostring(err) end
     seq = seq + 1
     entry["seq"] = seq
-    pcall(function()
-        ns.entry()   -- guarantees Ironledger_CaptureDB exists
-        local probes = Ironledger_CaptureDB["probes"]
-        if type(probes) ~= "table" then probes = {}; Ironledger_CaptureDB["probes"] = probes end
-        ns.ringAppendTo(probes, "xpBuffs", entry, PROBE_CAP)
-    end)
+    pcall(ns.probeAppend, "xpBuffs", entry, PROBE_CAP)
 end
 
 ns.on("CHAT_MSG_COMBAT_XP_GAIN", function(msg) record("CHAT_MSG_COMBAT_XP_GAIN", msg) end)
