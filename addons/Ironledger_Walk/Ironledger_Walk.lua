@@ -424,6 +424,29 @@ end
 -- not a local, to stay clear of the main chunk's local limit.
 Ironledger_Walk.commandBoxes = {}
 
+-- The height a command takes once wrapped in a box (ironledger-addons #24): a hidden FontString in
+-- the box's font and width measures it, since a box only lays its text out when it is drawn.
+local COMMAND_WIDTH = 292
+function Ironledger_Walk.commandHeight(command)
+    local measure = Ironledger_Walk.commandMeasure
+    if not measure then
+        measure = window.Inset:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        measure:SetWidth(COMMAND_WIDTH)
+        measure:Hide()
+        Ironledger_Walk.commandMeasure = measure
+    end
+    measure:SetText(command)
+    return measure:GetStringHeight()
+end
+
+-- How far the row after a command box moves down: room for two lines, as always, or the box's
+-- own height and a gap when its command wraps to more (ironledger-addons #24).
+function Ironledger_Walk.commandPitch(box)
+    return math.max(26, box:GetHeight() + 2)
+end
+
+-- The box is as tall as its command once wrapped; the caller moves the next row down by that
+-- (Ironledger_Walk.commandPitch).
 function Ironledger_Walk.newCommandBox(x, y, command)
     local box = CreateFrame("EditBox", nil, window.Inset)
     box:SetMultiLine(true)
@@ -432,7 +455,9 @@ function Ironledger_Walk.newCommandBox(x, y, command)
     box:SetTextColor(0.667, 0.667, 0.667)
     box:SetText(command)
     box:SetPoint("TOPLEFT", window.Inset, "TOPLEFT", x, y)
-    box:SetWidth(292)
+    box:SetWidth(COMMAND_WIDTH)
+    local height = Ironledger_Walk.commandHeight(command)
+    box:SetHeight(height)
     -- The input-box frame art the client's InputScrollFrameTemplate draws
     -- (Blizzard_SharedXML/Shared/InputBox/InputBoxTemplates.xml:72): four corners, four edges and
     -- the middle fill, laid out around the box.
@@ -500,8 +525,7 @@ function Ironledger_Walk.buildHostSteps()
         local all = newText(inset, 16, y, 300)
         all:SetText("All that are not current:")
         y = y - 14
-        Ironledger_Walk.newCommandBox(24, y, entry.all)
-        y = y - 26
+        y = y - Ironledger_Walk.commandPitch(Ironledger_Walk.newCommandBox(24, y, entry.all))
     end
     for _, step in ipairs(entry.steps) do
         local current, label, showCommand
@@ -518,9 +542,7 @@ function Ironledger_Walk.buildHostSteps()
         line:SetText(step.title .. ": " .. status)
         y = y - 14
         if showCommand then
-            -- A command wraps to at most two lines at this width; room for two is kept.
-            Ironledger_Walk.newCommandBox(24, y, step.command)
-            y = y - 26
+            y = y - Ironledger_Walk.commandPitch(Ironledger_Walk.newCommandBox(24, y, step.command))
         end
         Ironledger_Walk.hostSteps[#Ironledger_Walk.hostSteps + 1] = { title = step.title, current = current }
     end
