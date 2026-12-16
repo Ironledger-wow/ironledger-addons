@@ -1,6 +1,6 @@
 # 0004. An item whose level isn't read yet counts once in the item count
 
-- **Status:** Accepted
+- **Status:** Accepted; D1 replaced by [ADR 0005](0005-the-item-count-is-by-item-and-suffix.md)
 - **Date:** 2026-12-15
 - **Deciders:** the operator (2026-12-15, after the summary read 33,824 items: "Yes change ADR 0003 D2 for
   the count"; on this ADR: "accept"), Claude Code

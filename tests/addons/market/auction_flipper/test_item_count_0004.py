@@ -4,6 +4,7 @@ A listing whose suffix is read and whose level isn't counts under its item ID an
 one item only when no listing of that item ID and suffix has a read level, otherwise one of
 the copies already counted (D1). A listing whose suffix can't be read counts by its item ID
 and bonus IDs, the rest of the link set aside (D2). The count stays in the one pass (D3).
+ADR 0005 replaces D1 (the level is no longer part of the count); these specs hold under it.
 """
 from __future__ import annotations
 
