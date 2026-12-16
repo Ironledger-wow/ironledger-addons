@@ -49,6 +49,11 @@ local function build()
         f:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
     end
     f:SetFrameStrata("DIALOG")
+    -- #28: drawn above any other window when shown or clicked, children included (toplevel:
+    -- the client raises it on a click; Raise on show, as Blizzard's own frames do, e.g.
+    -- CinematicsMenu.lua:87). Two DIALOG windows at one level otherwise draw interleaved.
+    f:SetToplevel(true)
+    f:HookScript("OnShow", function(self) self:Raise() end)
     f:SetMovable(true)
     f:EnableMouse(true)
     f:RegisterForDrag("LeftButton")
