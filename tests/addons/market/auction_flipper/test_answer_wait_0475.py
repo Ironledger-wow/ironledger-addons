@@ -207,6 +207,8 @@ def test_incident_answer_then_long_read_is_recorded_anchor_is_the_read_end():
     before = len(a.print_calls())
     tick_to(a, 1059)
     stall_read(a, 600)
+    # ADR 0006: the wait reads the row count each second; once the read starts, nothing does.
+    reads = get_num_replicate_items_call_count(a)
     for t in (1061, 1200, 1259):
         tick_to(a, t)
         assert get_request_state(a) == {"outstanding": True, "startedAt": 1000,
@@ -214,7 +216,7 @@ def test_incident_answer_then_long_read_is_recorded_anchor_is_the_read_end():
         assert get_schedule_state(a)["nextDue"] is None, t
         assert scans(a) == [], t
         assert replicate_call_count(a) == 1, t
-        assert get_num_replicate_items_call_count(a) == 1, t
+        assert get_num_replicate_items_call_count(a) == reads, t
         assert _finished(a.print_calls()[before:]) == [], t
 
     a.set_time(1260)
@@ -362,13 +364,15 @@ def test_answer_after_deadline_not_recorded_anchor_stays_send():
     before = len(a.print_calls())
     _rows(a)
     tick_to(a, 1061)
+    # ADR 0006: the wait read the row count each second; the late answer reads nothing more.
+    reads = get_num_replicate_items_call_count(a)
 
     fire_replicate_update(a)
     settle(a)
 
     assert scans(a) == []
     assert _finished(a.print_calls()[before:]) == []
-    assert get_num_replicate_items_call_count(a) == 0
+    assert get_num_replicate_items_call_count(a) == reads
     assert raw_anchor(a, REALM_ID) == 1000
     assert get_scan_state(a)["state"] == "no_scan"
     tick_to(a, 1899)

@@ -51,6 +51,12 @@ local readState = nil             -- ADR 0323 R10/R11: the active
 -- ANSWER before reporting "No answer" and abandoning the request, so a later answer is
 -- never recorded (R2). Once the answer arrives the read is on no clock.
 local REQUEST_TIMEOUT_SECONDS = 60
+-- ADR 0006 (amending ADR 0475 D1): the 60 s count from the later of the send and the last
+-- change in GetNumReplicateItems() while the answer's rows arrive, and a request ends this
+-- long after its send even while rows keep arriving, inside the server's 15 minutes.
+local REQUEST_LIMIT_SECONDS = 600
+local requestRowCount = nil       -- ADR 0006 D1: GetNumReplicateItems() last noted.
+local requestProgressAt = nil     -- ADR 0006 D1: server time it last changed.
 
 -- ADR 0388 D2 (measured 2026-10-11): the server accepts one ReplicateItems call per
 -- 900 seconds. The operator stood at the auction house pressing Scan about once a
@@ -454,6 +460,8 @@ local function sendRequest(automatic)
     requestOutstanding = true
     requestAutomatic = automatic
     requestStartedAt = GetServerTime and GetServerTime() or nil
+    requestRowCount = nil             -- ADR 0006 D1: noted at the first check after the send.
+    requestProgressAt = requestStartedAt
     -- ADR 0475 D2/R6: the anchor moves at every actual send, answered or not, so the
     -- 15 minutes hold through a reopen, /reload and a relog. ADR 0002 D1 moves it again
     -- when the answer's scan is recorded.
@@ -488,14 +496,28 @@ function Ironledger_Market.RequestScan()
     if early then say("Ironledger_Market: " .. early) end
 end
 
--- ADR 0323 R6 / ADR 0475 D1: abandon an outstanding request once it has run past
--- `REQUEST_TIMEOUT_SECONDS` with no answer, never one whose answer is being read. It
--- clears the SAME flag `handleReplicateUpdate` gates on, so a late answer after this
--- fires is never recorded (R2).
-local function abandonTimedOutRequest()
+-- ADR 0323 R6 / ADR 0475 D1 / ADR 0006: abandon an outstanding request once
+-- `REQUEST_TIMEOUT_SECONDS` have passed since the later of its send and the last change in
+-- the rows its answer has delivered (or `REQUEST_LIMIT_SECONDS` since the send), never one
+-- whose answer is being read. It clears the SAME flag `handleReplicateUpdate` gates on, so
+-- a late answer after this fires is never recorded (R2). `atAnswer`: called as the answer's
+-- event lands, which judges by the progress noted before it, not by the rows it brings.
+local function abandonTimedOutRequest(atAnswer)
     if requestOutstanding and requestStartedAt and readState == nil then
         local now = GetServerTime and GetServerTime() or requestStartedAt
-        if now - requestStartedAt >= REQUEST_TIMEOUT_SECONDS then
+        if not atAnswer then
+            local count = C_AuctionHouse.GetNumReplicateItems
+                and C_AuctionHouse.GetNumReplicateItems() or 0
+            if requestRowCount == nil then
+                requestRowCount = count
+            elseif count ~= requestRowCount then
+                requestRowCount = count
+                requestProgressAt = now
+            end
+        end
+        local since = math.max(requestStartedAt, requestProgressAt or requestStartedAt)
+        if now - since >= REQUEST_TIMEOUT_SECONDS
+            or now - requestStartedAt >= REQUEST_LIMIT_SECONDS then
             requestOutstanding = false
             requestStartedAt = nil
             requestAutomatic = false
@@ -876,8 +898,9 @@ local function handleReplicateUpdate()
     if readState ~= nil then return end
     if not requestOutstanding then return end
     -- ADR 0475 R2: the deadline is inclusive and applies here too, so an answer past
-    -- it is never read, whether or not a tick ran in between.
-    abandonTimedOutRequest()
+    -- it is never read, whether or not a tick ran in between. ADR 0006: counted from the
+    -- last progress a check noted before this event.
+    abandonTimedOutRequest(true)
     if not requestOutstanding then return end
 
     local n = C_AuctionHouse.GetNumReplicateItems and C_AuctionHouse.GetNumReplicateItems() or 0
