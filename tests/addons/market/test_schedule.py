@@ -88,9 +88,10 @@ def test_on_open_makes_one_quiet_automatic_request():
     assert scans(a) == []
 
 
-def test_on_open_answer_records_scan_prints_one_finished_line_and_anchors_at_send_time():
-    """[RED] ADR 0388 D2/D3: the on-open answer is recorded, prints one finished line
-    (no began), and the anchor is the SEND time (1000), not the answer time (1007)."""
+def test_on_open_answer_records_scan_prints_one_finished_line_and_anchors_at_the_answer():
+    """[RED] ADR 0388 D2/D3: the on-open answer is recorded and prints one finished line
+    (no began). The anchor is written at the send (1000), then moves to the recorded scan's
+    time (1007) (addons ADR 0002 D1)."""
     a = boot_ironledger_market()
     a.set_time(1000)
     a.fire("AUCTION_HOUSE_SHOW")
@@ -105,18 +106,16 @@ def test_on_open_answer_records_scan_prints_one_finished_line_and_anchors_at_sen
     assert len(scans(a)) == 1
     new = a.print_calls()[before:]
     assert len(new) == 1 and "finished" in new[0] and "began" not in new[0]
-    # The scan record's own `ts` stays the answer time, as before 0388 (D5: nothing
-    # below the addon changes); only the ANCHOR is the send time.
     assert get_scan_state(a) == {"state": "ok", "ts": 1007}
     assert get_schedule_state(a) == {"open": True, "outstanding": False, "automatic": False,
-                                     "anchor": 1000, "nextDue": 1900}
-    assert raw_anchor(a, REALM_ID) == 1000
+                                     "anchor": 1007, "nextDue": 1907}
+    assert raw_anchor(a, REALM_ID) == 1007
 
 
 def test_anchor_is_written_at_send_and_the_read_does_not_move_it():
     """[RED] ADR 0475 D2 (amends 0388 D2): the anchor is the send time from the send on;
     mid-read nothing is recorded and the anchor is already 1000; settling lands the scan
-    and leaves the anchor at 1000."""
+    within the same second, so the recorded scan's time (addons ADR 0002 D1) is 1000 too."""
     a = boot_ironledger_market()
     a.set_time(1000)
     a.fire("AUCTION_HOUSE_SHOW")
@@ -499,7 +498,8 @@ def test_second_show_while_open_inside_the_interval_is_a_noop():
 
 def test_reopen_after_the_interval_attempts_on_open_once_and_reanchors():
     """[RED] ADR 0388 D1/D2: a reopen long after the due time makes exactly one attempt
-    (no stale due firing on top), and its answer anchors at the reopen."""
+    (no stale due firing on top), and its answer, recorded at 5005, anchors there (addons
+    ADR 0002 D1)."""
     a = _landed_at(1000)
     a.fire("AUCTION_HOUSE_CLOSED")
     pass_time(a, 4000)
@@ -512,7 +512,7 @@ def test_reopen_after_the_interval_attempts_on_open_once_and_reanchors():
     fire_replicate_update(a)
     settle(a)
     st = get_schedule_state(a)
-    assert st["anchor"] == 5000 and st["nextDue"] == 5900
+    assert st["anchor"] == 5005 and st["nextDue"] == 5905
     assert len(scans(a)) == 2
 
 

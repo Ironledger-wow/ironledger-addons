@@ -9,4 +9,4 @@ A decision about what the addons capture is made with `ironledger`, which ingest
 | ADR | Decision | Status |
 |---|---|---|
 | [0001](0001-the-scan-window-says-when-the-server-will-not-answer.md) | The scan window says when the server will not answer: a press inside the 15 minutes is sent with a warning, a failed automatic scan shows "No answer", and the refusal sentence carries the countdown and fits its line | Accepted |
-| [0002](0002-the-next-scan-waits-15-minutes-from-the-last-answer.md) | The next scan waits 15 minutes from when the last scan was recorded, not from its send; an unanswered send still waits 15 minutes from itself | Proposed |
+| [0002](0002-the-next-scan-waits-15-minutes-from-the-last-answer.md) | The next scan waits 15 minutes from when the last scan was recorded, not from its send; an unanswered send still waits 15 minutes from itself | Accepted |

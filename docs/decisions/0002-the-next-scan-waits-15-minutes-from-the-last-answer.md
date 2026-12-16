@@ -1,10 +1,10 @@
 # 0002. The next scan waits 15 minutes from the last answer, not the last send
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-15
 - **Deciders:** the operator (2026-12-15, after an automatic scan 15 minutes from a send went unanswered: "we
   need to ensure we start scanning *after* the AH has responded. I don't care about a 1-2 minute window of
-  potential missed time to scan when the risk is a much large 15+ minute window"), Claude Code
+  potential missed time to scan when the risk is a much large 15+ minute window"; on this ADR: "Yes accept"), Claude Code
 - **Amends:** Ironledger ADR 0475 D2 and D4
 - **Issue:** #34
 
