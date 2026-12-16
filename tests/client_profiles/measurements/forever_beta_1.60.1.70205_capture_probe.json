@@ -1,5 +1,5 @@
 {
- "_about": "Fifth in-game measurement of the Forever beta client (1.60.1.70205), 2026-10-03/04, six sessions across Cabbage Supreme (shaman 13), Tittee Supreme (mage 11) and Heeling Supreme (warlock 8). Taken by the throwaway CaptureProbe addon (read-only getters under pcall, hooksecurefunc post-hooks) for the in-game checks ADRs 0349, 0351 and 0352 required before acceptance. Distilled from CaptureProbeDB: profession lookups by recipe id, crafts, every delete confirmation and commit, and every item-use cast with the bag change that followed. Item GUIDs and cast GUIDs dropped. The cursor_event_order section keeps, around every delete confirmation, the ordered cursor events and pickup/split/delete post-hook calls with GetTime() frame stamps, for ADR 0351's cursor-load record. Legacy globals PickupContainerItem and SplitContainerItem are absent on this client.",
+ "_about": "Fifth in-game measurement of the Forever beta client (1.60.1.70205), 2026-10-03/04, six sessions across Character C (shaman 13), Character L (mage 11) and Character E (warlock 8). Taken by the throwaway CaptureProbe addon (read-only getters under pcall, hooksecurefunc post-hooks) for the in-game checks ADRs 0349, 0351 and 0352 required before acceptance. Distilled from CaptureProbeDB: profession lookups by recipe id, crafts, every delete confirmation and commit, and every item-use cast with the bag change that followed. Item GUIDs and cast GUIDs dropped. The cursor_event_order section keeps, around every delete confirmation, the ordered cursor events and pickup/split/delete post-hook calls with GetTime() frame stamps, for ADR 0351's cursor-load record. Legacy globals PickupContainerItem and SplitContainerItem are absent on this client.",
  "product": "wow_classic_beta",
  "build": "1.60.1.70205",
  "recipe_id_sweep": {
@@ -366,7 +366,7 @@
  },
  "crafts": [
   {
-   "character": "Cabbage",
+   "character": "Character C",
    "cast_spell_id": 2881,
    "recipeID": 2881,
    "recipe": "Light Leather",
@@ -374,7 +374,7 @@
    "via": "C_TradeSkillUI.CraftRecipe"
   },
   {
-   "character": "Cabbage",
+   "character": "Character C",
    "cast_spell_id": 2881,
    "recipeID": 2881,
    "recipe": "Light Leather",
@@ -382,7 +382,7 @@
    "via": "C_TradeSkillUI.CraftRecipe"
   },
   {
-   "character": "Cabbage",
+   "character": "Character C",
    "cast_spell_id": 2881,
    "recipeID": 2881,
    "recipe": "Light Leather",
@@ -390,7 +390,7 @@
    "via": "C_TradeSkillUI.CraftRecipe"
   },
   {
-   "character": "Cabbage",
+   "character": "Character C",
    "cast_spell_id": 2152,
    "recipeID": 2152,
    "recipe": "Light Armor Kit",
@@ -398,7 +398,7 @@
    "via": "C_TradeSkillUI.CraftRecipe"
   },
   {
-   "character": "Tittee",
+   "character": "Character L",
    "cast_spell_id": 2657,
    "recipeID": 2657,
    "recipe": "Smelt Copper",
@@ -406,7 +406,7 @@
    "via": "C_TradeSkillUI.CraftRecipe"
   },
   {
-   "character": "Tittee",
+   "character": "Character L",
    "cast_spell_id": 3275,
    "recipeID": 3275,
    "recipe": "Linen Bandage",
@@ -416,7 +416,7 @@
  ],
  "destroys": [
   {
-   "character": "Tittee",
+   "character": "Character L",
    "inferredKind": "whole",
    "split_amount": null,
    "GetCursorInfo": [
@@ -432,7 +432,7 @@
    "popup_data": {}
   },
   {
-   "character": "Tittee",
+   "character": "Character L",
    "inferredKind": "whole",
    "split_amount": null,
    "GetCursorInfo": [
@@ -448,7 +448,7 @@
    "popup_data": {}
   },
   {
-   "character": "Tittee",
+   "character": "Character L",
    "inferredKind": "whole",
    "split_amount": null,
    "GetCursorInfo": [
@@ -464,7 +464,7 @@
    "popup_data": {}
   },
   {
-   "character": "Tittee",
+   "character": "Character L",
    "inferredKind": "whole",
    "split_amount": null,
    "GetCursorInfo": [
@@ -480,7 +480,7 @@
    "popup_data": {}
   },
   {
-   "character": "Tittee",
+   "character": "Character L",
    "inferredKind": "whole",
    "split_amount": null,
    "GetCursorInfo": [
@@ -496,7 +496,7 @@
    "popup_data": {}
   },
   {
-   "character": "Tittee",
+   "character": "Character L",
    "inferredKind": "whole",
    "split_amount": null,
    "GetCursorInfo": [
@@ -512,7 +512,7 @@
    "popup_data": {}
   },
   {
-   "character": "Tittee",
+   "character": "Character L",
    "inferredKind": "split",
    "split_amount": 10,
    "GetCursorInfo": [
@@ -530,13 +530,13 @@
  ],
  "destroy_cancels": [
   {
-   "character": "Tittee",
+   "character": "Character L",
    "sawPopup": true
   }
  ],
  "item_use_casts": [
   {
-   "character": "Tittee",
+   "character": "Character L",
    "spellID": 5004,
    "in_combat": false,
    "seconds_cast_to_bag_update": 0.106,
@@ -550,7 +550,7 @@
    ]
   },
   {
-   "character": "Tittee",
+   "character": "Character L",
    "spellID": 430,
    "in_combat": false,
    "seconds_cast_to_bag_update": 0.236,
@@ -564,7 +564,7 @@
    ]
   },
   {
-   "character": "Tittee",
+   "character": "Character L",
    "spellID": 1295720,
    "in_combat": false,
    "seconds_cast_to_bag_update": 0.151,
@@ -578,7 +578,7 @@
    ]
   },
   {
-   "character": "Heeling",
+   "character": "Character E",
    "spellID": 3219,
    "in_combat": true,
    "seconds_cast_to_bag_update": 0.092,
@@ -592,7 +592,7 @@
    ]
   },
   {
-   "character": "Heeling",
+   "character": "Character E",
    "spellID": 8690,
    "in_combat": false,
    "seconds_cast_to_bag_update": 13.307,
@@ -606,7 +606,7 @@
    ]
   },
   {
-   "character": "Tittee",
+   "character": "Character L",
    "spellID": 430,
    "in_combat": false,
    "seconds_cast_to_bag_update": 0.389,
@@ -626,7 +626,7 @@
    ]
   },
   {
-   "character": "Tittee",
+   "character": "Character L",
    "spellID": 430,
    "in_combat": false,
    "seconds_cast_to_bag_update": 0.327,
@@ -646,7 +646,7 @@
    ]
   },
   {
-   "character": "Tittee",
+   "character": "Character L",
    "spellID": 439,
    "in_combat": true,
    "seconds_cast_to_bag_update": 0,
@@ -660,7 +660,7 @@
    ]
   },
   {
-   "character": "Heeling",
+   "character": "Character E",
    "spellID": 1249503,
    "in_combat": false,
    "seconds_cast_to_bag_update": 0.3,
@@ -674,7 +674,7 @@
    ]
   },
   {
-   "character": "Heeling",
+   "character": "Character E",
    "spellID": 8690,
    "in_combat": false,
    "seconds_cast_to_bag_update": 22.598,
@@ -688,7 +688,7 @@
    ]
   },
   {
-   "character": "Heeling",
+   "character": "Character E",
    "spellID": 402265,
    "in_combat": false,
    "seconds_cast_to_bag_update": 0.363,
@@ -702,7 +702,7 @@
    ]
   },
   {
-   "character": "Tittee",
+   "character": "Character L",
    "spellID": 746,
    "in_combat": false,
    "seconds_cast_to_bag_update": 0,
@@ -880,7 +880,7 @@
  },
  "shared_spells": [
   {
-   "character": "Tittee",
+   "character": "Character L",
    "spellID": 430,
    "items": [
     {
@@ -908,7 +908,7 @@
  ],
  "cursor_event_order": [
   {
-   "character": "Tittee",
+   "character": "Character L",
    "events": [
     {
      "seq": 188,
@@ -1480,7 +1480,7 @@
    ]
   },
   {
-   "character": "Tittee",
+   "character": "Character L",
    "events": [
     {
      "seq": 137,

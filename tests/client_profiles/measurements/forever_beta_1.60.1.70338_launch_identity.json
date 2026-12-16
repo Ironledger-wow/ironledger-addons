@@ -32,10 +32,10 @@
       "2026-10-12 19:44:31 Turnip realm: name Classic Beta PvP 2 | normalized ClassicBetaPvP2 | id 4613 | guid Player-4613-<id> | region 110 ",
       "2026-10-12 19:44:31 Turnip rules: gameMode 1 (Standard) | hardcore false | standard true | selfFound false",
       "2026-10-12 19:44:31 Turnip build: 1.60.1 70338 Oct  9 2026 16001    | project 18 | pvpZone <absent>",
-      "2026-10-12 19:57:09 Cabbage id: login | faction Horde Horde | race Orc Orc 2 | class Shaman SHAMAN 7 | level 13",
-      "2026-10-12 19:57:09 Cabbage realm: name Classic Beta PvP 2 | normalized ClassicBetaPvP2 | id 4613 | guid Player-4613-<id> | region 110 ",
-      "2026-10-12 19:57:09 Cabbage rules: gameMode 1 (Standard) | hardcore false | standard true | selfFound false",
-      "2026-10-12 19:57:09 Cabbage build: 1.60.1 70338 Oct  9 2026 16001    | project 18 | pvpZone <absent>",
+      "2026-10-12 19:57:09 Character C id: login | faction Horde Horde | race Orc Orc 2 | class Shaman SHAMAN 7 | level 13",
+      "2026-10-12 19:57:09 Character C realm: name Classic Beta PvP 2 | normalized ClassicBetaPvP2 | id 4613 | guid Player-4613-<id> | region 110 ",
+      "2026-10-12 19:57:09 Character C rules: gameMode 1 (Standard) | hardcore false | standard true | selfFound false",
+      "2026-10-12 19:57:09 Character C build: 1.60.1 70338 Oct  9 2026 16001    | project 18 | pvpZone <absent>",
       "2026-10-12 20:04:31 Powerbottom id: login | faction Horde Horde | race Undead Scourge 5 | class Mage MAGE 8 | level 4",
       "2026-10-12 20:04:31 Powerbottom realm: name Classic Beta PvP 2 | normalized ClassicBetaPvP2 | id 4613 | guid Player-4613-<id> | region 110 ",
       "2026-10-12 20:04:31 Powerbottom rules: gameMode 1 (Standard) | hardcore false | standard true | selfFound false",
@@ -44,14 +44,14 @@
       "2026-10-12 20:05:03 Lurch realm: name Classic Beta PvP 2 | normalized ClassicBetaPvP2 | id 4613 | guid Player-4613-<id> | region 110 ",
       "2026-10-12 20:05:03 Lurch rules: gameMode 1 (Standard) | hardcore false | standard true | selfFound false",
       "2026-10-12 20:05:03 Lurch build: 1.60.1 70338 Oct  9 2026 16001    | project 18 | pvpZone <absent>",
-      "2026-10-12 20:05:42 Tittee id: login | faction Horde Horde | race Troll Troll 8 | class Mage MAGE 8 | level 11",
-      "2026-10-12 20:05:42 Tittee realm: name Classic Beta PvP 2 | normalized ClassicBetaPvP2 | id 4613 | guid Player-4613-<id> | region 110 ",
-      "2026-10-12 20:05:42 Tittee rules: gameMode 1 (Standard) | hardcore false | standard true | selfFound false",
-      "2026-10-12 20:05:42 Tittee build: 1.60.1 70338 Oct  9 2026 16001    | project 18 | pvpZone <absent>",
-      "2026-10-12 20:06:29 Heeling id: login | faction Horde Horde | race Undead Scourge 5 | class Warlock WARLOCK 9 | level 17",
-      "2026-10-12 20:06:29 Heeling realm: name Classic Beta PvP 2 | normalized ClassicBetaPvP2 | id 4613 | guid Player-4613-<id> | region 110 ",
-      "2026-10-12 20:06:29 Heeling rules: gameMode 1 (Standard) | hardcore false | standard true | selfFound false",
-      "2026-10-12 20:06:29 Heeling build: 1.60.1 70338 Oct  9 2026 16001    | project 18 | pvpZone <absent>",
+      "2026-10-12 20:05:42 Character L id: login | faction Horde Horde | race Troll Troll 8 | class Mage MAGE 8 | level 11",
+      "2026-10-12 20:05:42 Character L realm: name Classic Beta PvP 2 | normalized ClassicBetaPvP2 | id 4613 | guid Player-4613-<id> | region 110 ",
+      "2026-10-12 20:05:42 Character L rules: gameMode 1 (Standard) | hardcore false | standard true | selfFound false",
+      "2026-10-12 20:05:42 Character L build: 1.60.1 70338 Oct  9 2026 16001    | project 18 | pvpZone <absent>",
+      "2026-10-12 20:06:29 Character E id: login | faction Horde Horde | race Undead Scourge 5 | class Warlock WARLOCK 9 | level 17",
+      "2026-10-12 20:06:29 Character E realm: name Classic Beta PvP 2 | normalized ClassicBetaPvP2 | id 4613 | guid Player-4613-<id> | region 110 ",
+      "2026-10-12 20:06:29 Character E rules: gameMode 1 (Standard) | hardcore false | standard true | selfFound false",
+      "2026-10-12 20:06:29 Character E build: 1.60.1 70338 Oct  9 2026 16001    | project 18 | pvpZone <absent>",
       "2026-10-12 20:08:57 Binkbonk id: login | faction Alliance Alliance | race High Order Skyborne Skyborne 95 | class Druid DRUID 11 | level 11",
       "2026-10-12 20:08:57 Binkbonk realm: name Classic Beta PvE 2 | normalized ClassicBetaPvE2 | id 4620 | guid Player-4620-<id> | region 110 ",
       "2026-10-12 20:08:57 Binkbonk rules: gameMode 1 (Standard) | hardcore false | standard true | selfFound false",
@@ -79,14 +79,14 @@
       "2026-10-12 19:44:35 Turnip CHAT_MSG_CHANNEL: lockdown false combat false | text=<24 chars> playerName=<11 chars> languageName= channelName=2. Trade - English playerName2=<11 chars> specialFlags= zoneChannelID=2 channelIndex=2 channelBaseName=Trade - English languageID=0 lineID=10 guid=Player-4613-<id> bnSenderID=0 isMobile=false isSubtitle=false hideSenderInLetterbox=false suppressRaidIcons=true",
       "2026-10-12 19:44:35 Turnip CHAT_MSG_CHANNEL: lockdown false combat false | text=<118 chars> playerName=<12 chars> languageName= channelName=2. Trade - English playerName2=<12 chars> specialFlags= zoneChannelID=2 channelIndex=2 channelBaseName=Trade - English languageID=0 lineID=13 guid=Player-4613-<id> bnSenderID=0 isMobile=false isSubtitle=false hideSenderInLetterbox=false suppressRaidIcons=true",
       "2026-10-12 19:44:48 Turnip CHAT_MSG_CHANNEL: lockdown false combat false | text=<111 chars> playerName=<11 chars> languageName= channelName=2. Trade - English playerName2=<11 chars> specialFlags= zoneChannelID=2 channelIndex=2 channelBaseName=Trade - English languageID=0 lineID=51 guid=Player-4613-<id> bnSenderID=0 isMobile=false isSubtitle=false hideSenderInLetterbox=false suppressRaidIcons=true",
-      "2026-10-12 19:58:02 Cabbage CHAT_MSG_YELL: lockdown false combat false | text=<18 chars> playerName=<17 chars> languageName= channelName= playerName2=<17 chars> specialFlags= zoneChannelID=0 channelIndex=0 channelBaseName= languageID=1 lineID=1702 guid=Player-4619-<id> bnSenderID=0 isMobile=false isSubtitle=false hideSenderInLetterbox=false suppressRaidIcons=false"
+      "2026-10-12 19:58:02 Character C CHAT_MSG_YELL: lockdown false combat false | text=<18 chars> playerName=<17 chars> languageName= channelName= playerName2=<17 chars> specialFlags= zoneChannelID=0 channelIndex=0 channelBaseName= languageID=1 lineID=1702 guid=Player-4619-<id> bnSenderID=0 isMobile=false isSubtitle=false hideSenderInLetterbox=false suppressRaidIcons=false"
     ],
     "channel_notices": [
-      "2026-10-12 20:35:41 Cabbage CHAT_MSG_CHANNEL_NOTICE: CHAT_MSG_CHANNEL_NOTICE SUSPENDED 1. General - Orgrimmar General - Orgrimmar 0 5819 nil 0 false false false true table: 0000000069829E90",
-      "2026-10-12 20:35:41 Cabbage CHAT_MSG_CHANNEL_NOTICE: CHAT_MSG_CHANNEL_NOTICE SUSPENDED 2. Trade - English Trade - English 0 5820 nil 0 false false false true table: 000000006982C310",
-      "2026-10-12 20:35:41 Cabbage CHAT_MSG_CHANNEL_NOTICE: CHAT_MSG_CHANNEL_NOTICE SUSPENDED 3. LocalDefense - Orgrimmar LocalDefense - Orgrimmar 0 5821 nil 0 false false false true table: 000000006982C770",
-      "2026-10-12 20:35:41 Cabbage CHAT_MSG_CHANNEL_NOTICE: CHAT_MSG_CHANNEL_NOTICE SUSPENDED 4. Trade (Services) - English Trade (Services) - English 0 5822 nil 0 false false false true table: 000000006982CBD0",
-      "2026-10-12 20:35:41 Cabbage CHAT_MSG_CHANNEL_NOTICE: CHAT_MSG_CHANNEL_NOTICE SUSPENDED 5. Trade (Local) - Orgrimmar Trade (Local) - Orgrimmar 0 5823 nil 0 false false false true table: 000000006982D030"
+      "2026-10-12 20:35:41 Character C CHAT_MSG_CHANNEL_NOTICE: CHAT_MSG_CHANNEL_NOTICE SUSPENDED 1. General - Orgrimmar General - Orgrimmar 0 5819 nil 0 false false false true table: 0000000069829E90",
+      "2026-10-12 20:35:41 Character C CHAT_MSG_CHANNEL_NOTICE: CHAT_MSG_CHANNEL_NOTICE SUSPENDED 2. Trade - English Trade - English 0 5820 nil 0 false false false true table: 000000006982C310",
+      "2026-10-12 20:35:41 Character C CHAT_MSG_CHANNEL_NOTICE: CHAT_MSG_CHANNEL_NOTICE SUSPENDED 3. LocalDefense - Orgrimmar LocalDefense - Orgrimmar 0 5821 nil 0 false false false true table: 000000006982C770",
+      "2026-10-12 20:35:41 Character C CHAT_MSG_CHANNEL_NOTICE: CHAT_MSG_CHANNEL_NOTICE SUSPENDED 4. Trade (Services) - English Trade (Services) - English 0 5822 nil 0 false false false true table: 000000006982CBD0",
+      "2026-10-12 20:35:41 Character C CHAT_MSG_CHANNEL_NOTICE: CHAT_MSG_CHANNEL_NOTICE SUSPENDED 5. Trade (Local) - Orgrimmar Trade (Local) - Orgrimmar 0 5823 nil 0 false false false true table: 000000006982D030"
     ]
   }
 }

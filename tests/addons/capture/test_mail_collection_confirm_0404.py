@@ -121,7 +121,7 @@ def test_item_leg_bag_unchanged_inbox_update_never_commits():
 
 
 def test_open_all_retry_with_the_measured_2201_fixture_records_one_expiry():
-    """[RED] The measured Cabbage Supreme 22:01 shape (issue #85): the Open All walk re-hooks the
+    """[RED] The measured Character C 22:01 shape (issue #85): the Open All walk re-hooks the
     same Malachite mail one second later; only one Malachite arrives. One row (the first hook's
     ts), one callback. Order (a): the retry arrives while the entry is pending. Order (b): the
     retry arrives on the stale cache after the commit, inside the window: it arms nothing, so

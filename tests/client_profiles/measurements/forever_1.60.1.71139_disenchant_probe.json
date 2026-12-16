@@ -1,5 +1,5 @@
 {
-  "_about": "ADR 0487's disenchant probe, recorded by Ironledger_Capture's temporary DisenchantProbe module (no typed command) on Forever (product wowf, build 1.60.1.71139) on 2026-12-02: Kuuter Tooter disenchanted a Conjurer's Cloak of Agility; the operator reloaded and the entry was read from Ironledger_CaptureDB.probes.disenchant.",
+  "_about": "ADR 0487's disenchant probe, recorded by Ironledger_Capture's temporary DisenchantProbe module (no typed command) on Forever (product wowf, build 1.60.1.71139) on 2026-12-02: Character H disenchanted a Conjurer's Cloak of Agility; the operator reloaded and the entry was read from Ironledger_CaptureDB.probes.disenchant.",
   "product": "wowf",
   "build": "1.60.1.71139",
   "entry": {

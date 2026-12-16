@@ -1,5 +1,5 @@
 {
- "_about": "In-game measurement of the trait tree on the Forever beta (builds 1.60.1.70245 on 2026-10-07 and 1.60.1.70291 on 2026-10-08), for ADR 0356 (U1-U9). Taken by ForeverProbe, a throwaway read-only addon (every read a pure getter under pcall, a secret value recorded as '<secret>', C_Traits / C_ClassTalents / ConfirmTalentWipe calls observed with hooksecurefunc post-hooks, so a call row lands AFTER the events its call fired). Distilled from ForeverProbeDB (ForeverProbe.lua and its .bak). Provenance. ForeverProbeDB keeps only the last 8 sessions' raw rows (a ring); this record holds 9 (the 8 in ForeverProbe.lua plus one older session that only ForeverProbe.lua.bak still had), all on build 1.60.1.70291, 2026-10-08 20:01:58 local to 2026-10-08 21:10:39 local. Facts marked raw_rows come from those rows. Earlier sessions (before the ring) survive in the per-character `progress` checklist: for each step, a count, first and last time, and the LAST summary line the probe printed; a line's build follows its date (2026-10-07: 1.60.1.70245; 2026-10-08: 1.60.1.70291; see `build`). Two further sources preserve 2026-10-07 facts (build 1.60.1.70245) whose raw rows have rotated out of the ring: the raw first session (`first_session`, read into the orchestrator scratchpad file fprobe.json) and the orchestrator's own read of later 2026-10-07 sessions; every section drawn from them says so in its `source`. Facts marked progress_summary come from those lines only; `last_summary_written_in_ring` says whether that line was written by a ring session (whose raw rows are then also here). Here everything is raw_rows except checklist_progress and the facts marked otherwise: Heeling Supreme (warlock 16) staged and applied 5 points (S8) and reset the class talents at the trainer (S9); Heeling (S2) and Cabbage Supreme (shaman 13, S3/S4) worked the Legacy config, which the talent UI and the trainer's wipe also reach. Undoing staged points is NOT in this record: no ring session undid a staged point, and the checklist has no undo step.",
+ "_about": "In-game measurement of the trait tree on the Forever beta (builds 1.60.1.70245 on 2026-10-07 and 1.60.1.70291 on 2026-10-08), for ADR 0356 (U1-U9). Taken by ForeverProbe, a throwaway read-only addon (every read a pure getter under pcall, a secret value recorded as '<secret>', C_Traits / C_ClassTalents / ConfirmTalentWipe calls observed with hooksecurefunc post-hooks, so a call row lands AFTER the events its call fired). Distilled from ForeverProbeDB (ForeverProbe.lua and its .bak). Provenance. ForeverProbeDB keeps only the last 8 sessions' raw rows (a ring); this record holds 9 (the 8 in ForeverProbe.lua plus one older session that only ForeverProbe.lua.bak still had), all on build 1.60.1.70291, 2026-10-08 20:01:58 local to 2026-10-08 21:10:39 local. Facts marked raw_rows come from those rows. Earlier sessions (before the ring) survive in the per-character `progress` checklist: for each step, a count, first and last time, and the LAST summary line the probe printed; a line's build follows its date (2026-10-07: 1.60.1.70245; 2026-10-08: 1.60.1.70291; see `build`). Two further sources preserve 2026-10-07 facts (build 1.60.1.70245) whose raw rows have rotated out of the ring: the raw first session (`first_session`, read into the orchestrator scratchpad file fprobe.json) and the orchestrator's own read of later 2026-10-07 sessions; every section drawn from them says so in its `source`. Facts marked progress_summary come from those lines only; `last_summary_written_in_ring` says whether that line was written by a ring session (whose raw rows are then also here). Here everything is raw_rows except checklist_progress and the facts marked otherwise: Character E (warlock 16) staged and applied 5 points (S8) and reset the class talents at the trainer (S9); Character E (S2) and Character C (shaman 13, S3/S4) worked the Legacy config, which the talent UI and the trainer's wipe also reach. Undoing staged points is NOT in this record: no ring session undid a staged point, and the checklist has no undo step.",
  "product": "wow_classic_beta",
  "build": {
   "2026-10-07": "1.60.1.70245",
@@ -10,7 +10,7 @@
   "sessions": [
    {
     "session": "S1",
-    "character": "Heeling Supreme",
+    "character": "Character E",
     "class": "Warlock",
     "level": 16,
     "kind": "login",
@@ -21,7 +21,7 @@
    },
    {
     "session": "S2",
-    "character": "Heeling Supreme",
+    "character": "Character E",
     "class": "Warlock",
     "level": 16,
     "kind": "reload",
@@ -32,7 +32,7 @@
    },
    {
     "session": "S3",
-    "character": "Cabbage Supreme",
+    "character": "Character C",
     "class": "Shaman",
     "level": 13,
     "kind": "login",
@@ -43,7 +43,7 @@
    },
    {
     "session": "S4",
-    "character": "Cabbage Supreme",
+    "character": "Character C",
     "class": "Shaman",
     "level": 13,
     "kind": "reload",
@@ -54,7 +54,7 @@
    },
    {
     "session": "S5",
-    "character": "Cabbage Supreme",
+    "character": "Character C",
     "class": "Shaman",
     "level": 13,
     "kind": "login",
@@ -65,7 +65,7 @@
    },
    {
     "session": "S6",
-    "character": "Cabbage Supreme",
+    "character": "Character C",
     "class": "Shaman",
     "level": 13,
     "kind": "login",
@@ -76,7 +76,7 @@
    },
    {
     "session": "S7",
-    "character": "Cabbage Supreme",
+    "character": "Character C",
     "class": "Shaman",
     "level": 13,
     "kind": "reload",
@@ -87,7 +87,7 @@
    },
    {
     "session": "S8",
-    "character": "Heeling Supreme",
+    "character": "Character E",
     "class": "Warlock",
     "level": 16,
     "kind": "login",
@@ -98,7 +98,7 @@
    },
    {
     "session": "S9",
-    "character": "Heeling Supreme",
+    "character": "Character E",
     "class": "Warlock",
     "level": 16,
     "kind": "reload",
@@ -117,8 +117,8 @@
    18
   ],
   "first_session": {
-   "source": "ForeverProbeDB of the first session (Heeling Supreme, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
-   "character": "Heeling Supreme",
+   "source": "ForeverProbeDB of the first session (Character E, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
+   "character": "Character E",
    "class": "Warlock",
    "level": 15,
    "kind": "login",
@@ -683,7 +683,7 @@
   ]
  },
  "tree": {
-  "character": "Heeling Supreme (warlock 16, 12 points spent, all in Affliction)",
+  "character": "Character E (warlock 16, 12 points spent, all in Affliction)",
   "C_Traits.GetConfigInfo": [
    {
     "usesSharedActionBars": false,
@@ -1024,7 +1024,7 @@
  },
  "stage_and_apply": {
   "source": "raw_rows",
-  "character": "Heeling Supreme, S8, 5 points staged and applied in the talent frame",
+  "character": "Character E, S8, 5 points staged and applied in the talent frame",
   "finding": "Each staged point fired TRAIT_NODE_CHANGED for the bought node and its neighbours with ConfigHasStagedChanges true and GetStagedChangesCost growing by one point each, and only then the C_Traits.PurchaseRank(activeConfig, nodeID) post-hook. While staged, GetNodeInfo already shows the staged rank in activeRank, currentRank and ranksPurchased alike, so ranks cannot tell staged from applied; only ConfigHasStagedChanges / GetStagedChanges can. GetStagedChanges returns 3 values (the staged node ids, then two empty tables). Apply is C_ClassTalents.CommitConfig() with no argument (from Blizzard_ClassTalentsFrame), then, for a talent that grants a spell, CHAT_MSG_SYSTEM 'You have learned a new spell', LEARNED_SPELL_IN_SKILL_LINE and SPELLS_CHANGED in the same frame; 0.37 s later TRAIT_NODE_CHANGED for the bought nodes (still staged), then TRAIT_CONFIG_UPDATED(activeConfig) with nothing staged, then PLAYER_TALENT_UPDATE.",
   "class_tree_before": {
    "spent": 7,
@@ -1291,7 +1291,7 @@
  },
  "class_reset": {
   "source": "raw_rows",
-  "character": "Heeling Supreme, S9, 12 points spent, at the warlock trainer",
+  "character": "Character E, S9, 12 points spent, at the warlock trainer",
   "finding": "The reset is offered by the class trainer's gossip ('I wish to unlearn my class or legacy talents.', then 'Yes. I would like to unlearn my class talents.' / '... my legacy talents.'). CONFIRM_TALENT_WIPE fired with (100, 1): the cost in copper and 1 for the class talents. Accepting ran ConfirmTalentWipe() (from the static popup's OnAccept), then PLAYER_TALENT_UPDATE, ACTIVE_TALENT_GROUP_CHANGED(1, 1) and CHAT_MSG_SYSTEM 'You have unlearned [Amplify Curse]' (the one spell-granting talent) in one frame, then PLAYER_MONEY, TRAIT_CONFIG_UPDATED(activeConfig) and PLAYER_TALENT_UPDATE. Spent fell 12 -> 0 with currency 12/12 unspent. The wipe itself cost 100 copper (GetMoney 7154 -> 7054 across that PLAYER_MONEY); the regression row's 9664 -> 7054 also spans the trainer purchases made earlier in the session.",
   "gossip_options": [
    [
@@ -1535,7 +1535,7 @@
  },
  "legacy_config": {
   "source": "raw_rows",
-  "finding": "The talent UI also commits a second trait config, the Legacy config (Heeling 11985454 = active config + 1; Cabbage 6714372 = active + 2; one config for the Legacy trees, ResetTree naming tree 1188, the Legacy Adventure tree, whose node 110298 is the talented node). GetCombatConfigIDForSpecGroup never returns it, and its TRAIT_NODE_CHANGED / TRAIT_CONFIG_UPDATED fire on the same events as the class tree's (TRAIT_CONFIG_UPDATED carries the Legacy config id), so a reader must filter by config id. Its ranks reach the class tree: committing 5 ranks of node 110298 (with other Legacy ranks) raised the class tree's GetTreeCurrencyInfo maxQuantity by 5 (Heeling 7 -> 12 at level 16; Cabbage 4 -> 9 at level 13), and the trainer's legacy wipe (CONFIRM_TALENT_WIPE (100, 5), 100 copper) lowered it by 5 (Cabbage 9 -> 4) without touching the class tree's spent points. On Heeling, C_Traits.ResetTree(legacyConfig, 1188) followed by CommitConfig(legacyConfig) failed with UI_ERROR_MESSAGE (897, 'Unable to learn talent.') three times (GetTreeInfo reports cannotRefund true).",
+  "finding": "The talent UI also commits a second trait config, the Legacy config (Character E 11985454 = active config + 1; Character C 6714372 = active + 2; one config for the Legacy trees, ResetTree naming tree 1188, the Legacy Adventure tree, whose node 110298 is the talented node). GetCombatConfigIDForSpecGroup never returns it, and its TRAIT_NODE_CHANGED / TRAIT_CONFIG_UPDATED fire on the same events as the class tree's (TRAIT_CONFIG_UPDATED carries the Legacy config id), so a reader must filter by config id. Its ranks reach the class tree: committing 5 ranks of node 110298 (with other Legacy ranks) raised the class tree's GetTreeCurrencyInfo maxQuantity by 5 (Character E 7 -> 12 at level 16; Character C 4 -> 9 at level 13), and the trainer's legacy wipe (CONFIRM_TALENT_WIPE (100, 5), 100 copper) lowered it by 5 (Character C 9 -> 4) without touching the class tree's spent points. On Character E, C_Traits.ResetTree(legacyConfig, 1188) followed by CommitConfig(legacyConfig) failed with UI_ERROR_MESSAGE (897, 'Unable to learn talent.') three times (GetTreeInfo reports cannotRefund true).",
   "node_reads_through_the_active_config": {
    "110301": {
     "maxRanks": 5,
@@ -2382,7 +2382,7 @@
   "sequences_note": "TRAIT_NODE_CHANGED entries are runs within one frame; their staged reads are of the ACTIVE (class) config, so they read false while the Legacy config is edited. heeling_refused_resets keeps only the resets (each preceded by its TRAIT_NODE_CHANGED for all 9 nodes the reset touched), commits and errors; the rank re-purchases between them are left out."
  },
  "tooltip_names": {
-  "source": "raw_rows plus progress_summary (Tittee, mage, Improved Frostbolt 11070, summary only)",
+  "source": "raw_rows plus progress_summary (Character L, mage, Improved Frostbolt 11070, summary only)",
   "finding": "For every spent talent hovered, the tooltip's first line, GameTooltip:GetSpell() and C_Spell.GetSpellName(spellID) agree. A profession recipe's tooltip first line is prefixed ('Tailoring: White Linen Robe') while GetSpell and GetSpellName give the bare name.",
   "spent_talents": [
    {
@@ -2807,7 +2807,7 @@
   }
  },
  "in_combat": {
-  "source": "raw_rows (Heeling S8, 1 s into combat)",
+  "source": "raw_rows (Character E S8, 1 s into combat)",
   "finding": "Every talent read answers in combat with plain values (no '<secret>'), unchanged from out of combat. CanChangeTalents returns (false, false, \"You can't change talents in combat\").",
   "CanChangeTalents": [
    false,
@@ -2827,8 +2827,8 @@
   "spent_group1": 7
  },
  "first_session": {
-  "source": "ForeverProbeDB of the first session (Heeling Supreme, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
-  "character": "Heeling Supreme, warlock 15, fresh login",
+  "source": "ForeverProbeDB of the first session (Character E, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
+  "character": "Character E, warlock 15, fresh login",
   "readiness_at_login": {
    "finding": "As in every ring login: ACTIVE_TALENT_GROUP_CHANGED(1, 0) fired before PLAYER_LOGIN, preceded by a PLAYER_TALENT_UPDATE in the same frame, and at it the config was not ready (IsInitialized false, GetActiveConfigID nil, GetCombatConfigIDForSpecGroup(1) nil, GetSpecializationInfo(1) spec id 0, CanChangeTalents false). At PLAYER_LOGIN every read was ready.",
    "ACTIVE_TALENT_GROUP_CHANGED_args": [
@@ -2905,9 +2905,9 @@
   "in_combat": "talent and spec-group reads re-read 1 s into combat (twice) answered with plain values, unchanged"
  },
  "checklist_progress": {
-  "_about": "progress_summary for the 0356 steps on every character that ran the probe. Tittee (mage) staged and applied in a session no longer in the ring.",
+  "_about": "progress_summary for the 0356 steps on every character that ran the probe. Character L (mage) staged and applied in a session no longer in the ring.",
   "by_character": {
-   "Heeling": {
+   "Character E": {
     "login_spec": {
      "n": 13,
      "first": "2026-10-07 14:13:56 local",
@@ -2988,7 +2988,7 @@
      "last_summary_written_in_ring": false
     }
    },
-   "Cabbage": {
+   "Character C": {
     "login_spec": {
      "n": 19,
      "first": "2026-10-07 15:06:04 local",
@@ -3011,7 +3011,7 @@
      "last_summary_written_in_ring": true
     }
    },
-   "Tittee": {
+   "Character L": {
     "login_spec": {
      "n": 2,
      "first": "2026-10-08 15:28:04 local",

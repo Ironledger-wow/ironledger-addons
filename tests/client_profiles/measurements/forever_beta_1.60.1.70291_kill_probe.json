@@ -1,5 +1,5 @@
 {
- "_about": "In-game measurement of the client's kill and death events on the Forever beta (builds 1.60.1.70245 on 2026-10-07 and 1.60.1.70291 on 2026-10-08), for ADR 0355 (D2/D5, D8). Taken by ForeverProbe, a throwaway read-only addon (every read a pure getter under pcall, a secret value recorded as '<secret>', Blizzard calls observed with hooksecurefunc). Distilled from ForeverProbeDB in the account SavedVariables (ForeverProbe.lua and its .bak). Provenance. ForeverProbeDB keeps only the last 8 sessions' raw rows (a ring); this record holds 9 (the 8 in ForeverProbe.lua plus one older session that only ForeverProbe.lua.bak still had), all on build 1.60.1.70291, 2026-10-08 20:01:58 local to 2026-10-08 21:10:39 local. Facts marked raw_rows come from those rows. Earlier sessions (before the ring) survive in the per-character `progress` checklist: for each step, a count, first and last time, and the LAST summary line the probe printed; a line's build follows its date (2026-10-07: 1.60.1.70245; 2026-10-08: 1.60.1.70291; see `build`). Two further sources preserve 2026-10-07 facts (build 1.60.1.70245) whose raw rows have rotated out of the ring: the raw first session (`first_session`, read into the orchestrator scratchpad file fprobe.json) and the orchestrator's own read of later 2026-10-07 sessions; every section drawn from them says so in its `source`. Facts marked progress_summary come from those lines only; `last_summary_written_in_ring` says whether that line was written by a ring session (whose raw rows are then also here). Here: the PARTY_KILL / UNIT_DIED / PLAYER_TARGET_DIED / kill XP line payloads, their frame order, the two kills credited with no PARTY_KILL, every bystander UNIT_DIED, and the restriction predicates are raw_rows (Heeling Supreme, warlock 16, Voidwalker out, Venture Co. mobs in the Barrens, session S8). No PLAYER_DEAD fired in the ring, so the death recap is NOT raw_rows: its entries come from the first session (four full recap reads, build 1.60.1.70245) and the orchestrator's 2026-10-07 read of three later deaths, recorded in death_recap. Creature GUIDs are kept as fixtures; the player's own GUID is Player-4613-<self>, another player's Player-4613-<dropped>.",
+ "_about": "In-game measurement of the client's kill and death events on the Forever beta (builds 1.60.1.70245 on 2026-10-07 and 1.60.1.70291 on 2026-10-08), for ADR 0355 (D2/D5, D8). Taken by ForeverProbe, a throwaway read-only addon (every read a pure getter under pcall, a secret value recorded as '<secret>', Blizzard calls observed with hooksecurefunc). Distilled from ForeverProbeDB in the account SavedVariables (ForeverProbe.lua and its .bak). Provenance. ForeverProbeDB keeps only the last 8 sessions' raw rows (a ring); this record holds 9 (the 8 in ForeverProbe.lua plus one older session that only ForeverProbe.lua.bak still had), all on build 1.60.1.70291, 2026-10-08 20:01:58 local to 2026-10-08 21:10:39 local. Facts marked raw_rows come from those rows. Earlier sessions (before the ring) survive in the per-character `progress` checklist: for each step, a count, first and last time, and the LAST summary line the probe printed; a line's build follows its date (2026-10-07: 1.60.1.70245; 2026-10-08: 1.60.1.70291; see `build`). Two further sources preserve 2026-10-07 facts (build 1.60.1.70245) whose raw rows have rotated out of the ring: the raw first session (`first_session`, read into the orchestrator scratchpad file fprobe.json) and the orchestrator's own read of later 2026-10-07 sessions; every section drawn from them says so in its `source`. Facts marked progress_summary come from those lines only; `last_summary_written_in_ring` says whether that line was written by a ring session (whose raw rows are then also here). Here: the PARTY_KILL / UNIT_DIED / PLAYER_TARGET_DIED / kill XP line payloads, their frame order, the two kills credited with no PARTY_KILL, every bystander UNIT_DIED, and the restriction predicates are raw_rows (Character E, warlock 16, Voidwalker out, Venture Co. mobs in the Barrens, session S8). No PLAYER_DEAD fired in the ring, so the death recap is NOT raw_rows: its entries come from the first session (four full recap reads, build 1.60.1.70245) and the orchestrator's 2026-10-07 read of three later deaths, recorded in death_recap. Creature GUIDs are kept as fixtures; the player's own GUID is Player-4613-<self>, another player's Player-4613-<dropped>.",
  "product": "wow_classic_beta",
  "build": {
   "2026-10-07": "1.60.1.70245",
@@ -10,7 +10,7 @@
   "sessions": [
    {
     "session": "S1",
-    "character": "Heeling Supreme",
+    "character": "Character E",
     "class": "Warlock",
     "level": 16,
     "kind": "login",
@@ -21,7 +21,7 @@
    },
    {
     "session": "S2",
-    "character": "Heeling Supreme",
+    "character": "Character E",
     "class": "Warlock",
     "level": 16,
     "kind": "reload",
@@ -32,7 +32,7 @@
    },
    {
     "session": "S3",
-    "character": "Cabbage Supreme",
+    "character": "Character C",
     "class": "Shaman",
     "level": 13,
     "kind": "login",
@@ -43,7 +43,7 @@
    },
    {
     "session": "S4",
-    "character": "Cabbage Supreme",
+    "character": "Character C",
     "class": "Shaman",
     "level": 13,
     "kind": "reload",
@@ -54,7 +54,7 @@
    },
    {
     "session": "S5",
-    "character": "Cabbage Supreme",
+    "character": "Character C",
     "class": "Shaman",
     "level": 13,
     "kind": "login",
@@ -65,7 +65,7 @@
    },
    {
     "session": "S6",
-    "character": "Cabbage Supreme",
+    "character": "Character C",
     "class": "Shaman",
     "level": 13,
     "kind": "login",
@@ -76,7 +76,7 @@
    },
    {
     "session": "S7",
-    "character": "Cabbage Supreme",
+    "character": "Character C",
     "class": "Shaman",
     "level": 13,
     "kind": "reload",
@@ -87,7 +87,7 @@
    },
    {
     "session": "S8",
-    "character": "Heeling Supreme",
+    "character": "Character E",
     "class": "Warlock",
     "level": 16,
     "kind": "login",
@@ -98,7 +98,7 @@
    },
    {
     "session": "S9",
-    "character": "Heeling Supreme",
+    "character": "Character E",
     "class": "Warlock",
     "level": 16,
     "kind": "reload",
@@ -117,8 +117,8 @@
    18
   ],
   "first_session": {
-   "source": "ForeverProbeDB of the first session (Heeling Supreme, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
-   "character": "Heeling Supreme",
+   "source": "ForeverProbeDB of the first session (Character E, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
+   "character": "Character E",
    "class": "Warlock",
    "level": 15,
    "kind": "login",
@@ -1152,8 +1152,8 @@
   "source": "raw_rows"
  },
  "first_session": {
-  "source": "ForeverProbeDB of the first session (Heeling Supreme, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
-  "character": "Heeling Supreme, warlock 15, Voidwalker summoned, the Barrens",
+  "source": "ForeverProbeDB of the first session (Character E, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
+  "character": "Character E, warlock 15, Voidwalker summoned, the Barrens",
   "party_kill": {
    "finding": "A kill the player landed on its target (Greater Plainstrider, npcID 3244): PARTY_KILL, UNIT_DIED (the victim's GUID), PLAYER_TARGET_DIED and the kill XP line all in one frame (GetTime() equal), in that order. No argument secret. Target level 11.",
    "args": [
@@ -1293,7 +1293,7 @@
   "source": "first_session (raw, build 1.60.1.70245) plus the orchestrator read below (2026-10-07, build 1.60.1.70245) plus progress_summary; none of it is raw_rows",
   "finding": "C_DeathRecap answered at PLAYER_DEAD and on re-reads at +1 s and +5 s, identical each time. GetRecapEvents() lists every damage event of the last seconds, newest first, from every mob that hit the player; entry 1 is the killing blow. Each entry's sourceGUID is a creature GUID whose npcID parses. sourceName is unreliable: one creature GUID read with three different sourceNames in one recap, extra words appended to the creature's name (the probing characters' own surname 'Supreme' among them). A fall leaves one ENVIRONMENTAL_DAMAGE entry with no source.",
   "first_session_death": {
-   "source": "ForeverProbeDB of the first session (Heeling Supreme, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
+   "source": "ForeverProbeDB of the first session (Character E, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
    "PLAYER_DEAD_fires": 2,
    "PLAYER_DEAD_seconds_apart": 0.26,
    "PLAYER_DEAD_note": "PLAYER_DEAD fired twice for one death, 0.26 s apart, each reading the same 9-entry recap. A capture keyed on PLAYER_DEAD sees two fires per death.",
@@ -1345,7 +1345,7 @@
      "crushing": false,
      "school": 1,
      "sourceFlags": 2600,
-     "destName": "Heeling Supreme",
+     "destName": "Character E",
      "currentHP": 14,
      "sourceName": "Greater Plainstrider",
      "timestamp": 1791407724.613,
@@ -1366,7 +1366,7 @@
      "crushing": false,
      "school": 1,
      "sourceFlags": 68168,
-     "destName": "Heeling Supreme",
+     "destName": "Character E",
      "currentHP": 90,
      "sourceName": "Savannah Huntress",
      "timestamp": 1791407724.099,
@@ -1387,7 +1387,7 @@
      "crushing": false,
      "school": 1,
      "sourceFlags": 2600,
-     "destName": "Heeling Supreme",
+     "destName": "Character E",
      "currentHP": 170,
      "sourceName": "Greater Plainstrider",
      "timestamp": 1791407721.629,
@@ -1408,7 +1408,7 @@
      "crushing": false,
      "school": 1,
      "sourceFlags": 68168,
-     "destName": "Heeling Supreme",
+     "destName": "Character E",
      "currentHP": 250,
      "sourceName": "Savannah Huntress",
      "timestamp": 1791407721.084,
@@ -1429,7 +1429,7 @@
      "crushing": false,
      "school": 1,
      "sourceFlags": 2600,
-     "destName": "Heeling Supreme",
+     "destName": "Character E",
      "currentHP": 331,
      "sourceName": "Greater Plainstrider",
      "timestamp": 1791407719.603,
@@ -1450,7 +1450,7 @@
      "crushing": false,
      "school": 1,
      "sourceFlags": 2600,
-     "destName": "Heeling Supreme",
+     "destName": "Character E",
      "currentHP": 344,
      "sourceName": "Greater Plainstrider",
      "timestamp": 1791407717.586,
@@ -1471,7 +1471,7 @@
      "crushing": false,
      "school": 1,
      "sourceFlags": 2600,
-     "destName": "Heeling Supreme",
+     "destName": "Character E",
      "currentHP": 357,
      "sourceName": "Greater Plainstrider",
      "timestamp": 1791407715.541,
@@ -1492,7 +1492,7 @@
      "crushing": false,
      "school": 1,
      "sourceFlags": 68136,
-     "destName": "Heeling Supreme",
+     "destName": "Character E",
      "currentHP": 370,
      "sourceName": "Greater Plainstrider",
      "timestamp": 1791407713.535,
@@ -1513,7 +1513,7 @@
      "crushing": false,
      "school": 1,
      "sourceFlags": 68136,
-     "destName": "Heeling Supreme",
+     "destName": "Character E",
      "currentHP": 383,
      "sourceName": "Greater Plainstrider",
      "timestamp": 1791407711.62,
@@ -1530,7 +1530,7 @@
   },
   "death_to_a_caster": {
    "source": "orchestrator read of the probe SavedVariables on 2026-10-07, raw rows rotated out of the ring since",
-   "character": "Heeling Supreme",
+   "character": "Character E",
    "count": 9,
    "order": "newest first",
    "entries": [
@@ -1625,7 +1625,7 @@
   },
   "death_to_a_razormane_thornweaver": {
    "source": "orchestrator read of the probe SavedVariables on 2026-10-07, raw rows rotated out of the ring since",
-   "character": "Heeling Supreme",
+   "character": "Character E",
    "count": 10,
    "every_entry_event": "SWING_DAMAGE",
    "entries_1_2_sourceGUID": "Creature-0-4615-1-487-3268-000146FB2E",
@@ -1643,10 +1643,10 @@
    "amount": 98
   },
   "not_in_this_record": "Any recap read on build 1.60.1.70291 (no PLAYER_DEAD fired in the ring); the timestamps, currentHP and flags of the orchestrator-read deaths; the loadout stamp at a PLAYER_DEAD with an equipment set worn (the first session's death predates its first set).",
-  "summaries": "checklist_progress.by_character.Heeling.death_mob and .death_env: six marks of a death to a mob from 2026-10-07 14:15 to 19:36 local, and the environmental death marked twice one second apart (two PLAYER_DEAD fires for one fall, or two falls; the summary cannot say which)."
+  "summaries": "checklist_progress.by_character.Character E.death_mob and .death_env: six marks of a death to a mob from 2026-10-07 14:15 to 19:36 local, and the environmental death marked twice one second apart (two PLAYER_DEAD fires for one fall, or two falls; the summary cannot say which)."
  },
  "checklist_progress": {
-  "_about": "The 0355 steps' per-character progress (progress_summary). Heeling and Cabbage hold the kills and deaths; kill_pet and the four dungeon steps were never marked by any character.",
+  "_about": "The 0355 steps' per-character progress (progress_summary). Character E and Character C hold the kills and deaths; kill_pet and the four dungeon steps were never marked by any character.",
   "never_marked": [
    "kill_pet",
    "dgn_enter",
@@ -1655,7 +1655,7 @@
    "dgn_close"
   ],
   "by_character": {
-   "Heeling": {
+   "Character E": {
     "kill_player": {
      "n": 94,
      "first": "2026-10-07 14:14:54 local",
@@ -1706,7 +1706,7 @@
      "last_summary_written_in_ring": false
     }
    },
-   "Cabbage": {
+   "Character C": {
     "unit_died": {
      "n": 22,
      "first": "2026-10-07 15:06:59 local",

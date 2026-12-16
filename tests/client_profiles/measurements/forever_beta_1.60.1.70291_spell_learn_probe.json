@@ -1,5 +1,5 @@
 {
- "_about": "In-game measurement of LEARNED_SPELL_IN_SKILL_LINE on the Forever beta (builds 1.60.1.70245 on 2026-10-07 and 1.60.1.70291 on 2026-10-08), for ADR 0358 (D7 1-3). Taken by ForeverProbe, a throwaway read-only addon (every read a pure getter under pcall, a secret value recorded as '<secret>'; a 30 s watch after every login and /reload and a 15 s watch after every level-up away from a trainer count learn events). Distilled from ForeverProbeDB (ForeverProbe.lua and its .bak). Provenance. ForeverProbeDB keeps only the last 8 sessions' raw rows (a ring); this record holds 9 (the 8 in ForeverProbe.lua plus one older session that only ForeverProbe.lua.bak still had), all on build 1.60.1.70291, 2026-10-08 20:01:58 local to 2026-10-08 21:10:39 local. Facts marked raw_rows come from those rows. Earlier sessions (before the ring) survive in the per-character `progress` checklist: for each step, a count, first and last time, and the LAST summary line the probe printed; a line's build follows its date (2026-10-07: 1.60.1.70245; 2026-10-08: 1.60.1.70291; see `build`). Two further sources preserve 2026-10-07 facts (build 1.60.1.70245) whose raw rows have rotated out of the ring: the raw first session (`first_session`, read into the orchestrator scratchpad file fprobe.json) and the orchestrator's own read of later 2026-10-07 sessions; every section drawn from them says so in its `source`. Facts marked progress_summary come from those lines only; `last_summary_written_in_ring` says whether that line was written by a ring session (whose raw rows are then also here). Here: the two learns at a class trainer (Life Tap rank 2 and Unending Breath 5697), the learn outside a trainer for the talent-granted Amplify Curse (18288), the nine login/reload watches with no fire, the profession-trainer visit, a pet's grimoire learn and the reset's unlearn are raw_rows (Heeling Supreme, warlock 16, S8/S9). The level-up ding watch is progress_summary only (no PLAYER_LEVEL_UP in the ring). Note on learning a profession: the one profession-trainer visit the record holds (S8, Tailoring) learned a RECIPE, White Linen Robe; it fired no LEARNED_SPELL_IN_SKILL_LINE and no SKILL_LINES_CHANGED, only a chat line. Its trainer list already showed Tailoring recipes, so the profession was already known, and no Apprentice learn of a profession is in this record (the learn_prof checklist step was marked by this visit).",
+ "_about": "In-game measurement of LEARNED_SPELL_IN_SKILL_LINE on the Forever beta (builds 1.60.1.70245 on 2026-10-07 and 1.60.1.70291 on 2026-10-08), for ADR 0358 (D7 1-3). Taken by ForeverProbe, a throwaway read-only addon (every read a pure getter under pcall, a secret value recorded as '<secret>'; a 30 s watch after every login and /reload and a 15 s watch after every level-up away from a trainer count learn events). Distilled from ForeverProbeDB (ForeverProbe.lua and its .bak). Provenance. ForeverProbeDB keeps only the last 8 sessions' raw rows (a ring); this record holds 9 (the 8 in ForeverProbe.lua plus one older session that only ForeverProbe.lua.bak still had), all on build 1.60.1.70291, 2026-10-08 20:01:58 local to 2026-10-08 21:10:39 local. Facts marked raw_rows come from those rows. Earlier sessions (before the ring) survive in the per-character `progress` checklist: for each step, a count, first and last time, and the LAST summary line the probe printed; a line's build follows its date (2026-10-07: 1.60.1.70245; 2026-10-08: 1.60.1.70291; see `build`). Two further sources preserve 2026-10-07 facts (build 1.60.1.70245) whose raw rows have rotated out of the ring: the raw first session (`first_session`, read into the orchestrator scratchpad file fprobe.json) and the orchestrator's own read of later 2026-10-07 sessions; every section drawn from them says so in its `source`. Facts marked progress_summary come from those lines only; `last_summary_written_in_ring` says whether that line was written by a ring session (whose raw rows are then also here). Here: the two learns at a class trainer (Life Tap rank 2 and Unending Breath 5697), the learn outside a trainer for the talent-granted Amplify Curse (18288), the nine login/reload watches with no fire, the profession-trainer visit, a pet's grimoire learn and the reset's unlearn are raw_rows (Character E, warlock 16, S8/S9). The level-up ding watch is progress_summary only (no PLAYER_LEVEL_UP in the ring). Note on learning a profession: the one profession-trainer visit the record holds (S8, Tailoring) learned a RECIPE, White Linen Robe; it fired no LEARNED_SPELL_IN_SKILL_LINE and no SKILL_LINES_CHANGED, only a chat line. Its trainer list already showed Tailoring recipes, so the profession was already known, and no Apprentice learn of a profession is in this record (the learn_prof checklist step was marked by this visit).",
  "product": "wow_classic_beta",
  "build": {
   "2026-10-07": "1.60.1.70245",
@@ -10,7 +10,7 @@
   "sessions": [
    {
     "session": "S1",
-    "character": "Heeling Supreme",
+    "character": "Character E",
     "class": "Warlock",
     "level": 16,
     "kind": "login",
@@ -21,7 +21,7 @@
    },
    {
     "session": "S2",
-    "character": "Heeling Supreme",
+    "character": "Character E",
     "class": "Warlock",
     "level": 16,
     "kind": "reload",
@@ -32,7 +32,7 @@
    },
    {
     "session": "S3",
-    "character": "Cabbage Supreme",
+    "character": "Character C",
     "class": "Shaman",
     "level": 13,
     "kind": "login",
@@ -43,7 +43,7 @@
    },
    {
     "session": "S4",
-    "character": "Cabbage Supreme",
+    "character": "Character C",
     "class": "Shaman",
     "level": 13,
     "kind": "reload",
@@ -54,7 +54,7 @@
    },
    {
     "session": "S5",
-    "character": "Cabbage Supreme",
+    "character": "Character C",
     "class": "Shaman",
     "level": 13,
     "kind": "login",
@@ -65,7 +65,7 @@
    },
    {
     "session": "S6",
-    "character": "Cabbage Supreme",
+    "character": "Character C",
     "class": "Shaman",
     "level": 13,
     "kind": "login",
@@ -76,7 +76,7 @@
    },
    {
     "session": "S7",
-    "character": "Cabbage Supreme",
+    "character": "Character C",
     "class": "Shaman",
     "level": 13,
     "kind": "reload",
@@ -87,7 +87,7 @@
    },
    {
     "session": "S8",
-    "character": "Heeling Supreme",
+    "character": "Character E",
     "class": "Warlock",
     "level": 16,
     "kind": "login",
@@ -98,7 +98,7 @@
    },
    {
     "session": "S9",
-    "character": "Heeling Supreme",
+    "character": "Character E",
     "class": "Warlock",
     "level": 16,
     "kind": "reload",
@@ -117,8 +117,8 @@
    18
   ],
   "first_session": {
-   "source": "ForeverProbeDB of the first session (Heeling Supreme, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
-   "character": "Heeling Supreme",
+   "source": "ForeverProbeDB of the first session (Character E, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
+   "character": "Character E",
    "class": "Warlock",
    "level": 15,
    "kind": "login",
@@ -331,7 +331,7 @@
  },
  "at_a_class_trainer": {
   "source": "raw_rows",
-  "character": "Heeling Supreme, S9, warlock trainer",
+  "character": "Character E, S9, warlock trainer",
   "finding": "Two spells bought, two LEARNED_SPELL_IN_SKILL_LINE inside the TRAINER_SHOW / TRAINER_CLOSED bracket. GetNumTrainerServices reads 0 at TRAINER_SHOW (the list is not loaded yet). Money 9554 -> 7154: 1200 copper per spell.",
   "sequence": [
    {
@@ -416,7 +416,7 @@
  },
  "outside_a_trainer": {
   "source": "raw_rows",
-  "character": "Heeling Supreme, S8, applying talents in the talent frame",
+  "character": "Character E, S8, applying talents in the talent frame",
   "finding": "Applying a talent point that grants a spell (Amplify Curse, 18288) fires LEARNED_SPELL_IN_SKILL_LINE with no trainer open, in the frame after C_ClassTalents.CommitConfig, before TRAIT_CONFIG_UPDATED. The talents applied in the same commit that grant no spell fired nothing.",
   "sequence": [
    {
@@ -508,7 +508,7 @@
    }
   ],
   "ding_watch": {
-   "Heeling": {
+   "Character E": {
     "learn_ding": {
      "n": 1,
      "first": "2026-10-07 20:34:43 local",
@@ -522,7 +522,7 @@
  },
  "at_a_profession_trainer": {
   "source": "raw_rows",
-  "character": "Heeling Supreme, S8, Tailoring trainer (IsTradeskillTrainer true)",
+  "character": "Character E, S8, Tailoring trainer (IsTradeskillTrainer true)",
   "finding": "Learning a recipe fired CHAT_MSG_SYSTEM 'You have learned how to create a new item: <name>.' and SPELLS_CHANGED, and no LEARNED_SPELL_IN_SKILL_LINE and no SKILL_LINES_CHANGED. 50 copper.",
   "sequence": [
    {
@@ -592,8 +592,8 @@
   }
  },
  "first_session": {
-  "source": "ForeverProbeDB of the first session (Heeling Supreme, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
-  "character": "Heeling Supreme, warlock 15, fresh login",
+  "source": "ForeverProbeDB of the first session (Character E, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
+  "character": "Character E, warlock 15, fresh login",
   "login_watch": {
    "seconds": 30,
    "LEARNED_SPELL_IN_SKILL_LINE_fires": 0,
@@ -620,7 +620,7 @@
  "checklist_progress": {
   "_about": "progress_summary for the 0358 steps. The 'reload' step's last line is the 0359 set re-read that shares the step; its watch results are in no_spurious_fire.watches.",
   "by_character": {
-   "Heeling": {
+   "Character E": {
     "login_learn": {
      "n": 11,
      "first": "2026-10-07 14:14:16 local",
@@ -664,7 +664,7 @@
      "last_summary_written_in_ring": true
     }
    },
-   "Cabbage": {
+   "Character C": {
     "login_learn": {
      "n": 19,
      "first": "2026-10-07 15:06:24 local",
@@ -673,7 +673,7 @@
      "last_summary_written_in_ring": true
     }
    },
-   "Tittee": {
+   "Character L": {
     "login_learn": {
      "n": 1,
      "first": "2026-10-08 19:59:13 local",
