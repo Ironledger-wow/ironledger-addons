@@ -425,12 +425,18 @@ end
 Ironledger_Walk.commandBoxes = {}
 
 -- How far the row after a command box moves down: room for two lines, as always, or the box's
--- own height and a gap when its command wraps to more. The client grows a multi-line box to fit its
+-- own height when its command wraps to more. The client grows a multi-line box to fit its
 -- wrapped text when it draws it, by its own line breaks (ironledger-addons #26), so the height is
--- the box's own, read again each time the rows are laid out.
+-- the box's own, read again each time the rows are laid out. A grown box's text runs to its
+-- bottom, so the next row starts below the border art (5 px outside the box, newCommandBox) and a
+-- gap, not below the box itself (#29). A two-line box keeps the pitch it always had.
 local COMMAND_WIDTH = 292
+local TWO_LINE_HEIGHT, TWO_LINE_PITCH = 24, 26
+local BOX_BORDER, BOX_GAP = 5, 4
 function Ironledger_Walk.commandPitch(box)
-    return math.max(26, box:GetHeight() + 2)
+    local height = box:GetHeight()
+    if height <= TWO_LINE_HEIGHT then return TWO_LINE_PITCH end
+    return height + BOX_BORDER + BOX_GAP
 end
 
 -- A new box starts two lines tall; when the client grows it, the host steps are laid out again
