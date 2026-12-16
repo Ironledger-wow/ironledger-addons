@@ -424,29 +424,17 @@ end
 -- not a local, to stay clear of the main chunk's local limit.
 Ironledger_Walk.commandBoxes = {}
 
--- The height a command takes once wrapped in a box (ironledger-addons #24): a hidden FontString in
--- the box's font and width measures it, since a box only lays its text out when it is drawn.
-local COMMAND_WIDTH = 292
-function Ironledger_Walk.commandHeight(command)
-    local measure = Ironledger_Walk.commandMeasure
-    if not measure then
-        measure = window.Inset:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        measure:SetWidth(COMMAND_WIDTH)
-        measure:Hide()
-        Ironledger_Walk.commandMeasure = measure
-    end
-    measure:SetText(command)
-    return measure:GetStringHeight()
-end
-
 -- How far the row after a command box moves down: room for two lines, as always, or the box's
--- own height and a gap when its command wraps to more (ironledger-addons #24).
+-- own height and a gap when its command wraps to more. The client grows a multi-line box to fit its
+-- wrapped text when it draws it, by its own line breaks (ironledger-addons #26), so the height is
+-- the box's own, read again each time the rows are laid out.
+local COMMAND_WIDTH = 292
 function Ironledger_Walk.commandPitch(box)
     return math.max(26, box:GetHeight() + 2)
 end
 
--- The box is as tall as its command once wrapped; the caller moves the next row down by that
--- (Ironledger_Walk.commandPitch).
+-- A new box starts two lines tall; when the client grows it, the host steps are laid out again
+-- (Ironledger_Walk.layoutHostSteps).
 function Ironledger_Walk.newCommandBox(x, y, command)
     local box = CreateFrame("EditBox", nil, window.Inset)
     box:SetMultiLine(true)
@@ -456,8 +444,7 @@ function Ironledger_Walk.newCommandBox(x, y, command)
     box:SetText(command)
     box:SetPoint("TOPLEFT", window.Inset, "TOPLEFT", x, y)
     box:SetWidth(COMMAND_WIDTH)
-    local height = Ironledger_Walk.commandHeight(command)
-    box:SetHeight(height)
+    box:SetHeight(24)
     -- The input-box frame art the client's InputScrollFrameTemplate draws
     -- (Blizzard_SharedXML/Shared/InputBox/InputBoxTemplates.xml:72): four corners, four edges and
     -- the middle fill, laid out around the box.
@@ -499,6 +486,7 @@ function Ironledger_Walk.newCommandBox(x, y, command)
         GameTooltip:Show()
     end)
     box:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    box:SetScript("OnSizeChanged", function() Ironledger_Walk.layoutHostSteps() end)
     Ironledger_Walk.commandBoxes[#Ironledger_Walk.commandBoxes + 1] = box
     return box
 end
@@ -515,17 +503,18 @@ function Ironledger_Walk.buildHostSteps()
     local entry = type(catalog) == "table" and product and catalog[product] or nil
     if type(entry) ~= "table" or type(entry.steps) ~= "table" then return end
     local build = currentBuild()
-    local y0 = nextRowY
     local inset = window.Inset
+    -- Each row in order: what it is, its x, and how far the next row moves down (a box: its pitch).
+    local rows = {}
+    local function add(region, x, step) rows[#rows + 1] = { region = region, x = x, step = step } end
     local heading = inset:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    heading:SetPoint("TOPLEFT", inset, "TOPLEFT", 16, y0)
     heading:SetText("Run in terminal")
-    local y = y0 - 18
+    add(heading, 16, 18)
     if type(entry.all) == "string" then
-        local all = newText(inset, 16, y, 300)
+        local all = newText(inset, 16, 0, 300)
         all:SetText("All that are not current:")
-        y = y - 14
-        y = y - Ironledger_Walk.commandPitch(Ironledger_Walk.newCommandBox(24, y, entry.all))
+        add(all, 16, 14)
+        add(Ironledger_Walk.newCommandBox(24, 0, entry.all), 24, "box")
     end
     for _, step in ipairs(entry.steps) do
         local current, label, showCommand
@@ -538,13 +527,32 @@ function Ironledger_Walk.buildHostSteps()
             showCommand = not current
         end
         local status = (current and COLOUR_CURRENT or COLOUR_STALE) .. label .. "|r"
-        local line = newText(inset, 16, y, 300)
+        local line = newText(inset, 16, 0, 300)
         line:SetText(step.title .. ": " .. status)
-        y = y - 14
+        add(line, 16, 14)
         if showCommand then
-            y = y - Ironledger_Walk.commandPitch(Ironledger_Walk.newCommandBox(24, y, step.command))
+            add(Ironledger_Walk.newCommandBox(24, 0, step.command), 24, "box")
         end
         Ironledger_Walk.hostSteps[#Ironledger_Walk.hostSteps + 1] = { title = step.title, current = current }
+    end
+    Ironledger_Walk.hostStepLayout = { top = nextRowY, rows = rows }
+    Ironledger_Walk.layoutHostSteps()
+end
+
+-- Places the host steps' rows from the top down, each box by its height now, then fits the window
+-- to them. Run when they are built, and again whenever the client resizes a box.
+function Ironledger_Walk.layoutHostSteps()
+    local layout = Ironledger_Walk.hostStepLayout
+    if not layout then return end
+    local y = layout.top
+    for _, row in ipairs(layout.rows) do
+        row.region:ClearAllPoints()
+        row.region:SetPoint("TOPLEFT", window.Inset, "TOPLEFT", row.x, y)
+        if row.step == "box" then
+            y = y - Ironledger_Walk.commandPitch(row.region)
+        else
+            y = y - row.step
+        end
     end
     nextRowY = y - 8
     fitWindow()

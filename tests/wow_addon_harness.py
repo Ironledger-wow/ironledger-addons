@@ -3248,6 +3248,13 @@ function MOCK_INIT_EDITBOX(f)
     f.SetMultiLine = function(self, b) self._multiLine = b and true or false end
     f.IsMultiLine = function(self) return self._multiLine end
 end
+-- The client laying a multi-line EditBox out when it is drawn (ironledger-addons #26): it grows the
+-- box to fit its wrapped text, by its own line breaks, then runs OnSizeChanged(box, width, height).
+-- The mock cannot know where the client breaks a line, so a spec names the height the box grows to.
+function MOCK_EDITBOX_DRAWN(box, height)
+    box._height = height
+    if box._scripts.OnSizeChanged then box._scripts.OnSizeChanged(box, box._width, height) end
+end
 -- A user typing/pasting: the text changes under the widget, then OnTextChanged(box, true).
 function MOCK_EDITBOX_USER_EDIT(box, text)
     box._text = text
@@ -7765,6 +7772,10 @@ class Addon:
         """Every created EditBox frame, in creation order."""
         frames = self.g._MOCK_FRAMES
         return [frames[i] for i in range(1, len(frames) + 1) if frames[i]._kind == "EditBox"]
+
+    def editbox_drawn(self, box, height: int) -> None:
+        """The client draws a multi-line EditBox and grows it to `height`, then OnSizeChanged."""
+        self.g.MOCK_EDITBOX_DRAWN(box, height)
 
     def editbox_user_edit(self, box, text: str) -> None:
         """The user types/pastes `text`: the text changes, then OnTextChanged(box, true)."""
