@@ -335,9 +335,11 @@ def test_two_identical_key_results_send_one_search():
 
 # ── D6: deadlines ──────────────────────────────────────────────────────────────────────────────
 def test_the_browse_has_its_own_ten_second_deadline():
-    """[RED] D6/0477: nine seconds in, still searching; at ten the click ends unanswered."""
+    """[RED] D6/0477, AMENDED by ADR 0007 D1: resent at 3 s, still searching at 12.9 s; at 13
+    the click ends unanswered."""
     a = _world()
     _click(a, G_KEY)
+    a.advance(3)
     a.advance(9.9)
     assert state_line_text(a) == SEARCHING
     a.advance(0.1)
@@ -349,6 +351,7 @@ def test_a_late_browse_answer_after_the_deadline_is_ignored():
     """[RED] D6: the deadline passed, so a browse answer now sends no search."""
     a = _world()
     _click(a, G_KEY)
+    a.advance(3)     # ADR 0007 D1: the resend, then its 10 s
     a.advance(10)
     _answer_browse(a, [_res(GOR)])
     assert search_query_calls(a) == []
@@ -356,12 +359,13 @@ def test_a_late_browse_answer_after_the_deadline_is_ignored():
 
 
 def test_a_page_request_and_the_search_each_start_a_fresh_deadline():
-    """[RED] D6: the browse answered at 6 s sends the search, whose own deadline is ten seconds
-    from then, not from the click."""
+    """[RED] D6, AMENDED by ADR 0007 D1: the browse answered at 6 s sends the search, whose own
+    resend is 3 s and deadline 13 s from then, not from the click."""
     a = _world()
     _click(a, G_KEY)
     a.advance(6)
     _answer_browse(a, [_res(GOR)])
+    a.advance(3)
     a.advance(9.9)
     assert state_line_text(a) == SEARCHING
     a.advance(0.1)
@@ -369,11 +373,12 @@ def test_a_page_request_and_the_search_each_start_a_fresh_deadline():
 
 
 def test_the_page_request_starts_a_fresh_deadline():
-    """[RED] D6: paging at 6 s restarts the clock for the next answer."""
+    """[RED] D6, AMENDED by ADR 0007 D1: paging at 6 s restarts the clock for the next answer."""
     a = _world()
     _click(a, G_KEY)
     a.advance(6)
     _answer_browse(a, [_res(MON)], full=False)
+    a.advance(3)
     a.advance(9.9)
     assert state_line_text(a) == SEARCHING
     a.advance(0.1)
@@ -423,16 +428,19 @@ def test_a_click_on_another_row_while_the_item_search_is_in_flight_replaces_it()
     assert modern_bid_calls(a) == []
 
 
-def test_a_second_click_on_the_same_pending_row_sends_nothing_new():
-    """[RED] D6: same row while its browse is pending: still one browse, no refusal, and the
-    deadline is unchanged."""
+def test_a_second_click_on_the_same_pending_row_starts_it_again():
+    """[RED] D6, AMENDED by ADR 0007 D2: same row while its browse is pending: a second browse
+    goes out, no refusal, and the deadlines start again from the second click."""
     a = _world()
     _click(a, G_KEY)
-    a.advance(5)
+    a.advance(2)
     _click(a, G_KEY)
-    assert len(browse_query_calls(a)) == 1
+    assert len(browse_query_calls(a)) == 2
     assert state_line_text(a) != NOT_READY
-    a.advance(5)
+    a.advance(3)
+    a.advance(9.9)
+    assert state_line_text(a) == SEARCHING
+    a.advance(0.1)
     assert state_line_text(a) == TIMEOUT
 
 

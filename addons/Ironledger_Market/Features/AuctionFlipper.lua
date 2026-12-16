@@ -1935,7 +1935,12 @@ end
 -- "search" (the item search with `matchKey`, the browse result's own item key). Each request
 -- goes out only when the client's throttle is ready (otherwise it waits in `modern.queued`,
 -- which holds only the newest click's next request) and each one sent has its own deadline.
+-- ADR 0007 D1: a request with no answer 3 seconds after its send is sent once more (an answer
+-- usually comes within a second); the resend has 0477's 10 seconds before the click ends
+-- unanswered. `lookup.resent` marks the current request's resend.
+local LOOKUP_RESEND_SECONDS = 3
 local LOOKUP_DEADLINE_SECONDS = 10
+local requestLookup
 
 -- ADR 0615 D4 -- the right pane's lines for a commodity: one per price tier of the answer's
 -- profitable run (cheapest first, stopping at the first tier that is not below the vendor
@@ -1984,13 +1989,28 @@ local function endLookupUnanswered()
     refreshWindow()
 end
 
--- A request was just sent: its answer has this long to arrive. The deadline drops only the
--- request it was armed for; a later send makes it stale.
+-- A request was just sent: its answer has this long to arrive. The deadline acts only on the
+-- request it was armed for; a later send makes it stale. A first send's deadline sends it once
+-- more (ADR 0007 D1); a resend's deadline ends the click unanswered (ADR 0477 D1).
 local function armLookupDeadline()
     modern.searchSeq = modern.searchSeq + 1
     local seq = modern.searchSeq
-    C_Timer.After(LOOKUP_DEADLINE_SECONDS, function()
+    local lk = modern.lookup
+    local resent = lk ~= nil and lk.resent
+    C_Timer.After(resent and LOOKUP_DEADLINE_SECONDS or LOOKUP_RESEND_SECONDS, function()
         if not modern.searchInFlight or modern.searchSeq ~= seq then return end
+        if not resent and modern.lookup == lk then
+            -- ADR 0619: while a scan runs nothing is sent for a row; the request waits the
+            -- resend's time without the resend.
+            if boardResting() then
+                lk.resent = true
+                armLookupDeadline()
+                return
+            end
+            requestLookup(lk.step, true)
+            refreshWindow()
+            return
+        end
         endLookupUnanswered()
     end)
 end
@@ -2037,9 +2057,11 @@ local function sendLookup(step)
 end
 
 -- The lookup's next request, sent now when the throttle is ready and otherwise queued
--- (ADR 0322 R8): a queued request has no deadline.
-local function requestLookup(step)
+-- (ADR 0322 R8): a queued request has no deadline. `resend` is ADR 0007 D1's second send of
+-- the same request; any other request starts with its resend still to come.
+function requestLookup(step, resend)
     local lk = modern.lookup
+    lk.resent = resend and true or false
     if not C_AuctionHouse.IsThrottledMessageSystemReady() then
         lk.step = step
         modern.queued = lk.desc
@@ -2168,9 +2190,11 @@ local function onRowClickModern(i)
         return
     end
 
-    -- The SAME row whose lookup is still pending: nothing new to send.
+    -- ADR 0007 D2 -- the SAME row whose lookup is still pending starts again, as a click on
+    -- another row does. A browse already sent is for this same row, so its answer is read for
+    -- the new lookup, not counted stale (ADR 0613 D6's count is for a replaced row).
     if modern.lookup ~= nil and modern.lookup.desc.rowKey == c.rowKey then
-        return
+        modern.lookup = nil
     end
 
     -- Any other click (a different row, or this one with no lookup standing) retargets this

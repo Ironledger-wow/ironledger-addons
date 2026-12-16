@@ -201,8 +201,8 @@ def test_a_no_answer_line_from_the_next_click_outranks_the_notice():
     _gone_by_browse(a)
     assert state_line_text(a) == GONE
     click_line(a, 1)
-    a.advance(5)
-    a.advance(5)
+    a.advance(3)     # ADR 0007 D1: the resend, then its 10 s
+    a.advance(10)
     assert state_line_text(a) == TIMEOUT
     assert _pane(a)["text"] == TIMEOUT
 

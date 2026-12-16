@@ -601,15 +601,20 @@ def test_a_header_click_still_sorts_while_resting_and_the_rows_stay_dim():
 
 # ── D5: a lookup already sent ─────────────────────────────────────────────────────────────────────
 def test_a_lookup_sent_before_the_scan_still_times_out_and_its_retry_is_refused_until_it_ends():
-    """[RED] D5/0477: the lookup sent before the scan is neither cancelled nor extended (the 0477
-    line reads at 10 s), the retry click is refused while the scan runs, and works after it."""
+    """[RED] D5/0477, AMENDED by ADR 0007 D1: the lookup sent before the scan is neither
+    cancelled nor extended, and while the scan runs its resend is not sent (the 0477 line reads
+    at 13 s, after one search), the retry click is refused while the scan runs, and works after
+    it."""
     a = board()
     click_row(a, 1)
     assert len(search_query_calls(a)) == 1 and selected_index(a) == 1
     scan_button_press(a)
     _rows_at(a, HALF)
-    pass_time(a, 10)
+    pass_time(a, 12)
+    assert state_line_text(a) != TIMEOUT
+    pass_time(a, 1)
     assert _outstanding(a) and state_line_text(a) == TIMEOUT
+    assert len(search_query_calls(a)) == 1
     before = _snap(a)
     list_click(a, FLIPS, 1)
     line_click(a, FLIPS, 1)
