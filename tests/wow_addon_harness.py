@@ -2920,6 +2920,16 @@ function CreateFrame(kind, name, parent, template)
             t = t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("||", "|")
             return 6 * #t
         end,
+        -- Harness addition (ironledger-addons #24): the text's height once wrapped at the
+        -- FontString's width, 12 px a line, the width at 6 px a character as above. With no width
+        -- set the text is one line.
+        GetStringHeight = function(self)
+            local w = self:GetStringWidth()
+            local bound = self._width or 0
+            if w == 0 then return 0 end
+            if bound <= 0 then return 12 end
+            return 12 * math.ceil(w / bound)
+        end,
         GetPoint = function(self, index)
             local p = self._points[index or 1]
             if not p then return nil end
