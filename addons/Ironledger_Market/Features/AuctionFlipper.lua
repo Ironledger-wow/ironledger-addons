@@ -1348,35 +1348,32 @@ local function variantKeyOf(link)
     return level, suffix
 end
 
--- ADR 0003 D1 + ADR 0004 -- the key a listing counts under in the summary's item count, and
--- its item-and-suffix pair. A read key is the auction house's own item key (ADR 0607 D1: item
--- id, level, suffix), as the client groups its rows; it comes back with its pair. A listing
--- whose suffix is read and whose level isn't comes back as (nil, pair): it joins the read
--- copies of that pair, or counts once for all of them when none is read (ADR 0004 D1). A
--- listing whose suffix can't be read counts by its item id and bonus ids, the rest of the
--- link set aside (ADR 0004 D2); no link counts by the item id. `cache` holds each link's
--- answer for one pass (ADR 0003 D3).
+-- ADR 0005 D1/D2 + ADR 0004 D2 -- the key a listing counts under in the summary's item count:
+-- its item id and the suffix its bonus ids name. The item level is not part of it: the level a
+-- link answers follows the link-level field, the level of the character who listed the copy,
+-- not the auction house's row. A link whose suffix can't be read counts by its item id and its
+-- bonus ids, the rest of the link set aside. A listing with no link answers nil: it joins its
+-- item id's linked copies (ADR 0005 D3). `cache` holds each link's answer for one pass.
 local function itemCountKey(itemId, link, cache)
-    if type(link) ~= "string" then return "i" .. tostring(itemId) end
+    if type(link) ~= "string" then return nil end
     local known = cache[link]
-    if known then return known[1], known[2] end
-    local key, pair
+    if known then return known end
     local fields = linkFields(link)
-    local suffix = fields and suffixOfFields(fields)
-    if suffix then
-        pair = itemId .. ":" .. suffix
-        local level = levelOfLink(link)
-        if level then key = itemId .. ":" .. level .. ":" .. suffix end
-    elseif fields then
-        local numBonus = tonumber(fields[13]) or 0
-        local bonus = {}
-        for k = 1, numBonus do bonus[k] = fields[13 + k] or "" end
-        key = "bonus:" .. itemId .. ":" .. table.concat(bonus, ":")
+    if not fields then
+        known = "i" .. tostring(itemId)
     else
-        key = "i" .. tostring(itemId)
+        local suffix = suffixOfFields(fields)
+        if suffix then
+            known = itemId .. ":" .. suffix
+        else
+            local numBonus = tonumber(fields[13]) or 0
+            local bonus = {}
+            for k = 1, numBonus do bonus[k] = fields[13 + k] or "" end
+            known = "bonus:" .. itemId .. ":" .. table.concat(bonus, ":")
+        end
     end
-    cache[link] = { key, pair }
-    return key, pair
+    cache[link] = known
+    return known
 end
 
 -- Rank of each pinned rejected reason by how close it is to a buy -- higher
@@ -2762,11 +2759,11 @@ function AuctionFlipper.Stage(quiet)
     -- second walk over the catalog): every listing the latest scan actually holds for
     -- an item, and how many distinct items hold at least one.
     local totalListings, totalItems, unaffordableCount = 0, 0, 0
-    -- ADR 0003 D1/D3 -- the item keys counted so far, and each link's key, for this pass;
-    -- ADR 0004 D1/D3 -- the item-and-suffix pairs with a read key, and those of listings
-    -- whose level isn't read, added once each at the end of the pass when none is read.
+    -- ADR 0003 D3 + ADR 0005 D4 -- the item keys counted so far and each link's key, for this
+    -- pass; the item ids with a linked copy, and those with a copy that has no link, added once
+    -- each at the end of the pass when the item id has no linked copy.
     local countedKeys, countKeyOf = {}, {}
-    local readPairs, unreadPairs = {}, {}
+    local linkedIds, unlinkedIds = {}, {}
 
     -- The item UNIVERSE comes from the foundation's own catalog (D5), never a scan
     -- entry's `items` field (no such concept exists any more) -- identity is always
@@ -2784,15 +2781,15 @@ function AuctionFlipper.Stage(quiet)
                 if listingCount > 0 then
                     totalListings = totalListings + listingCount
                     for _, listing in ipairs(listings) do
-                        local key, pair = itemCountKey(itemId, listing.link, countKeyOf)
+                        local key = itemCountKey(itemId, listing.link, countKeyOf)
                         if key then
-                            if pair then readPairs[pair] = true end
+                            linkedIds[itemId] = true
                             if not countedKeys[key] then
                                 countedKeys[key] = true
                                 totalItems = totalItems + 1
                             end
                         else
-                            unreadPairs[pair] = true
+                            unlinkedIds[itemId] = true
                         end
                     end
                 end
@@ -2849,8 +2846,8 @@ function AuctionFlipper.Stage(quiet)
             end
         end
     end
-    for pair in pairs(unreadPairs) do
-        if not readPairs[pair] then totalItems = totalItems + 1 end
+    for id in pairs(unlinkedIds) do
+        if not linkedIds[id] then totalItems = totalItems + 1 end
     end
 
     -- ADR 0616 D4 -- the kind is resolved BEFORE the sort (the run value reads it); rows sort
