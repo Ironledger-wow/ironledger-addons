@@ -934,7 +934,10 @@ local function buildTab()
     -- Hidden until LibAHTab selects it (#33). A list created under a shown frame runs its OnShow
     -- inside CreateFrame, and that refresh raises "Data provider not set" before the provider
     -- below is set (Blizzard_AuctionHouseItemList.lua:233-236, 338). Shown later, each list
-    -- refreshes with its provider. LibAHTab's CreateTab hides the frame anyway.
+    -- refreshes with its provider. LibAHTab's CreateTab hides the frame anyway. Each list is
+    -- therefore set up by hand (`Init`, what its OnShow would run, a no-op once done) right after
+    -- its provider is set: walking its rows before Init errors, as its ScrollBox has no view yet
+    -- (ScrollBox.lua:595), and that stopped the tab from being made at all (#37).
     tab:Hide()
     tab:SetPoint("TOP", AuctionHouseFrame, "TOP", 0, -40)
     tab:SetPoint("LEFT", AuctionHouseFrame, "LEFT", 0, 0)
@@ -997,6 +1000,7 @@ local function buildTab()
     unaffList = CreateFrame("Frame", "AuctionFlipperCantAffordList", tab, "AuctionHouseItemListTemplate")
     placeLeftList(unaffList)
     setBoardProvider(unaffList, unaffordableRows, "")
+    unaffList:Init()
     tab.cantAffordSortOwner = makeSortOwner(LIST_CANT_AFFORD)
     unaffList:SetTableBuilderLayout(boardLayout(unaffList, tab.cantAffordSortOwner,
         { { "Total profit", "totalProfit" }, { "Gold short", "goldShort" } }))
@@ -1007,6 +1011,7 @@ local function buildTab()
     flipsList = CreateFrame("Frame", "AuctionFlipperFlipsList", tab, "AuctionHouseItemListTemplate")
     placeLeftList(flipsList)
     setBoardProvider(flipsList, flipRows, NO_FLIP_MESSAGE)
+    flipsList:Init()
     tab.flipsSortOwner = makeSortOwner(LIST_FLIPS)
     flipsList:SetTableBuilderLayout(boardLayout(flipsList, tab.flipsSortOwner,
         { { "Profit / run", "profitPerRun" }, { "Total profit", "totalProfit" } }))
@@ -1032,6 +1037,7 @@ local function buildTab()
     auctionsList:SetPoint("BOTTOM", buy, "TOP", 0, TAB_GAP)
     auctionsList:SetPoint("RIGHT", tab, "RIGHT", 0, 0)
     setAuctionsProvider(auctionsList)
+    auctionsList:Init()
     auctionsList:SetTableBuilderLayout(function(tableBuilder)
         tableBuilder:SetColumnHeaderOverlap(2)
         tableBuilder:SetHeaderContainer(auctionsList:GetHeaderContainer())

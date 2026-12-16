@@ -9,7 +9,13 @@ the shown auction house, and set each provider only after CreateFrame returned.
 """
 from __future__ import annotations
 
-from tests.auctionflipper_tab import list_frames, show_ah, select_flipper_tab
+from tests.auctionflipper_tab import (
+    close_ah,
+    libahtab_tab_count,
+    list_frames,
+    select_flipper_tab,
+    show_ah,
+)
 from tests.addons.market.auction_flipper.auctionflipper_variants import GORILLA, MONKEY, boot_board
 
 BOARD = [(GORILLA, 1, 80), (MONKEY, 1, 90)]
@@ -30,3 +36,15 @@ def test_each_list_refreshes_with_its_provider_once_the_tab_is_shown():
     select_flipper_tab(a)
     for name, f in list_frames(a).items():
         assert f.getNumEntries is not None, name
+
+
+def test_the_tab_is_made_on_the_first_auction_house_show_37():
+    """Issue #37: with the tab hidden, no list ran its Init inside CreateFrame, and walking a
+    list's rows before Init errors in the client, so buildTab stopped before LibAHTab made the tab.
+    """
+    a = boot_board(BOARD)
+    show_ah(a)
+    assert libahtab_tab_count(a) == 1
+    close_ah(a)
+    show_ah(a)
+    assert libahtab_tab_count(a) == 1
