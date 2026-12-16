@@ -8,7 +8,7 @@ ns.tests = {
     {
         adr = "0588",
         name = "XP from buff food and the sleeping bag",
-        who = "A character with a Cozy Sleeping Bag (Kuuter Tooter has one). Being rested is fine.",
+        who = "A character with a Cozy Sleeping Bag. Being rested is fine.",
         steps = {
             "Choose one kind of mob that gives good XP, and kill only that kind throughout.",
             "Kill 3 with no food buff and no sleeping bag buff.",

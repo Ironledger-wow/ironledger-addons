@@ -120,7 +120,7 @@ def test_rise_of_another_size_books_nothing_then_the_exact_rise_books_once():
 
 
 def test_2201_open_all_cash_batch_books_two_receipts_not_three():
-    """[RED] The measured Cabbage Supreme 22:01 batch (issue #85) replayed: Moss Agate (2) 1278c,
+    """[RED] The measured Character C 22:01 batch (issue #85) replayed: Moss Agate (2) 1278c,
     Malachite 101c and an expired Malachite, every mail hooked by AutoLootMailItem twice (the
     walk restarts a second later), balance 493 to 1872 in two PLAYER_MONEY events and the
     Malachite landing in the bags. Two receipts (not three, no phantom 101c), one expiry, two

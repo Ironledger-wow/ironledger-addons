@@ -8,12 +8,12 @@
   "findings": {
     "chain": "Criterion 6 of 62355 is 'Durotar', criteriaType 8 (achievement), assetID 728: the continent challenge names the zone achievement by id.",
     "area": "Criterion 1 of 728 is 'Orgrimmar', criteriaType 43 (explore area), assetID 262, criteriaID 832.",
-    "per_character": "The same criterion (728, 1) reads completed=false quantity 0 charName nil on one character and completed=true quantity 1 charName 'Heeling' on another, on the same account: exploration criteria progress is per character (issue #82)."
+    "per_character": "The same criterion (728, 1) reads completed=false quantity 0 charName nil on one character and completed=true quantity 1 charName 'Character E' on another, on the same account: exploration criteria progress is per character (issue #82)."
   },
   "rows": [
     "2026-10-11 18:43:19 Tammy gt=1571439.632 read: 62355,6 Durotar 8 false 0 1 nil 0 728 0 112658 true nil nil",
     "2026-10-11 18:43:21 Tammy gt=1571441.409 read: 728,1 Orgrimmar 43 false 0 1 nil 0 262 0 832 true nil nil",
-    "2026-10-11 18:45:51 Heeling gt=1571591.542 read: 62355,6 Durotar 8 false 0 1 nil 0 728 0 112658 true nil nil",
-    "2026-10-11 18:52:36 Heeling gt=1571995.698 read: 728,1 Orgrimmar 43 true 1 1 Heeling 0 262 1 832 true 0 71"
+    "2026-10-11 18:45:51 Character E gt=1571591.542 read: 62355,6 Durotar 8 false 0 1 nil 0 728 0 112658 true nil nil",
+    "2026-10-11 18:52:36 Character E gt=1571995.698 read: 728,1 Orgrimmar 43 true 1 1 Character E 0 262 1 832 true 0 71"
   ]
 }

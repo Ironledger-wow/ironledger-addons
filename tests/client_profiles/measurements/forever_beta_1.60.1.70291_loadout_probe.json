@@ -1,5 +1,5 @@
 {
- "_about": "In-game measurement of C_EquipmentSet and the loadout stamp on the Forever beta (builds 1.60.1.70245 on 2026-10-07 and 1.60.1.70291 on 2026-10-08), for ADR 0359 (D10, probe checklist 1-17). Taken by ForeverProbe, a throwaway read-only addon (every read a pure getter under pcall, a secret value recorded as '<secret>'; C_EquipmentSet mutators, EquipmentManager_EquipSet and /equipset observed with hooksecurefunc post-hooks; the only state-changing calls were the operator's typed /fprobe assign and /fprobe use). Distilled from ForeverProbeDB (ForeverProbe.lua and its .bak). Provenance. ForeverProbeDB keeps only the last 8 sessions' raw rows (a ring); this record holds 9 (the 8 in ForeverProbe.lua plus one older session that only ForeverProbe.lua.bak still had), all on build 1.60.1.70291, 2026-10-08 20:01:58 local to 2026-10-08 21:10:39 local. Facts marked raw_rows come from those rows. Earlier sessions (before the ring) survive in the per-character `progress` checklist: for each step, a count, first and last time, and the LAST summary line the probe printed; a line's build follows its date (2026-10-07: 1.60.1.70245; 2026-10-08: 1.60.1.70291; see `build`). Two further sources preserve 2026-10-07 facts (build 1.60.1.70245) whose raw rows have rotated out of the ring: the raw first session (`first_session`, read into the orchestrator scratchpad file fprobe.json) and the orchestrator's own read of later 2026-10-07 sessions; every section drawn from them says so in its `source`. Facts marked progress_summary come from those lines only; `last_summary_written_in_ring` says whether that line was written by a ring session (whose raw rows are then also here). IMPORTANT for this ADR: every set mutation and swap (create, assign, rename, delete and recreate, every swap path, combat swaps, the missing-item and refused swaps, overlap and the hand change) happened in sessions before the ring (2026-10-07, build 1.60.1.70245). No EQUIPMENT_SETS_CHANGED, EQUIPMENT_SWAP_PENDING, EQUIPMENT_SWAP_FINISHED or PLAYER_EQUIPMENT_CHANGED fired in the ring. Those facts are preserved here from three non-ring sources, each named in its section's `source`: the raw first session (first_session: two set creations, overlap, a hand change and three manager swaps with event order, payloads and GetTime() durations), the orchestrator's 2026-10-07 read of later sessions (set_operations_observed: assignment, rename, delete and recreate, a missing item, the refused swap's UI_ERROR, combat and /equipset swaps) and the progress_summary lines (set_operations_from_summaries). What a missing-item swap actually equipped is not in this record. raw_rows give: the registration and existence tables, the two saved sets' full reads (Heeling Supreme, warlock 16, ids 0 and 1) at every login, reload and talent-group event of S1/S2/S8/S9, their persistence, the assignment as stored, and the stamp reads at kill XP lines and in combat.",
+ "_about": "In-game measurement of C_EquipmentSet and the loadout stamp on the Forever beta (builds 1.60.1.70245 on 2026-10-07 and 1.60.1.70291 on 2026-10-08), for ADR 0359 (D10, probe checklist 1-17). Taken by ForeverProbe, a throwaway read-only addon (every read a pure getter under pcall, a secret value recorded as '<secret>'; C_EquipmentSet mutators, EquipmentManager_EquipSet and /equipset observed with hooksecurefunc post-hooks; the only state-changing calls were the operator's typed /fprobe assign and /fprobe use). Distilled from ForeverProbeDB (ForeverProbe.lua and its .bak). Provenance. ForeverProbeDB keeps only the last 8 sessions' raw rows (a ring); this record holds 9 (the 8 in ForeverProbe.lua plus one older session that only ForeverProbe.lua.bak still had), all on build 1.60.1.70291, 2026-10-08 20:01:58 local to 2026-10-08 21:10:39 local. Facts marked raw_rows come from those rows. Earlier sessions (before the ring) survive in the per-character `progress` checklist: for each step, a count, first and last time, and the LAST summary line the probe printed; a line's build follows its date (2026-10-07: 1.60.1.70245; 2026-10-08: 1.60.1.70291; see `build`). Two further sources preserve 2026-10-07 facts (build 1.60.1.70245) whose raw rows have rotated out of the ring: the raw first session (`first_session`, read into the orchestrator scratchpad file fprobe.json) and the orchestrator's own read of later 2026-10-07 sessions; every section drawn from them says so in its `source`. Facts marked progress_summary come from those lines only; `last_summary_written_in_ring` says whether that line was written by a ring session (whose raw rows are then also here). IMPORTANT for this ADR: every set mutation and swap (create, assign, rename, delete and recreate, every swap path, combat swaps, the missing-item and refused swaps, overlap and the hand change) happened in sessions before the ring (2026-10-07, build 1.60.1.70245). No EQUIPMENT_SETS_CHANGED, EQUIPMENT_SWAP_PENDING, EQUIPMENT_SWAP_FINISHED or PLAYER_EQUIPMENT_CHANGED fired in the ring. Those facts are preserved here from three non-ring sources, each named in its section's `source`: the raw first session (first_session: two set creations, overlap, a hand change and three manager swaps with event order, payloads and GetTime() durations), the orchestrator's 2026-10-07 read of later sessions (set_operations_observed: assignment, rename, delete and recreate, a missing item, the refused swap's UI_ERROR, combat and /equipset swaps) and the progress_summary lines (set_operations_from_summaries). What a missing-item swap actually equipped is not in this record. raw_rows give: the registration and existence tables, the two saved sets' full reads (Character E, warlock 16, ids 0 and 1) at every login, reload and talent-group event of S1/S2/S8/S9, their persistence, the assignment as stored, and the stamp reads at kill XP lines and in combat.",
  "product": "wow_classic_beta",
  "build": {
   "2026-10-07": "1.60.1.70245",
@@ -10,7 +10,7 @@
   "sessions": [
    {
     "session": "S1",
-    "character": "Heeling Supreme",
+    "character": "Character E",
     "class": "Warlock",
     "level": 16,
     "kind": "login",
@@ -21,7 +21,7 @@
    },
    {
     "session": "S2",
-    "character": "Heeling Supreme",
+    "character": "Character E",
     "class": "Warlock",
     "level": 16,
     "kind": "reload",
@@ -32,7 +32,7 @@
    },
    {
     "session": "S3",
-    "character": "Cabbage Supreme",
+    "character": "Character C",
     "class": "Shaman",
     "level": 13,
     "kind": "login",
@@ -43,7 +43,7 @@
    },
    {
     "session": "S4",
-    "character": "Cabbage Supreme",
+    "character": "Character C",
     "class": "Shaman",
     "level": 13,
     "kind": "reload",
@@ -54,7 +54,7 @@
    },
    {
     "session": "S5",
-    "character": "Cabbage Supreme",
+    "character": "Character C",
     "class": "Shaman",
     "level": 13,
     "kind": "login",
@@ -65,7 +65,7 @@
    },
    {
     "session": "S6",
-    "character": "Cabbage Supreme",
+    "character": "Character C",
     "class": "Shaman",
     "level": 13,
     "kind": "login",
@@ -76,7 +76,7 @@
    },
    {
     "session": "S7",
-    "character": "Cabbage Supreme",
+    "character": "Character C",
     "class": "Shaman",
     "level": 13,
     "kind": "reload",
@@ -87,7 +87,7 @@
    },
    {
     "session": "S8",
-    "character": "Heeling Supreme",
+    "character": "Character E",
     "class": "Warlock",
     "level": 16,
     "kind": "login",
@@ -98,7 +98,7 @@
    },
    {
     "session": "S9",
-    "character": "Heeling Supreme",
+    "character": "Character E",
     "class": "Warlock",
     "level": 16,
     "kind": "reload",
@@ -117,8 +117,8 @@
    18
   ],
   "first_session": {
-   "source": "ForeverProbeDB of the first session (Heeling Supreme, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
-   "character": "Heeling Supreme",
+   "source": "ForeverProbeDB of the first session (Character E, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
+   "character": "Character E",
    "class": "Warlock",
    "level": 15,
    "kind": "login",
@@ -218,7 +218,7 @@
  },
  "saved_sets_full_read": {
   "source": "raw_rows",
-  "character": "Heeling Supreme, S9 PLAYER_LOGIN (a /reload)",
+  "character": "Character E, S9 PLAYER_LOGIN (a /reload)",
   "finding": "Set ids start at 0. GetEquipmentSetInfo returns 9 values (name, iconFileID, setID, isEquipped, numItems, numEquipped, numInInventory, numLost, numIgnored). GetItemIDs is slot-keyed with holes (empty slots absent; slot 18, the ranged slot, used). GetIgnoredSlots answers all 19 slots. GetEquipmentSetAssignedSpec answers 1 for the assigned set and NO value at all for an unassigned one; GetEquipmentSetForSpec(1) answers 0 (set id 0) and GetEquipmentSetForSpec(2) answers no value. GetEquipmentSetID(name) answers the id. The two sets use two distinct icon file ids. Neither set read isEquipped true in any ring read (each had one item not worn).",
   "C_EquipmentSet.CanUseEquipmentSets": [
    true
@@ -361,7 +361,7 @@
  },
  "persistence_and_login_timing": {
   "source": "raw_rows",
-  "finding": "GetEquipmentSetIDs and every per-set read answer at PLAYER_LOGIN, on a fresh login and after a /reload, with the ids, names, icons and the assignment unchanged across every ring session. On a fresh login (S1, S8) the bag-held items read as lost at PLAYER_LOGIN (numInInventory 0, numLost up) and as in the bags by the read at ACTIVE_TALENT_GROUP_CHANGED+1 s; after a /reload (S2, S9) the PLAYER_LOGIN read is already right. numLost at PLAYER_LOGIN is therefore not trustworthy on a fresh login. A character with no sets (Cabbage) reads CanUseEquipmentSets true, GetNumEquipmentSets 0, an empty id table, and no value from GetEquipmentSetForSpec(1) or (2).",
+  "finding": "GetEquipmentSetIDs and every per-set read answer at PLAYER_LOGIN, on a fresh login and after a /reload, with the ids, names, icons and the assignment unchanged across every ring session. On a fresh login (S1, S8) the bag-held items read as lost at PLAYER_LOGIN (numInInventory 0, numLost up) and as in the bags by the read at ACTIVE_TALENT_GROUP_CHANGED+1 s; after a /reload (S2, S9) the PLAYER_LOGIN read is already right. numLost at PLAYER_LOGIN is therefore not trustworthy on a fresh login. A character with no sets (Character C) reads CanUseEquipmentSets true, GetNumEquipmentSets 0, an empty id table, and no value from GetEquipmentSetForSpec(1) or (2).",
   "reads": [
    {
     "stage": "PLAYER_LOGIN",
@@ -827,7 +827,7 @@
    }
   ],
   "no_sets_character": {
-   "character": "Cabbage Supreme, S3 PLAYER_LOGIN",
+   "character": "Character C, S3 PLAYER_LOGIN",
    "canUse": [
     true
    ],
@@ -879,8 +879,8 @@
   "kill_xp_lines_stamped": 19
  },
  "first_session": {
-  "source": "ForeverProbeDB of the first session (Heeling Supreme, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
-  "character": "Heeling Supreme, warlock 15, fresh login; its first two equipment sets",
+  "source": "ForeverProbeDB of the first session (Character E, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
+  "character": "Character E, warlock 15, fresh login; its first two equipment sets",
   "before_any_set": {
    "stages": [
     "PLAYER_LOGIN",
@@ -1355,7 +1355,7 @@
  },
  "set_operations_observed": {
   "source": "orchestrator read of the probe SavedVariables on 2026-10-07, raw rows rotated out of the ring since",
-  "character": "Heeling Supreme",
+  "character": "Character E",
   "sets": "/fprobe sets listed id 0 'Afflic' (equipped) and id 1 'Fish'.",
   "assignment": "AssignSpecToEquipmentSet(1, 1), then GetEquipmentSetForSpec(1) = 1. AssignSpecToEquipmentSet(0, 2), with spec group 2 LOCKED, was stored: GetEquipmentSetForSpec(2) = 0.",
   "rename": "Renaming set id 0 ('Dots' -> 'Afflic') kept id 0.",
@@ -1366,7 +1366,7 @@
   "script_swaps": "Out of combat, /fprobe use swaps fired EQUIPMENT_SWAP_PENDING then EQUIPMENT_SWAP_FINISHED(true) within 0.1 to 0.2 s."
  },
  "set_operations_from_summaries": {
-  "source": "progress_summary only (Heeling Supreme; every step below last written 2026-10-07 between 14:17 and 20:43 local, before the ring, except set_missing, set_icons, reload and relog_sets, re-marked in the ring)",
+  "source": "progress_summary only (Character E; every step below last written 2026-10-07 between 14:17 and 20:43 local, before the ring, except set_missing, set_icons, reload and relog_sets, re-marked in the ring)",
   "ids": "Set ids start at 0 (raw: ids 0 and 1). set_a: 'set Fish id 1, 9 items, 0 ignored' (the last of 2 marks; set_b, a set with an ignored slot, was never marked).",
   "rename_keeps_id": "set_rename: 'id 0 kept: Dots -> Afflic'.",
   "deleted_id_reused": "set_delete: 'set Fishing (id 1) gone'; set_recreate: 'new set Fish got id 1 (a deleted id, REUSED)'.",
@@ -1388,7 +1388,7 @@
    "dgn_close"
   ],
   "by_character": {
-   "Heeling": {
+   "Character E": {
     "login_sets": {
      "n": 13,
      "first": "2026-10-07 14:13:50 local",
@@ -1539,7 +1539,7 @@
      "last_summary_written_in_ring": false
     }
    },
-   "Cabbage": {
+   "Character C": {
     "login_sets": {
      "n": 19,
      "first": "2026-10-07 15:05:59 local",
@@ -1548,7 +1548,7 @@
      "last_summary_written_in_ring": true
     }
    },
-   "Tittee": {
+   "Character L": {
     "login_sets": {
      "n": 2,
      "first": "2026-10-08 15:27:58 local",

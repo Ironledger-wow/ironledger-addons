@@ -10,7 +10,7 @@
   "sessions": [
    {
     "session": "S1",
-    "character": "Heeling Supreme",
+    "character": "Character E",
     "class": "Warlock",
     "level": 16,
     "kind": "login",
@@ -21,7 +21,7 @@
    },
    {
     "session": "S2",
-    "character": "Heeling Supreme",
+    "character": "Character E",
     "class": "Warlock",
     "level": 16,
     "kind": "reload",
@@ -32,7 +32,7 @@
    },
    {
     "session": "S3",
-    "character": "Cabbage Supreme",
+    "character": "Character C",
     "class": "Shaman",
     "level": 13,
     "kind": "login",
@@ -43,7 +43,7 @@
    },
    {
     "session": "S4",
-    "character": "Cabbage Supreme",
+    "character": "Character C",
     "class": "Shaman",
     "level": 13,
     "kind": "reload",
@@ -54,7 +54,7 @@
    },
    {
     "session": "S5",
-    "character": "Cabbage Supreme",
+    "character": "Character C",
     "class": "Shaman",
     "level": 13,
     "kind": "login",
@@ -65,7 +65,7 @@
    },
    {
     "session": "S6",
-    "character": "Cabbage Supreme",
+    "character": "Character C",
     "class": "Shaman",
     "level": 13,
     "kind": "login",
@@ -76,7 +76,7 @@
    },
    {
     "session": "S7",
-    "character": "Cabbage Supreme",
+    "character": "Character C",
     "class": "Shaman",
     "level": 13,
     "kind": "reload",
@@ -87,7 +87,7 @@
    },
    {
     "session": "S8",
-    "character": "Heeling Supreme",
+    "character": "Character E",
     "class": "Warlock",
     "level": 16,
     "kind": "login",
@@ -98,7 +98,7 @@
    },
    {
     "session": "S9",
-    "character": "Heeling Supreme",
+    "character": "Character E",
     "class": "Warlock",
     "level": 16,
     "kind": "reload",
@@ -117,8 +117,8 @@
    18
   ],
   "first_session": {
-   "source": "ForeverProbeDB of the first session (Heeling Supreme, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
-   "character": "Heeling Supreme",
+   "source": "ForeverProbeDB of the first session (Character E, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
+   "character": "Character E",
    "class": "Warlock",
    "level": 15,
    "kind": "login",
@@ -396,7 +396,7 @@
   }
  },
  "in_combat": {
-  "source": "raw_rows (Heeling S8, 1 s into combat)",
+  "source": "raw_rows (Character E S8, 1 s into combat)",
   "finding": "Every PvP read answers in combat with the same plain values (no '<secret>').",
   "progression": [
    {
@@ -418,8 +418,8 @@
   ]
  },
  "first_session": {
-  "source": "ForeverProbeDB of the first session (Heeling Supreme, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
-  "character": "Heeling Supreme, warlock 15, Horde, male, fresh login",
+  "source": "ForeverProbeDB of the first session (Character E, 2026-10-07, build 1.60.1.70245), read on 2026-10-07 into the orchestrator scratchpad file fprobe.json; raw rows rotated out of the ring since",
+  "character": "Character E, warlock 15, Horde, male, fresh login",
   "finding": "The login read on build 1.60.1.70245 matches the ring's on 1.60.1.70291: faction 2800 'PvP Rank Points', renownLevel 0, renownLevelThreshold 750, maxLevel 14, weekNumber -1; Enum.PvPRanks and the Horde titles identical; PVP_RANK_0_NAME 'Civilian'; GetCurrentArenaSeason 0; the in-combat re-read identical. One difference: the UPDATE_FACTION read taken BEFORE PLAYER_LOGIN on this fresh login answered GetPVPLifetimeStats (0, 52); the PLAYER_LOGIN read in the same session, both in-combat re-reads and every ring read answered (0, 0).",
   "GetPVPLifetimeStats_at_UPDATE_FACTION_before_PLAYER_LOGIN": [
    0,
@@ -502,7 +502,7 @@
  "checklist_progress": {
   "_about": "progress_summary: the login PvP read on every character that ran the probe.",
   "by_character": {
-   "Heeling": {
+   "Character E": {
     "login_pvp": {
      "n": 13,
      "first": "2026-10-07 14:13:50 local",
@@ -520,7 +520,7 @@
      "last_summary_written_in_ring": false
     }
    },
-   "Cabbage": {
+   "Character C": {
     "login_pvp": {
      "n": 19,
      "first": "2026-10-07 15:05:59 local",
@@ -529,7 +529,7 @@
      "last_summary_written_in_ring": true
     }
    },
-   "Tittee": {
+   "Character L": {
     "login_pvp": {
      "n": 2,
      "first": "2026-10-08 15:27:58 local",
