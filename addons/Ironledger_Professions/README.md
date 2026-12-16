@@ -19,7 +19,7 @@ bags and prices are read live.
 
 ## Install
 
-`scripts/dev ironledger-addons install` puts this addon, and every other, into the game
-([how](../../docs/reference/driving-the-system.md#install-the-addons-into-the-game), ADR 0735).
+`ironledger-addons install` puts this addon, and every other, into the game
+([how](../../README.md#install-from-a-checkout-developers), Ironledger ADR 0735).
 `Libs` is a relative symlink to `addons/Libs` (LibStub and LibMinimapButton-1.0); the installer's
 build resolves it.
