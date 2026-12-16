@@ -711,8 +711,8 @@ def test_while_the_lookup_runs_and_when_it_ends_unanswered_the_pane_shows_the_st
     assert _pane(a) == {"state": "nosearch", "text": SEARCHING}
     resolve_browse(a, GOR)
     assert _pane(a) == {"state": "nosearch", "text": SEARCHING}
-    a.advance(5)
-    a.advance(5)
+    a.advance(3)     # ADR 0007 D1: the resend, then its 10 s
+    a.advance(10)
     assert state_line_text(a) == TIMEOUT
     assert _pane(a) == {"state": "nosearch", "text": TIMEOUT}
     assert list_entries(a, "auctions") == []

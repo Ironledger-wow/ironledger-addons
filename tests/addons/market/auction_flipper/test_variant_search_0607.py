@@ -183,10 +183,12 @@ def test_click_on_sibling_while_search_in_flight_replaces_it():
 
 
 def test_deadline_belongs_to_the_row_key_not_the_item():
-    """[RED] D6/0477: the Gorilla search drops at exactly ten seconds; the Monkey search sent
-    after it has its own fresh deadline, and the dropped search's timer does not fire early."""
+    """[RED] D6/0477, AMENDED by ADR 0007 D1: the Gorilla search drops at exactly 13 seconds (a
+    resend at 3); the Monkey search sent after it has its own fresh deadlines, and the dropped
+    search's timer does not fire early."""
     a = _board()
     click(a, G_KEY)
+    a.advance(3)
     a.advance(9.9)
     assert state_line_text(a) != TIMEOUT
     a.advance(0.1)
@@ -195,7 +197,8 @@ def test_deadline_belongs_to_the_row_key_not_the_item():
     assert buy_button_enabled(a) is False
 
     click(a, M_KEY)
-    assert [c["itemKey"] for c in search_query_calls(a)] == [GOR, MON]
+    assert [c["itemKey"] for c in search_query_calls(a)] == [GOR, GOR, MON]
+    a.advance(3)
     a.advance(9)
     assert state_line_text(a) != TIMEOUT
     a.advance(1)
