@@ -182,7 +182,12 @@ function MOCK_NEW_SCROLLBOX(list)
     sb.TriggerEvent = function(self, event, ...)
         for _, c in ipairs(self._callbacks[event] or {}) do c.fn(c.owner, ...) end
     end
+    -- ScrollBox.lua:595: `self:GetView():ForEachFrame(func)`. The view is set only by the list's
+    -- Init (Blizzard_AuctionHouseItemList.lua:136-154), so before it the call errors (#37).
     sb.ForEachFrame = function(self, fn)
+        if not rawget(self._list, "isInitialized") then
+            error("attempt to index a nil value (the ScrollBox has no view before the list's Init)")
+        end
         for _, line in ipairs(self._pool) do
             if line._acquired then
                 local result = fn(line, line.elementData)
