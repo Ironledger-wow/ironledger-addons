@@ -1,10 +1,22 @@
 -- The in-game tests still pending, one entry each: the ADR it serves (never shown), its name,
 -- which character can do it, its steps, and how the result is saved. An entry is removed in the
--- same commit that files its measurement.
+-- same commit that files its measurement. A new entry goes at the top, so the window lists the
+-- newest test first (issue #64); the others keep their order below it.
 
 local _, ns = ...
 
 ns.tests = {
+    {
+        adr = "addons#51",
+        name = "Auction stacks",
+        who = "Any character at an auction house.",
+        steps = {
+            "Open the auction house, search Lesser Healing Potion, and open it so its auctions are listed.",
+            "Do the same for Heavy Linen Bandage, then for Mutton Chop.",
+            "Buy nothing. Close the auction house and log out.",
+        },
+        saves = "Recorded on its own each time auctions are listed, and saved when you log out.",
+    },
     {
         adr = "0588",
         name = "XP from buff food and the sleeping bag",
@@ -73,16 +85,5 @@ ns.tests = {
             "Log out.",
         },
         saves = "Recorded on its own when a vendor window opens, and saved when you log out.",
-    },
-    {
-        adr = "addons#51",
-        name = "Auction stacks",
-        who = "Any character at an auction house.",
-        steps = {
-            "Open the auction house, search Lesser Healing Potion, and open it so its auctions are listed.",
-            "Do the same for Heavy Linen Bandage, then for Mutton Chop.",
-            "Buy nothing. Close the auction house and log out.",
-        },
-        saves = "Recorded on its own each time auctions are listed, and saved when you log out.",
     },
 }
