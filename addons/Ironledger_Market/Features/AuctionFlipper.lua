@@ -1201,8 +1201,8 @@ end
 --
 -- R6: while the foundation reports a request outstanding, this label and the Scan
 -- button both answer to IT alone (`Ironledger_Market.GetRequestState()`), never to the
--- staged age -- that state is lazily self-abandoning past the foundation's own 60s
--- timeout (ADR 0323 R6's `REQUEST_TIMEOUT_SECONDS`), so this read can never show
+-- staged age -- that state is lazily self-abandoning past the foundation's own deadline
+-- (ADR 0323 R6's `REQUEST_TIMEOUT_SECONDS`, counted as addons ADR 0006 says), so this read can never show
 -- "Scanning" past the deadline. Once it reports not-outstanding, this function makes
 -- the ONE judgment the foundation cannot: did the request this file was waiting on
 -- actually land (a fresh scan at or after `pendingScanStartedAt`), or was it
