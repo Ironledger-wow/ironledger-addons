@@ -1610,6 +1610,10 @@ local function createFrame()
     if not ok or not f then f = CreateFrame("Frame", "Ironledger_ProfessionsFrame", UIParent) end
     f:SetSize(WIDTH, HEIGHT)
     f:SetFrameStrata("DIALOG")
+    -- #28: drawn above any other window when shown or clicked, children included (toplevel:
+    -- the client raises it on a click; Raise on show, as Blizzard's own frames do, e.g.
+    -- CinematicsMenu.lua:87). Two DIALOG windows at one level otherwise draw interleaved.
+    f:SetToplevel(true)
     f:SetMovable(true)
     f:EnableMouse(true)
     f:RegisterForDrag("LeftButton")
@@ -1719,7 +1723,7 @@ local function createFrame()
     foot:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 16, 10)
     foot:SetJustifyH("LEFT")
 
-    f:SetScript("OnShow", function() Ironledger_Professions.OnShow() end)
+    f:SetScript("OnShow", function(self) self:Raise(); Ironledger_Professions.OnShow() end)
     f:SetScript("OnHide", function() Ironledger_Professions.OnHide() end)
     if type(UISpecialFrames) == "table" then
         UISpecialFrames[#UISpecialFrames + 1] = "Ironledger_ProfessionsFrame"

@@ -591,6 +591,10 @@ local function createWindow()
     frame:EnableMouse(true)
     frame:RegisterForDrag("LeftButton")
     frame:SetFrameStrata("DIALOG")
+    -- #28: drawn above any other window when shown or clicked, children included (toplevel:
+    -- the client raises it on a click; Raise on show, as Blizzard's own frames do, e.g.
+    -- CinematicsMenu.lua:87). Two DIALOG windows at one level otherwise draw interleaved.
+    frame:SetToplevel(true)
     frame:Hide()
     frame:SetScript("OnDragStart", function(self) self:StartMoving() end)
     frame:SetScript("OnDragStop", function(self)
@@ -600,7 +604,8 @@ local function createWindow()
             Ironledger_WalkDB.window = { point = point, relativePoint = relativePoint, x = x, y = y }
         end
     end)
-    frame:SetScript("OnShow", function()
+    frame:SetScript("OnShow", function(self)
+        self:Raise()
         stopRefreshTicker()
         Ironledger_Walk.Refresh()
         refreshTicker = C_Timer.NewTicker(0.5, Ironledger_Walk.Refresh)

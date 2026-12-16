@@ -221,6 +221,11 @@ local function ensureFrame()
         f:SetPoint("CENTER", UIParent, "CENTER", 0, 80)
     end
     f:SetFrameStrata("DIALOG")
+    -- #28: drawn above any other window when shown or clicked, children included (toplevel:
+    -- the client raises it on a click; Raise on show, as Blizzard's own frames do, e.g.
+    -- CinematicsMenu.lua:87). Two DIALOG windows at one level otherwise draw interleaved.
+    f:SetToplevel(true)
+    f:HookScript("OnShow", function(self) self:Raise() end)
     -- drag by the left button, the pattern Blizzard_RaidUI.xml (RegisterForDrag("LeftButton"),
     -- StartMoving in OnDragStart, StopMovingOrSizing in OnDragStop) and Blizzard_QuickKeybind.lua
     -- (StartMoving :248, StopMovingOrSizing :252) use

@@ -2774,6 +2774,49 @@ _noop = setmetatable({}, {
     __index = function() return _noop end,
 })
 local _frame_mt = { __index = function(_t, _k) return _noop end }
+-- #28: a frame's level as the client gives it. One set by SetFrameLevel stands; an unset one is
+-- one above its parent's, so a window's children follow it when it is raised (1 at UIParent).
+function MOCK_FRAME_LEVEL(f)
+    local own = rawget(f, "_frameLevel")
+    if own then return own end
+    local parent = rawget(f, "_parent")
+    if type(parent) ~= "table" or parent == UIParent then return 1 end
+    return MOCK_FRAME_LEVEL(parent) + 1
+end
+-- A frame's strata: its own if set, else its parent's (the client's default, MEDIUM).
+function MOCK_FRAME_STRATA(f)
+    while type(f) == "table" and f ~= UIParent do
+        local own = rawget(f, "_strataSet") and rawget(f, "_strata")
+        if own then return own end
+        f = rawget(f, "_parent")
+    end
+    return "MEDIUM"
+end
+local function _mock_descends_from(f, root)
+    while type(f) == "table" do
+        if f == root then return true end
+        f = rawget(f, "_parent")
+    end
+    return false
+end
+-- Raise: the frame's level becomes one above the highest level of any other frame (with its
+-- children) in its strata.
+function MOCK_RAISE(f)
+    local strata, top = MOCK_FRAME_STRATA(f), 0
+    for i = 1, #_MOCK_FRAMES do
+        local o = _MOCK_FRAMES[i]
+        if not _mock_descends_from(o, f) and MOCK_FRAME_STRATA(o) == strata then
+            local level = MOCK_FRAME_LEVEL(o)
+            if level > top then top = level end
+        end
+    end
+    f._frameLevel = top + 1
+end
+-- A mouse-down on a window: the client raises a toplevel frame (SetToplevel), nothing else.
+function MOCK_CLICK_WINDOW(f)
+    if rawget(f, "_toplevel") then MOCK_RAISE(f) end
+end
+
 function CreateFrame(kind, name, parent, template)
     local f = {
         _events = {},
@@ -2831,23 +2874,30 @@ function CreateFrame(kind, name, parent, template)
             return self._scripts[which]
         end,
         -- ADR 0417 harness addition: HookScript records its handlers (it used to fall to the
-        -- no-op stand-in); only `MOCK_SHOW_MACRO_FRAME`/`MOCK_HIDE_MACRO_FRAME` run them.
+        -- no-op stand-in); #28: Show and Hide run the OnShow and OnHide ones.
         _hooks = {},
         HookScript = function(self, which, fn)
             self._hooks[which] = self._hooks[which] or {}
             table.insert(self._hooks[which], fn)
         end,
         IsEventRegistered = function(self, e) return self._events[e] == true end,
-        -- ADR 0377: a real Show/Hide fires OnShow/OnHide when the shown state CHANGES.
+        -- ADR 0377: a real Show/Hide fires OnShow/OnHide when the shown state CHANGES; #28: the
+        -- handlers HookScript added run after the script, as the client runs them.
         Show   = function(self)
             local was = self._shown
             self._shown = true
-            if not was and self._scripts.OnShow then self._scripts.OnShow(self) end
+            if not was then
+                if self._scripts.OnShow then self._scripts.OnShow(self) end
+                for _, fn in ipairs(self._hooks.OnShow or {}) do fn(self) end
+            end
         end,
         Hide   = function(self)
             local was = self._shown
             self._shown = false
-            if was and self._scripts.OnHide then self._scripts.OnHide(self) end
+            if was then
+                if self._scripts.OnHide then self._scripts.OnHide(self) end
+                for _, fn in ipairs(self._hooks.OnHide or {}) do fn(self) end
+            end
         end,
         SetShown = function(self, shown) if shown then self:Show() else self:Hide() end end,
         IsShown = function(self) return self._shown end,
@@ -3019,12 +3069,19 @@ function CreateFrame(kind, name, parent, template)
         _allPoints = false, _colorTexture = false, _strata = "MEDIUM",
         SetAllPoints = function(self, rel) self._allPoints = rel or true end,
         SetColorTexture = function(self, r, g, b, a) self._colorTexture = { r, g, b, a } end,
-        SetFrameStrata = function(self, s) self._strata = s end,
+        SetFrameStrata = function(self, s) self._strata = s; self._strataSet = true end,
         GetFrameStrata = function(self) return self._strata end,
         -- ADR 0628: a frame's level, recorded so a spec can see what draws over what (the client
         -- gives every frame a numeric level; 1 stands in for an unset one).
         SetFrameLevel  = function(self, n) self._frameLevel = n end,
-        GetFrameLevel  = function(self) return rawget(self, "_frameLevel") or 1 end,
+        GetFrameLevel  = function(self) return MOCK_FRAME_LEVEL(self) end,
+        -- #28 harness additions: SetToplevel records the flag (the client raises a toplevel frame
+        -- when it is clicked, MOCK_CLICK_WINDOW); Raise lifts the frame above every frame of its
+        -- strata, as SimpleFrameAPIDocumentation.lua's `Raise` does in the client.
+        _toplevel = false,
+        SetToplevel = function(self, v) self._toplevel = v and true or false end,
+        IsToplevel = function(self) return self._toplevel end,
+        Raise = function(self) MOCK_RAISE(self) end,
         GetRect = function(self)
             if MOCK.rects then return MOCK_RESOLVE_RECT(self) end
             return _noop
@@ -4702,7 +4759,7 @@ MenuUtil = {
     end,
 }
 -- ADR 0417: the macro window. Load-on-demand (Blizzard_MacroUI), so MacroFrame is nil until the
--- addon-loaded event; materialised hidden. HookScript is recorded (see CreateFrame) and run here.
+-- addon-loaded event; materialised hidden. Its HookScript handlers run on Show and Hide (see CreateFrame).
 function MOCK_MATERIALIZE_MACRO_FRAME()
     if MacroFrame == nil then
         local f = CreateFrame("Frame", "MacroFrame", UIParent)
@@ -4710,18 +4767,10 @@ function MOCK_MATERIALIZE_MACRO_FRAME()
     end
 end
 function MOCK_SHOW_MACRO_FRAME()
-    local was = MacroFrame._shown
     MacroFrame:Show()
-    if not was then
-        for _, fn in ipairs(MacroFrame._hooks.OnShow or {}) do fn(MacroFrame) end
-    end
 end
 function MOCK_HIDE_MACRO_FRAME()
-    local was = MacroFrame._shown
     MacroFrame:Hide()
-    if was then
-        for _, fn in ipairs(MacroFrame._hooks.OnHide or {}) do fn(MacroFrame) end
-    end
 end
 
 -- ADR 0587 harness additions ------------------------------------------------------------
