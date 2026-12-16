@@ -1,8 +1,8 @@
 # 0009. A flip's margin is judged per unit
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-16
-- **Deciders:** the operator, Claude Code
+- **Deciders:** the operator (2026-12-16, merged PR #66 in answer to "Do you accept ADR 0009 as written?"), Claude Code
 - **Amends:** Ironledger ADR 0322 R6 (what one auction of a stacking item holds)
 - **Issue:** #51
 
