@@ -2,7 +2,8 @@
 
 `ironledger-addons build` builds every `addons/Ironledger_<Job>/` into `build/addons/`: links
 resolved to real files, `*.md` left out, one `## X-Ironledger-Build` line in each root `.toc`, and
-the dev-only addons left out (ADR 0008). With `--zip FILE` it also zips them, each addon folder at
+the dev-only addons left out (ADR 0008); `--dev` keeps them, for the dev build CI publishes from the
+release pull request (PLAT-0019, PLAT-0023 D5). With `--zip FILE` it also zips them, each addon folder at
 the zip's root and nothing else, and writes `FILE.sha256` beside it as `sha256sum` does (PLAT-0023
 D2). The desktop app is the one installer (PLAT-0023 D1): it downloads that zip, checks it against
 the `.sha256` and swaps the addons in; a checkout is linked in by its Developer mode (D6). Nothing
@@ -227,14 +228,16 @@ def _remove(path: Path) -> None:
 
 def main(argv: list[str] | None = None, *, checkout: Path | None = None,
          revision: Callable[[Path], tuple[str, str | None, bool]] | None = None) -> int:
-    """`ironledger-addons build [--version VERSION] [--zip FILE]`.
+    """`ironledger-addons build [--dev] [--version VERSION] [--zip FILE]`.
     Exit 0 when built, 1 on a refusal, 2 on a usage error."""
     parser = argparse.ArgumentParser(
         prog="ironledger-addons",
         description="Build the Ironledger addons for a release; the desktop app installs them.")
     sub = parser.add_subparsers(dest="command", required=True)
     build_p = sub.add_parser("build", help="Build the addons into build/addons, for a release "
-                                           "(dev-only addons left out).")
+                                           "(dev-only addons left out unless --dev).")
+    build_p.add_argument("--dev", action="store_true",
+                         help="A dev build: keep the dev-only addons (PLAT-0023 D5).")
     build_p.add_argument("--version", metavar="VERSION",
                          help="The release's version, without its v (default: the newest tag).")
     build_p.add_argument("--zip", type=Path, metavar="FILE",
@@ -245,8 +248,9 @@ def main(argv: list[str] | None = None, *, checkout: Path | None = None,
     version, commit, dirty = (revision or _git_revision)(checkout)
     build = build_id(args.version or version, commit, dirty)
     try:
-        built = build_addons(checkout, build, release=True)
-        print(f"{built}: built {', '.join(release_addons(checkout))} (build {build})")
+        built = build_addons(checkout, build, release=not args.dev)
+        names = discover_addons(checkout) if args.dev else release_addons(checkout)
+        print(f"{built}: built {', '.join(names)} (build {build})")
         if args.zip is not None:
             dest = zip_addons(built, args.zip)
             print(f"{dest}: zipped, its SHA-256 in {checksum_path(dest)}")
