@@ -224,7 +224,7 @@ def test_both_tocs_list_libstub_then_library_before_own_files():
     assert cw[:2] == [TOC_LIBSTUB, TOC_LIB]
     # ADR 0639 D6: the first-party minimap-button library follows the tooltip library.
     assert cw[2:] == ["Libs\\LibMinimapButton-1.0\\LibMinimapButton-1.0.lua",
-                      "HostSteps.lua", "Ironledger_Walk.lua", "Walks.lua"]
+                      "Ironledger_Walk.lua", "Walks.lua"]
     assert cw.count(TOC_LIBSTUB) == 1 and cw.count(TOC_LIB) == 1
     # ADR 0382 D2: Ironledger_Walk owns its walk and no longer depends on Ironledger_Capture.
     assert "Dependencies" not in headers

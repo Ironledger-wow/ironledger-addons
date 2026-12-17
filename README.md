@@ -42,7 +42,7 @@ ironledger-addons status                          # what is installed, and wheth
 
 It owns every `Interface/AddOns` entry named `Ironledger_*`, and never touches `WTF/`, saved variables or
 any other addon. `$WOW_INSTALL_ROOT/<product>` stands in for each declared path when it is set. The files
-`ironledger`'s ingest writes into an installed addon (`HostSteps.lua`, `RouteData.lua`) are carried from
+`ironledger`'s ingest writes into an installed addon (`RouteData.lua`) are carried from
 the installed copy into the new one; git ignores them (PLAT-0014 D1). The two built from the game client,
 `Ironledger_Market/BonusSuffix.lua` and `Ironledger_Capture/CurrencyCatalog.lua`, are committed here and
 ship in every build (PLAT-0014 D2).

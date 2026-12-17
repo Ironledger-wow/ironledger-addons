@@ -7,6 +7,5 @@
 Libs\LibStub\LibStub.lua
 Libs\LibCaptureTooltip-1.0\LibCaptureTooltip-1.0.lua
 Libs\LibMinimapButton-1.0\LibMinimapButton-1.0.lua
-HostSteps.lua
 Ironledger_Walk.lua
 Walks.lua

@@ -4,7 +4,7 @@
 -- Walks.lua, every kind's records land in `Ironledger_WalkDB.walks[kind]` and a finished walk's
 -- receipt in `Ironledger_WalkDB.receipts[kind]`. This file is the registry and the window: one
 -- status row per kind, the Start / Pause / Stop buttons, a `/walk` slash command, a minimap
--- button, the freshness of each kind and the terminal steps. It depends on no other addon.
+-- button and the freshness of each kind. It depends on no other addon.
 --
 -- Globals only, never the vararg addon name.
 
@@ -147,8 +147,7 @@ Ironledger_Walk.FRESH_TEXT = {
     unavailable = "",
 }
 
--- The same two colours the Run in terminal section uses: green when current, orange when
--- something needs running.
+-- Green when current, orange when something needs walking.
 local COLOUR_CURRENT, COLOUR_STALE = "|cff33ff33", "|cffff8800"
 Ironledger_Walk.FRESH_COLOUR = {
     current = COLOUR_CURRENT, out_of_date = COLOUR_STALE, incomplete = COLOUR_STALE,
@@ -374,196 +373,6 @@ function Ironledger_Walk.register(kind)
     return true
 end
 
--- ── Terminal steps (ADR 0382) ─────────────────────────────────────────────────
--- Per-build work that cannot run in game. The generated HostSteps.lua (ironledger.ingest.client.host_steps)
--- names each step, its command and the build it last ran at, keyed by product code; the
--- window lists them under the walks and says which to run. The file is read when the addon
--- loads, so a step run in the terminal reads as current after a /reload.
-Ironledger_Walk.hostSteps = {}
-
--- A step that follows addons (ADR 0427 D4) is judged by what the client reports for each
--- followed addon, never by the running build: Not installed, then Cannot be read, then Never
--- run (no addon has a recorded version), then Out of date, else Current. A client without
--- the C_AddOns calls cannot be asked, so it reads as Cannot be read.
-local function addonStepStatus(addons)
-    local api = C_AddOns
-    local exists = type(api) == "table" and api.DoesAddOnExist
-    local metadata = type(api) == "table" and api.GetAddOnMetadata
-    local installed, unreadable, recorded, differs = true, false, false, false
-    for _, addon in ipairs(addons) do
-        local ok, found = false, nil
-        if exists then ok, found = pcall(exists, addon.name) end
-        if not (ok and found) then
-            installed = false
-        else
-            local version
-            if metadata then
-                local okMeta, value = pcall(metadata, addon.name, "Version")
-                if okMeta then version = value end
-            end
-            if type(version) ~= "string" or version == "" then
-                unreadable = true
-            elseif addon.version ~= version then
-                differs = true
-            end
-        end
-        if addon.version then recorded = true end
-    end
-    if not exists then
-        return "Cannot be read", false
-    end
-    if not installed then return "Not installed", false end
-    if unreadable then return "Cannot be read", false end
-    if not recorded then return "Never run", true end
-    if differs then return "Out of date", true end
-    return "Current", false
-end
-
--- A shown command is a read-only EditBox (ADR 0441): one click selects it whole, Ctrl+C copies
--- it, and focus is released right after so the game takes keys again. A field on Ironledger_Walk,
--- not a local, to stay clear of the main chunk's local limit.
-Ironledger_Walk.commandBoxes = {}
-
--- How far the row after a command box moves down: room for two lines, as always, or the box's
--- own height when its command wraps to more. The client grows a multi-line box to fit its
--- wrapped text when it draws it, by its own line breaks (ironledger-addons #26), so the height is
--- the box's own, read again each time the rows are laid out. A grown box's text runs to its
--- bottom, so the next row starts below the border art (5 px outside the box, newCommandBox) and a
--- gap, not below the box itself (#29). A two-line box keeps the pitch it always had.
-local COMMAND_WIDTH = 292
-local TWO_LINE_HEIGHT, TWO_LINE_PITCH = 24, 26
-local BOX_BORDER, BOX_GAP = 5, 4
-function Ironledger_Walk.commandPitch(box)
-    local height = box:GetHeight()
-    if height <= TWO_LINE_HEIGHT then return TWO_LINE_PITCH end
-    return height + BOX_BORDER + BOX_GAP
-end
-
--- A new box starts two lines tall; when the client grows it, the host steps are laid out again
--- (Ironledger_Walk.layoutHostSteps).
-function Ironledger_Walk.newCommandBox(x, y, command)
-    local box = CreateFrame("EditBox", nil, window.Inset)
-    box:SetMultiLine(true)
-    box:SetAutoFocus(false)
-    box:SetFontObject(GameFontHighlightSmall)
-    box:SetTextColor(0.667, 0.667, 0.667)
-    box:SetText(command)
-    box:SetPoint("TOPLEFT", window.Inset, "TOPLEFT", x, y)
-    box:SetWidth(COMMAND_WIDTH)
-    box:SetHeight(24)
-    -- The input-box frame art the client's InputScrollFrameTemplate draws
-    -- (Blizzard_SharedXML/Shared/InputBox/InputBoxTemplates.xml:72): four corners, four edges and
-    -- the middle fill, laid out around the box.
-    local function border(piece)
-        local t = box:CreateTexture(nil, "BACKGROUND")
-        t:SetTexture("Interface\\Common\\Common-Input-Border-" .. piece)
-        return t
-    end
-    local tl, tr, bl, br = border("TL"), border("TR"), border("BL"), border("BR")
-    local top, bottom, left, right, mid = border("T"), border("B"), border("L"), border("R"), border("M")
-    tl:SetSize(8, 8); tl:SetPoint("TOPLEFT", box, "TOPLEFT", -5, 5)
-    tr:SetSize(8, 8); tr:SetPoint("TOPRIGHT", box, "TOPRIGHT", 5, 5)
-    bl:SetSize(8, 8); bl:SetPoint("BOTTOMLEFT", box, "BOTTOMLEFT", -5, -5)
-    br:SetSize(8, 8); br:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", 5, -5)
-    top:SetPoint("TOPLEFT", tl, "TOPRIGHT"); top:SetPoint("BOTTOMRIGHT", tr, "BOTTOMLEFT")
-    bottom:SetPoint("TOPLEFT", bl, "TOPRIGHT"); bottom:SetPoint("BOTTOMRIGHT", br, "BOTTOMLEFT")
-    left:SetPoint("TOPLEFT", tl, "BOTTOMLEFT"); left:SetPoint("BOTTOMRIGHT", bl, "TOPRIGHT")
-    right:SetPoint("TOPLEFT", tr, "BOTTOMLEFT"); right:SetPoint("BOTTOMRIGHT", br, "TOPRIGHT")
-    mid:SetPoint("TOPLEFT", tl, "BOTTOMRIGHT"); mid:SetPoint("BOTTOMRIGHT", br, "TOPLEFT")
-    box:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
-    box:SetScript("OnMouseUp", function(self) self:HighlightText() end)
-    box:SetScript("OnEditFocusLost", function(self) self:HighlightText(0, 0) end)
-    -- Read-only (D3): a typed change is undone; a change the addon makes is left alone.
-    box:SetScript("OnTextChanged", function(self, userInput)
-        if userInput == true then
-            self:SetText(command)
-            self:HighlightText()
-        end
-    end)
-    box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-    box:SetScript("OnKeyDown", function(self, key)
-        if key == "C" and IsControlKeyDown() then
-            C_Timer.After(0, function() self:ClearFocus() end)
-        end
-    end)
-    box:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText("Click, then press Ctrl+C to copy")
-        GameTooltip:Show()
-    end)
-    box:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    box:SetScript("OnSizeChanged", function() Ironledger_Walk.layoutHostSteps() end)
-    Ironledger_Walk.commandBoxes[#Ironledger_Walk.commandBoxes + 1] = box
-    return box
-end
-
-function Ironledger_Walk.buildHostSteps()
-    local catalog = Ironledger_WalkHostSteps
-    -- The client's own product code (agentUID) names its entry; a client that cannot
-    -- answer, or has no entry, shows nothing.
-    local product
-    if type(GetCVar) == "function" then
-        local okCvar, value = pcall(GetCVar, "agentUID")
-        if okCvar and type(value) == "string" and value ~= "" then product = value end
-    end
-    local entry = type(catalog) == "table" and product and catalog[product] or nil
-    if type(entry) ~= "table" or type(entry.steps) ~= "table" then return end
-    local build = currentBuild()
-    local inset = window.Inset
-    -- Each row in order: what it is, its x, and how far the next row moves down (a box: its pitch).
-    local rows = {}
-    local function add(region, x, step) rows[#rows + 1] = { region = region, x = x, step = step } end
-    local heading = inset:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    heading:SetText("Run in terminal")
-    add(heading, 16, 18)
-    if type(entry.all) == "string" then
-        local all = newText(inset, 16, 0, 300)
-        all:SetText("All that are not current:")
-        add(all, 16, 14)
-        add(Ironledger_Walk.newCommandBox(24, 0, entry.all), 24, "box")
-    end
-    for _, step in ipairs(entry.steps) do
-        local current, label, showCommand
-        if type(step.addons) == "table" and #step.addons > 0 then
-            label, showCommand = addonStepStatus(step.addons)
-            current = label == "Current"
-        else
-            current = step.build == build
-            label = current and "Current" or (step.build and "Out of date" or "Never run")
-            showCommand = not current
-        end
-        local status = (current and COLOUR_CURRENT or COLOUR_STALE) .. label .. "|r"
-        local line = newText(inset, 16, 0, 300)
-        line:SetText(step.title .. ": " .. status)
-        add(line, 16, 14)
-        if showCommand then
-            add(Ironledger_Walk.newCommandBox(24, 0, step.command), 24, "box")
-        end
-        Ironledger_Walk.hostSteps[#Ironledger_Walk.hostSteps + 1] = { title = step.title, current = current }
-    end
-    Ironledger_Walk.hostStepLayout = { top = nextRowY, rows = rows }
-    Ironledger_Walk.layoutHostSteps()
-end
-
--- Places the host steps' rows from the top down, each box by its height now, then fits the window
--- to them. Run when they are built, and again whenever the client resizes a box.
-function Ironledger_Walk.layoutHostSteps()
-    local layout = Ironledger_Walk.hostStepLayout
-    if not layout then return end
-    local y = layout.top
-    for _, row in ipairs(layout.rows) do
-        row.region:ClearAllPoints()
-        row.region:SetPoint("TOPLEFT", window.Inset, "TOPLEFT", row.x, y)
-        if row.step == "box" then
-            y = y - Ironledger_Walk.commandPitch(row.region)
-        else
-            y = y - row.step
-        end
-    end
-    nextRowY = y - 8
-    fitWindow()
-end
-
 local function stopRefreshTicker()
     if refreshTicker then refreshTicker:Cancel(); refreshTicker = nil end
 end
@@ -610,10 +419,7 @@ local function createWindow()
         Ironledger_Walk.Refresh()
         refreshTicker = C_Timer.NewTicker(0.5, Ironledger_Walk.Refresh)
     end)
-    frame:SetScript("OnHide", function()
-        stopRefreshTicker()
-        for _, box in ipairs(Ironledger_Walk.commandBoxes) do box:ClearFocus() end
-    end)
+    frame:SetScript("OnHide", stopRefreshTicker)
     return frame
 end
 
@@ -688,9 +494,6 @@ loginFrame:SetScript("OnEvent", function(self, _, isInitialLogin, isReloadingUi)
             if vm and vm.available and vm.fresh ~= "current" then
                 stale[#stale + 1] = kind.title
             end
-        end
-        for _, step in ipairs(Ironledger_Walk.hostSteps) do
-            if not step.current then stale[#stale + 1] = step.title .. " (terminal)" end
         end
         if #stale > 0 then
             window:Show()

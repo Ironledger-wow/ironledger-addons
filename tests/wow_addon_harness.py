@@ -65,10 +65,9 @@ def toc_entry_path(addon_folder: Path, entry: str) -> Path:
 
 
 # The toc entries the ingest writes into an installed addon and git ignores (absent on a fresh
-# clone), by addon folder: Ironledger_Walk's walk list (ADR 0382) and Ironledger_Professions's
-# route data (ADR 0639). PLAT-0014 D1.
+# clone), by addon folder: Ironledger_Professions's route data (ADR 0639). PLAT-0014 D1.
+# Ironledger_Walk's host steps are gone (#72, PLAT-0023 D4.1).
 GENERATED_TOC_ENTRIES = {
-    "Ironledger_Walk": "HostSteps.lua",
     "Ironledger_Professions": "RouteData.lua",
 }
 
@@ -100,16 +99,13 @@ _IRONLEDGER_WALK_TOC = _IRONLEDGER_WALK_DIR / "Ironledger_Walk.toc"
 
 def ironledger_walk_files_from_toc() -> list[Path]:
     """The Ironledger_Walk `.lua` files its toc lists, in toc order (ADR 0377), as paths.
-    `HostSteps.lua` (ADR 0382) is skipped: it is generated from the operator's database and
-    gitignored (absent on a fresh clone). A missing toc is NOT papered over:
+    A missing toc is NOT papered over:
     reading it raises, so a spec booting `ironledger_walk=True` before the addon exists reds
     on the missing file."""
     out = []
     for line in _IRONLEDGER_WALK_TOC.read_text().splitlines():
         line = line.strip()
         if not line or line.startswith("#") or not line.endswith(".lua"):
-            continue
-        if line == GENERATED_TOC_ENTRIES["Ironledger_Walk"]:
             continue
         out.append(toc_entry_path(_IRONLEDGER_WALK_DIR, line))
     return out
@@ -3305,40 +3301,6 @@ function MOCK_INIT_EDITBOX(f)
     f.SetMultiLine = function(self, b) self._multiLine = b and true or false end
     f.IsMultiLine = function(self) return self._multiLine end
 end
--- The client laying a multi-line EditBox out when it is drawn (ironledger-addons #26): it grows the
--- box to fit its wrapped text, by its own line breaks, then runs OnSizeChanged(box, width, height).
--- The mock cannot know where the client breaks a line, so a spec names the height the box grows to.
-function MOCK_EDITBOX_DRAWN(box, height)
-    box._height = height
-    if box._scripts.OnSizeChanged then box._scripts.OnSizeChanged(box, box._width, height) end
-end
--- A user typing/pasting: the text changes under the widget, then OnTextChanged(box, true).
-function MOCK_EDITBOX_USER_EDIT(box, text)
-    box._text = text
-    box._textChanged[#box._textChanged + 1] = true
-    if box._scripts.OnTextChanged then box._scripts.OnTextChanged(box, true) end
-end
--- A left click: focus, the client then places the caret (selection gone), then OnMouseUp.
-function MOCK_EDITBOX_CLICK(box)
-    box:SetFocus()
-    box._hl = false
-    if box._scripts.OnMouseUp then box._scripts.OnMouseUp(box, "LeftButton") end
-end
-function MOCK_EDITBOX_KEY(box, key, ctrl)
-    MOCK.ctrlDown = ctrl and true or false
-    local ok, err = pcall(function()
-        if box._scripts.OnKeyDown then box._scripts.OnKeyDown(box, key) end
-    end)
-    MOCK.ctrlDown = false
-    if not ok then error(err, 0) end
-end
-function MOCK_EDITBOX_ESCAPE(box)
-    if box._scripts.OnEscapePressed then box._scripts.OnEscapePressed(box) end
-end
-function MOCK_EDITBOX_SELECTION(box)
-    if not box._hl then return nil end
-    return box._hl[1], box._hl[2]
-end
 -- Drop every frame created so far. A /reload re-executes the addon in the SAME Lua
 -- runtime, so without this the pre-reload frame stays in the dispatch list and receives
 -- every event a second time, alongside the fresh one the reloaded addon just created.
@@ -6225,8 +6187,8 @@ class Addon:
         events). Mirror of `absent_events`; default nothing.
 
         `ironledger_walk` (ADR 0377): when True and no explicit `addon_path` is given, boot
-        Ironledger_Capture's toc files THEN Ironledger_Walk's toc files into the one runtime
-        (`HostSteps.lua` skipped: it is generated). `start_walk` (ADR
+        Ironledger_Capture's toc files THEN Ironledger_Walk's toc files into the one runtime.
+        `start_walk` (ADR
         0377): when True, `login()` also calls `start_walk()` right after PLAYER_LOGIN, so a
         walk spec keeps its login-then-flush shape while the walk is started the way the
         engine now requires (explicitly). Both default False: every existing caller is
@@ -7815,36 +7777,6 @@ class Addon:
     def run_script(self, frame, which: str, *args):
         """Run `frame`'s stored `which` script as the client would, `(frame, *args)`."""
         return self.g.MOCK_RUN_SCRIPT(frame, which, *args)
-
-    # ── ADR 0441 harness additions: the EditBox model ───────────────────────────────────────
-    def edit_boxes(self) -> list:
-        """Every created EditBox frame, in creation order."""
-        frames = self.g._MOCK_FRAMES
-        return [frames[i] for i in range(1, len(frames) + 1) if frames[i]._kind == "EditBox"]
-
-    def editbox_drawn(self, box, height: int) -> None:
-        """The client draws a multi-line EditBox and grows it to `height`, then OnSizeChanged."""
-        self.g.MOCK_EDITBOX_DRAWN(box, height)
-
-    def editbox_user_edit(self, box, text: str) -> None:
-        """The user types/pastes `text`: the text changes, then OnTextChanged(box, true)."""
-        self.g.MOCK_EDITBOX_USER_EDIT(box, text)
-
-    def editbox_click(self, box) -> None:
-        """A left click: focus, caret placement (selection cleared), then OnMouseUp."""
-        self.g.MOCK_EDITBOX_CLICK(box)
-
-    def editbox_key(self, box, key: str, ctrl: bool = False) -> None:
-        """OnKeyDown(box, key) with `IsControlKeyDown()` answering `ctrl`."""
-        self.g.MOCK_EDITBOX_KEY(box, key, ctrl)
-
-    def editbox_escape(self, box) -> None:
-        self.g.MOCK_EDITBOX_ESCAPE(box)
-
-    def editbox_selection(self, box):
-        """`(start, end)` of the box's selection, or None."""
-        r = self.g.MOCK_EDITBOX_SELECTION(box)
-        return tuple(r) if isinstance(r, tuple) else None
 
     def set_pointer(self, x: float, y: float) -> None:
         """`GetCursorPosition()` (the mouse pointer) answers `(x, y)` from here on."""

@@ -3,7 +3,7 @@ window): the two tocs. No Lua is booted here.
 
 D1: `addons/Ironledger_Walk/Ironledger_Walk.toc` declares `## SavedVariables: Ironledger_WalkDB` (never
 Ironledger_CaptureDB), and (ADR 0382 D2) NO dependency on Ironledger_Capture, and lists the
-the host steps, the engine and the walks (ADR 0412 D2: the generated `ItemCatalog.lua` is
+the engine and the walks (#72, PLAT-0023 D4.1: no generated host steps; ADR 0412 D2: the generated `ItemCatalog.lua` is
 retired on every client, so no toc lists it and the file does not exist).
 D2: `addons/Ironledger_Capture/Ironledger_Capture.toc` no longer lists `ItemCatalog.lua`.
 """
@@ -61,14 +61,28 @@ def test_ironledger_walk_toc_saves_only_its_own_db():
     assert "Ironledger_CaptureDB" not in headers["SavedVariables"]
 
 
-def test_ironledger_walk_toc_lists_exactly_its_six_files():
-    """[RED] ADR 0412 D2 (0639 D6 adds the minimap library): the three libraries, the generated host steps, the engine and the walks
-    (ADR 0382), in that order, and nothing else: no `ItemCatalog.lua` entry."""
+def test_ironledger_walk_toc_lists_exactly_its_five_files():
+    """ADR 0412 D2 (0639 D6 adds the minimap library): the three libraries, the engine and the walks
+    (ADR 0382), in that order, and nothing else: no `ItemCatalog.lua` entry, and no `HostSteps.lua`
+    (#72, PLAT-0023 D4.1: nothing is written into an installed addon)."""
     _headers, files = _parse(CW_TOC)
     assert files == ["Libs\\LibStub\\LibStub.lua",
                      "Libs\\LibCaptureTooltip-1.0\\LibCaptureTooltip-1.0.lua",
                      "Libs\\LibMinimapButton-1.0\\LibMinimapButton-1.0.lua",
-                     "HostSteps.lua", "Ironledger_Walk.lua", "Walks.lua"]
+                     "Ironledger_Walk.lua", "Walks.lua"]
+
+
+def test_the_host_steps_file_its_ignore_rule_and_its_global_are_gone():
+    """#72 (PLAT-0023 D4.1): Ironledger_Walk works as it is unzipped. No `HostSteps.lua` is read, so
+    `.gitignore` carries no rule for it, and no addon file names the `Ironledger_WalkHostSteps`
+    global or the window's "Run in terminal" section."""
+    ignore = (ROOT / ".gitignore").read_text().splitlines()
+    assert not [ln for ln in ignore if "HostSteps.lua" in ln]
+    hits = [str(p.relative_to(ROOT)) for p in (ROOT / "addons").rglob("*")
+            if p.is_file() and p.suffix in (".lua", ".toc", ".xml") and not p.is_symlink()
+            and any(s in p.read_text(errors="ignore")
+                    for s in ("Ironledger_WalkHostSteps", "HostSteps.lua", "Run in terminal"))]
+    assert hits == []
 
 
 def test_the_generated_item_list_file_and_its_ignore_rule_are_gone():
