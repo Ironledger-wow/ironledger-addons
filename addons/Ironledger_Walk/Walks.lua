@@ -929,4 +929,3 @@ do
     })
 end
 
-Ironledger_Walk.buildHostSteps()
