@@ -1,0 +1,62 @@
+{
+  "game": "wowf",
+  "profession": "First Aid",
+  "guide": "wowhead",
+  "title": "Wowhead: WoW Forever First Aid Leveling Guide 1-300",
+  "url": "https://www.wowhead.com/forever/profession-leveling-guides/first-aid",
+  "read": "2026-12-03",
+  "updated": "2026-11-03",
+  "steps": [
+    {
+      "from": 1,
+      "to": 40,
+      "spell_id": 3275
+    },
+    {
+      "from": 40,
+      "to": 80,
+      "spell_id": 3276
+    },
+    {
+      "from": 80,
+      "to": 115,
+      "spell_id": 3277
+    },
+    {
+      "from": 115,
+      "to": 150,
+      "spell_id": 3278
+    },
+    {
+      "from": 150,
+      "to": 180,
+      "spell_id": 7928
+    },
+    {
+      "from": 180,
+      "to": 210,
+      "spell_id": 7929
+    },
+    {
+      "from": 210,
+      "to": 240,
+      "spell_id": 10840
+    },
+    {
+      "from": 240,
+      "to": 260,
+      "spell_id": 10841
+    },
+    {
+      "from": 260,
+      "to": 290,
+      "spell_id": 18629
+    },
+    {
+      "from": 290,
+      "to": 300,
+      "spell_id": 18630
+    }
+  ],
+  "skipped": []
+}

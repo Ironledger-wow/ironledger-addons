@@ -1,0 +1,164 @@
+{
+  "game": "wowf",
+  "profession": "Engineering",
+  "guide": "wow-professions",
+  "title": "WoW Forever Engineering Leveling Guide 1-300",
+  "url": "https://www.wow-professions.com/forever/engineering-leveling-guide",
+  "read": "2026-12-03",
+  "updated": null,
+  "steps": [
+    {
+      "from": 1,
+      "to": 35,
+      "spell_id": 3918
+    },
+    {
+      "from": 35,
+      "to": 55,
+      "spell_id": 3922
+    },
+    {
+      "from": 55,
+      "to": 56,
+      "spell_id": 7430
+    },
+    {
+      "from": 56,
+      "to": 75,
+      "spell_id": 3923
+    },
+    {
+      "from": 75,
+      "to": 93,
+      "spell_id": 3929
+    },
+    {
+      "from": 93,
+      "to": 97,
+      "spell_id": 3931
+    },
+    {
+      "from": 97,
+      "to": 105,
+      "spell_id": 3973
+    },
+    {
+      "from": 105,
+      "to": 125,
+      "spell_id": 3938
+    },
+    {
+      "from": 125,
+      "to": 135,
+      "spell_id": 3978
+    },
+    {
+      "from": 135,
+      "to": 150,
+      "spell_id": 3945
+    },
+    {
+      "from": 150,
+      "to": 160,
+      "spell_id": 3953
+    },
+    {
+      "from": 160,
+      "to": 175,
+      "spell_id": 3955
+    },
+    {
+      "from": 175,
+      "to": 193,
+      "spell_id": 12585
+    },
+    {
+      "from": 193,
+      "to": 195,
+      "spell_id": 12590
+    },
+    {
+      "from": 195,
+      "to": 200,
+      "spell_id": 12589
+    },
+    {
+      "from": 200,
+      "to": 215,
+      "spell_id": 12591
+    },
+    {
+      "from": 215,
+      "to": 238,
+      "spell_id": 12599
+    },
+    {
+      "from": 238,
+      "to": 250,
+      "spell_id": 12619
+    },
+    {
+      "from": 250,
+      "to": 260,
+      "spell_id": 19788
+    },
+    {
+      "from": 260,
+      "to": 280,
+      "spell_id": 19791
+    },
+    {
+      "from": 280,
+      "to": 286,
+      "spell_id": 19791
+    },
+    {
+      "from": 286,
+      "to": 300,
+      "spell_id": 19795
+    },
+    {
+      "from": 135,
+      "to": 150,
+      "spell_id": 3942,
+      "alternative": true
+    },
+    {
+      "from": 193,
+      "to": 195,
+      "spell_id": 3962,
+      "alternative": true
+    },
+    {
+      "from": 100,
+      "to": 105,
+      "spell_id": 3934,
+      "alternative": true
+    },
+    {
+      "from": 260,
+      "to": 280,
+      "spell_id": 19790,
+      "alternative": true
+    },
+    {
+      "from": 280,
+      "to": 290,
+      "spell_id": 19791,
+      "alternative": true
+    },
+    {
+      "from": 280,
+      "to": 290,
+      "spell_id": 19790,
+      "alternative": true
+    },
+    {
+      "from": 286,
+      "to": 300,
+      "spell_id": 19800,
+      "alternative": true
+    }
+  ],
+  "skipped": []
+}

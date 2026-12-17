@@ -1,0 +1,137 @@
+{
+  "game": "wowf",
+  "profession": "Leatherworking",
+  "guide": "wowhead",
+  "title": "Wowhead: WoW Forever Leatherworking Leveling Guide 1-300",
+  "url": "https://www.wowhead.com/forever/profession-leveling-guides/leatherworking",
+  "read": "2026-12-03",
+  "updated": "2026-11-23",
+  "steps": [
+    {
+      "from": 1,
+      "to": 30,
+      "spell_id": 2881
+    },
+    {
+      "from": 30,
+      "to": 45,
+      "spell_id": 2152
+    },
+    {
+      "from": 45,
+      "to": 55,
+      "spell_id": 3816
+    },
+    {
+      "from": 55,
+      "to": 85,
+      "spell_id": 3756
+    },
+    {
+      "from": 85,
+      "to": 100,
+      "spell_id": 3763
+    },
+    {
+      "from": 100,
+      "to": 115,
+      "spell_id": 7135
+    },
+    {
+      "from": 115,
+      "to": 118,
+      "spell_id": 2167
+    },
+    {
+      "from": 118,
+      "to": 125,
+      "spell_id": 3766
+    },
+    {
+      "from": 125,
+      "to": 135,
+      "spell_id": 3818
+    },
+    {
+      "from": 135,
+      "to": 143,
+      "spell_id": 3766
+    },
+    {
+      "from": 143,
+      "to": 145,
+      "spell_id": 3818
+    },
+    {
+      "from": 145,
+      "to": 155,
+      "spell_id": 3770
+    },
+    {
+      "from": 155,
+      "to": 160,
+      "spell_id": 7151
+    },
+    {
+      "from": 160,
+      "to": 180,
+      "spell_id": 3778
+    },
+    {
+      "from": 180,
+      "to": 185,
+      "spell_id": 7151
+    },
+    {
+      "from": 185,
+      "to": 190,
+      "spell_id": 3778
+    },
+    {
+      "from": 190,
+      "to": 200,
+      "spell_id": 7156
+    },
+    {
+      "from": 200,
+      "to": 210,
+      "spell_id": 10487
+    },
+    {
+      "from": 210,
+      "to": 225,
+      "spell_id": 10548
+    },
+    {
+      "from": 225,
+      "to": 230,
+      "spell_id": 19058
+    },
+    {
+      "from": 230,
+      "to": 240,
+      "spell_id": 10548
+    },
+    {
+      "from": 240,
+      "to": 255,
+      "spell_id": 19049
+    },
+    {
+      "from": 255,
+      "to": 260,
+      "spell_id": 19048
+    },
+    {
+      "from": 260,
+      "to": 270,
+      "spell_id": 19049
+    },
+    {
+      "from": 270,
+      "to": 300,
+      "spell_id": 19088
+    }
+  ],
+  "skipped": []
+}

@@ -1,0 +1,77 @@
+{
+  "game": "wowf",
+  "profession": "Cooking",
+  "guide": "wow-professions",
+  "title": "WoW Forever Cooking Leveling Guide 1-300",
+  "url": "https://www.wow-professions.com/forever/cooking-leveling-guide",
+  "read": "2026-12-03",
+  "updated": null,
+  "steps": [
+    {
+      "from": 1,
+      "to": 50,
+      "spell_id": 7751
+    },
+    {
+      "from": 50,
+      "to": 100,
+      "spell_id": 7753
+    },
+    {
+      "from": 100,
+      "to": 150,
+      "spell_id": 7755
+    },
+    {
+      "from": 150,
+      "to": 175,
+      "spell_id": 6500
+    },
+    {
+      "from": 175,
+      "to": 225,
+      "spell_id": 15855
+    },
+    {
+      "from": 225,
+      "to": 285,
+      "spell_id": 18238
+    },
+    {
+      "from": 285,
+      "to": 300,
+      "spell_id": 18243
+    },
+    {
+      "from": 1,
+      "to": 50,
+      "spell_id": 7752,
+      "alternative": true
+    },
+    {
+      "from": 50,
+      "to": 100,
+      "spell_id": 7827,
+      "alternative": true
+    },
+    {
+      "from": 175,
+      "to": 225,
+      "spell_id": 20916,
+      "alternative": true
+    },
+    {
+      "from": 225,
+      "to": 285,
+      "spell_id": 18241,
+      "alternative": true
+    },
+    {
+      "from": 285,
+      "to": 300,
+      "spell_id": 18241,
+      "alternative": true
+    }
+  ],
+  "skipped": []
+}

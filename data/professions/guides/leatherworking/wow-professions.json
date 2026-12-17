@@ -1,0 +1,265 @@
+{
+  "game": "wowf",
+  "profession": "Leatherworking",
+  "guide": "wow-professions",
+  "title": "WoW Forever Leatherworking Leveling Guide 1-300",
+  "url": "https://www.wow-professions.com/forever/leatherworking-leveling-guide",
+  "read": "2026-12-03",
+  "updated": null,
+  "steps": [
+    {
+      "from": 1,
+      "to": 30,
+      "spell_id": 2881
+    },
+    {
+      "from": 30,
+      "to": 40,
+      "spell_id": 3816
+    },
+    {
+      "from": 40,
+      "to": 70,
+      "spell_id": 3756
+    },
+    {
+      "from": 70,
+      "to": 80,
+      "spell_id": 3759
+    },
+    {
+      "from": 80,
+      "to": 95,
+      "spell_id": 3817
+    },
+    {
+      "from": 95,
+      "to": 105,
+      "spell_id": 3763
+    },
+    {
+      "from": 105,
+      "to": 125,
+      "spell_id": 3766
+    },
+    {
+      "from": 125,
+      "to": 130,
+      "spell_id": 20649
+    },
+    {
+      "from": 130,
+      "to": 143,
+      "spell_id": 3818
+    },
+    {
+      "from": 143,
+      "to": 150,
+      "spell_id": 3764
+    },
+    {
+      "from": 150,
+      "to": 165,
+      "spell_id": 7151
+    },
+    {
+      "from": 165,
+      "to": 175,
+      "spell_id": 7156
+    },
+    {
+      "from": 175,
+      "to": 185,
+      "spell_id": 6661
+    },
+    {
+      "from": 185,
+      "to": 205,
+      "spell_id": 10507
+    },
+    {
+      "from": 205,
+      "to": 235,
+      "spell_id": 10548
+    },
+    {
+      "from": 235,
+      "to": 265,
+      "spell_id": 19049
+    },
+    {
+      "from": 265,
+      "to": 300,
+      "spell_id": 19082
+    },
+    {
+      "from": 30,
+      "to": 40,
+      "spell_id": 2152,
+      "alternative": true
+    },
+    {
+      "from": 70,
+      "to": 80,
+      "spell_id": 3756,
+      "alternative": true
+    },
+    {
+      "from": 80,
+      "to": 95,
+      "spell_id": 3763,
+      "alternative": true
+    },
+    {
+      "from": 105,
+      "to": 120,
+      "spell_id": 7135,
+      "alternative": true
+    },
+    {
+      "from": 120,
+      "to": 125,
+      "spell_id": 3764,
+      "alternative": true
+    },
+    {
+      "from": 130,
+      "to": 150,
+      "spell_id": 3764,
+      "alternative": true
+    },
+    {
+      "from": 143,
+      "to": 155,
+      "spell_id": 1255096,
+      "alternative": true
+    },
+    {
+      "from": 143,
+      "to": 155,
+      "spell_id": 1255095,
+      "alternative": true
+    },
+    {
+      "from": 150,
+      "to": 165,
+      "spell_id": 7149,
+      "alternative": true
+    },
+    {
+      "from": 165,
+      "to": 175,
+      "spell_id": 6661,
+      "alternative": true
+    },
+    {
+      "from": 175,
+      "to": 185,
+      "spell_id": 10487,
+      "alternative": true
+    },
+    {
+      "from": 235,
+      "to": 240,
+      "spell_id": 19049,
+      "alternative": true
+    },
+    {
+      "from": 240,
+      "to": 265,
+      "spell_id": 1255042,
+      "alternative": true
+    },
+    {
+      "from": 235,
+      "to": 265,
+      "spell_id": 1255048,
+      "alternative": true
+    },
+    {
+      "from": 235,
+      "to": 255,
+      "spell_id": 19049,
+      "alternative": true
+    },
+    {
+      "from": 255,
+      "to": 265,
+      "spell_id": 19071,
+      "alternative": true
+    },
+    {
+      "from": 265,
+      "to": 275,
+      "spell_id": 19082,
+      "alternative": true
+    },
+    {
+      "from": 275,
+      "to": 300,
+      "spell_id": 1255019,
+      "alternative": true
+    },
+    {
+      "from": 265,
+      "to": 270,
+      "spell_id": 19082,
+      "alternative": true
+    },
+    {
+      "from": 270,
+      "to": 300,
+      "spell_id": 1255022,
+      "alternative": true
+    },
+    {
+      "from": 265,
+      "to": 290,
+      "spell_id": 1255026,
+      "alternative": true
+    },
+    {
+      "from": 290,
+      "to": 300,
+      "spell_id": 19082,
+      "alternative": true
+    },
+    {
+      "from": 265,
+      "to": 295,
+      "spell_id": 19082,
+      "alternative": true
+    },
+    {
+      "from": 295,
+      "to": 300,
+      "spell_id": 19092,
+      "alternative": true
+    },
+    {
+      "from": 265,
+      "to": 275,
+      "spell_id": 19071,
+      "alternative": true
+    },
+    {
+      "from": 275,
+      "to": 300,
+      "spell_id": 19082,
+      "alternative": true
+    },
+    {
+      "from": 265,
+      "to": 280,
+      "spell_id": 19082,
+      "alternative": true
+    },
+    {
+      "from": 280,
+      "to": 300,
+      "spell_id": 1255017,
+      "alternative": true
+    }
+  ],
+  "skipped": []
+}

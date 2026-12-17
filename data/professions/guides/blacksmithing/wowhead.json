@@ -1,0 +1,162 @@
+{
+  "game": "wowf",
+  "profession": "Blacksmithing",
+  "guide": "wowhead",
+  "title": "Wowhead: WoW Forever Blacksmithing Leveling Guide 1-300",
+  "url": "https://www.wowhead.com/forever/profession-leveling-guides/blacksmithing",
+  "read": "2026-12-03",
+  "updated": "2026-11-04",
+  "steps": [
+    {
+      "from": 1,
+      "to": 30,
+      "spell_id": 2660
+    },
+    {
+      "from": 30,
+      "to": 65,
+      "spell_id": 3320
+    },
+    {
+      "from": 65,
+      "to": 75,
+      "spell_id": 2661
+    },
+    {
+      "from": 75,
+      "to": 80,
+      "spell_id": 19666
+    },
+    {
+      "from": 80,
+      "to": 90,
+      "spell_id": 2668
+    },
+    {
+      "from": 90,
+      "to": 100,
+      "spell_id": 2666
+    },
+    {
+      "from": 100,
+      "to": 105,
+      "spell_id": 2674
+    },
+    {
+      "from": 105,
+      "to": 110,
+      "spell_id": 2666
+    },
+    {
+      "from": 110,
+      "to": 125,
+      "spell_id": 2668
+    },
+    {
+      "from": 125,
+      "to": 129,
+      "spell_id": 8768
+    },
+    {
+      "from": 129,
+      "to": 140,
+      "spell_id": 9985
+    },
+    {
+      "from": 140,
+      "to": 147,
+      "spell_id": 2672
+    },
+    {
+      "from": 147,
+      "to": 155,
+      "spell_id": 3501
+    },
+    {
+      "from": 155,
+      "to": 165,
+      "spell_id": 3506
+    },
+    {
+      "from": 165,
+      "to": 183,
+      "spell_id": 3501
+    },
+    {
+      "from": 183,
+      "to": 190,
+      "spell_id": 9928
+    },
+    {
+      "from": 190,
+      "to": 200,
+      "spell_id": 7223
+    },
+    {
+      "from": 200,
+      "to": 205,
+      "spell_id": 9928
+    },
+    {
+      "from": 205,
+      "to": 210,
+      "spell_id": 9931
+    },
+    {
+      "from": 210,
+      "to": 215,
+      "spell_id": 9928
+    },
+    {
+      "from": 215,
+      "to": 225,
+      "spell_id": 9959
+    },
+    {
+      "from": 225,
+      "to": 235,
+      "spell_id": 16640
+    },
+    {
+      "from": 235,
+      "to": 240,
+      "spell_id": 9961
+    },
+    {
+      "from": 240,
+      "to": 246,
+      "spell_id": 9968
+    },
+    {
+      "from": 246,
+      "to": 250,
+      "spell_id": 10001
+    },
+    {
+      "from": 250,
+      "to": 257,
+      "spell_id": 19669
+    },
+    {
+      "from": 257,
+      "to": 270,
+      "spell_id": 10013
+    },
+    {
+      "from": 270,
+      "to": 275,
+      "spell_id": 1252365
+    },
+    {
+      "from": 275,
+      "to": 279,
+      "spell_id": 16969
+    },
+    {
+      "from": 279,
+      "to": 300,
+      "spell_id": 1252365
+    }
+  ],
+  "skipped": []
+}

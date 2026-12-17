@@ -1,0 +1,108 @@
+{
+  "game": "wowf",
+  "profession": "First Aid",
+  "guide": "wow-professions",
+  "title": "WoW Forever First Aid Leveling Guide 1-300",
+  "url": "https://www.wow-professions.com/forever/first-aid-leveling-guide",
+  "read": "2026-12-03",
+  "updated": null,
+  "steps": [
+    {
+      "from": 1,
+      "to": 40,
+      "spell_id": 3275
+    },
+    {
+      "from": 40,
+      "to": 75,
+      "spell_id": 3276
+    },
+    {
+      "from": 75,
+      "to": 80,
+      "spell_id": 3276
+    },
+    {
+      "from": 80,
+      "to": 90,
+      "spell_id": 3277
+    },
+    {
+      "from": 90,
+      "to": 115,
+      "spell_id": 3277
+    },
+    {
+      "from": 115,
+      "to": 150,
+      "spell_id": 3278
+    },
+    {
+      "from": 150,
+      "to": 180,
+      "spell_id": 7928
+    },
+    {
+      "from": 180,
+      "to": 210,
+      "spell_id": 7929
+    },
+    {
+      "from": 210,
+      "to": 225,
+      "spell_id": 10840
+    },
+    {
+      "from": 225,
+      "to": 240,
+      "spell_id": 10840
+    },
+    {
+      "from": 240,
+      "to": 260,
+      "spell_id": 10841
+    },
+    {
+      "from": 260,
+      "to": 290,
+      "spell_id": 18629
+    },
+    {
+      "from": 290,
+      "to": 300,
+      "spell_id": 18630
+    },
+    {
+      "from": 1,
+      "to": 75,
+      "spell_id": 1244431,
+      "alternative": true
+    },
+    {
+      "from": 90,
+      "to": 125,
+      "spell_id": 1259342,
+      "alternative": true
+    },
+    {
+      "from": 125,
+      "to": 150,
+      "spell_id": 1244433,
+      "alternative": true
+    },
+    {
+      "from": 275,
+      "to": 300,
+      "spell_id": 1244436,
+      "alternative": true
+    }
+  ],
+  "skipped": [
+    {
+      "name": "Healing Potions tab step (recipe not named in the page text as read)",
+      "from": 80,
+      "to": 90,
+      "reason": "no recipe link could be read for this alternative step"
+    }
+  ]
+}

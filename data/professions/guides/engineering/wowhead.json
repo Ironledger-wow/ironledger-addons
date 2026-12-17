@@ -1,0 +1,117 @@
+{
+  "game": "wowf",
+  "profession": "Engineering",
+  "guide": "wowhead",
+  "title": "Wowhead: WoW Forever Engineering Leveling Guide 1-300",
+  "url": "https://www.wowhead.com/forever/profession-leveling-guides/engineering",
+  "read": "2026-12-03",
+  "updated": "2026-11-03",
+  "steps": [
+    {
+      "from": 1,
+      "to": 30,
+      "spell_id": 3918
+    },
+    {
+      "from": 30,
+      "to": 50,
+      "spell_id": 3922
+    },
+    {
+      "from": 50,
+      "to": 51,
+      "spell_id": 7430
+    },
+    {
+      "from": 51,
+      "to": 75,
+      "spell_id": 3923
+    },
+    {
+      "from": 75,
+      "to": 90,
+      "spell_id": 3929
+    },
+    {
+      "from": 90,
+      "to": 100,
+      "spell_id": 3931
+    },
+    {
+      "from": 100,
+      "to": 105,
+      "spell_id": 3973
+    },
+    {
+      "from": 105,
+      "to": 125,
+      "spell_id": 3938
+    },
+    {
+      "from": 125,
+      "to": 135,
+      "spell_id": 3978
+    },
+    {
+      "from": 135,
+      "to": 150,
+      "spell_id": 3942
+    },
+    {
+      "from": 150,
+      "to": 160,
+      "spell_id": 3953
+    },
+    {
+      "from": 160,
+      "to": 175,
+      "spell_id": 3955
+    },
+    {
+      "from": 175,
+      "to": 194,
+      "spell_id": 12585
+    },
+    {
+      "from": 194,
+      "to": 195,
+      "spell_id": 12590
+    },
+    {
+      "from": 195,
+      "to": 200,
+      "spell_id": 12589
+    },
+    {
+      "from": 200,
+      "to": 215,
+      "spell_id": 12591
+    },
+    {
+      "from": 215,
+      "to": 238,
+      "spell_id": 12599
+    },
+    {
+      "from": 238,
+      "to": 250,
+      "spell_id": 12619
+    },
+    {
+      "from": 250,
+      "to": 260,
+      "spell_id": 19788
+    },
+    {
+      "from": 260,
+      "to": 285,
+      "spell_id": 19791
+    },
+    {
+      "from": 285,
+      "to": 300,
+      "spell_id": 19795
+    }
+  ],
+  "skipped": []
+}
