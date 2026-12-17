@@ -38,7 +38,7 @@ from tests.ironledger_market_mock import (
     stage_item_info,
     stage_replicate_rows,
 )
-from tests.wow_addon_harness import Addon, _ADDON
+from tests.wow_addon_harness import _LOADOUTS_DIR, Addon
 
 LINEN = 2589   # Linen Cloth
 ORE = 2770     # Copper Ore
@@ -214,12 +214,14 @@ def test_register_scan_callback_ignores_a_non_function_argument():
 
 def test_single_path_addon_boot_is_unaffected_by_the_multi_file_addition():
     """[GUARD] ADR 0323 harness addition 1: `Addon(addon_path=<bare Path>)` (every
-    pre-0323 caller) must stay byte-identical. Boots Ironledger_Capture via a
+    pre-0323 caller) must stay byte-identical. Boots a one-file addon via a
     single-element LIST, proving the new normalization path produces the same
-    result as the old bare-Path path."""
-    a_list = Addon(addon_path=[_ADDON])
-    a_bare = Addon(addon_path=_ADDON)
+    result as the old bare-Path path. Ironledger_Loadouts is the one-file addon:
+    Ironledger_Capture.lua needs the libraries its toc lists first (issue #74)."""
+    lone = _LOADOUTS_DIR / "Ironledger_Loadouts.lua"
+    a_list = Addon(addon_path=[lone])
+    a_bare = Addon(addon_path=lone)
     a_list.login()
     a_bare.login()
 
-    assert a_list.db().get("v") == a_bare.db().get("v")
+    assert a_list.loadouts_db() == a_bare.loadouts_db()

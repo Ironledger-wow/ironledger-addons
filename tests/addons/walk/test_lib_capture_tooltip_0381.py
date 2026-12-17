@@ -218,7 +218,9 @@ def test_both_tocs_list_libstub_then_library_before_own_files():
     backslashes; Ironledger_Walk is otherwise unchanged and still depends on Ironledger_Capture."""
     _h, ct = _parse(CT_TOC)
     assert ct[:2] == [TOC_LIBSTUB, TOC_LIB]
-    assert ct[2:4] == ["CurrencyCatalog.lua", "Ironledger_Capture.lua"]   # ADR 0396 catalog first
+    # Issue #74: the character-state library follows the tooltip library.
+    assert ct[2] == "Libs\\LibCharacterState-1.0\\LibCharacterState-1.0.lua"
+    assert ct[3:5] == ["CurrencyCatalog.lua", "Ironledger_Capture.lua"]   # ADR 0396 catalog first
     assert ct.count(TOC_LIBSTUB) == 1 and ct.count(TOC_LIB) == 1
     headers, cw = _parse(CW_TOC)
     assert cw[:2] == [TOC_LIBSTUB, TOC_LIB]

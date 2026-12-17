@@ -6,7 +6,7 @@ committed `Routes.lua` from `data/professions/`.
     render(data_dir) -> the Lua text: one global, `Ironledger_ProfessionsRoutes`, holding `build`
     main(argv=None)  writes addons/Ironledger_Professions/Routes.lua (or `--out`)
 
-A step covers skills `from <= s < to`. Pure Python: the Lua is only parsed, with lupa.
+A step covers skills `from <= s < to`. Pure Python: the Lua is only parsed, with the harness's Lua runtime.
 """
 from __future__ import annotations
 
@@ -16,10 +16,10 @@ import json
 import subprocess
 import sys
 
-import lupa
 import pytest
 
 from tests import REPO_ROOT
+from tests.wow_addon_harness import LuaRuntime
 
 SCRIPT = REPO_ROOT / "scripts" / "render-professions-routes"
 DATA = REPO_ROOT / "data" / "professions"
@@ -218,7 +218,7 @@ def test_nothing_is_a_price(data):
 
 
 def _lua_global(text):
-    rt = lupa.LuaRuntime(unpack_returned_tuples=True)
+    rt = LuaRuntime(unpack_returned_tuples=True)
     rt.execute(text)
     return rt
 
