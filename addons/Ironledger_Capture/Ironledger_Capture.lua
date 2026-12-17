@@ -665,50 +665,36 @@ local QUESTLOG_DEBOUNCE_SEC = 1
 -- skills + bags and leaves the last-known bank/recipes snapshots intact.
 
 -- ── skills (ADR 0031) ───────────────────────────────────────────────────────
--- Walk the skill lines (C_SkillInfo, ADR 0331 D3) and return TWO tables: professions
--- ({ [profession] = { rank=, max=, id=, category= } }) and weapon trainings
--- ({ [weaponType] = { rank=, max= } }, ADR 0169), for the current character.
--- GetSkillLineInfo(index) returns ONE STRUCT, classified by `skillLineCategoryID` --
--- 11 (Professions) and 9 (Secondary Skills) feed ["skills"], 6 (Weapon Skills) feeds
--- ["weapon_skills"], anything else is ignored. Each profession/weapon is listed TWICE (a
--- parent line plus a child whose `parentSkillLineID` names the parent); the child is
--- skipped so the parent's value always wins, regardless of walk order or a differing
--- child rank. Collapsed headers are expanded bottom-up first so every skill is visible;
--- iterating from the end avoids the index shift ExpandSkillHeader causes.
+-- The skill lines are read through LibCharacterState-1.0 (issue #74), which holds the walk
+-- (C_SkillInfo, ADR 0331 D3: collapsed headers expanded bottom-up, each line's child
+-- duplicate skipped, an unset rank/max read as zero) for every first-party addon.
+local CharacterState = LibStub("LibCharacterState-1.0")
+
+-- Return TWO tables from those lines: professions ({ [profession] = { rank=, max=, id=,
+-- category= } }) and weapon trainings ({ [weaponType] = { rank=, max= } }, ADR 0169), for the
+-- current character, classified by `skillLineCategoryID`: 11 (Professions) and 9 (Secondary
+-- Skills) feed ["skills"], 6 (Weapon Skills) feeds ["weapon_skills"].
 --
 -- ADR 0331 D2: when the accessors are absent this returns nil so the caller writes
 -- nothing and the previous snapshot, if any, is left untouched, rather than the {} an
 -- existing-but-empty API would legitimately produce.
 local function snapshotSkills()
-    -- {rank, max}, with an unset rank/max coerced to zero.
-    local function skillRow(rank, max)
-        return { ["rank"] = rank or 0, ["max"] = max or 0 }
-    end
-
     if not capture.ok("skills") then return nil, nil end
-
-    for i = C_SkillInfo.GetNumSkillLines(), 1, -1 do
-        local info = C_SkillInfo.GetSkillLineInfo(i)
-        if info and info.isHeader and info.isCollapsed and C_SkillInfo.ExpandSkillHeader then
-            C_SkillInfo.ExpandSkillHeader(i)
-        end
-    end
+    local lines = CharacterState:SkillLines()
+    if lines == nil then return nil, nil end
 
     local skills = {}
     local weaponSkills = {}
-    for i = 1, C_SkillInfo.GetNumSkillLines() do
-        local info = C_SkillInfo.GetSkillLineInfo(i)
-        if info and not info.isHeader and (info.parentSkillLineID or 0) == 0 then
-            local row = skillRow(info.rank, info.maxRank)
-            if info.skillLineCategoryID == 11 or info.skillLineCategoryID == 9 then
-                -- ADR 0365 D1: the skill-line id rides beside rank/max (no key when nil).
-                row["id"] = info.skillID
-                -- ADR 0373 D1: the client's own category (11 primary, 9 secondary).
-                row["category"] = info.skillLineCategoryID
-                skills[info.name] = row
-            elseif info.skillLineCategoryID == 6 then
-                weaponSkills[info.name] = row
-            end
+    for _, line in ipairs(lines) do
+        local row = { ["rank"] = line.rank, ["max"] = line.max }
+        if line.category == 11 or line.category == 9 then
+            -- ADR 0365 D1: the skill-line id rides beside rank/max (no key when nil).
+            row["id"] = line.id
+            -- ADR 0373 D1: the client's own category (11 primary, 9 secondary).
+            row["category"] = line.category
+            skills[line.name] = row
+        elseif line.category == 6 then
+            weaponSkills[line.name] = row
         end
     end
     return skills, weaponSkills
@@ -731,28 +717,10 @@ end
 -- ADR 0333: containers are read LIVE from the client's own published numbering (bags 0-5
 -- including the profession bag slot, bank 6-14), never from a hardcoded list.
 
--- D2: the live carried set, 0..NUM_TOTAL_EQUIPPED_BAG_SLOTS, read fresh on every call (never
--- cached) so a live client value, or a fresh derivation after /reload, is always reflected.
--- ONE shared set feeds both captureBags and buildConsumableCache.
-local function carriedContainers()
-    local set = {}
-    for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do set[#set + 1] = bag end
-    return set
-end
-
--- D3: the live bank set: every `Enum.BagIndex` entry whose key matches `CharacterBankTab_N`,
--- never -1 (the keyring, D4) and never an `AccountBankTab_N` (the account bank is not
--- offered, D4), sorted ascending so the emitted section never depends on `pairs()` order.
-local function bankContainers()
-    local set = {}
-    for key, bag in pairs(Enum.BagIndex) do
-        if type(key) == "string" and key:match("^CharacterBankTab_%d+$") then
-            set[#set + 1] = bag
-        end
-    end
-    table.sort(set)
-    return set
-end
+-- The carried set (D2: 0..NUM_TOTAL_EQUIPPED_BAG_SLOTS) and the bank set (D3: the
+-- `CharacterBankTab_N` entries of `Enum.BagIndex`, sorted) are read live through
+-- LibCharacterState-1.0 (issue #74). ONE shared carried set feeds both captureBags and
+-- buildConsumableCache.
 
 -- ADR 0332 D1: the ONE answer to "is this value secret", shared by every capture that
 -- reads a possibly-secret value (captureStats, the item-tooltip walk, ADR 0345).
@@ -1019,9 +987,9 @@ end
 -- HEADER each faction sits under. Latest-wins like gear/skills (always readable — no
 -- window). The faction NAME comes straight from the API, so (unlike quests, ADR 0096)
 -- there is no id->name catalog. As with the skills list, collapsed HEADERS hide their
--- child factions from the index walk, so we expand all headers first (mirrors
--- snapshotSkills's ExpandSkillHeader — a benign UI side-effect) and track the running
--- header as each faction's group, read through C_Reputation.GetFactionDataByIndex(index).
+-- child factions from the index walk, so we expand all headers first (mirrors the
+-- skill walk's ExpandSkillHeader in LibCharacterState — a benign UI side-effect) and track
+-- the running header as each faction's group, read through C_Reputation.GetFactionDataByIndex(index).
 -- The whole walk is pcall-guarded at the call site, so an API a given patch lacks degrades
 -- to "no rep captured" rather than erroring (ADR 0096 drift lesson).
 
@@ -1187,130 +1155,6 @@ local function entry()
     return c
 end
 
--- ── Read API for other first-party addons (ADR 0639 D1/D4) ───────────────────
--- `Ironledger_Capture` is a global, read-only table: another addon (Ironledger_Professions) asks through
--- it and never reads `Ironledger_CaptureDB` itself. Neither call writes anything.
-Ironledger_Capture = Ironledger_Capture or {}
-
-local function isPositiveInteger(n)
-    return type(n) == "number" and n == math.floor(n) and n > 0
-end
-
--- Every captured character table on the logged-in character's realm id and faction, in no order.
-local function sameScopeCharacters()
-    local out = {}
-    local chars = Ironledger_CaptureDB and Ironledger_CaptureDB["chars"]
-    if type(chars) ~= "table" then return out end
-    local realmId = (realmIdentity())
-    local faction = UnitFactionGroup("player")
-    for _, c in pairs(chars) do
-        if type(c) == "table" and c["realmId"] == realmId and c["faction"] == faction then
-            out[#out + 1] = c
-        end
-    end
-    return out
-end
-
--- GetHolders(itemId, exclude) -> array of { name =, qty = }: every character on the logged-in
--- character's realm id and faction (the dashboard's `item_holders` scope) whose name is not a key
--- of the `exclude` set and who holds the item in bags or bank (summed, qty > 0), most first then
--- by name. Always a fresh table, empty for no holder or a nil / non-number / non-positive id.
--- The logged-in character's entry is its latest bag capture (retaken on every bag change).
-function Ironledger_Capture.GetHolders(itemId, exclude)
-    local out = {}
-    if not isPositiveInteger(itemId) then return out end
-    local me = unitName("player")
-    for _, c in ipairs(sameScopeCharacters()) do
-        if c["name"] == me or not (exclude and exclude[c["name"]]) then
-            local qty = 0
-            for _, section in ipairs({ "bags", "bank" }) do
-                local items = type(c[section]) == "table" and c[section]["items"]
-                if type(items) == "table" then qty = qty + (tonumber(items[itemId]) or 0) end
-            end
-            if qty > 0 then out[#out + 1] = { name = c["name"], qty = qty } end
-        end
-    end
-    table.sort(out, function(a, b)
-        if a.qty ~= b.qty then return a.qty > b.qty end
-        return a.name < b.name
-    end)
-    return out
-end
-
--- GetSkill(skillLineId) -> the character's rank in the profession skill line with that id, or
--- nil when it has none. Answered from `snapshotSkills()`'s rows (their `id` is the client's
--- `skillID`, ADR 0365 D1), matched on the id and never on the name.
-function Ironledger_Capture.GetSkill(skillLineId)
-    local skills = snapshotSkills()
-    if type(skills) ~= "table" then return nil end
-    for _, row in pairs(skills) do
-        if row["id"] ~= nil and row["id"] == skillLineId then return row["rank"] end
-    end
-    return nil
-end
-
--- AnyHasSkill(skillLineId, exclude) -> true when a character of the logged-in realm id and faction
--- not named in the `exclude` set has a captured skills row with that `id` (rank irrelevant). The
--- logged-in character is read live and never excluded. Junk ids and junk rows answer false.
-function Ironledger_Capture.AnyHasSkill(skillLineId, exclude)
-    if not isPositiveInteger(skillLineId) then return false end
-    if Ironledger_Capture.GetSkill(skillLineId) ~= nil then return true end
-    local me = unitName("player")
-    for _, c in ipairs(sameScopeCharacters()) do
-        if c["name"] ~= me and not (exclude and exclude[c["name"]])
-           and type(c["skills"]) == "table" then
-            for _, row in pairs(c["skills"]) do
-                if type(row) == "table" and row["id"] == skillLineId then return true end
-            end
-        end
-    end
-    return false
-end
-
--- GetCrafters(skillLineId, spellId, productId, exclude) -> array of { name =, rank =, known = }
--- (ADR 0682 D5): every character of the logged-in realm id and faction, other than the logged-in
--- one and not named in the `exclude` set, with a captured skills row whose `id` is the line (a
--- skill-line id, never a name). `known` is true when its captured `recipes` hold the spell id or
--- the product id (a nil or non-positive one is not looked for) in a section whose `professionID`
--- is the line. Sorted by name; always a fresh table, empty for a non-positive-integer line. Reads
--- only, never writes.
-function Ironledger_Capture.GetCrafters(skillLineId, spellId, productId, exclude)
-    local out = {}
-    if not isPositiveInteger(skillLineId) then return out end
-    local me = unitName("player")
-    for _, c in ipairs(sameScopeCharacters()) do
-        if c["name"] ~= me and not (exclude and exclude[c["name"]])
-           and type(c["skills"]) == "table" then
-            local rank
-            for _, row in pairs(c["skills"]) do
-                if type(row) == "table" and row["id"] == skillLineId then rank = row["rank"]; break end
-            end
-            if rank ~= nil then
-                local known = false
-                if type(c["recipes"]) == "table" then
-                    for _, section in pairs(c["recipes"]) do
-                        if type(section) == "table" and section["professionID"] == skillLineId
-                           and type(section["known"]) == "table" then
-                            for _, r in ipairs(section["known"]) do
-                                if type(r) == "table"
-                                   and ((isPositiveInteger(spellId) and r["spell"] == spellId)
-                                        or (isPositiveInteger(productId) and r["item"] == productId)) then
-                                    known = true
-                                    break
-                                end
-                            end
-                        end
-                        if known then break end
-                    end
-                end
-                out[#out + 1] = { name = c["name"], rank = rank, known = known }
-            end
-        end
-    end
-    table.sort(out, function(a, b) return a.name < b.name end)
-    return out
-end
-
 local function captureSkills()
     local skills, weaponSkills = snapshotSkills()
     -- ADR 0331 D2: neither skill API is present (or has become unavailable
@@ -1402,7 +1246,7 @@ do
 end
 
 local function captureBags()
-    local items, containers = snapshotContainers(carriedContainers())
+    local items, containers = snapshotContainers(CharacterState:CarriedContainers())
     entry()["bags"] = { ["ts"] = time(), ["items"] = items, ["containers"] = containers }
 end
 
@@ -1411,7 +1255,7 @@ end
 local bankOpen = false
 local function captureBank()
     if not bankOpen then return end
-    local items, containers = snapshotContainers(bankContainers())
+    local items, containers = snapshotContainers(CharacterState:BankContainers())
     entry()["bank"] = { ["ts"] = time(), ["items"] = items, ["containers"] = containers }
 end
 
@@ -1863,7 +1707,7 @@ ns.walkCarried = function(visit)
         or not C_Container.GetContainerItemInfo then
         return
     end
-    for _, bag in ipairs(carriedContainers()) do
+    for _, bag in ipairs(CharacterState:CarriedContainers()) do
         local size = C_Container.GetContainerNumSlots(bag)
         if size and size > 0 then
             for slot = 1, size do
@@ -5801,7 +5645,7 @@ do
     ns.snapshotReputation = snapshotReputation
     ns.isSecret = isSecretValue
     ns.itemIdFromLink = itemIdFromLink
-    ns.carriedContainers = carriedContainers   -- ADR 0391 R13: the walked bags, never the bank
+    ns.carriedContainers = function() return CharacterState:CarriedContainers() end   -- ADR 0391 R13: the walked bags, never the bank
     ns.captureOk = capture.ok   -- ADR 0393: a separate file asks the facet table, never names accessors
     -- ADR 0375 D4, shared with ADR 0356: the ONE trait-node read, published here so either
     -- ADR reuses the other's implementation rather than a second copy. Walks

@@ -1,0 +1,124 @@
+{
+  "game": "wowf",
+  "profession": "Enchanting",
+  "guide": "wowhead",
+  "title": "Wowhead: WoW Forever Enchanting Leveling Guide 1-300",
+  "url": "https://www.wowhead.com/forever/profession-leveling-guides/enchanting",
+  "read": "2026-12-03",
+  "updated": "2026-11-03",
+  "steps": [
+    {
+      "from": 1,
+      "to": 2,
+      "spell_id": 7421
+    },
+    {
+      "from": 20,
+      "to": 79,
+      "spell_id": 14293
+    },
+    {
+      "from": 79,
+      "to": 90,
+      "spell_id": 7426
+    },
+    {
+      "from": 90,
+      "to": 100,
+      "spell_id": 7457
+    },
+    {
+      "from": 100,
+      "to": 101,
+      "spell_id": 7795
+    },
+    {
+      "from": 101,
+      "to": 110,
+      "spell_id": 14807
+    },
+    {
+      "from": 110,
+      "to": 135,
+      "spell_id": 13419
+    },
+    {
+      "from": 135,
+      "to": 155,
+      "spell_id": 13501
+    },
+    {
+      "from": 155,
+      "to": 156,
+      "spell_id": 13628
+    },
+    {
+      "from": 156,
+      "to": 185,
+      "spell_id": 13536
+    },
+    {
+      "from": 185,
+      "to": 200,
+      "spell_id": 13661
+    },
+    {
+      "from": 200,
+      "to": 201,
+      "spell_id": 13702
+    },
+    {
+      "from": 201,
+      "to": 220,
+      "spell_id": 13661
+    },
+    {
+      "from": 220,
+      "to": 225,
+      "spell_id": 13746
+    },
+    {
+      "from": 225,
+      "to": 230,
+      "spell_id": 13815
+    },
+    {
+      "from": 230,
+      "to": 235,
+      "spell_id": 13836
+    },
+    {
+      "from": 235,
+      "to": 250,
+      "spell_id": 13858
+    },
+    {
+      "from": 250,
+      "to": 265,
+      "spell_id": 25127
+    },
+    {
+      "from": 265,
+      "to": 294,
+      "spell_id": 20017
+    },
+    {
+      "from": 294,
+      "to": 295,
+      "spell_id": 20051
+    },
+    {
+      "from": 295,
+      "to": 300,
+      "spell_id": 20015
+    }
+  ],
+  "skipped": [
+    {
+      "name": "Disenchant Uncommon (green) or better items",
+      "from": 2,
+      "to": 20,
+      "reason": "not a recipe: the step is disenchanting, with no spell link"
+    }
+  ]
+}

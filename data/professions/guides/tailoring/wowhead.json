@@ -1,0 +1,142 @@
+{
+  "game": "wowf",
+  "profession": "Tailoring",
+  "guide": "wowhead",
+  "title": "Wowhead: WoW Forever Tailoring Leveling Guide 1-300",
+  "url": "https://www.wowhead.com/forever/profession-leveling-guides/tailoring",
+  "read": "2026-12-03",
+  "updated": "2026-11-04",
+  "steps": [
+    {
+      "from": 1,
+      "to": 43,
+      "spell_id": 2963
+    },
+    {
+      "from": 43,
+      "to": 45,
+      "spell_id": 2385
+    },
+    {
+      "from": 45,
+      "to": 70,
+      "spell_id": 8776
+    },
+    {
+      "from": 70,
+      "to": 75,
+      "spell_id": 2397
+    },
+    {
+      "from": 75,
+      "to": 81,
+      "spell_id": 2964
+    },
+    {
+      "from": 81,
+      "to": 100,
+      "spell_id": 2402
+    },
+    {
+      "from": 100,
+      "to": 110,
+      "spell_id": 3839
+    },
+    {
+      "from": 110,
+      "to": 125,
+      "spell_id": 3848
+    },
+    {
+      "from": 125,
+      "to": 132,
+      "spell_id": 8760
+    },
+    {
+      "from": 132,
+      "to": 139,
+      "spell_id": 6690
+    },
+    {
+      "from": 139,
+      "to": 140,
+      "spell_id": 3871
+    },
+    {
+      "from": 140,
+      "to": 149,
+      "spell_id": 3865
+    },
+    {
+      "from": 149,
+      "to": 160,
+      "spell_id": 8764
+    },
+    {
+      "from": 160,
+      "to": 170,
+      "spell_id": 8770
+    },
+    {
+      "from": 170,
+      "to": 180,
+      "spell_id": 12048
+    },
+    {
+      "from": 180,
+      "to": 190,
+      "spell_id": 12061
+    },
+    {
+      "from": 190,
+      "to": 205,
+      "spell_id": 12053
+    },
+    {
+      "from": 205,
+      "to": 214,
+      "spell_id": 18401
+    },
+    {
+      "from": 214,
+      "to": 234,
+      "spell_id": 18402
+    },
+    {
+      "from": 234,
+      "to": 250,
+      "spell_id": 18409
+    },
+    {
+      "from": 250,
+      "to": 260,
+      "spell_id": 18423
+    },
+    {
+      "from": 260,
+      "to": 280,
+      "spell_id": 1257487
+    },
+    {
+      "from": 280,
+      "to": 285,
+      "spell_id": 23662
+    },
+    {
+      "from": 285,
+      "to": 292,
+      "spell_id": 1297120
+    },
+    {
+      "from": 292,
+      "to": 299,
+      "spell_id": 1297121
+    },
+    {
+      "from": 299,
+      "to": 300,
+      "spell_id": 1297122
+    }
+  ],
+  "skipped": []
+}

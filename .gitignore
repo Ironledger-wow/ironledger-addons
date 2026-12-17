@@ -2,9 +2,6 @@
 # .claude/artifacts/scratch/ and its screenshots in .claude/artifacts/screenshots/, never committed.
 .claude/artifacts/
 
-# The file the ingest writes into an installed addon (Ironledger ADR 0376 D6, PLAT-0014 D1), never tracked.
-addons/Ironledger_Professions/RouteData.lua
-
 # What `ironledger-addons build` writes (PLAT-0012 D4), never tracked.
 build/
 dist/

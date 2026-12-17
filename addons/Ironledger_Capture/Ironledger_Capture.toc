@@ -6,6 +6,7 @@
 
 Libs\LibStub\LibStub.lua
 Libs\LibCaptureTooltip-1.0\LibCaptureTooltip-1.0.lua
+Libs\LibCharacterState-1.0\LibCharacterState-1.0.lua
 CurrencyCatalog.lua
 Ironledger_Capture.lua
 Photo.lua

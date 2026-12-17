@@ -1,0 +1,82 @@
+{
+  "game": "wowf",
+  "profession": "Alchemy",
+  "guide": "wowhead",
+  "title": "Wowhead: WoW Forever Alchemy Leveling Guide 1-300",
+  "url": "https://www.wowhead.com/forever/profession-leveling-guides/alchemy",
+  "read": "2026-12-03",
+  "updated": "2026-11-03",
+  "steps": [
+    {
+      "from": 1,
+      "to": 12,
+      "spell_id": 1245250
+    },
+    {
+      "from": 12,
+      "to": 55,
+      "spell_id": 7183
+    },
+    {
+      "from": 55,
+      "to": 65,
+      "spell_id": 2331
+    },
+    {
+      "from": 65,
+      "to": 90,
+      "spell_id": 2334
+    },
+    {
+      "from": 90,
+      "to": 120,
+      "spell_id": 3171
+    },
+    {
+      "from": 120,
+      "to": 160,
+      "spell_id": 3173
+    },
+    {
+      "from": 160,
+      "to": 195,
+      "spell_id": 3452
+    },
+    {
+      "from": 195,
+      "to": 205,
+      "spell_id": 11449
+    },
+    {
+      "from": 205,
+      "to": 225,
+      "spell_id": 11448
+    },
+    {
+      "from": 225,
+      "to": 226,
+      "spell_id": 11459
+    },
+    {
+      "from": 226,
+      "to": 240,
+      "spell_id": 11448
+    },
+    {
+      "from": 240,
+      "to": 260,
+      "spell_id": 11460
+    },
+    {
+      "from": 260,
+      "to": 270,
+      "spell_id": 17553
+    },
+    {
+      "from": 270,
+      "to": 300,
+      "spell_id": 1231583
+    }
+  ],
+  "skipped": []
+}

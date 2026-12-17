@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Render Ironledger_Professions' `Routes.lua` from `data/professions/` (ADR 0010 D1, D2).
+
+The sources are the guide snapshots (`guides/<profession>/<guide>.json`) and `recipes.json`, which
+`ironledger` exports. Each profession's route is its wow-professions guide's main steps, in guide
+order; a skill range only alternatives cover takes the first alternative listed for it. A step's
+alternatives are wow-professions' own alternatives that overlap it, then wowhead's steps that
+overlap it, each spell once and at most five. A step covers skills `from <= s < to`.
+
+The text is deterministic and uses Python's standard library only. A spec fails when the committed
+file differs from a fresh render, so run this whenever a guide or `recipes.json` changes:
+
+    scripts/dev python scripts/render-professions-routes
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA = ROOT / "data" / "professions"
+ROUTES = ROOT / "addons" / "Ironledger_Professions" / "Routes.lua"
+MAIN_GUIDE = "wow-professions"
+OTHER_GUIDE = "wowhead"
+ALTERNATIVES_SHOWN = 5
+SPELL_KEYS = ("name", "product_id", "product_qty", "trivial_low", "trivial_high", "reagents",
+              "teachers", "trainer")
+ITEM_KEYS = ("name", "quality")
+
+
+def _guides(data_dir: Path) -> dict[str, dict[str, list[dict]]]:
+    """`{profession: {guide name: steps}}` for every snapshot under `guides/`."""
+    out: dict[str, dict[str, list[dict]]] = {}
+    for path in sorted((data_dir / "guides").glob("*/*.json")):
+        guide = json.loads(path.read_text(encoding="utf-8"))
+        out.setdefault(guide["profession"], {})[guide["guide"]] = guide.get("steps", [])
+    return out
+
+
+def _overlaps(a: dict, frm: int, to: int) -> bool:
+    return a["from"] < to and frm < a["to"]
+
+
+def _route(guides: dict[str, list[dict]]) -> list[dict]:
+    """The route's steps (D1): the main guide's main steps, each gap filled by the first listed
+    alternative covering its start, with each step's alternatives."""
+    main_guide = guides.get(MAIN_GUIDE, [])
+    mains = [st for st in main_guide if not st.get("alternative")]
+    alts = [st for st in main_guide if st.get("alternative")]
+    others = guides.get(OTHER_GUIDE, [])
+    spans: list[tuple[int, int, int]] = []
+    cur = mains[0]["from"] if mains else 1
+    for st in mains:
+        if st["from"] > cur:
+            fill = next((a for a in alts if a["from"] <= cur < a["to"]), None)
+            if fill is not None:
+                spans.append((int(fill["spell_id"]), cur, st["from"]))
+        spans.append((int(st["spell_id"]), st["from"], st["to"]))
+        cur = max(cur, st["to"])
+    steps = []
+    for spell_id, frm, to in spans:
+        shown: list[int] = []
+        for cand in [a for a in alts if _overlaps(a, frm, to)] + \
+                    [o for o in others if _overlaps(o, frm, to)]:
+            sid = int(cand["spell_id"])
+            if sid != spell_id and sid not in shown:
+                shown.append(sid)
+        steps.append({"spell_id": spell_id, "from": frm, "to": to,
+                      "alternatives": shown[:ALTERNATIVES_SHOWN]})
+    return steps
+
+
+def build(data_dir: Path) -> dict:
+    """`{"game", "professions": {name: {"skill_line_id", "steps"}}, "spells": {id: facts},
+    "items": {id: facts}}`: only the spells a route names and the items those spells name. An
+    unknown fact is an absent key. Nothing in it is a price."""
+    recipes = json.loads((data_dir / "recipes.json").read_text(encoding="utf-8"))
+    lines = recipes.get("professions", {})
+    facts = {int(k): v for k, v in recipes.get("spells", {}).items()}
+    item_facts = {int(k): v for k, v in recipes.get("items", {}).items()}
+    professions: dict[str, dict] = {}
+    used: set[int] = set()
+    for name, guides in sorted(_guides(data_dir).items()):
+        steps = _route(guides)
+        prof: dict = {"steps": steps}
+        if name in lines:
+            prof["skill_line_id"] = int(lines[name])
+        professions[name] = prof
+        for st in steps:
+            used.add(st["spell_id"])
+            used.update(st["alternatives"])
+    spells: dict[int, dict] = {}
+    item_ids: set[int] = set()
+    for spell_id in sorted(used):
+        f = facts.get(spell_id)
+        if f is None:
+            continue
+        spells[spell_id] = {k: f[k] for k in SPELL_KEYS if k in f}
+        item_ids.update(r["item_id"] for r in f.get("reagents", []))
+        item_ids.update(f.get("teachers", []))
+        if "product_id" in f:
+            item_ids.add(f["product_id"])
+    items = {i: {k: item_facts[i][k] for k in ITEM_KEYS if k in item_facts[i]}
+             for i in sorted(item_ids) if i in item_facts}
+    return {"game": recipes.get("game"), "professions": professions, "spells": spells,
+            "items": items}
+
+
+def _lua_string(s: str) -> str:
+    out = []
+    for ch in s:
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == '"':
+            out.append('\\"')
+        elif ch == "\n":
+            out.append("\\n")
+        elif ord(ch) < 32 or ord(ch) == 127:
+            out.append("\\%03d" % ord(ch))
+        else:
+            out.append(ch)
+    return '"' + "".join(out) + '"'
+
+
+def _lua(v, indent: int) -> str:
+    pad = "    " * indent
+    inner = "    " * (indent + 1)
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, str):
+        return _lua_string(v)
+    if isinstance(v, list):
+        if all(isinstance(x, int) for x in v):
+            return "{ " + ", ".join(str(x) for x in v) + " }" if v else "{}"
+        if not v:
+            return "{}"
+        return "{\n" + "".join(f"{inner}{_lua(x, indent + 1)},\n" for x in v) + pad + "}"
+    if isinstance(v, dict):
+        if not v:
+            return "{}"
+        parts = []
+        for k, x in v.items():
+            if isinstance(k, int):
+                key = f"[{k}]"
+            elif k.isidentifier():
+                key = k
+            else:
+                key = f"[{_lua_string(k)}]"
+            parts.append(f"{inner}{key} = {_lua(x, indent + 1)},\n")
+        return "{\n" + "".join(parts) + pad + "}"
+    raise TypeError(f"cannot render {type(v).__name__}")
+
+
+def render(data_dir: Path = DATA) -> str:
+    """The text of `Routes.lua`: one global, `Ironledger_ProfessionsRoutes`, holding `build`."""
+    return ("-- Generated by scripts/render-professions-routes from data/professions/. Do not edit.\n"
+            "Ironledger_ProfessionsRoutes = " + _lua(build(Path(data_dir)), 0) + "\n")
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Render Ironledger_Professions' Routes.lua.")
+    parser.add_argument("--data", type=Path, default=DATA, help="the data/professions folder")
+    parser.add_argument("--out", type=Path, default=ROUTES, help="where to write Routes.lua")
+    args = parser.parse_args(argv)
+    args.out.write_text(render(args.data), encoding="utf-8")
+    print(f"render-professions-routes: wrote {args.out}")
+
+
+if __name__ == "__main__":
+    main()

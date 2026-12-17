@@ -1,0 +1,123 @@
+{
+  "game": "wowf",
+  "profession": "Alchemy",
+  "guide": "wow-professions",
+  "title": "WoW Forever Alchemy Leveling Guide 1-300",
+  "url": "https://www.wow-professions.com/forever/alchemy-leveling-guide",
+  "read": "2026-12-03",
+  "updated": null,
+  "steps": [
+    {
+      "from": 1,
+      "to": 11,
+      "spell_id": 1245250
+    },
+    {
+      "from": 11,
+      "to": 56,
+      "spell_id": 7183
+    },
+    {
+      "from": 56,
+      "to": 70,
+      "spell_id": 2331
+    },
+    {
+      "from": 70,
+      "to": 90,
+      "spell_id": 2334
+    },
+    {
+      "from": 90,
+      "to": 120,
+      "spell_id": 3171
+    },
+    {
+      "from": 120,
+      "to": 130,
+      "spell_id": 3173
+    },
+    {
+      "from": 130,
+      "to": 150,
+      "spell_id": 7837
+    },
+    {
+      "from": 150,
+      "to": 166,
+      "spell_id": 7845
+    },
+    {
+      "from": 166,
+      "to": 195,
+      "spell_id": 3452
+    },
+    {
+      "from": 195,
+      "to": 225,
+      "spell_id": 7259
+    },
+    {
+      "from": 225,
+      "to": 235,
+      "spell_id": 7259
+    },
+    {
+      "from": 235,
+      "to": 250,
+      "spell_id": 11465
+    },
+    {
+      "from": 250,
+      "to": 260,
+      "spell_id": 17551
+    },
+    {
+      "from": 260,
+      "to": 265,
+      "spell_id": 11465
+    },
+    {
+      "from": 265,
+      "to": 300,
+      "spell_id": 17554
+    },
+    {
+      "from": 70,
+      "to": 90,
+      "spell_id": 6617,
+      "alternative": true
+    },
+    {
+      "from": 225,
+      "to": 235,
+      "spell_id": 11459,
+      "alternative": true
+    },
+    {
+      "from": 225,
+      "to": 240,
+      "spell_id": 11479,
+      "alternative": true
+    },
+    {
+      "from": 225,
+      "to": 240,
+      "spell_id": 11480,
+      "alternative": true
+    },
+    {
+      "from": 250,
+      "to": 265,
+      "spell_id": 11465,
+      "alternative": true
+    },
+    {
+      "from": 265,
+      "to": 300,
+      "spell_id": 17553,
+      "alternative": true
+    }
+  ],
+  "skipped": []
+}

@@ -64,13 +64,6 @@ def toc_entry_path(addon_folder: Path, entry: str) -> Path:
     return addon_folder.joinpath(*entry.split("\\"))
 
 
-# The toc entries the ingest writes into an installed addon and git ignores (absent on a fresh
-# clone), by addon folder: Ironledger_Professions's route data (ADR 0639). PLAT-0014 D1.
-# Ironledger_Walk's host steps are gone (#72, PLAT-0023 D4.1).
-GENERATED_TOC_ENTRIES = {
-    "Ironledger_Professions": "RouteData.lua",
-}
-
 # Ironledger_Capture's currency catalog (ADR 0396): generated from the game client and committed
 # (PLAT-0014 D2). A spec stages its global through `currency_catalog=`, so the boot skips it.
 CURRENCY_CATALOG = "CurrencyCatalog.lua"
@@ -143,32 +136,31 @@ def probekit_files_from_toc() -> list[Path]:
     return out
 
 
-_IRONLEDGER_MARKET_DIR = Path(__file__).resolve().parent.parent / "addons" / "Ironledger_Market"
 _IRONLEDGER_PROFESSIONS_DIR = Path(__file__).resolve().parent.parent / "addons" / "Ironledger_Professions"
 _IRONLEDGER_PROFESSIONS_TOC = _IRONLEDGER_PROFESSIONS_DIR / "Ironledger_Professions.toc"
 
 
-def ironledger_professions_files_from_toc() -> list[Path]:
-    """The Ironledger_Professions `.lua` files its toc lists, in toc order (ADR 0639 H1), as paths.
-    `RouteData.lua` is skipped: it is generated from the database and gitignored (absent on a
-    fresh clone), so a boot stages it through `route_data=` / `load_route_data`. A missing toc
-    is NOT papered over (same posture as `ironledger_walk_files_from_toc`): reading it raises, so a
-    spec booting `ironledger_professions=True` reds on the missing addon."""
+# Ironledger_Professions's committed route data (this repository's ADR 0010 D2): a spec may stage
+# its own `Ironledger_ProfessionsRoutes` through `routes=`, so the boot then skips this file.
+PROFESSIONS_ROUTES = "Routes.lua"
+
+
+def ironledger_professions_files_from_toc(include_routes: bool = True) -> list[Path]:
+    """The Ironledger_Professions `.lua` files its toc lists, in toc order, as paths (this
+    repository's ADR 0010: the addon stands alone, so its toc is all a boot needs).
+    `include_routes=False` skips `Routes.lua`, for a boot that stages the routes through
+    `routes=`. A missing toc is NOT papered over (same posture as
+    `ironledger_walk_files_from_toc`): reading it raises, so a spec booting
+    `ironledger_professions=True` reds on the missing addon."""
     out = []
     for line in _IRONLEDGER_PROFESSIONS_TOC.read_text().splitlines():
         line = line.strip()
         if not line or line.startswith("#") or not line.endswith(".lua"):
             continue
-        if line == GENERATED_TOC_ENTRIES["Ironledger_Professions"]:
+        if line == PROFESSIONS_ROUTES and not include_routes:
             continue
         out.append(toc_entry_path(_IRONLEDGER_PROFESSIONS_DIR, line))
     return out
-
-
-def ironledger_market_foundation_file() -> Path:
-    """`Ironledger_Market.lua`, the foundation alone (ADR 0639 H1: Ironledger_Professions reads only its
-    API, so the AuctionFlipper feature module is not booted beside it)."""
-    return _IRONLEDGER_MARKET_DIR / "Ironledger_Market.lua"
 
 
 # Single source of truth for the addon schema version. The addon's `SCHEMA_VERSION`
@@ -6136,19 +6128,19 @@ class Addon:
                  loadouts: bool = False, loadouts_only: bool = False,
                  probekit_only: bool = False,
                  pre_lua: str | None = None,
-                 ironledger_professions: bool = False, route_data: str | None = None):
+                 ironledger_professions: bool = False, routes: str | None = None):
         """`pre_lua` (ADR 0613 harness addition): Lua source executed in the fresh runtime
         right before the addon files run (after the client profile is applied), for
         stand-ins the real client has loaded before any addon file runs (`Mixin`,
         `CreateFromMixins`, the Blizzard frame templates and `AuctionHouseFrame`). Defaults
         to `None`, so every earlier caller is byte-for-byte unaffected.
 
-        `ironledger_professions` / `route_data` (ADR 0639 H1/H2 harness additions): boot, in ONE
-        runtime, Ironledger_Capture's toc files, the Ironledger_Market foundation and Ironledger_Professions's
-        toc files (`RouteData.lua` skipped as generated), each addon's files called with its own
-        addon-name varargs and its own addon table. `route_data` is the generated `RouteData.lua`
-        text, executed before any addon file (the real toc order); see also `load_route_data`.
-        Both default off, so every other boot is byte-for-byte unaffected.
+        `ironledger_professions` / `routes` (this repository's ADR 0010 harness additions): boot
+        Ironledger_Professions's own toc files ALONE (no Ironledger_Market, no Ironledger_Capture:
+        the addon stands alone), called with its own addon name and table. `routes` is Lua
+        source that defines `Ironledger_ProfessionsRoutes`, executed before the addon's files in
+        place of the committed `Routes.lua` (see `load_routes`); without it the committed file is
+        booted. Both default off, so every other boot is byte-for-byte unaffected.
 
         `probekit_only` (ADR 0710 harness addition): boot ONLY Ironledger_ProbeKit's toc files, called with
         the addon name "Ironledger_ProbeKit" and their own shared addon table (the `Ironledger_Loadouts` pattern), so
@@ -6323,15 +6315,12 @@ class Addon:
             )
         self._start_walk_on_login = start_walk
         self._ironledger_professions = ironledger_professions
-        if route_data is not None:
-            self.load_route_data(route_data)
+        if routes is not None:
+            self.load_routes(routes)
         if addon_path is not None:
             self._addon_path = addon_path
         elif ironledger_professions:
-            self._addon_path = (_toc_addon_files()
-                                + (ironledger_walk_files_from_toc() if ironledger_walk else [])
-                                + [ironledger_market_foundation_file()]
-                                + ironledger_professions_files_from_toc())
+            self._addon_path = ironledger_professions_files_from_toc(include_routes=routes is None)
         elif probekit_only:
             self._addon_path = probekit_files_from_toc()
         elif loadouts_only:
@@ -6399,14 +6388,14 @@ class Addon:
         merged["Ironledger_WalkDB"] = db
         return merged
 
-    # ADR 0639 harness additions ---------------------------------------------------------
-    def load_route_data(self, text: str) -> None:
-        """Execute generated `RouteData.lua` text (H2), defining the global
-        `Ironledger_ProfessionsData`. Call before Ironledger_Professions reads it: pass `route_data=` to the
-        boot for a read at file-load or login time; calling this later serves a read at compute
-        time. The global survives `reload()`, like data a client re-reads from disk unchanged."""
+    # this repository's ADR 0010 harness addition ---------------------------------------------
+    def load_routes(self, text: str) -> None:
+        """Execute Lua source defining `Ironledger_ProfessionsRoutes`, in place of the committed
+        `Routes.lua`. Pass `routes=` to the boot for a read at file-load or login time; calling
+        this later replaces the routes a later compute reads. The global survives `reload()`,
+        like a data file the client re-reads from disk unchanged."""
         run = self.lua.eval(
-            "function(src) local f = assert((loadstring or load)(src, '=RouteData')) "
+            "function(src) local f = assert((loadstring or load)(src, '=Routes')) "
             "return f('Ironledger_Professions', {}) end")
         run(text)
 
@@ -6449,13 +6438,11 @@ class Addon:
             "return f('Ironledger_Loadouts', ns) end")
         self._ns = self.lua.table()
         self._ns_loadouts = self.lua.table()   # ADR 0417: Ironledger_Loadouts gets its own addon table
-        # ADR 0639 H1: a ironledger_professions boot gives Ironledger_Market and Ironledger_Professions their own
-        # addon name and table too; every other boot keeps one shared Ironledger_Capture identity.
+        # ADR 0010: a ironledger_professions boot gives Ironledger_Professions its own addon name and
+        # table; every other boot keeps one shared Ironledger_Capture identity.
         separate = {}
         if getattr(self, "_ironledger_professions", False):
-            for d, nm in ((_IRONLEDGER_MARKET_DIR, "Ironledger_Market"),
-                          (_IRONLEDGER_PROFESSIONS_DIR, "Ironledger_Professions")):
-                separate[d] = (nm, self.lua.table())
+            separate[_IRONLEDGER_PROFESSIONS_DIR] = ("Ironledger_Professions", self.lua.table())
         self._ns_probekit = self.lua.table()   # ADR 0710: Ironledger_ProbeKit gets its own addon table
         run_named = self.lua.eval(
             "function(src, name, ns) local f = assert((loadstring or load)(src, '=addon')) "
@@ -12460,7 +12447,7 @@ def load_addon(player_guid: str = f"Player-{DEFAULT_REALM_ID}-0000A", player_nam
                loadouts: bool = False, loadouts_only: bool = False,
                probekit_only: bool = False,
                cvars: dict | None = None,
-               ironledger_professions: bool = False, route_data: str | None = None) -> Addon:
+               ironledger_professions: bool = False, routes: str | None = None) -> Addon:
     """Boot the addon with a player unit already present (the minimum every capture path
     needs: `entry()` reads realm/name/class to key the SavedVariables row). Pass
     ``absent_api=("C_Timer",)`` to model a client build lacking ``C_Timer``
@@ -12482,7 +12469,7 @@ def load_addon(player_guid: str = f"Player-{DEFAULT_REALM_ID}-0000A", player_nam
               ironledger_walk_only=ironledger_walk_only, defer_addon_loaded=defer_addon_loaded,
               currency_catalog=currency_catalog, loadouts=loadouts,
               loadouts_only=loadouts_only, probekit_only=probekit_only, cvars=cvars,
-              ironledger_professions=ironledger_professions, route_data=route_data)
+              ironledger_professions=ironledger_professions, routes=routes)
     a.g.MOCK_SET_REALM(realm)   # wire the advertised realm kwarg to GetRealmName()
     a.add_unit("player", player_guid, player_name, player_class, player_level, player_race,
                player_surname, sex=player_sex, race_id=player_race_id)

@@ -1,0 +1,42 @@
+{
+  "game": "wowf",
+  "profession": "Cooking",
+  "guide": "wowhead",
+  "title": "Wowhead: WoW Forever Cooking Leveling Guide 1-300",
+  "url": "https://www.wowhead.com/forever/profession-leveling-guides/cooking",
+  "read": "2026-12-03",
+  "updated": "2026-11-03",
+  "steps": [
+    {
+      "from": 1,
+      "to": 50,
+      "spell_id": 7751
+    },
+    {
+      "from": 50,
+      "to": 100,
+      "spell_id": 7753
+    },
+    {
+      "from": 100,
+      "to": 175,
+      "spell_id": 7755
+    },
+    {
+      "from": 175,
+      "to": 225,
+      "spell_id": 20916
+    },
+    {
+      "from": 225,
+      "to": 275,
+      "spell_id": 18238
+    },
+    {
+      "from": 275,
+      "to": 300,
+      "spell_id": 18246
+    }
+  ],
+  "skipped": []
+}

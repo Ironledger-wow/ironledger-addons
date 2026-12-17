@@ -1,0 +1,179 @@
+{
+  "game": "wowf",
+  "profession": "Enchanting",
+  "guide": "wow-professions",
+  "title": "WoW Forever Enchanting Leveling Guide 1-300",
+  "url": "https://www.wow-professions.com/forever/enchanting-leveling-guide",
+  "read": "2026-12-03",
+  "updated": null,
+  "steps": [
+    {
+      "from": 1,
+      "to": 2,
+      "spell_id": 7421
+    },
+    {
+      "from": 2,
+      "to": 21,
+      "spell_id": 7418
+    },
+    {
+      "from": 21,
+      "to": 70,
+      "spell_id": 7420
+    },
+    {
+      "from": 70,
+      "to": 109,
+      "spell_id": 7426
+    },
+    {
+      "from": 109,
+      "to": 110,
+      "spell_id": 7795
+    },
+    {
+      "from": 110,
+      "to": 125,
+      "spell_id": 14807
+    },
+    {
+      "from": 125,
+      "to": 150,
+      "spell_id": 7793
+    },
+    {
+      "from": 150,
+      "to": 151,
+      "spell_id": 13628
+    },
+    {
+      "from": 151,
+      "to": 165,
+      "spell_id": 25125
+    },
+    {
+      "from": 165,
+      "to": 200,
+      "spell_id": 13637
+    },
+    {
+      "from": 200,
+      "to": 201,
+      "spell_id": 13702
+    },
+    {
+      "from": 201,
+      "to": 220,
+      "spell_id": 25126
+    },
+    {
+      "from": 220,
+      "to": 225,
+      "spell_id": 13746
+    },
+    {
+      "from": 225,
+      "to": 250,
+      "spell_id": 13815
+    },
+    {
+      "from": 250,
+      "to": 270,
+      "spell_id": 25127
+    },
+    {
+      "from": 270,
+      "to": 275,
+      "spell_id": 20017
+    },
+    {
+      "from": 275,
+      "to": 295,
+      "spell_id": 25128
+    },
+    {
+      "from": 295,
+      "to": 299,
+      "spell_id": 20017
+    },
+    {
+      "from": 299,
+      "to": 300,
+      "spell_id": 20051
+    },
+    {
+      "from": 21,
+      "to": 70,
+      "spell_id": 7428,
+      "alternative": true
+    },
+    {
+      "from": 125,
+      "to": 150,
+      "spell_id": 7863,
+      "alternative": true
+    },
+    {
+      "from": 130,
+      "to": 150,
+      "spell_id": 13501,
+      "alternative": true
+    },
+    {
+      "from": 185,
+      "to": 200,
+      "spell_id": 13661,
+      "alternative": true
+    },
+    {
+      "from": 250,
+      "to": 270,
+      "spell_id": 13939,
+      "alternative": true
+    },
+    {
+      "from": 275,
+      "to": 295,
+      "spell_id": 20017,
+      "alternative": true
+    },
+    {
+      "from": 295,
+      "to": 299,
+      "spell_id": 25128,
+      "alternative": true
+    },
+    {
+      "from": 70,
+      "to": 85,
+      "spell_id": 7420,
+      "alternative": true
+    },
+    {
+      "from": 85,
+      "to": 100,
+      "spell_id": 7457,
+      "alternative": true
+    },
+    {
+      "from": 100,
+      "to": 109,
+      "spell_id": 7771,
+      "alternative": true
+    },
+    {
+      "from": 110,
+      "to": 130,
+      "spell_id": 7771,
+      "alternative": true
+    },
+    {
+      "from": 130,
+      "to": 150,
+      "spell_id": 7863,
+      "alternative": true
+    }
+  ],
+  "skipped": []
+}
