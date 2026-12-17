@@ -97,3 +97,30 @@ def test_the_repositorys_release_holds_no_measuring_tool(tmp_path):
         if n.endswith(".toc"):
             with zipfile.ZipFile(dest) as z:
                 assert "X-Ironledger-Dev: true" not in z.read(n).decode("utf-8", "replace")
+
+
+def test_build_dev_holds_the_dev_only_addon_in_the_folder_and_the_zip(tmp_path, capsys):
+    """D2, PLAT-0023 D5: `build --dev` is the dev build CI publishes: every addon, the dev-only one too,
+    zipped with its .sha256 like a release, and stamped with the dev build's version."""
+    a = _a()
+    co = _checkout(tmp_path)
+    dest = tmp_path / "dist" / "Ironledger-addons-0.2.0-dev.4.zip"
+    rc = a.main(["build", "--dev", "--version", "0.2.0-dev.4", "--zip", str(dest)], checkout=co,
+                revision=fake_revision("0.0.0", "abcdef12"))
+    assert rc == 0
+    assert sorted(p.name for p in (co / "build" / "addons").iterdir()) == sorted(ADDONS + (DEV,))
+    assert _zip_tops(dest) == sorted(ADDONS + (DEV,))
+    assert (tmp_path / "dist" / "Ironledger-addons-0.2.0-dev.4.zip.sha256").is_file()
+    with zipfile.ZipFile(dest) as z:
+        toc = z.read(f"{DEV}/{DEV}.toc").decode()
+    assert "## X-Ironledger-Build: 0.2.0-dev.4+abcdef12" in toc.splitlines()
+    assert DEV in capsys.readouterr().out
+
+
+def test_the_repositorys_dev_build_holds_probekit(tmp_path):
+    """D4's other side: built from this repository with --dev, the zip holds Ironledger_ProbeKit."""
+    a = _a()
+    dest = tmp_path / "dev.zip"
+    built = a.build_addons(REPO_ROOT, "0.0.0-dev.1+test", tmp_path / "built", release=False)
+    a.zip_addons(built, dest)
+    assert "Ironledger_ProbeKit" in _zip_tops(dest)
