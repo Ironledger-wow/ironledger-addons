@@ -1,6 +1,6 @@
 # CI (PLAT-0012): every job is one of ironledger-platform's shared workflows, at the tag
 # ironledger-platform.version pins. The specs run on every pull request and a push to dev or master; on master, a release
-# is published and the built addons attached to it as one zip.
+# is published and the built addons attached to it as one zip, with its SHA-256 beside it (PLAT-0023 D2).
 
 name: test
 
@@ -26,7 +26,9 @@ jobs:
     with:
       image: python:3.11-bookworm
       build: python3 -m ironledger_addons build --version "$VERSION" --zip "dist/Ironledger-addons-$VERSION.zip"
-      files: dist/Ironledger-addons-*.zip
+      files: |
+        dist/Ironledger-addons-*.zip
+        dist/Ironledger-addons-*.zip.sha256
     secrets: inherit
 
   backmerge:

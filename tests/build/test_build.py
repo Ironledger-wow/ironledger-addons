@@ -3,12 +3,11 @@
 
   build_id(version, commit, dirty) -> str             pure; '+unknown' when there is no commit
   discover_addons(checkout) -> list[str]             addons/Ironledger_<Job>/ holding its own toc
-  build_addons(checkout, build, out=None) -> Path    links resolved, *.md dropped, generated files
-                                                     dropped, one '## X-Ironledger-Build' toc line
+  build_addons(checkout, build, out=None) -> Path    links resolved, *.md dropped, one
+                                                     '## X-Ironledger-Build' toc line
 
-`ironledger_addons.install` is
-imported inside each test, so a missing feature reds each test, never the collection.
-Hermetic: every checkout and install is built under tmp_path; git never runs.
+`ironledger_addons.build` is imported inside each test, so a missing feature reds each test,
+never the collection. Hermetic: every checkout is built under tmp_path; git never runs.
 """
 from __future__ import annotations
 
@@ -19,17 +18,15 @@ import time
 
 import pytest
 
-from tests.install_fixtures import (ADDONS, MARKET_LIBSTUB, SHARED_LIBSTUB,
-                                                     addons_dir, make_checkout, make_install,
-                                                     snapshot_tree, toc_text)
-from tests.suite_defaults import GAME
+from tests.build_fixtures import (ADDONS, MARKET_LIBSTUB, SHARED_LIBSTUB, make_checkout,
+                                  snapshot_tree, toc_text)
 
 B = "0.1.0+abc1234"
 LINE = "## X-Ironledger-Build: "
 
 
 def _a():
-    return importlib.import_module("ironledger_addons.install")
+    return importlib.import_module("ironledger_addons.build")
 
 
 def _build_lines(text: str) -> list[str]:
@@ -161,21 +158,21 @@ def test_build_twice_is_idempotent_and_does_not_stack_toc_lines(tmp_path):
         "Ironledger_Capture.lua"]
 
 
-def test_build_fails_before_touching_any_install_when_a_link_is_broken(tmp_path):
-    """D4, R4: a dangling Libs link in the checkout fails the whole install with an error
-    naming the addon and the link, before anything in the game folder changes."""
+def test_build_fails_naming_the_addon_and_the_link_when_a_link_is_broken(tmp_path):
+    """D4, R4: a dangling Libs link in the checkout fails the build with an error naming the
+    addon and the link, and writes no zip."""
     a = _a()
     co = make_checkout(tmp_path / "co")
     libs = co / "addons" / "Ironledger_Walk" / "Libs"
     libs.unlink()
     os.symlink("../NoSuchLibs", libs)
-    inst = make_install(tmp_path / "wow", GAME, stale=("Ironledger_Capture",))
-    before = snapshot_tree(inst)
     with pytest.raises(a.PackagingError) as e:
-        a.install_addons(co, [a.Target(inst, GAME)], B)
+        a.build_addons(co, B)
     assert "Ironledger_Walk" in str(e.value) and "Libs" in str(e.value)
-    assert snapshot_tree(inst) == before
-    assert not (addons_dir(inst) / ".ironledger-install.json").exists()
+    dest = tmp_path / "x.zip"
+    assert a.main(["build", "--zip", str(dest)], checkout=co,
+                  revision=lambda c: ("0.1.0", "abc1234", False)) == 1
+    assert not dest.exists() and not (tmp_path / "x.zip.sha256").exists()
 
 
 def test_build_drops_md_files_at_any_depth_keeps_lookalikes(tmp_path):
@@ -277,16 +274,16 @@ def test_build_binary_and_zero_byte_files_preserved(tmp_path):
         assert hashlib.sha256(built).hexdigest() == hashlib.sha256(body).hexdigest(), name
 
 
-def test_build_excludes_generated_gitignored_files_includes_committed_bonus_suffix(tmp_path):
-    """D4: RouteData.lua and HostSteps.lua are not part of the build; the committed
-    BonusSuffix.lua and CurrencyCatalog.lua (PLAT-0014 D2) ship like any other file."""
+def test_build_ships_every_committed_file_of_an_addon(tmp_path):
+    """PLAT-0023 D4: an addon is what is committed, so every file of it ships, BonusSuffix.lua and
+    CurrencyCatalog.lua (PLAT-0014 D2) and Routes.lua (ADR 0010) like any other; the build no
+    longer knows of a generated file."""
     co = make_checkout(tmp_path / "co", extra_files={
-        "Ironledger_Professions/RouteData.lua": "-- route",
-        "Ironledger_Walk/HostSteps.lua": "-- steps",
+        "Ironledger_Professions/Routes.lua": "-- routes",
         "Ironledger_Market/BonusSuffix.lua": "-- bonus",
         "Ironledger_Capture/CurrencyCatalog.lua": "-- catalog"})
     out = _a().build_addons(co, B, tmp_path / "build")
-    assert not (out / "Ironledger_Professions" / "RouteData.lua").exists()
-    assert not (out / "Ironledger_Walk" / "HostSteps.lua").exists()
+    assert (out / "Ironledger_Professions" / "Routes.lua").read_text() == "-- routes"
     assert (out / "Ironledger_Market" / "BonusSuffix.lua").read_text() == "-- bonus"
     assert (out / "Ironledger_Capture" / "CurrencyCatalog.lua").read_text() == "-- catalog"
+    assert not hasattr(_a(), "GENERATED")

@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "ironledger-addons"
 # Not read: a build's version is the newest v* tag reachable from it (PLAT-0012 D3).
 version = "0.0.0"
-description = "The Ironledger addons for World of Warcraft: Forever, and the command that builds and installs them."
+description = "The Ironledger addons for World of Warcraft: Forever, and the command that builds them."
 requires-python = ">=3.11"
 dependencies = []
 
@@ -14,7 +14,7 @@ dependencies = []
 test = ["pytest>=8", "lupa>=2,<3"]
 
 [project.scripts]
-ironledger-addons = "ironledger_addons.install:main"
+ironledger-addons = "ironledger_addons.build:main"
 
 [tool.setuptools]
 packages = ["ironledger_addons"]

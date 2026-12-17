@@ -1,13 +1,13 @@
 """Specs (ADR 0008): a measuring tool stays out of a release.
 
   D1: an addon whose root `.toc` carries `## X-Ironledger-Dev: true` is dev-only.
-  D2: `ironledger-addons build` (the release zip) leaves every dev-only addon out;
-      `ironledger-addons install` from a checkout (a dev build) installs it as any other.
+  D2: `ironledger-addons build` (the release zip) leaves every dev-only addon out; a dev build
+      holds it as any other (PLAT-0023 D5, D6: a linked checkout, or a build without `release`).
   D4: the repository's own release zip holds no dev-only addon, no `Ironledger_ProbeKit` and no
       `*Probe*.lua`.
 
-`ironledger_addons.install` is imported inside each test, so a missing feature reds each test,
-never the collection. Hermetic: every checkout and install lives under tmp_path; git never runs.
+`ironledger_addons.build` is imported inside each test, so a missing feature reds each test,
+never the collection. Hermetic: every checkout lives under tmp_path; git never runs.
 """
 from __future__ import annotations
 
@@ -17,20 +17,14 @@ import zipfile
 import pytest
 
 from tests import REPO_ROOT
-from tests.install_fixtures import ADDONS, addons_dir, fake_revision, make_checkout, make_install
-from tests.suite_defaults import GAME
+from tests.build_fixtures import ADDONS, fake_revision, make_checkout
 
 DEV = "Ironledger_Tools"
 DEV_LINE = "## X-Ironledger-Dev: true\n"
 
 
 def _a():
-    return importlib.import_module("ironledger_addons.install")
-
-
-@pytest.fixture(autouse=True)
-def _declared_paths_verbatim(monkeypatch):
-    monkeypatch.delenv("WOW_INSTALL_ROOT", raising=False)
+    return importlib.import_module("ironledger_addons.build")
 
 
 def _checkout(tmp_path, dev_line=DEV_LINE):
@@ -68,14 +62,12 @@ def test_the_release_build_folder_holds_no_dev_only_addon(tmp_path):
     assert built == sorted(ADDONS)
 
 
-def test_a_dev_build_installs_the_dev_only_addon(tmp_path):
-    """D2: `install` from a checkout installs the dev-only addon with the rest."""
+def test_a_dev_build_holds_the_dev_only_addon(tmp_path):
+    """D2: a build that is not a release holds the dev-only addon with the rest."""
     a = _a()
     co = _checkout(tmp_path)
-    inst = make_install(tmp_path, "game")
-    (r,) = a.install_addons(co, [a.Target(inst, GAME)], "0.2.0+abcdef12")
-    assert r.ok
-    assert (addons_dir(inst) / DEV / f"{DEV}.toc").is_file()
+    built = a.build_addons(co, "0.2.0+abcdef12", tmp_path / "dev")
+    assert (built / DEV / f"{DEV}.toc").is_file()
 
 
 @pytest.mark.parametrize("line", ["## X-Ironledger-Dev: false\n", "## X-Ironledger-Devx: true\n",
