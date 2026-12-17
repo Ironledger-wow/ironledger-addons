@@ -25,7 +25,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.wow_addon_harness import CURRENCY_CATALOG, GENERATED_TOC_ENTRIES, toc_entry_path
+from tests.wow_addon_harness import CURRENCY_CATALOG, toc_entry_path
 
 ADDONS = REPO_ROOT / "addons"
 _GITIGNORE = ADDONS.parent / ".gitignore"
@@ -60,21 +60,11 @@ def test_bindings_xml_is_never_listed_in_the_toc(toc: Path):
 
 @pytest.mark.parametrize("toc", _TOCS, ids=lambda p: p.parent.name)
 def test_every_listed_file_actually_exists(toc: Path):
-    """A .toc naming a missing file loads a partial addon, silently. A generated entry is
-    built, not tracked, so a clone need not hold it."""
+    """A .toc naming a missing file loads a partial addon, silently. Every listed file is
+    committed: nothing writes into an addon any more (PLAT-0023, this repository's ADR 0010)."""
     for name in _load_lines(toc):
-        if GENERATED_TOC_ENTRIES.get(toc.parent.name) == name:
-            continue
         assert toc_entry_path(toc.parent, name).exists(), (
             f"{toc.parent.name}/{toc.name} lists {name!r}, which does not exist")
-
-
-@pytest.mark.parametrize("folder,entry", sorted(GENERATED_TOC_ENTRIES.items()))
-def test_a_generated_toc_entry_is_listed_and_gitignored(folder: str, entry: str):
-    """The existence exemption above holds only for a file the toc lists and git ignores."""
-    assert entry in _load_lines(ADDONS / folder / f"{folder}.toc")
-    ignored = {line.strip() for line in _GITIGNORE.read_text().splitlines()}
-    assert f"addons/{folder}/{entry}" in ignored
 
 
 def test_the_currency_catalog_is_committed_and_listed():
@@ -82,7 +72,6 @@ def test_the_currency_catalog_is_committed_and_listed():
     committed, so every clone and every release zip holds it; git does not ignore it."""
     folder = "Ironledger_Capture"
     assert CURRENCY_CATALOG in _load_lines(ADDONS / folder / f"{folder}.toc")
-    assert CURRENCY_CATALOG not in GENERATED_TOC_ENTRIES.values()
     body = (ADDONS / folder / CURRENCY_CATALOG).read_text(encoding="utf-8")
     assert "Ironledger_CaptureCurrencyCatalog = {" in body
     ignored = {line.strip() for line in _GITIGNORE.read_text().splitlines()}

@@ -1,11 +1,11 @@
 ## Interface: 16001
 ## Title: Ironledger_Professions
-## Notes: A window (/professions and a minimap button) that plans the logged-in character's profession from its skill to the route's end: steps, shopping list priced from the latest auction scan, and what each crafted item is worth.
+## Notes: A window (/professions and a minimap button) that follows a fixed profession route from 1 to 300: progress from the character's skill, each step's expected crafts and how its recipe is learned, and a shopping list netted against every character's bags and bank.
 ## Version: 1.0.0
-## RequiredDeps: Ironledger_Market, Ironledger_Capture
 ## SavedVariables: Ironledger_ProfessionsDB
 
 Libs\LibStub\LibStub.lua
 Libs\LibMinimapButton-1.0\LibMinimapButton-1.0.lua
-RouteData.lua
+Libs\LibCharacterState-1.0\LibCharacterState-1.0.lua
+Routes.lua
 Ironledger_Professions.lua
