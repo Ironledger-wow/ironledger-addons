@@ -3,8 +3,8 @@
 .claude/artifacts/
 
 # What `ironledger-addons build` writes (PLAT-0012 D4), never tracked.
-build/
-dist/
+/build/
+/dist/
 
 # Python's own caches and the editable install's metadata, never tracked.
 __pycache__/

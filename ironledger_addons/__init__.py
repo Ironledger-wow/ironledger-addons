@@ -1,1 +1,1 @@
-"""ironledger-addons: build the Ironledger addons and install them into the game (PLAT-0012)."""
+"""ironledger-addons: build the Ironledger addons for a release (PLAT-0012, PLAT-0023)."""

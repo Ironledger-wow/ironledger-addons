@@ -21,8 +21,8 @@ Each addon's `.toc` names what it saves; some carry a `README.md`.
 
 ## Where to look
 
-- **How the addons reach the game** (`ironledger-addons install`, never a hand-made link or copy):
-  [`README.md`](../README.md#install-from-a-checkout).
+- **How the addons reach the game** (the desktop app installs a release; its Developer mode's "Link dev
+  build" links a checkout; never a hand-made link or copy): [`README.md`](../README.md#develop-them).
 - **Tests:** Lua specs are pytest, booting the real addon under a mock client in
   `tests/wow_addon_harness.py`: [`README.md`](../README.md#test-it). A spec that also ingests what the
   addon saved is `ironledger`'s (PLAT-0006 D1).

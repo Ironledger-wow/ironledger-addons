@@ -1,6 +1,6 @@
 # 0008. Measuring tools stay out of a release
 
-- **Status:** Accepted
+- **Status:** Accepted (D2's dev build amended by PLAT-0023 D5 and D6)
 - **Date:** 2026-12-16
 - **Deciders:** the operator (2026-12-16, on issue #49: "sure lets do 49"; on this ADR: "acept"), Claude Code
 - **Amends:** PLAT-0012 D4 (what the release zip holds)
@@ -53,6 +53,11 @@ Option A.
 - **D2. The release zip leaves out every dev-only addon** (amends PLAT-0012 D4). `ironledger-addons build`
   leaves them out when it makes a release; `ironledger-addons install` from a checkout, a dev build,
   installs them as now.
+
+  *Amended by PLAT-0023 (2026-12-17):* `ironledger-addons install` is gone; the desktop app is the one
+  installer. A dev build still holds every dev-only addon: the app's "Link dev build" links them from a
+  checkout (D6), and the dev builds CI publishes are built with them (D5). Only a release zip leaves them
+  out.
 - **D3. `XpBuffProbe` and `EncounterProbe` move into `Ironledger_ProbeKit`**, recording what they record now
   into `Ironledger_ProbeKitDB.probes.xpBuffs` and `.encounters`, with their specs. Each still goes when its
   decision is built or rejected.

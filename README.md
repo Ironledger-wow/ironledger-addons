@@ -14,41 +14,34 @@ characters, scan the auction house, plan your professions and more; Ironledger r
 
 ## Install them
 
-Players install the addons through the Ironledger desktop app, which installs the release's
-`Ironledger-addons-<version>.zip` into the game. Each release on clio carries that zip. Each addon's
-`.toc` names its build, `## X-Ironledger-Build: <version>+<commit>`. The zip leaves out every addon
-whose `.toc` carries `## X-Ironledger-Dev: true`, the tools for measuring the client (ADR 0008).
+Install the addons with the Ironledger desktop app (PLAT-0023). It downloads a release's
+`Ironledger-addons-<version>.zip` and `Ironledger-addons-<version>.zip.sha256`, which each release on clio
+carries. It checks the zip against that SHA-256 and swaps each `Ironledger_*` folder in whole. It never
+touches `WTF/`, saved variables or any other addon. Each addon works as it is unzipped: nothing writes into
+an installed addon.
 
-## Install from a checkout (developers)
+Each addon's `.toc` names its build, `## X-Ironledger-Build: <version>+<commit>`. A build is named by the
+newest `v*` tag reachable from the checkout (or `0.0.0`) and the first 8 hex of its commit, with `.dirty`
+when `addons/` holds uncommitted changes. The release zip leaves out every addon whose `.toc` carries
+`## X-Ironledger-Dev: true`, the tools for measuring the client (ADR 0008).
 
-`ironledger-addons install` is for developing the addons: it installs from a checkout, never from a
-release. It builds every addon, the dev-only ones too (links resolved, `*.md` left out, the build stamped in each
-`.toc`) and swaps it whole into each game folder you declare, in
-`~/.config/ironledger-addons/installs.toml`:
+## Develop them
 
-```toml
-[[installs]]
-product = "wowf"                                  # the second line of the folder's .flavor.info
-path = "~/Games/World of Warcraft/_forever_"
-```
+Point the desktop app's Developer mode at your checkout, and its "Link dev build" links each addon in
+`addons/` into the game folder, the dev-only ones too. An edit then shows in the game after a `/reload`.
+Never make the links or copies by hand.
+
+`ironledger-addons build` builds what a release holds into `build/addons/`: links resolved, `*.md` left
+out, each root `.toc` stamped with the build, and the dev-only addons left out. With `--zip FILE` it also
+zips them, each addon folder at the zip's root, and writes `FILE.sha256` beside it, as `sha256sum` does:
 
 ```sh
-scripts/dev python -m pip install -e .            # once; or pip install -e . on the host
-ironledger-addons install                         # every declared folder
-ironledger-addons install --install PATH          # one folder; declared, or a Forever product's
-ironledger-addons install --link                  # link each addon to the checkout (development)
-ironledger-addons status                          # what is installed, and whether it is sound
+scripts/dev python -m ironledger_addons build                                   # build/addons/ only
+scripts/dev python -m ironledger_addons build --version 0.3.0 --zip dist/Ironledger-addons-0.3.0.zip
 ```
 
-It owns every `Interface/AddOns` entry named `Ironledger_*`, and never touches `WTF/`, saved variables or
-any other addon. `$WOW_INSTALL_ROOT/<product>` stands in for each declared path when it is set. The files
-`ironledger`'s ingest writes into an installed addon (`RouteData.lua`) are carried from
-the installed copy into the new one; git ignores them (PLAT-0014 D1). The two built from the game client,
-`Ironledger_Market/BonusSuffix.lua` and `Ironledger_Capture/CurrencyCatalog.lua`, are committed here and
-ship in every build (PLAT-0014 D2).
-
-A build is named `<version>+<commit>`: the newest `v*` tag reachable from the checkout (or `0.0.0`) and
-the first 8 hex of its commit, with `.dirty` when `addons/` holds uncommitted changes.
+The two files built from the game client, `Ironledger_Market/BonusSuffix.lua` and
+`Ironledger_Capture/CurrencyCatalog.lua`, are committed here and ship in every build (PLAT-0014 D2).
 
 ## Test it
 
@@ -68,5 +61,5 @@ rules: no em dash and no internal document reference (an ADR or PLAT- number) in
 
 The release workflow is `ironledger-platform`'s: a feature merges into `dev`; a release pull request
 `dev` into `master`, in the release's milestone, merges by fast-forward; CI tags the version, and attaches
-the zip, built by `python3 -m ironledger_addons build --version <version> --zip <file>`. `ironledger` and
+the zip and its `.sha256`, built by `python3 -m ironledger_addons build --version <version> --zip <file>`. `ironledger` and
 `ironledger-desktop` pin a release of this repository; this repository pins nothing (PLAT-0005 D2.3).
