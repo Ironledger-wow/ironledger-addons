@@ -45,6 +45,7 @@ local function resolveItem(guid)
         if ok then itemId = ns.cleanNumber(id) end
     end
     if not itemId and link then itemId = ns.itemIdFromLink(link) end
+    ns.noteItemIcon(itemId)   -- Ironledger ADR 0785 D1
     return link, itemId
 end
 

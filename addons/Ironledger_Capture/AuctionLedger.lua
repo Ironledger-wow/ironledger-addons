@@ -297,6 +297,7 @@ ns.onHook("C_AuctionHouse.StartCommoditiesPurchase", function(itemId, quantity)
     commodity = nil
     itemId, quantity = wholeCount(itemId), wholeCount(quantity)
     if itemId and quantity then
+        ns.noteItemIcon(itemId)   -- Ironledger ADR 0785 D1
         commodity = { itemId = itemId, qty = quantity, vendorPrice = vendorPriceOf(itemId),
                       flip = flipMarked() }
     end
@@ -343,6 +344,7 @@ local function recordExpiry(record)
     local itemId, qty = wholeCount(record.itemId), wholeCount(record.qty)
     local daysLeft = ns.cleanNumber(record.daysLeft)
     if not itemId or not qty or not daysLeft then return end
+    ns.noteItemIcon(itemId)   -- Ironledger ADR 0785 D1
     ns.ringAppend("auctionLedger", { ["kind"] = "expired", ["ts"] = record.ts,
         ["daysLeft"] = daysLeft, ["itemId"] = itemId, ["name"] = cleanText(record.name),
         ["qty"] = qty }, AUCTION_LEDGER_CAP)

@@ -56,6 +56,7 @@ local function captureHearth()
         if sameReady and old.enabled == enabled and old.bind == bind then return end
     end
 
+    ns.noteItemIcon(HEARTHSTONE_ITEM_ID)   -- Ironledger ADR 0785 D1
     c["hearth"] = {
         ["ts"] = now,
         ["item"] = HEARTHSTONE_ITEM_ID,

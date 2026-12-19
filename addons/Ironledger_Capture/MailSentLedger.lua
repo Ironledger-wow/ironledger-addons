@@ -64,7 +64,10 @@ local function readLegs()
         local ok, _, itemId, _, count = pcall(GetSendMailItem, i)
         if ok then
             itemId, count = wholeCount(itemId), wholeCount(count)
-            if itemId and count then legs[#legs + 1] = { ["itemId"] = itemId, ["qty"] = count } end
+            if itemId and count then
+                ns.noteItemIcon(itemId)   -- Ironledger ADR 0785 D1
+                legs[#legs + 1] = { ["itemId"] = itemId, ["qty"] = count }
+            end
         end
     end
     return legs

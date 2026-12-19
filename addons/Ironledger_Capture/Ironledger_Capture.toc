@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Ironledger_Capture
 ## Notes: Records your professions, bag & bank contents, learned recipes, money, action-bar contents, and resolved UI geometry for each character.
-## Version: 4.17.0
+## Version: 4.18.0
 ## SavedVariables: Ironledger_CaptureDB
 
 Libs\LibStub\LibStub.lua

@@ -41,6 +41,7 @@ local function readSide(info, idSlot, money)
             if ok and type(r) == "table" then
                 local itemId = ns.cleanNumber(r[idSlot])
                 if itemId and itemId > 0 then
+                    ns.noteItemIcon(itemId)   -- Ironledger ADR 0785 D1
                     reading.items[#reading.items + 1] = { itemId = itemId, qty = ns.positiveQty(r[3]) }
                 end
             end

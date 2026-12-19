@@ -67,6 +67,7 @@ ns.on("MERCHANT_CLOSED", function() merchantOpen = false end)
 -- copper amount. An extended-cost or free row is not copper spend.
 ns.onHook("BuyMerchantItem", function(index, quantity)
     local itemId = wholeCount(GetMerchantItemID(index))
+    ns.noteItemIcon(itemId)   -- Ironledger ADR 0785 D1
     local info = C_MerchantFrame.GetItemInfo(index)
     local qty = wholeCount(quantity)
     if not itemId or not qty or type(info) ~= "table" then return end

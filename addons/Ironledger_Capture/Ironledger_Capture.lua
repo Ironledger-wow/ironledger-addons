@@ -118,6 +118,7 @@ end
 --   ["repairLedger"] — repair ledger (append-only)                      (ADR 0336; written by RepairLedger.lua; a RepairAllItems post-hook reads the cost and balance and a PLAYER_MONEY fall within REPAIR_COMMIT_WINDOW_SEC commits it: {ts, copper, npcId?}, copper is the hook cost never the money delta, npcId from the Creature GUID seen at MERCHANT_SHOW, ring capped REPAIR_LEDGER_CAP)
 --   ["trainerLedger"] — trainer ledger (append-only)                    (ADR 0336; written by TrainerLedger.lua; a BuyTrainerService post-hook reads the service, cost, skill line, trainer GUID and balance; a free service commits at once, a paid one is queued and committed by a PLAYER_MONEY fall within TRAINER_WINDOW_SEC: {ts, service, profession?, copper, npcId?}, copper is the hook cost never the money delta, ring capped TRAINER_LEDGER_CAP)
 --   ["trainerRecipes"] — a profession trainer's recipes (ROOT-level, account-wide, keyed by spell id, latest read wins)  (ADR 0578; written by TrainerCatalog.lua on TRAINER_SHOW/TRAINER_UPDATE while IsTradeskillTrainer() is true; the spell id is C_TooltipInfo.GetTrainerService(i).id when its type is Enum.TooltipDataType.Spell; {cost, skill?, level?, npcId?, ts, by}, by is the reading character's "<realm>.<name>"; a read replaces the whole entry, nothing is ever removed)
+--   ["itemIcons"]       — ROOT (account-wide), each recorded item's icon file id, { [itemID] = fdid }   (Ironledger ADR 0785 D1; written by ns.noteItemIcon from C_Item.GetItemIconByID wherever the capture records an item: the one link parser, the shared item info resolver and each site that records an item by id alone; only a positive whole, non-secret answer is written, a known id is never cleared; read by ironledger's ingest.capture.item_icons into item_icon)
 --   ["tradeLedger"]  — trades ledger (append-only)                      (ADR 0366; written by TradeLedger.lua; TRADE_SHOW starts a snapshot of the partner (Player- GUID, full name) and both sides, and UI_INFO_MESSAGE 251 commits the reading taken at the last TRADE_ACCEPT_UPDATE (else the latest non-empty readings): {ts, partner?, partnerGuid?, moneyOut?, moneyIn?, items?={{side, itemId, qty}}}, ring capped TRADE_LEDGER_CAP)
 --   ["vendorLedger"] — vendor ledger (append-only)                      (ADR 0337; written by VendorLedger.lua; BuyMerchantItem / BuybackItem / C_Container.UseContainerItem (merchant open) / C_MerchantFrame.SellAllJunkItems post-hooks queue a pending element and a PLAYER_MONEY change whose signed amount equals it, or that equals the sum of a coalesced consecutive run of them (ADR 0408), within ns.LEDGER_WINDOW_SEC, books it: {ts, kind = "sale"|"buy", itemId, name?, count, copper}, copper is the hook's amount never the money delta, ring capped VENDOR_LEDGER_CAP)
 --   ["mailSentLedger"] — sent-mail ledger (append-only)                 (ADR 0337 D8; written by MailSentLedger.lua; a SendMail post-hook reads the recipient, subject, money, COD, price and the GetSendMailItem slots 1..ATTACHMENTS_MAX_SEND into ONE pending send (a later hook replaces it) and MAIL_SEND_SUCCESS within MAIL_SENT_COMMIT_WINDOW_SEC books it, MAIL_FAILED / PLAYER_LOGOUT drop it: {ts, recipient, subject?, money, cod, postage, items?={{itemId, qty}}}, postage is price less money, the sender is the owning character, ring capped MAIL_SENT_LEDGER_CAP)
@@ -197,7 +198,7 @@ end
 -- (0034/0040 and the deferred inventory-consumption ADR) — current-state data must
 -- never enter the backtest/log path (ADR 0026 Invariant #1).
 
-local SCHEMA_VERSION = 133  -- Issue #146: the login and guild-change roster requests go through C_GuildInfo.GuildRoster(), the global GuildRoster the addon called being absent on Forever. Before that: ADR 0637: a character can be marked a main (the "main" section, the setup window's "Main" checkbox, excluding the bank-alt box). Before that: ADR 0628: the photos ledger (Photo.lua), one head and one body row per press of the camera button on the character window, each {kind, press, ts, rect} with the crop as fractions of the screen. Before that: ADR 0623: an auction purchase carries flip, whether Ironledger_Market's Vendor Flipper made it. Before that: ADR 0603: uiframes.buttonShown, whether each walked button's box (its container) is drawn. Before that: ADR 0587: the UI tab's capture -- every Edit Mode frame's rect/scale/shown (uiframes.systems), each action slot's tooltip and binding texts, a subtype macro's body
+local SCHEMA_VERSION = 134  -- Ironledger ADR 0785 D1: the root itemIcons section, { [itemID] = icon file id } from C_Item.GetItemIconByID, noted wherever the capture records an item (ns.noteItemIcon). Before that: Issue #146: the login and guild-change roster requests go through C_GuildInfo.GuildRoster(), the global GuildRoster the addon called being absent on Forever. Before that: ADR 0637: a character can be marked a main (the "main" section, the setup window's "Main" checkbox, excluding the bank-alt box). Before that: ADR 0628: the photos ledger (Photo.lua), one head and one body row per press of the camera button on the character window, each {kind, press, ts, rect} with the crop as fractions of the screen. Before that: ADR 0623: an auction purchase carries flip, whether Ironledger_Market's Vendor Flipper made it. Before that: ADR 0603: uiframes.buttonShown, whether each walked button's box (its container) is drawn. Before that: ADR 0587: the UI tab's capture -- every Edit Mode frame's rect/scale/shown (uiframes.systems), each action slot's tooltip and binding texts, a subtype macro's body
 -- (130) ADR 0623: an auctionLedger purchase entry carries flip = true|false (the Vendor Flipper's marker read at the buy hook)
 -- (127) ADR 0583: an action-bar slot's icon is the texture the client draws, a macro slot records its subtype and what it resolves to, an equipment-set slot its name
 -- (126) ADR 0579: a kill's rested share is read from the rested pool (xp_gains restedRule); the XpProbe is removed
@@ -730,13 +731,37 @@ local function isSecretValue(v)
     return type(issecretvalue) == "function" and issecretvalue(v) == true
 end
 
+-- Ironledger ADR 0785 D1: the ONE writer of the root `itemIcons` section, `{ [itemID] = fdid }`,
+-- the icon file id `C_Item.GetItemIconByID` answers for an item the capture records (published as
+-- `ns.noteItemIcon` for the ledger files). Only a positive whole id and a positive whole, non-secret
+-- answer are written; anything else, a raising or absent accessor included, writes nothing and never
+-- clears a known id. An id is asked once a session once it has answered.
+local iconNoted = {}
+local function noteItemIcon(itemID)
+    if type(itemID) ~= "number" or isSecretValue(itemID) or itemID <= 0 or itemID % 1 ~= 0 then return end
+    if iconNoted[itemID] then return end
+    if not (C_Item and type(C_Item.GetItemIconByID) == "function") then return end
+    local ok, fdid = pcall(C_Item.GetItemIconByID, itemID)
+    if not ok or type(fdid) ~= "number" or isSecretValue(fdid) or fdid <= 0 or fdid % 1 ~= 0 then return end
+    if type(Ironledger_CaptureDB) ~= "table" then
+        Ironledger_CaptureDB = { ["v"] = SCHEMA_VERSION, ["chars"] = {} }
+    end
+    if type(Ironledger_CaptureDB["itemIcons"]) ~= "table" then Ironledger_CaptureDB["itemIcons"] = {} end
+    Ironledger_CaptureDB["itemIcons"][itemID] = fdid
+    iconNoted[itemID] = true
+end
+ns.noteItemIcon = noteItemIcon
+
 -- The ONE item-id-from-hyperlink parser (published as `ns.itemIdFromLink` for the ledger
 -- files): the id of the first `|Hitem:<id>` in `link` (a bare link or a chat line carrying
--- one), nil for a non-string, a secret value or a string with no item link.
+-- one), nil for a non-string, a secret value or a string with no item link. Every item the
+-- capture reads from a link passes here, so its icon is noted here (ADR 0785 D1).
 local function itemIdFromLink(link)
     if type(link) ~= "string" or isSecretValue(link) then return nil end
     local id = link:match("|Hitem:(%d+)")
-    return id and tonumber(id) or nil
+    id = id and tonumber(id) or nil
+    if id then noteItemIcon(id) end
+    return id
 end
 
 local function snapshotContainers(containers)
@@ -753,6 +778,7 @@ local function snapshotContainers(containers)
                     local n = info.stackCount or 1
                     items[id] = (items[id] or 0) + n
                     slots[slot] = { ["id"] = id, ["n"] = n, ["link"] = info.hyperlink }
+                    noteItemIcon(id)   -- ADR 0785 D1
                     if ns.enqueueLink then ns.enqueueLink(info.hyperlink) end   -- ADR 0374 D9
                 end
             end
@@ -892,6 +918,7 @@ local function snapshotOwnerAuctions()
         local key = row.itemKey
         local itemId = key and key.itemID
         if itemId then
+            noteItemIcon(itemId)   -- ADR 0785 D1
             local quantity = row.quantity or 1
             local isCommodity = row.itemLink == nil
             local buyout = (row.buyoutAmount or 0) * (isCommodity and quantity or 1)
@@ -959,6 +986,7 @@ local function snapshotInbox()
                 if link then
                     -- Classic: GetInboxItem -> name, itemID, texture, count, quality, canUse.
                     local name, itemID, _, count = GetInboxItem(i, a)
+                    noteItemIcon(itemID)   -- ADR 0785 D1
                     items[#items + 1] = {
                         ["item"]  = itemID or itemIdFromLink(link) or 0,
                         ["name"]  = name or "",
@@ -1791,6 +1819,7 @@ do
         local link = GetInboxItemLink and GetInboxItemLink(index, itemIndex)
         local itemId = itemID or itemIdFromLink(link)
         if itemId == nil then return end  -- money-only slot: no attachment to record (gotcha 1)
+        noteItemIcon(itemId)   -- ADR 0785 D1
         local invoice, invoiceRead = readInvoice(index)
         armSeq = armSeq + 1
         local p = {
@@ -2314,6 +2343,7 @@ do
     -- neither a name nor a sell price leaves every field nil.
     itemInfoByID = function(id)
         if not id then return nil, nil, nil end
+        noteItemIcon(id)   -- ADR 0785 D1: every item the capture resolves by id
         if C_Item and C_Item.GetItemInfo then
             local ok, name, link, _, _, _, _, _, _, _, _, sell = pcall(C_Item.GetItemInfo, id)
             if ok and (name ~= nil or sell ~= nil) then return name, link, sell end
@@ -3521,6 +3551,7 @@ end
 
 -- Append one use to the ring (FIFO, capped). R4: a nil name omits itemName.
 function consumableUse.append(ts, cand, spellId)
+    noteItemIcon(cand.itemId)   -- ADR 0785 D1
     local ringRow = { ["ts"] = ts, ["itemId"] = cand.itemId,
                       ["itemName"] = cand.itemName, ["spellId"] = spellId }
     ns.ringAppend("consumables", ringRow, CONSUMABLE_BUFFER_CAP)
@@ -4596,6 +4627,7 @@ do
         local bag, slot = cursorSource()
         if itemId ~= r.itemId or bag ~= r.bag or slot ~= r.slot then return end
         local name = itemLink and itemLink:match("|h%[(.-)%]|h") or nil
+        noteItemIcon(itemId)   -- ADR 0785 D1
         pending = { ["itemId"] = itemId, ["name"] = name, ["qty"] = r.qty }
     end
 
@@ -6010,7 +6042,7 @@ end
             readable = true
             for slot, item in pairs(raw) do
                 local sl, it = clean(slot, "number"), clean(item, "number")
-                if sl and it and it > 0 then items[sl] = it end
+                if sl and it and it > 0 then items[sl] = it; ns.noteItemIcon(it) end   -- ADR 0785 D1
             end
         elseif prev and type(prev["items"]) == "table" then
             items = prev["items"]
