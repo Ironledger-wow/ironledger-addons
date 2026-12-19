@@ -26,7 +26,7 @@ jobs:
     needs: release
     uses: Ironledger-wow/ironledger-platform/.forgejo/workflows/attach.yml@v0.17.0
     with:
-      image: python:3.11-bookworm
+      image: python:3.11.18-trixie@sha256:9010122cb0a15ed55fab6548a82cf932e8b1d6b9cc5f6815310330e80ead9fef
       build: python3 -m ironledger_addons build --version "$VERSION" --zip "dist/Ironledger-addons-$VERSION.zip"
       files: |
         dist/Ironledger-addons-*.zip
@@ -37,7 +37,7 @@ jobs:
     needs: test
     uses: Ironledger-wow/ironledger-platform/.forgejo/workflows/prerelease.yml@v0.17.0
     with:
-      image: python:3.11-bookworm
+      image: python:3.11.18-trixie@sha256:9010122cb0a15ed55fab6548a82cf932e8b1d6b9cc5f6815310330e80ead9fef
       build: python3 -m ironledger_addons build --dev --version "$VERSION" --zip "dist/Ironledger-addons-$VERSION.zip"
       files: |
         dist/Ironledger-addons-*.zip
