@@ -6,8 +6,10 @@ the dev-only addons left out (ADR 0008); `--dev` keeps them, for the dev build C
 release pull request (PLAT-0019, PLAT-0023 D5). With `--zip FILE` it also zips them, each addon folder at
 the zip's root and nothing else, and writes `FILE.sha256` beside it as `sha256sum` does (PLAT-0023
 D2). The desktop app is the one installer (PLAT-0023 D1): it downloads that zip, checks it against
-the `.sha256` and swaps the addons in; a checkout is linked in by its Developer mode (D6). Nothing
-here imports `ironledger`.
+the `.sha256` and swaps the addons in; a checkout is linked in by its Developer mode (D6). With
+`--src FILE` it also writes the repository's source archive, `git archive --format=tar.gz
+--prefix=ironledger-addons/` of HEAD, and `FILE.sha256` beside it: a release attaches it beside the
+zip for the repositories that pin this one to download (#92). Nothing here imports `ironledger`.
 """
 from __future__ import annotations
 
@@ -26,6 +28,7 @@ TOC_KEY = "X-Ironledger-Build"
 DEV_KEY = "X-Ironledger-Dev"     # ADR 0008 D1: `## X-Ironledger-Dev: true` marks a dev-only addon
 PREFIX = "Ironledger_"
 UNKNOWN_COMMIT = "unknown"
+SOURCE_PREFIX = "ironledger-addons/"   # every path of the source archive sits under it (#92)
 # This checkout: the package lives at its root, installed editable (PLAT-0012 D1).
 CHECKOUT = Path(__file__).resolve().parent.parent
 
@@ -198,13 +201,48 @@ def zip_addons(built: Path, dest: Path) -> Path:
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
         for path in sorted(built.rglob("*")):
             z.write(path, path.relative_to(built).as_posix())
-    checksum_path(dest).write_text(f"{sha256_of(dest)}  {dest.name}\n", encoding="utf-8")
+    write_checksum(dest)
+    return dest
+
+
+def git_archive(checkout: Path, run: Callable = subprocess.run) -> bytes:
+    """The source archive of `checkout`'s HEAD: `git archive --format=tar.gz
+    --prefix=ironledger-addons/ HEAD`, gzipped by git's built-in compressor whatever the local
+    config says, so two builds of a commit give the same bytes. Symlinks stay links, and nothing
+    is left out: the repository has no `export-ignore`. Raises PackagingError when git fails."""
+    argv = ["git", "-C", str(checkout), "-c", "tar.tar.gz.command=git archive gzip",
+            "archive", "--format=tar.gz", f"--prefix={SOURCE_PREFIX}", "HEAD"]
+    try:
+        return run(argv, capture_output=True, check=True).stdout
+    except subprocess.CalledProcessError as e:
+        raise PackagingError(f"git archive failed: {(e.stderr or b'').decode(errors='replace').strip()}")
+    except OSError as e:
+        raise PackagingError(f"git archive failed: {e}")
+
+
+def source_archive(checkout: Path, dest: Path, *,
+                   archive: Callable[[Path], bytes] = git_archive) -> Path:
+    """Write the source archive of `checkout` (`archive(checkout)`, by default `git_archive`) into
+    `dest`, replacing any there was, and `<dest>.sha256` beside it as the zip's is. A release
+    attaches both for the repositories that pin this one (#92). Returns `dest`."""
+    data = archive(Path(checkout))
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data)
+    write_checksum(dest)
     return dest
 
 
 def checksum_path(dest: Path) -> Path:
-    """Where the SHA-256 of the zip `dest` is written: `<dest>.sha256`."""
+    """Where the SHA-256 of the file `dest` is written: `<dest>.sha256`."""
     return Path(dest).with_name(Path(dest).name + ".sha256")
+
+
+def write_checksum(dest: Path) -> Path:
+    """Write `<dest>.sha256`: one line `<hex>  <name>`, as `sha256sum` writes it. Returns its path."""
+    path = checksum_path(dest)
+    path.write_text(f"{sha256_of(dest)}  {Path(dest).name}\n", encoding="utf-8")
+    return path
 
 
 def sha256_of(path: Path) -> str:
@@ -227,8 +265,9 @@ def _remove(path: Path) -> None:
 # ---- the command ------------------------------------------------------------------------------
 
 def main(argv: list[str] | None = None, *, checkout: Path | None = None,
-         revision: Callable[[Path], tuple[str, str | None, bool]] | None = None) -> int:
-    """`ironledger-addons build [--dev] [--version VERSION] [--zip FILE]`.
+         revision: Callable[[Path], tuple[str, str | None, bool]] | None = None,
+         archive: Callable[[Path], bytes] | None = None) -> int:
+    """`ironledger-addons build [--dev] [--version VERSION] [--zip FILE] [--src FILE]`.
     Exit 0 when built, 1 on a refusal, 2 on a usage error."""
     parser = argparse.ArgumentParser(
         prog="ironledger-addons",
@@ -242,6 +281,9 @@ def main(argv: list[str] | None = None, *, checkout: Path | None = None,
                          help="The release's version, without its v (default: the newest tag).")
     build_p.add_argument("--zip", type=Path, metavar="FILE",
                          help="Also zip the build into FILE, its SHA-256 into FILE.sha256.")
+    build_p.add_argument("--src", type=Path, metavar="FILE",
+                         help="Also write the source archive of HEAD into FILE, its SHA-256 into "
+                              "FILE.sha256.")
     args = parser.parse_args(argv)
 
     checkout = Path(checkout) if checkout is not None else CHECKOUT
@@ -254,6 +296,9 @@ def main(argv: list[str] | None = None, *, checkout: Path | None = None,
         if args.zip is not None:
             dest = zip_addons(built, args.zip)
             print(f"{dest}: zipped, its SHA-256 in {checksum_path(dest)}")
+        if args.src is not None:
+            src = source_archive(checkout, args.src, archive=archive or git_archive)
+            print(f"{src}: the source archive, its SHA-256 in {checksum_path(src)}")
     except PackagingError as e:
         print(f"ironledger-addons: {e}", file=sys.stderr)
         return 1

@@ -33,11 +33,16 @@ Never make the links or copies by hand.
 
 `ironledger-addons build` builds what a release holds into `build/addons/`: links resolved, `*.md` left
 out, each root `.toc` stamped with the build, and the dev-only addons left out (`--dev` keeps them). With
-`--zip FILE` it also zips them, each addon folder at the zip's root, and writes `FILE.sha256` beside it, as `sha256sum` does:
+`--zip FILE` it also zips them, each addon folder at the zip's root, and writes `FILE.sha256` beside it, as `sha256sum` does.
+With `--src FILE` it also writes the repository's source archive, `git archive --format=tar.gz
+--prefix=ironledger-addons/` of `HEAD` with git's built-in gzip, so two builds of a commit give the same bytes,
+and its `FILE.sha256` the same way. The zip holds only the built addons (PLAT-0023 D2); the source archive is
+for the repositories that pin this one, not for players:
 
 ```sh
 scripts/dev python -m ironledger_addons build                                   # build/addons/ only
 scripts/dev python -m ironledger_addons build --version 0.3.0 --zip dist/Ironledger-addons-0.3.0.zip
+scripts/dev python -m ironledger_addons build --version 0.4.0 --src dist/ironledger-addons-0.4.0-src.tar.gz
 ```
 
 The two files built from the game client, `Ironledger_Market/BonusSuffix.lua` and
@@ -61,8 +66,14 @@ rules: no em dash and no internal document reference (an ADR or PLAT- number) in
 
 The release workflow is `ironledger-platform`'s: a feature merges into `dev`; a release pull request
 `dev` into `master`, in the release's milestone, merges by fast-forward; CI tags the version, and attaches
-the zip and its `.sha256`, built by `python3 -m ironledger_addons build --version <version> --zip <file>`. While the release
-pull request is open, each update of it publishes a dev build as a prerelease, `v<newest release>-dev.<n>`,
-built with `build --dev` so the dev-only addons are in it; the desktop app's Developer mode lists the newest
-five beside the releases (PLAT-0019). `ironledger` and
-`ironledger-desktop` pin a release of this repository; this repository pins nothing (PLAT-0005 D2.3).
+four files, built by `python3 -m ironledger_addons build --version <version> --zip <file> --src <file>`:
+
+| File | What it is | Who reads it |
+|---|---|---|
+| `Ironledger-addons-<version>.zip` and its `.sha256` | the built addons, each folder at the zip's root (PLAT-0023 D2) | the desktop app, which installs it |
+| `ironledger-addons-<version>-src.tar.gz` and its `.sha256` | the released commit's source, every path under `ironledger-addons/`, its `Libs` links kept | the repositories that pin this one, for the addons, the harness and its mocks, `tests/client_profiles/` and `data/professions/guides/` (#92) |
+
+While the release pull request is open, each update of it publishes a dev build as a prerelease,
+`v<newest release>-dev.<n>`, with the same four files, built with `build --dev` so the dev-only addons are in
+its zip; the desktop app's Developer mode lists the newest five beside the releases (PLAT-0019). `ironledger`
+and `ironledger-desktop` pin a release of this repository; this repository pins nothing (PLAT-0005 D2.3).
