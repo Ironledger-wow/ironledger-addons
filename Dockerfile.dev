@@ -1,7 +1,7 @@
 # The development image: Python 3.11 with the package installed editable and its test extra. Run
 # through scripts/dev, which mounts the checkout at its own absolute path (REPO), so the editable
 # install resolves to the mounted source. Built by scripts/dev when its inputs change; never by hand.
-FROM python:3.11-slim
+FROM python:3.11.18-trixie@sha256:9010122cb0a15ed55fab6548a82cf932e8b1d6b9cc5f6815310330e80ead9fef
 
 # git: the agent artifacts spec asks git what it ignores.
 RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
