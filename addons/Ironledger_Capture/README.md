@@ -274,7 +274,7 @@ python -m ironledger.ingest.capture.death       # ["deaths"]   -> character_deat
 python -m ironledger.ingest.capture.craft       # ["crafts"]   -> character_craft / character_craft_reagent (reagent consumption, append-only)
 python -m ironledger.ingest.capture.group       # ["groupSessions"] -> character_group_session / _member (world group episodes, append-only)
 python -m ironledger.ingest.capture.stats       # ["stats"]    -> character_stats (resolved stat sheet, latest-wins)
-# or the ironledger-ingest-* console scripts; /ingest-data runs them alongside the AHDB scan
+# or the ironledger-ingest-* console scripts; the desktop app's Ingest (the frozen `ironledger ingest`) runs them all, with the market file
 ```
 
 Latest snapshot wins per section; re-running is idempotent. A character contributes
