@@ -4,7 +4,7 @@
 #
 # Each checkout and worktree has its own tag of the image, from its path (PLAT-0016): the tag is (re)built
 # when it is missing or when Dockerfile.dev or pyproject.toml changed since it was built (the hash of the
-# checkout's path and those files is the image's addons.dev.hash label), so a run never uses stale
+# checkout's path and the file contents is the image's addons.dev.hash label), so a run never uses stale
 # dependencies. The checkout and /tmp are mounted at their own paths; the command runs as the calling user,
 # in the calling directory.
 set -euo pipefail
