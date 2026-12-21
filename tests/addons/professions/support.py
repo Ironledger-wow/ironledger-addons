@@ -306,7 +306,7 @@ function PROF_HOVERS(name)
     end
     return out
 end
--- The List pane's shown rows, top down: { label, range, font, now, selected }.
+-- The List pane's shown rows, top down: { label, range, font, selected }.
 function PROF_ROWS()
     local list = pane("List")
     local out = {}
@@ -316,7 +316,6 @@ function PROF_ROWS()
         if rawget(r, "_shown") ~= false then
             local fo = type(rawget(r.label, "_fontObject")) == "table" and r.label._fontObject._fontObjectName or nil
             out[#out + 1] = { label = r.label._text or "", range = r.range._text or "", font = fo,
-                              now = r.now ~= nil and rawget(r.now, "_shown") ~= false,
                               selected = rawget(r.selected, "_shown") ~= false }
         end
     end

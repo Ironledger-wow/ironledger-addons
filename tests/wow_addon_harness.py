@@ -3345,6 +3345,10 @@ do
     GameTooltip.AddDoubleLine = function(self, l, r)
         self._lines[#self._lines + 1] = tostring(l) .. "\t" .. tostring(r)
     end
+    -- ADR 0011 (this repository) harness addition: the client's own spell and item tooltips,
+    -- recorded as one `spell:<id>` / `item:<id>` line so a spec can tell which was asked for.
+    GameTooltip.SetSpellByID = function(self, id) self._lines[#self._lines + 1] = "spell:" .. tostring(id) end
+    GameTooltip.SetItemByID = function(self, id) self._lines[#self._lines + 1] = "item:" .. tostring(id) end
     -- the addon under test creates its own frames; keep these two out of the "first frame" slot
     _MOCK_FRAMES, _MOCK_FRAME = keepFrames, keepFrame
     for i = #_MOCK_FRAMES, 1, -1 do
