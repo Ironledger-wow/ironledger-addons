@@ -14,7 +14,8 @@
 - **Amended:** D6, in place, 2026-12-21, by the operator in chat (#99): a recipe's minimum skill comes
   from its real sources, the trainer's required skill (`trainer.skill`) for a trainer recipe and the
   teaching item's `required_rank` for an item-taught one; the client's `SkillLineAbility.MinSkillLineRank`
-  is not used at all
+  is not used at all; a recipe learned both from a trainer and from one or more items needs the lowest
+  of those values
 - **Amends:** Ironledger ADR 0688 D1, D2 and D4; this repository's ADR 0010 D2.1, D2.2 and D3.2
 - **Issue:** #81, #82, #83, #99
 
@@ -122,8 +123,8 @@ spell in `recipes.json`, and so in `Routes.lua`, carries `min_skill`, as `ironle
 1. a trainer recipe's trainer's required skill, the `trainer.skill` the export already writes;
 2. each teaching item's required rank (`craft_teaching_item.required_rank`).
 
-A way that states no skill doesn't count. A recipe that both ways teach needs the lower of the two,
-since either one teaches it. A recipe neither way states a skill for (one granted with the
+A way that states no skill doesn't count. A recipe a trainer and one or more items all teach needs the
+lowest of their values (the operator's ruling, 2026-12-21, in chat). A recipe neither way states a skill for (one granted with the
 profession, or a trainer recipe whose skill isn't known yet) has no `min_skill`, and neither has one
 whose lowest is 0, which asks no skill. The client's `SkillLineAbility.MinSkillLineRank` is never
 read. The addon reads `min_skill` alone; it doesn't work the number out itself. (Amended in place
