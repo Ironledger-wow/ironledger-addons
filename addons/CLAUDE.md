@@ -10,7 +10,7 @@ live in the documents linked here. The ADR numbers below are `ironledger`'s.
 | Addon | What it does | Governing ADRs |
 |---|---|---|
 | `Ironledger_Capture/` | Snapshots each character's state and ledgers into account-wide SavedVariables; one module per facet, ingested by `ironledger`'s `ingest/capture/` | 0036, then each facet's own ADR |
-| `Ironledger_Market/` | The market-data foundation: scans the realm's auction house with `ReplicateItems` into `Ironledger_MarketDB` in AHDB's record shape, read by `ironledger`'s `ingest.market.ahdb`. `Features/AuctionFlipper` is the execution part, and only a feature module may call a purchase API | 0323, 0291, 0305 |
+| `Ironledger_Market/` | The market-data foundation: scans the realm's auction house with `ReplicateItems` into `Ironledger_MarketDB` in AHDB's record shape, read by `ironledger`'s `ingest.market.ahdb`. `Features/AuctionFlipper` is the execution part, and only a feature module may call a purchase API | 0323, 0291, 0305, this repository's 0012 |
 | `Ironledger_Walk/` | What the game is at a build: walks of item tooltips, Legacy trees, challenges and items | 0377, 0382 |
 | `Ironledger_Loadouts/` | Keeps each character's macros so another character can load them | 0417 |
 | `Ironledger_Professions/` | A window that follows a fixed profession route from 1 to 300, with progress, each recipe coloured at the current skill, and a shopping list netted against every character's bags and bank | 0639, 0688, this repository's 0010 and 0011 |
