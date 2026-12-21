@@ -341,7 +341,8 @@ def test_scan_button_during_long_read_is_a_noop():
 
 def test_second_update_during_read_is_ignored():
     """[GUARD] 0323 R10/R2: a second update mid-read is never read; the read finishes
-    once, count 600."""
+    once. The restaged list leaves rows 501 to 600 empty: ADR 0012 counts them missing, so
+    the record says 600 announced and 500 delivered."""
     a = _shown(1000)
     a.set_time(1010)
     stall_read(a)
@@ -353,7 +354,8 @@ def test_second_update_during_read_is_ignored():
 
     assert get_num_replicate_items_call_count(a) == 1
     settle(a)
-    assert len(scans(a)) == 1 and scans(a)[0]["count"] == 600
+    assert len(scans(a)) == 1
+    assert scans(a)[0]["firstCount"] == 600 and scans(a)[0]["count"] == 500
 
 
 # ── 11-12: an answer after the deadline is never read (R2) ───────────────────────

@@ -108,7 +108,7 @@ def test_scan_record_is_unchanged_by_listing_links():
     assert "Gorilla" not in s["data"] and "Hitem" not in s["data"]
     assert item_db(a)["i3196@1:12723"].endswith(GORILLA)
     assert set(s.keys()) <= {"ts", "realm", "faction", "region", "char", "shortChar",
-                             "count", "itemsCount", "dataFormatVersion", "dataFormatInfo",
+                             "count", "firstCount", "itemsCount", "dataFormatVersion", "dataFormatInfo",
                              "data", "timeLeftRule", "realmId"}
 
 

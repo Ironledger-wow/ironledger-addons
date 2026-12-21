@@ -696,6 +696,7 @@ local function recordReplicateRow(rs, i, itemID, count, buyoutPrice, minBid, bid
     rs.listingsByItemId[itemID][#rs.listingsByItemId[itemID] + 1] =
         listingRow(count, buyoutPrice, minBid, bidAmount, legacyTimeLeft, link)
 
+    rs.recordedCount = rs.recordedCount + 1
     noteItemId(itemID)
 end
 
@@ -710,7 +711,12 @@ local function readRowAtIndex(rs, i)
           _minIncrement, buyoutPrice, bidAmount, _highBidder, _bidderFullName,
           _owner, _ownerFullName, _saleStatus, itemID, hasAllInfo =
         C_AuctionHouse.GetReplicateItemInfo(i)
-    if itemID == nil then return end
+    -- ADR 0012 D2: a row announced but empty (the client's list restarted mid-read) is
+    -- counted missing, never silently dropped, so `count` says what was really delivered.
+    if itemID == nil then
+        rs.missingCount = rs.missingCount + 1
+        return
+    end
 
     if not hasAllInfo then
         local exists = true
@@ -765,10 +771,11 @@ local function finishScanRead(rs)
     -- ADR 0471: the scanner is named by the client's full name (surname included),
     -- not UnitName's first return, which drops the surname on build 70009+.
     local charName = GetUnitName and GetUnitName("player", false) or nil
-    -- ADR 0323 R11: a skipped row never lands in the record at all, so the listing
-    -- count reported (and recorded) is the total MINUS whatever was skipped -- every
-    -- other row ends up recorded, late or not.
-    local recordedCount = rs.total - rs.skippedCount
+    -- ADR 0012 D1, D2 (amending Ironledger ADR 0323 R11): `count` is the rows actually
+    -- recorded, and `firstCount` the rows the answer announced as its event landed. A
+    -- skipped or missing row is in `firstCount` only, so a read cut short shows as
+    -- `count / firstCount` under 1, which Ironledger ADR 0307 D1b judges at ingest.
+    local recordedCount = rs.recordedCount
     local record = {
         ts = GetServerTime and GetServerTime() or 0,
         realm = realm,
@@ -778,6 +785,7 @@ local function finishScanRead(rs)
         char = (charName and realm) and (charName .. "-" .. realm) or charName,
         shortChar = charName,
         count = recordedCount,
+        firstCount = rs.total,
         itemsCount = #rs.groupOrder,
         timeLeftRule = 1,   -- ADR 0421 D2: time left is the legacy band the call answers
         dataFormatVersion = 6,
@@ -799,7 +807,7 @@ local function finishScanRead(rs)
     runScanCallbacks()
 
     -- ADR 0323 R3/R11: the finish line, naming the listing count and the distinct
-    -- item (v4key) count -- gaining ", <n> skipped"/", <n> late" clauses, each only
+    -- item (v4key) count -- gaining ", <n> skipped"/", <n> late"/", <n> missing" (ADR 0012) clauses, each only
     -- when its count is non-zero, before the trailing period. The absence of this
     -- line entirely (a silent refusal, or an ignored further firing) is itself the
     -- report that no answer came/was recorded.
@@ -810,6 +818,9 @@ local function finishScanRead(rs)
     end
     if rs.lateCount > 0 then
         msg = msg .. ", " .. tostring(rs.lateCount) .. " late"
+    end
+    if rs.missingCount > 0 then
+        msg = msg .. ", " .. tostring(rs.missingCount) .. " missing"
     end
     say(msg .. ".")
 end
@@ -838,6 +849,8 @@ local function checkReadProgress(rs)
                 recordReplicateRow(rs, entry.index, itemID, count, buyoutPrice,
                     minBid, bidAmount)
                 rs.lateCount = rs.lateCount + 1
+            else
+                rs.missingCount = rs.missingCount + 1   -- ADR 0012 D2
             end
         end
         rs.pending = {}
@@ -908,6 +921,7 @@ local function handleReplicateUpdate()
         total = n, nextIndex = 1,
         groupOrder = {}, groupAuctions = {}, groupLink = {}, listingsByItemId = {},
         pending = {}, requestedItemIds = {}, skippedCount = 0, lateCount = 0,
+        recordedCount = 0, missingCount = 0,
         graceArmed = false,
     }
     readState = rs
