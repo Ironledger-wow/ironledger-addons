@@ -235,9 +235,8 @@ changed.
 
 ## Install
 
-`scripts/dev ironledger-addons install` puts this addon, and every other, into the game
-([how](../../docs/reference/driving-the-system.md#install-the-addons-into-the-game), ADR 0735); log
-each character in once afterwards.
+The Ironledger desktop app installs this addon, and every other
+([how](../../README.md#install-them), PLAT-0023); log each character in once afterwards.
 
 A character contributes skills/bags after it logs in since install; bank contents
 after it next visits a bank; a profession's recipes after that window is opened.

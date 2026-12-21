@@ -27,7 +27,7 @@ def test_professions_lists_every_route_alphabetically_with_the_skill_from_the_cl
     assert [p["name"] for p in got] == ["Alchemy", "Tailoring"]
     assert got[0]["skill"] is None          # not trained
     assert got[1]["skill"] == 42
-    assert _labels(a) == ["Alchemy", "Tailoring (42)"]
+    assert _labels(a) == ["Alchemy (not trained)", "Tailoring (42)"]   # ADR 0011 D1
 
 
 def test_the_skill_is_read_live_by_skill_line_id():
@@ -99,8 +99,7 @@ def test_the_window_greys_done_steps_marks_the_current_one_and_reads_skill_over_
                                        "Elixir of Wisdom", "Greater Mana Potion"]
     assert [r["range"] for r in rs] == ["1-60", "60-125", "125-150", "150-175"]
     assert rs[0]["font"] == "GameFontDisable"
-    assert [r["now"] for r in rs] == [False, True, False, False]
-    # the current step is the one selected when the window opens
+    # ADR 0011 D3.1: no arrow; the current step is the one selected when the window opens
     assert [r["selected"] for r in rs] == [False, True, False, False]
     assert "70 / 300" in body(a)
     assert "Alchemy (70)" in body(a)
@@ -216,19 +215,16 @@ def test_a_source_is_in_the_view_as_data():
 
 
 # ── alternatives (D1.2) ────────────────────────────────────────────────────────────────────
-def test_the_alternatives_hover_lists_up_to_five_by_name():
+def test_the_alternatives_are_shown_up_to_five_by_name():
+    """ADR 0011 D4.5 replaced the "N alternatives" label and its hover with the alternatives
+    themselves: `test_panes_0011.py` specs them."""
     a = boot(skills={ALCHEMY: 70})
     a.run_slash("/professions")
-    assert "5 alternatives" in body(a, "Details")
-    tip = [ls for ls in hovers(a, "Details") if ls[0] == "Alternatives"]
-    assert tip == [["Alternatives", "Minor Healing Potion", "Elixir of Lion's Strength",
-                    "Weak Troll's Blood Elixir", "Elixir of Minor Defense", "Swiftness Potion"]]
-
-
-def test_one_alternative_reads_singular():
-    a = boot(skills={ALCHEMY: 1})
-    a.run_slash("/professions")
-    assert "1 alternative" in body(a, "Details") and "1 alternatives" not in body(a, "Details")
+    text = body(a, "Details")
+    for name in ("Minor Healing Potion", "Elixir of Lion's Strength", "Weak Troll's Blood Elixir",
+                 "Elixir of Minor Defense", "Swiftness Potion"):
+        assert name in text
+    assert "Rage Potion" not in text
 
 
 # ── a missing or malformed route degrades (D2) ─────────────────────────────────────────────
