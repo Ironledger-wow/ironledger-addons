@@ -379,19 +379,26 @@ function Ironledger_Professions.ComputeView(profession)
     local held = holdings()
     local bags = carriedNow() or {}
 
-    local steps, current = {}, nil
-    local order, need = {}, {}
-    for i, s in ipairs(route.steps) do
-        local sp = tableOf(spells[s.spell_id])
-        local done = skill >= s.to
-        local isCurrent = false
-        if not done and current == nil then current = i; isCurrent = true end
+    -- ADR 0011 D2: a recipe's colour at the current skill. Red below its minimum skill when that
+    -- is known, else the client's difficulty by its trivial levels, grey when they are unknown.
+    local function colourAt(sp)
+        if isWhole(sp.min_skill) and skill < sp.min_skill then return "red" end
+        local yellow, grey = sp.trivial_low, sp.trivial_high
+        if not (isWhole(yellow) and isWhole(grey) and grey >= yellow) then return "grey" end
+        return recipeColour(skill, yellow, grey)
+    end
+
+    -- One recipe over the skill range `frm..to`, as a step or an alternative shows it: its name,
+    -- product, colour, whether it is known, its colour ranges and expected crafts from the skill
+    -- on, how it is learned, and its reagents with their totals and the account's holdings.
+    local function recipe(spellId, frm, to, done)
+        local sp = tableOf(spells[spellId])
         local yellow, grey = sp.trivial_low, sp.trivial_high
         local measured = isWhole(yellow) and isWhole(grey) and grey >= yellow
         local crafts, ranges = nil, {}
         if not done and measured then
-            crafts = expectedCrafts(s["from"], s.to, skill, yellow, grey)
-            ranges = colourRanges(math.max(s["from"], skill), s.to, yellow, grey)
+            crafts = expectedCrafts(frm, to, skill, yellow, grey)
+            ranges = colourRanges(math.max(frm, skill), to, yellow, grey)
         end
         local trainer
         if type(sp.trainer) == "table" then
@@ -404,46 +411,65 @@ function Ironledger_Professions.ComputeView(profession)
                 teachers[#teachers + 1] = { item_id = id, name = itemName(id), quality = itemQuality(id) }
             end
         end
+        local reagents = {}
+        for _, r in ipairs(tableOf(sp.reagents)) do
+            if type(r) == "table" and isWhole(r.item_id) and isWhole(r.qty) and r.qty > 0 then
+                local h = held[r.item_id]
+                reagents[#reagents + 1] = { item_id = r.item_id, name = itemName(r.item_id),
+                                            quality = itemQuality(r.item_id), per_craft = r.qty,
+                                            total = crafts and r.qty * crafts or nil,
+                                            have = h and h.total or 0 }
+            end
+        end
+        local product = isWhole(sp.product_id) and sp.product_id or nil
+        return {
+            spell_id = spellId, name = spellName(spellId), product_id = product,
+            quality = product and itemQuality(product) or nil,
+            colour = (not done) and colourAt(sp) or nil,
+            known = (not done) and spellKnown(spellId) or false,
+            expected_crafts = crafts, colour_ranges = ranges,
+            trainer = trainer, teachers = teachers, reagents = reagents,
+        }
+    end
+
+    local steps, current = {}, nil
+    local order, need = {}, {}
+    for i, s in ipairs(route.steps) do
+        local done = skill >= s.to
+        local isCurrent = false
+        if not done and current == nil then current = i; isCurrent = true end
+        local st = recipe(s.spell_id, s["from"], s.to, done)
+        st.index, st["from"], st.to = i, s["from"], s.to
+        st.done, st.current = done, isCurrent
+        -- D1.2, ADR 0011 D4.5: the alternatives in preference order, each as a recipe over the
+        -- step's range
         local alternatives, seen = {}, { [s.spell_id] = true }
         for _, id in ipairs(tableOf(s.alternatives)) do
             if #alternatives >= ALTERNATIVES_SHOWN then break end
             if isWhole(id) and not seen[id] then
                 seen[id] = true
-                alternatives[#alternatives + 1] = { spell_id = id, name = spellName(id) }
+                alternatives[#alternatives + 1] = recipe(id, s["from"], s.to, done)
             end
         end
-        local reagents = {}
-        for _, r in ipairs(tableOf(sp.reagents)) do
-            if type(r) == "table" and isWhole(r.item_id) and isWhole(r.qty) and r.qty > 0 then
-                reagents[#reagents + 1] = { item_id = r.item_id, name = itemName(r.item_id),
-                                            quality = itemQuality(r.item_id), per_craft = r.qty,
-                                            total = crafts and r.qty * crafts or nil }
-                -- D5.1: the remaining steps' reagents times their crafts, in route order
-                if crafts then
-                    if need[r.item_id] == nil then order[#order + 1] = r.item_id; need[r.item_id] = 0 end
-                    need[r.item_id] = need[r.item_id] + r.qty * crafts
-                end
+        st.alternatives = alternatives
+        -- D5.1: the remaining steps' reagents times their crafts, in route order (the step's own
+        -- recipe only, ADR 0011 D4.5)
+        for _, r in ipairs(st.reagents) do
+            if r.total ~= nil then
+                if need[r.item_id] == nil then order[#order + 1] = r.item_id; need[r.item_id] = 0 end
+                need[r.item_id] = need[r.item_id] + r.total
             end
         end
         -- D4.4: can craft now, for the current step, from the logged-in character's bags alone
         local craftable
-        if isCurrent and #reagents > 0 then
-            for _, r in ipairs(reagents) do
+        if isCurrent and #st.reagents > 0 then
+            for _, r in ipairs(st.reagents) do
                 local n = idivFloor(bags[r.item_id] or 0, r.per_craft)
                 if craftable == nil or n < craftable then craftable = n end
             end
         end
-        local product = isWhole(sp.product_id) and sp.product_id or nil
-        steps[i] = {
-            index = i, spell_id = s.spell_id, ["from"] = s["from"], to = s.to,
-            name = spellName(s.spell_id), product_id = product,
-            quality = product and itemQuality(product) or nil,
-            done = done, current = isCurrent,
-            known = (not done) and spellKnown(s.spell_id) or false,
-            expected_crafts = crafts, colour_ranges = ranges,
-            trainer = trainer, teachers = teachers, alternatives = alternatives,
-            reagents = reagents, craftable_now = craftable,
-        }
+        st.craftable_now = craftable
+        steps[i] = st
     end
 
     local shopping = {}
@@ -474,8 +500,10 @@ function Ironledger_Professions.Professions()
     table.sort(names)
     for _, name in ipairs(names) do
         local skill = skillOf(routeOf(data, name).skill_line_id)
+        -- ADR 0011 D1: the picker reads the rank, or that the profession is not trained
         out[#out + 1] = { name = name, skill = skill,
-                          label = skill ~= nil and (name .. " (" .. skill .. ")") or name }
+                          label = skill ~= nil and (name .. " (" .. skill .. ")")
+                              or (name .. " (not trained)") }
     end
     return out
 end
@@ -518,11 +546,14 @@ local WIDTH, HEIGHT, LINE = 800, 600, 14
 local LIST_W, ROW_H = 274, 20      -- the client's recipe list: 274 wide, rows 20 high
 local LIST_CONTENT_W = LIST_W - 28 -- its scroll child: the list less its scroll bar
 local DETAILS_W, SLOT_W = 480, 230 -- the details' text width, a reagent slot's width
+local DETAILS_H = 300              -- ADR 0011 D4.6: the details pane's height
+local NAME_X = 102                 -- the name and marks, right of the two icons
+local ALT_W, ALT_H = 238, 20       -- ADR 0011 D4.5: an alternative's cell, two to a row
 local SHOP_W = 480                 -- the shopping pane's scroll child
 local ANCHORS = { TOPLEFT = true, TOP = true, TOPRIGHT = true, LEFT = true, CENTER = true,
                   RIGHT = true, BOTTOMLEFT = true, BOTTOM = true, BOTTOMRIGHT = true }
 
-local frame, picker, head, bar, barText
+local frame, picker, bar, barText
 local selected = nil     -- the profession shown
 local selectedKey = nil  -- the selected step, by its index in the route (session state)
 local lastView = nil     -- the view the window last computed, re-drawn by a click
@@ -554,7 +585,8 @@ local function put(pool, font, x, y, width, str, justify)
 end
 
 -- A pooled hoverable text: a button over its label, its tooltip the `tip` lines (the first as the
--- title). With no tip it says nothing on hover.
+-- title), or what the function `tip(GameTooltip)` puts there (ADR 0011: the client's own spell or
+-- item tooltip). With no tip it says nothing on hover.
 local function putHover(pool, font, x, y, width, str, tip, justify)
     pool.nHover = pool.nHover + 1
     local b = pool.hover[pool.nHover]
@@ -564,6 +596,12 @@ local function putHover(pool, font, x, y, width, str, tip, justify)
         b.label:SetAllPoints(b)
         b:SetScript("OnEnter", function(self)
             local lines = self.tip
+            if type(lines) == "function" then
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                lines(GameTooltip)
+                GameTooltip:Show()
+                return
+            end
             if type(lines) ~= "table" or #lines == 0 then return end
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             GameTooltip:SetText(lines[1])
@@ -615,6 +653,65 @@ local function scrollIn(parent, tpl, barX)
     return s
 end
 
+-- ADR 0011: the client's own tooltips and icons for a recipe (its spell) and an item.
+local function spellTip(id) return function(tt) tt:SetSpellByID(id) end end
+local function itemTip(id) return function(tt) tt:SetItemByID(id) end end
+local function spellIcon(id)
+    local info = id ~= nil and C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(id) or nil
+    return type(info) == "table" and info.iconID or nil
+end
+local function itemIcon(id)
+    return id ~= nil and C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id) or nil
+end
+
+-- An icon that shows a tooltip on hover: a button holding its texture.
+local function makeIcon(parent, size)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(size, size)
+    b.tex = b:CreateTexture(nil, "ARTWORK")
+    b.tex:SetAllPoints(b)
+    b:SetScript("OnEnter", function(self)
+        if not self.tipFn then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        self.tipFn(GameTooltip)
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    b:Hide()
+    return b
+end
+
+-- Shows `b` at (x, -y) of `parent` with `texture` and its tooltip; hides it when the client
+-- answered no texture (ADR 0011 D4.1).
+local function placeIcon(b, parent, x, y, texture, tipFn)
+    b:ClearAllPoints()
+    b:SetPoint("TOPLEFT", parent, "TOPLEFT", x, -y)
+    if texture == nil then
+        b.tipFn = nil
+        b:Hide()
+        return
+    end
+    b.tex:SetTexture(texture)
+    b.tex:Show()
+    b.tipFn = tipFn
+    b:Show()
+end
+
+-- ADR 0011 D2: the client's colour object of a recipe colour.
+local DIFFICULTY = { orange = "DIFFICULT_DIFFICULTY_COLOR", yellow = "FAIR_DIFFICULTY_COLOR",
+                     green = "EASY_DIFFICULTY_COLOR", grey = "TRIVIAL_DIFFICULTY_COLOR",
+                     red = "RED_FONT_COLOR" }
+local SKILL_ICON = { orange = "Professions-Icon-Skill-High", yellow = "Professions-Icon-Skill-Medium",
+                     green = "Professions-Icon-Skill-Low" }
+local STAR = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_1"   -- ADR 0011 D3.2
+local function difficultyHex(colour)
+    local c = rawget(_G, DIFFICULTY[colour] or DIFFICULTY.grey)
+    if not c then return "|cffffffff" end
+    local r, g, b = c:GetRGB()
+    return string.format("|cff%02x%02x%02x", math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5),
+                         math.floor(b * 255 + 0.5))
+end
+
 local function createFrame()
     local ok, f = pcall(CreateFrame, "Frame", "Ironledger_ProfessionsFrame", UIParent,
                         "PortraitFrameTemplate")
@@ -664,10 +761,7 @@ local function createFrame()
     end)
     f.Picker = picker
 
-    head = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    head:SetFontObject(GameFontNormal)
-    head:SetPoint("TOPLEFT", f, "TOPLEFT", 62, -56)
-    head:SetJustifyH("LEFT")
+    -- ADR 0011 D1: no head line under the picker; the picker reads the rank itself
 
     -- the skill bar where the client draws its rank bar: a StatusBar filled to the skill of 300
     bar = CreateFrame("StatusBar", nil, f)
@@ -707,21 +801,24 @@ local function createFrame()
     local details = CreateFrame("Frame", nil, f)
     details:SetPoint("TOPLEFT", f, "TOPLEFT", 283, -72)
     details:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, -72)
-    details:SetHeight(270)
+    details:SetHeight(DETAILS_H)
     local detailsBg = details:CreateTexture(nil, "BACKGROUND")
     detailsBg:SetAtlas("common-insideframe")
     detailsBg:SetAllPoints(details)
-    details.icon = details:CreateTexture(nil, "ARTWORK")
-    details.icon:SetSize(40, 40)
-    details.icon:SetPoint("TOPLEFT", details, "TOPLEFT", 8, -8)
+    -- ADR 0011 D4.1: the recipe's spell icon, then the product's item icon, each with its tooltip
+    details.recipeButton = makeIcon(details, 40)
+    details.recipeIcon = details.recipeButton.tex
+    details.productButton = makeIcon(details, 40)
+    details.icon = details.productButton.tex
     details.slots = {}
+    details.alts = {}
     f.Details = details
     ui.details = details
     ui.detailsPool = newPool(details)
 
     -- the right pane's bottom half: the route's shopping list, scrolling
     local shopping = scrollIn(f, "UIPanelScrollFrameTemplate", -18)
-    shopping:SetPoint("TOPLEFT", f, "TOPLEFT", 283, -348)
+    shopping:SetPoint("TOPLEFT", f, "TOPLEFT", 283, -(72 + DETAILS_H + 6))
     shopping:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -8, 30)
     shopping.Content = CreateFrame("Frame", nil, shopping)
     shopping.Content:SetSize(SHOP_W, 10)
@@ -751,6 +848,7 @@ local function esc(s) return (tostring(s):gsub("|", "||")) end
 local function coloured(text, quality)
     return qualityHex(quality) .. esc(text) .. "|r"
 end
+
 
 -- The trainer's fee in gold, silver and copper, ASCII (the client's fonts draw no coin glyph in
 -- every place this is shown): 15000 reads "1g 50s", 150 reads "1s 50c".
@@ -784,9 +882,27 @@ local function sourceLines(st)
     return lines
 end
 
-local function alternativesTip(st)
-    local lines = { "Alternatives" }
-    for _, a in ipairs(st.alternatives) do lines[#lines + 1] = esc(a.name) end
+-- ADR 0011 D4.5: an alternative's details, on hover: its name, its colour ranges over the step's
+-- range with their chances, Known or how it is learned, its crafts, its reagents as have/need.
+local function alternativeTip(alt)
+    local lines = { coloured(alt.name, alt.quality) }
+    for _, r in ipairs(alt.colour_ranges) do
+        local name = r.colour:sub(1, 1):upper() .. r.colour:sub(2)
+        lines[#lines + 1] = string.format("%s%s %d-%d|r: %d%% to %d%% chance to skill up",
+            RANGE_HEX[r.colour] or "|cffffffff", name, r["from"], r.to, r.chance_first,
+            r.chance_last)
+    end
+    if alt.known then
+        lines[#lines + 1] = GREEN_HEX .. "Known|r"
+    else
+        for _, line in ipairs(sourceLines(alt)) do lines[#lines + 1] = line end
+    end
+    lines[#lines + 1] = alt.expected_crafts ~= nil and ("Crafts: ~" .. alt.expected_crafts)
+        or "Crafts: unknown"
+    for _, r in ipairs(alt.reagents) do
+        local count = r.total ~= nil and string.format("%d/%d", r.have, r.total) or ("x" .. r.per_craft)
+        lines[#lines + 1] = count .. " " .. coloured(r.name, r.quality)
+    end
     return lines
 end
 
@@ -799,20 +915,16 @@ end
 local function drawStep(view, st)
     local d = ui.details
     local pool = ui.detailsPool
-    -- the product's icon and the recipe's name in its quality colour
-    local icon = st.product_id ~= nil and C_Item and C_Item.GetItemIconByID
-        and C_Item.GetItemIconByID(st.product_id) or nil
-    if icon then
-        d.icon:SetTexture(icon)
-        d.icon:Show()
-    else
-        d.icon:Hide()
-    end
-    put(pool, GameFontHighlightMed2, 56, 8, DETAILS_W - 56, coloured(st.name, st.quality))
+    -- ADR 0011 D4.1: the recipe's icon, the product's icon, then the recipe's name in the
+    -- product's quality colour
+    placeIcon(d.recipeButton, d, 8, 8, spellIcon(st.spell_id), spellTip(st.spell_id))
+    placeIcon(d.productButton, d, 54, 8, itemIcon(st.product_id),
+              st.product_id ~= nil and itemTip(st.product_id) or nil)
+    put(pool, GameFontHighlightMed2, NAME_X, 8, DETAILS_W - NAME_X, coloured(st.name, st.quality))
     -- the mark line: the colour ranges, each in its colour and as wide as its text, then Known,
     -- Current or Done
     local GAP = 8
-    local x = 56
+    local x = NAME_X
     local y = 30
     local function mark(font, str, tip)
         local b = putHover(pool, font, x, y, nil, str, tip)
@@ -832,17 +944,22 @@ local function drawStep(view, st)
     end
     y = 56
     if st.done then return end
-    -- how the recipe is learned, muted, beside the icon
+    -- how the recipe is learned, muted, beside the icons
     if not st.known then
-        y = 46
+        y = 48
         for _, line in ipairs(sourceLines(st)) do
-            put(pool, GameFontDisable, 56, y, DETAILS_W - 56, line)
+            put(pool, GameFontDisable, NAME_X, y, DETAILS_W - NAME_X, line)
             y = y + LINE + 2
         end
+        y = math.max(y, 56)
     end
-    put(pool, GameFontHighlight, 8, y, DETAILS_W - 8,
+    -- ADR 0011 D4.3: the crafts and what can be crafted now share one line
+    put(pool, GameFontHighlight, 8, y, 200,
         st.expected_crafts ~= nil and ("Crafts: ~" .. st.expected_crafts) or "Crafts: unknown")
-    y = y + LINE + 8
+    if st.craftable_now ~= nil then
+        put(pool, GameFontHighlight, 246, y, 200, "Can craft " .. st.craftable_now .. " now")
+    end
+    y = y + LINE + 6
     if #st.reagents > 0 then
         put(pool, GameFontNormal, 8, y, 200, "Reagents")
         y = y + LINE + 4
@@ -869,7 +986,7 @@ local function drawStep(view, st)
             end
             local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
             slot:ClearAllPoints()
-            slot:SetPoint("TOPLEFT", d, "TOPLEFT", col == 0 and 8 or 246, -(y + row * 36))
+            slot:SetPoint("TOPLEFT", d, "TOPLEFT", col == 0 and 8 or 246, -(y + row * 34))
             local pic = C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(r.item_id) or nil
             slot.icon:SetTexture(pic)
             local held = have[r.item_id] or 0
@@ -889,23 +1006,41 @@ local function drawStep(view, st)
             slot.name:SetText(coloured(r.name, r.quality))
             slot:Show()
         end
-        y = y + math.ceil(#st.reagents / 2) * 36 + 4
+        y = y + math.ceil(#st.reagents / 2) * 34 + 2
     end
-    if st.craftable_now ~= nil then
-        put(pool, GameFontHighlight, 8, y, DETAILS_W - 8, "Can craft " .. st.craftable_now .. " now")
+    -- ADR 0011 D4.5: the alternatives in preference order, two to a row, each its two icons and
+    -- its name in its colour, starred when not learned, its details on hover
+    if #st.alternatives > 0 then
+        put(pool, GameFontNormal, 8, y, 200, "Alternatives")
         y = y + LINE + 4
-    end
-    local others = #st.alternatives
-    if others > 0 then
-        putHover(pool, GameFontNormal, 8, y, 200,
-                 others == 1 and "1 alternative" or (others .. " alternatives"), alternativesTip(st))
+        for i, alt in ipairs(st.alternatives) do
+            local cell = d.alts[i]
+            if not cell then
+                cell = { recipe = makeIcon(d, 18), product = makeIcon(d, 18) }
+                d.alts[i] = cell
+            end
+            local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
+            local cx, cy = 8 + col * ALT_W, y + row * ALT_H
+            placeIcon(cell.recipe, d, cx, cy, spellIcon(alt.spell_id), spellTip(alt.spell_id))
+            placeIcon(cell.product, d, cx + 20, cy, itemIcon(alt.product_id),
+                      alt.product_id ~= nil and itemTip(alt.product_id) or nil)
+            local label = difficultyHex(alt.colour) .. esc(alt.name) .. "|r"
+            if not alt.known then label = label .. " |T" .. STAR .. ":12|t" end
+            putHover(pool, GameFontHighlightSmall, cx + 42, cy + 3, ALT_W - 46, label,
+                     alternativeTip(alt))
+        end
     end
 end
 
 local function paintDetails(view)
     local d = ui.details
     clearPool(ui.detailsPool)
-    d.icon:Hide()
+    d.recipeButton:Hide()
+    d.productButton:Hide()
+    for i = 1, #d.alts do
+        d.alts[i].recipe:Hide()
+        d.alts[i].product:Hide()
+    end
     for i = 1, #d.slots do
         local s = d.slots[i]
         s.count:SetText("")
@@ -921,11 +1056,6 @@ local function paintDetails(view)
 end
 
 -- ── the left pane: the route's steps as recipes (Ironledger ADR 0688 D2) ─────────────────────
-local DIFFICULTY = { orange = "DIFFICULT_DIFFICULTY_COLOR", yellow = "FAIR_DIFFICULTY_COLOR",
-                     green = "EASY_DIFFICULTY_COLOR", grey = "TRIVIAL_DIFFICULTY_COLOR" }
-local SKILL_ICON = { orange = "Professions-Icon-Skill-High", yellow = "Professions-Icon-Skill-Medium",
-                     green = "Professions-Icon-Skill-Low" }
-
 local function makeRow(list)
     local row = CreateFrame("Button", nil, list.Content)
     row.icon = row:CreateTexture(nil, "ARTWORK")
@@ -940,12 +1070,12 @@ local function makeRow(list)
     row.hover:SetAlpha(0.5)
     row.hover:SetAllPoints(row)
     row.hover:Hide()
-    -- D3.2: the current step's mark, an arrow left of its range
-    row.now = row:CreateTexture(nil, "OVERLAY")
-    row.now:SetTexture("Interface\\ChatFrame\\ChatFrameExpandArrow")
-    row.now:SetSize(12, 12)
-    row.now:SetPoint("RIGHT", row, "RIGHT", -66, 0)
-    row.now:Hide()
+    -- ADR 0011 D3: no arrow; a star, where the arrow was, marks a recipe not learned
+    row.star = row:CreateTexture(nil, "OVERLAY")
+    row.star:SetTexture(STAR)
+    row.star:SetSize(12, 12)
+    row.star:SetPoint("RIGHT", row, "RIGHT", -66, 0)
+    row.star:Hide()
     row.range = row:CreateFontString(nil, "OVERLAY")
     row.range:SetFontObject(GameFontDisable)
     row.range:SetPoint("RIGHT", row, "RIGHT", -4, 0)
@@ -958,8 +1088,18 @@ local function makeRow(list)
     row.label:SetJustifyH("LEFT")
     row.label:SetWordWrap(false)
     row:SetScript("OnClick", function(self) ui.choose(self.key) end)
-    row:SetScript("OnEnter", function(self) self.hover:Show() end)
-    row:SetScript("OnLeave", function(self) self.hover:Hide() end)
+    -- ADR 0011 D3.3: the hover highlight and the recipe's own spell tooltip
+    row:SetScript("OnEnter", function(self)
+        self.hover:Show()
+        if self.spellId == nil then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetSpellByID(self.spellId)
+        GameTooltip:Show()
+    end)
+    row:SetScript("OnLeave", function(self)
+        self.hover:Hide()
+        GameTooltip:Hide()
+    end)
     row:SetScript("OnHide", function(self) self.hover:Hide() end)
     return row
 end
@@ -993,8 +1133,8 @@ local function paintList(view)
             if DISABLED_FONT_COLOR then row.label:SetTextColor(DISABLED_FONT_COLOR:GetRGB()) end
             row.icon:Hide()
         else
-            local first = st.colour_ranges[1]
-            local colour = first and first.colour or "grey"
+            -- ADR 0011 D2: the colour at the current skill, red below the minimum skill
+            local colour = st.colour or "grey"
             row.label:SetFontObject(GameFontHighlight_NoShadow)
             local c = rawget(_G, DIFFICULTY[colour] or DIFFICULTY.grey)
             if c then row.label:SetTextColor(c:GetRGB()) end
@@ -1006,7 +1146,8 @@ local function paintList(view)
             end
         end
         row.label:SetText(esc(st.name))
-        row.now:SetShown(st.current == true)
+        row.spellId = st.spell_id
+        row.star:SetShown(not st.done and not st.known)
         row.selected:SetShown(row.key == selectedKey)
         row:Show()
         y = y + ROW_H
@@ -1038,7 +1179,11 @@ local function drawShopping(view)
     end
     y = y + LINE + 2
     for _, line in ipairs(view.shopping) do
-        local _, rowH = put(pool, GameFontHighlight, 0, y, 200, coloured(line.name, line.quality))
+        -- ADR 0011 D5: the item's own tooltip on its name
+        local cell = putHover(pool, GameFontHighlight, 0, y, 200, coloured(line.name, line.quality),
+                              itemTip(line.item_id))
+        local rowH = cell.label:GetStringHeight()
+        if type(rowH) ~= "number" or rowH < LINE then rowH = LINE end
         put(pool, GameFontHighlight, 220, y, 60, tostring(line.need), "RIGHT")
         local tip
         if #line.holders > 0 then
@@ -1104,7 +1249,6 @@ local function redraw()
     if not view then
         selectedKey = nil
         picker:Hide()
-        head:SetText("")
         bar:Hide()
     else
         picker:Show()
@@ -1112,8 +1256,6 @@ local function redraw()
             if p.name == selected then picker:SetText(p.label) end
         end
         local skill = view.skill or 0
-        head:SetText(view.trained and (esc(view.profession) .. " (" .. skill .. ")")
-                     or (esc(view.profession) .. " (not trained)"))
         bar:Show()
         bar:SetMinMaxValues(0, view.route_max)
         bar:SetValue(math.min(skill, view.route_max))

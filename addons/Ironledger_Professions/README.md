@@ -1,18 +1,22 @@
 # Ironledger_Professions
 
 A window (`/professions`, or its minimap button) that follows a fixed profession route from 1 to 300
-for every crafting profession (this repository's ADR 0010):
+for every crafting profession (this repository's ADRs 0010 and 0011):
 
-- **The route:** each profession's steps, in order, from the wow-professions guide, with up to five
-  alternatives per step shown on hover, never picked for you.
-- **Progress:** the skill is read from the client. Steps below it are done, the current step is
-  marked, and the window shows the skill against 300.
-- **Each remaining step:** its expected crafts for the skill-ups left in it, its colour ranges, and
-  whether the recipe is known; if not, how it is learned (a trainer, with the skill it needs and its
-  fee, or the item that teaches it).
+- **The route:** each profession's steps, in order, from the wow-professions guide. Each step is
+  coloured as the client colours a recipe at your skill now, red while your skill is below what the
+  recipe needs, with a star when you haven't learned it. Hovering a step shows the recipe's tooltip.
+- **Progress:** the skill is read from the client. Steps below it are done and muted, the window
+  opens on the current step, and it shows the skill against 300.
+- **The selected step:** the recipe's icon and its product's, each with its tooltip; its expected
+  crafts for the skill-ups left in it, its colour ranges, and whether the recipe is known; if not,
+  how it is learned (a trainer, with the skill it needs and its fee, or the item that teaches it).
+  Under it, up to five alternatives in order of preference, each with its details on hover, never
+  picked for you.
 - **The shopping list:** the remaining steps' reagents times their expected crafts, less what every
-  character of this realm and faction holds in its bags and bank, each holder named on hover. "Can
-  craft now" counts the logged-in character's bags only.
+  character of this realm and faction holds in its bags and bank. Each item shows its tooltip on
+  hover, and each holder is named on the Have column's hover. "Can craft now" counts the logged-in
+  character's bags only.
 
 There are no prices: nothing is read from the auction house, and the route does not change with them.
 
@@ -34,7 +38,6 @@ the next release. Nothing writes into an installed copy of the addon.
 
 ## Install
 
-`ironledger-addons install` puts this addon, and every other, into the game
-([how](../../README.md#install-from-a-checkout-developers), Ironledger ADR 0735).
-`Libs` is a relative symlink to `addons/Libs` (LibStub, LibMinimapButton-1.0 and
-LibCharacterState-1.0); the installer's build resolves it.
+The Ironledger desktop app installs this addon, and every other
+([how](../../README.md#install-them), PLAT-0023). `Libs` is a relative symlink to `addons/Libs`
+(LibStub, LibMinimapButton-1.0 and LibCharacterState-1.0); `ironledger-addons build` resolves it.

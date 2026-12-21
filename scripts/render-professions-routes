@@ -24,8 +24,8 @@ ROUTES = ROOT / "addons" / "Ironledger_Professions" / "Routes.lua"
 MAIN_GUIDE = "wow-professions"
 OTHER_GUIDE = "wowhead"
 ALTERNATIVES_SHOWN = 5
-SPELL_KEYS = ("name", "product_id", "product_qty", "trivial_low", "trivial_high", "reagents",
-              "teachers", "trainer")
+SPELL_KEYS = ("name", "product_id", "product_qty", "trivial_low", "trivial_high", "min_skill",
+              "reagents", "teachers", "trainer")
 ITEM_KEYS = ("name", "quality")
 
 
