@@ -1,6 +1,6 @@
 # 0011. The Professions panes
 
-- **Status:** Accepted
+- **Status:** Accepted (D6 amended in place 2026-12-21, #99)
 - **Date:** 2026-12-21
 - **Deciders:** the operator (2026-12-21, in chat, picking for #81: "the recipe icon is the spell's own
   icon; its hover shows the spell tooltip, with reagents; alternatives are listed compactly under the
@@ -11,8 +11,13 @@
   skill, with `ironledger` exporting every recipe's minimum skill; a star marks unlearned recipes; the
   row hover shows the spell tooltip"; for #83: "the Item column gets its own item tooltip, and 'Held
   by' stays separate"), Claude Code
+- **Amended:** D6, in place, 2026-12-21, by the operator in chat (#99): a recipe's minimum skill comes
+  from its real sources, the trainer's required skill (`trainer.skill`) for a trainer recipe and the
+  teaching item's `required_rank` for an item-taught one; the client's `SkillLineAbility.MinSkillLineRank`
+  is not used at all; a recipe learned both from a trainer and from one or more items needs the lowest
+  of those values
 - **Amends:** Ironledger ADR 0688 D1, D2 and D4; this repository's ADR 0010 D2.1, D2.2 and D3.2
-- **Issue:** #81, #82, #83
+- **Issue:** #81, #82, #83, #99
 
 ## Context
 
@@ -33,10 +38,13 @@ The client's own crafting window colours each recipe from the character's curren
 recipe's tooltip on hover. A recipe the skill can't learn yet is not drawn there at all. A route has
 to show those steps, so this decision draws them in the client's red.
 
-What `Routes.lua` carries for a recipe's minimum skill (ADR 0010 D2.1) is a trainer's required skill
-for 49 of the 228 guide spells, and a teaching item for 87. The client's own `SkillLineAbility` row
-carries the skill it gates every recipe on (`MinSkillLineRank`). `ironledger`'s client extract reads
-that table already, so the export can carry the number for every recipe (ironledger #201).
+What `Routes.lua` carries toward a recipe's minimum skill (ADR 0010 D2.1) is a trainer's required skill
+for 49 of the 228 guide spells, and a teaching item for 87. The item's own required rank is in
+`ironledger`'s game data (`craft_teaching_item.required_rank`, from the client's `ItemSparse`), but not
+in `recipes.json`. The client's `SkillLineAbility.MinSkillLineRank` looks like the number, but it is
+not: on Forever (build 1.60.1.71542) it is 1 on 2,805 of the 2,821 craft rows. Brown Linen Pants reads
+1 though its trainer needs 25, and Enchant Bracer - Superior Spirit reads 1 though its teaching item
+needs Enchanting 270. Coarse Sharpening Stone reads 75, above its own yellow threshold of 40.
 
 ## Options Considered
 
@@ -51,8 +59,9 @@ The operator picked from these on 2026-12-21.
 - **The duplicated head:** "(not trained)" moves to the picker button (chosen), or is dropped.
 - **The current step, once the arrow goes:** shown by the selection, which opens on it, with the steps
   above it muted (chosen); or by another mark.
-- **"Too low to learn":** below the recipe's minimum skill, exported for every recipe (chosen); or
-  below its yellow threshold, which is wrong for an orange recipe.
+- **"Too low to learn":** below the recipe's minimum skill, exported for every recipe (chosen; D6 as
+  amended exports it wherever a trainer or a teaching item states it); or below its yellow threshold,
+  which is wrong for an orange recipe.
 - **The shopping list's hover:** an item tooltip on the Item column, with "Held by" left on Have
   (chosen); or the holders folded into the item tooltip.
 
@@ -107,9 +116,20 @@ muted, as today. The colours change as the skill does, since the window redraws 
 **D5. The shopping list's Item column** shows each item's tooltip on hover (`GameTooltip:SetItemByID`).
 The Have column keeps its own hover, the characters who hold the item (ADR 0010 D4.3).
 
-**D6. The minimum skill is in the data** (amends 0010 D2.1 and D2.2). Each spell in `recipes.json`, and
-so in `Routes.lua`, carries `min_skill`, the client's `SkillLineAbility.MinSkillLineRank`, as
-`ironledger`'s export writes it (ironledger #201). It is an absent key when the client states none.
+**D6. The minimum skill is in the data** (amends 0010 D2.1 and D2.2; amended 2026-12-21, #99). Each
+spell in `recipes.json`, and so in `Routes.lua`, carries `min_skill`, as `ironledger`'s export writes it
+(ironledger #201). It is the lowest skill any way of learning the recipe asks:
+
+1. a trainer recipe's trainer's required skill, the `trainer.skill` the export already writes;
+2. each teaching item's required rank (`craft_teaching_item.required_rank`).
+
+A way that states no skill doesn't count. A recipe a trainer and one or more items all teach needs the
+lowest of their values (the operator's ruling, 2026-12-21, in chat). A recipe neither way states a skill for (one granted with the
+profession, or a trainer recipe whose skill isn't known yet) has no `min_skill`, and neither has one
+whose lowest is 0, which asks no skill. The client's `SkillLineAbility.MinSkillLineRank` is never
+read. The addon reads `min_skill` alone; it doesn't work the number out itself. (Amended in place
+2026-12-21, by the operator in chat, #99: D6 first took `min_skill` from `MinSkillLineRank`, which on
+Forever is 1 on almost every craft.)
 
 ## Consequences
 
@@ -117,9 +137,13 @@ so in `Routes.lua`, carries `min_skill`, the client's `SkillLineAbility.MinSkill
   does at the character's skill now, and a red one says it can't be learned yet.
 - Each recipe and item the window names has the client's own tooltip.
 - A step's alternatives can be compared at a glance, without a click.
-- Until a `recipes.json` exported with `min_skill` is committed here, no step is drawn red. The export
-  needs `ironledger`'s client extract to have run with #201, then the export into this repository and
-  a render of `Routes.lua`.
+- Until a `recipes.json` exported with `min_skill` is committed here, no step is drawn red. That needs
+  `ironledger`'s export with #201, run on the craft tables its `crafts` host step writes into its game
+  data, then the export into this repository and a render of `Routes.lua`.
+- A recipe whose trainer's skill isn't known yet is never red, until a trainer capture or the Warcraft
+  Tavern list gives the skill and the export runs again. In today's `recipes.json`, 49 of the 228 guide
+  spells have a trainer's skill and 87 a teaching item, none both, so at most 136 can have a minimum
+  skill.
 - The shopping list is 30 pixels shorter, and scrolls a little sooner.
 
 ## Implementation impact
@@ -133,4 +157,5 @@ so in `Routes.lua`, carries `min_skill`, the client's `SkillLineAbility.MinSkill
   - `tests/wow_addon_harness.py`: `GameTooltip:SetSpellByID` and `SetItemByID`.
   - Specs: `tests/addons/professions/test_panes_0011.py`, and the render's. The specs of ADR 0010 that
     read the head, the arrow and the alternatives label follow D1, D3 and D4.
-- **ironledger**: the `min_skill` export (ironledger #201).
+- **ironledger**: the `min_skill` export (ironledger #201), from the trainer terms and the teaching
+  items' ranks, with the craft tables read from its game data (`game.db`).
