@@ -123,8 +123,8 @@ def test_the_cant_afford_columns_are_name_total_profit_and_gold_short_with_money
 # ── D5: the view ──────────────────────────────────────────────────────────────────────────────
 def test_selecting_cant_afford_hides_the_flips_list_the_auctions_list_and_buy_and_spans_the_tab():
     """[RED] D5: the Can't afford list shows across the tab (its RIGHT anchored to the tab's
-    RIGHT), under the mini tabs, which stay; the state line stays, its RIGHT reaching the tab's
-    right edge; the Flips list keeps its own RIGHT on the tab's CENTER."""
+    RIGHT), under the mini tabs, which stay; the state line stays, reaching the tab's right
+    edge; the Flips list keeps its own RIGHT on the tab's CENTER."""
     a = _chosen()
     click_mini_tab(a, CANT)
     _only_cant_afford_shows(a)
@@ -132,15 +132,16 @@ def test_selecting_cant_afford_hides_the_flips_list_the_auctions_list_and_buy_an
     cant = frame_points(a, CANT_LIST)
     assert [(p["rel"], p["relPoint"]) for p in cant if p["point"] == "RIGHT"] == [(TAB, "RIGHT")]
     state = frame_points(a, STATE)
-    assert [(p["rel"], p["relPoint"]) for p in state if p["point"] == "RIGHT"] == [(TAB, "RIGHT")]
+    assert [(p["rel"], p["relPoint"]) for p in state if p["point"] == "BOTTOMRIGHT"] == [
+        (TAB, "BOTTOMRIGHT")]
     flips = frame_points(a, FLIPS_LIST)
     assert [(p["rel"], p["relPoint"]) for p in flips if p["point"] == "RIGHT"] == [(TAB, "CENTER")]
 
 
 def test_going_back_to_flips_restores_everything_and_sends_nothing():
     """[RED] D5: Flips again: every frame, anchor, highlight, line, Buy label and state, the
-    selection and the mini tabs as before the trip (the state line's RIGHT back on Buy's left, the
-    Flips list's on the tab's CENTER); no browse, search, cancel or quote call in between."""
+    selection and the mini tabs as before the trip (the state line ending at the tab's centre, as
+    the Flips list does); no browse, search, cancel or quote call in between."""
     a = _chosen()
     before, lookups = _snapshot(a), _lookups(a)
     click_mini_tab(a, CANT)
@@ -149,8 +150,8 @@ def test_going_back_to_flips_restores_everything_and_sends_nothing():
     click_mini_tab(a, FLIPS)
     assert _snapshot(a) == before
     assert _lookups(a) == lookups
-    assert [(p["rel"], p["relPoint"]) for p in frame_points(a, STATE) if p["point"] == "RIGHT"] == [
-        (BUY, "LEFT")]
+    assert [(p["rel"], p["relPoint"]) for p in frame_points(a, STATE)
+            if p["point"] == "BOTTOMRIGHT"] == [(TAB, "BOTTOM")]
     assert [(p["rel"], p["relPoint"]) for p in frame_points(a, FLIPS_LIST) if p["point"] == "RIGHT"] == [
         (TAB, "CENTER")]
 
