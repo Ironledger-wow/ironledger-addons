@@ -224,7 +224,12 @@ def load_client_profile(name: str) -> dict:
 # with no Python↔Lua marshalling. `MOCK` is the control surface; `MOCK_*` are test setters.
 # `FIRE(event, ...)` dispatches through the addon's real OnEvent, but only if the addon has
 # the event registered — so dynamic (un)registration (ADR 0108 combat-log/roster) is tested.
-_PRELUDE = r"""
+# The client's widget methods, as the Lua set the mock's frames answer a no-op for (#107).
+_WIDGET_METHODS_LUA = "MOCK_WIDGET_METHODS = {\n%s\n}\n" % ",\n".join(
+    f"{name} = true"
+    for name in json.loads((_CLIENT_PROFILES_DIR / "widget_methods.json").read_text())["methods"])
+
+_PRELUDE = _WIDGET_METHODS_LUA + r"""
 -- The real client always exposes this global table for an addon to register a slash
 -- command handler into (`SLASH_<KEY>1 = "/cmd"` + `SlashCmdList.<KEY> = fn`), typically
 -- as a top-level (file-load-time) statement -- so it must exist BEFORE any addon loads,
@@ -2748,9 +2753,11 @@ end
 -- `_MOCK_FRAME` still points at the FIRST frame created, so every pre-existing spec that
 -- reaches for it directly is unaffected.
 --
--- Unknown methods resolve to a no-op through the metatable: a spec cares about event
--- dispatch, shown/hidden state and text, not about pixel geometry, and enumerating every
--- Blizzard widget method here would be a maintenance tax with no test value.
+-- A widget method the mock does not model (`MOCK_WIDGET_METHODS`, the client's own documented
+-- list, tests/client_profiles/widget_methods.json) resolves to a no-op through the metatable: a
+-- spec cares about event dispatch, shown/hidden state and text, not about pixel geometry. Any
+-- other missing field is nil, as on the client's frames, so an addon that calls through a field
+-- it never set errors here as it does in the game (#107).
 _MOCK_FRAME = nil
 _MOCK_FRAMES = {}
 -- The no-op stand-in must be BOTH callable and indexable: an addon does
@@ -2761,7 +2768,10 @@ _noop = setmetatable({}, {
     __call  = function() return _noop end,
     __index = function() return _noop end,
 })
-local _frame_mt = { __index = function(_t, _k) return _noop end }
+local _frame_mt = { __index = function(_t, k)
+    if MOCK_WIDGET_METHODS[k] then return _noop end
+    return nil
+end }
 -- #28: a frame's level as the client gives it. One set by SetFrameLevel stands; an unset one is
 -- one above its parent's, so a window's children follow it when it is raised (1 at UIParent).
 function MOCK_FRAME_LEVEL(f)

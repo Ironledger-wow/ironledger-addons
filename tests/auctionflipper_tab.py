@@ -277,7 +277,10 @@ local function applyItemList(f)
     f._list = { providerSets = 0, layoutSets = 0, selectionSets = 0, highlightSets = 0,
                 refresh = 0, dirty = 0 }
     f.Init = function(self) self.isInitialized = true end
-    f.HeaderContainer = {}
+    -- Blizzard_AuctionHouseItemList.xml: the headers' own frame, inset from the list's right edge by
+    -- its scroll bar. The client gives it no global name; `_name` is only how a spec reads an anchor.
+    f.HeaderContainer = CreateFrame("Frame", nil, f)
+    f.HeaderContainer._name = tostring(rawget(f, "_name")) .. ".HeaderContainer"
     f.GetHeaderContainer = function(self) return self.HeaderContainer end
     f.SetDataProvider = function(self, searchStarted, getEntry, getNumEntries, hasFull)
         self.searchStartedFunc, self.getEntry, self.getNumEntries, self.hasFullResultsFunc =
