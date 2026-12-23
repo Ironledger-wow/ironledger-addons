@@ -1,6 +1,7 @@
 # 0011. The Professions panes
 
-- **Status:** Accepted (D6 amended in place 2026-12-21, #99)
+- **Status:** Accepted (D6 amended in place 2026-12-21, #99; D3 and D5 amended by ADR 0014: milestone
+  markers and groups)
 - **Date:** 2026-12-21
 - **Deciders:** the operator (2026-12-21, in chat, picking for #81: "the recipe icon is the spell's own
   icon; its hover shows the spell tooltip, with reagents; alternatives are listed compactly under the

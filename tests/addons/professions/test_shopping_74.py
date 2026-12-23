@@ -1,7 +1,8 @@
 """The shopping list (#74, this repository's ADR 0010 D5).
 
 It is the reagents of the remaining steps, each step's reagents times its expected crafts from
-the current skill on, in route order of first need, summed per item, less what every character of
+the current skill on, in route order of first need, summed per item within each
+milestone's group (ADR 0014, `test_milestones_17.py`), less what every character of
 this realm and faction holds. A reagent is listed as the recipe names it, never expanded into
 what makes it. A step with no expected crafts (it turns grey before its end) adds nothing: its
 number of crafts is not known. No price, no total, no badge.
@@ -11,13 +12,13 @@ from __future__ import annotations
 import re
 
 from tests.addons.professions.support import (
-    ALCHEMY, TAILORING, body, boot, cells, compute_calls, hide, hovers, select, show,
-    spy_compute, step_crafts, texts, view,
+    ALCHEMY, TAILORING, body, boot, cells, compute_calls, hide, hovers, select, shopping_lines,
+    show, spy_compute, step_crafts, texts, view,
 )
 
 
 def _needs(v):
-    return [(x["item_id"], x["need"]) for x in v["shopping"]]
+    return [(x["item_id"], x["need"]) for x in shopping_lines(v)]
 
 
 # ── what it lists (D5.1) ───────────────────────────────────────────────────────────────────
@@ -39,18 +40,18 @@ def test_an_untrained_profession_lists_the_whole_route():
 
 def test_a_reagent_with_a_quantity_multiplies_it():
     v = view(boot(skills={TAILORING: 1}), "Tailoring")
-    assert v["shopping"][0]["item_id"] == 2589
-    assert v["shopping"][0]["need"] == 24 * 2       # 1-25 all orange: 24 crafts, 2 cloth each
+    assert shopping_lines(v)[0]["item_id"] == 2589
+    assert shopping_lines(v)[0]["need"] == 24 * 2       # 1-25 all orange: 24 crafts, 2 cloth each
 
 
 # ── need, have, still to get (D5.1) ────────────────────────────────────────────────────────
 def test_each_line_is_need_have_and_still_to_get():
     a = boot(skills={ALCHEMY: 1}, bags={2447: 4, 3371: 500})
     v = view(a, "Alchemy")
-    pea = v["shopping"][0]
+    pea = shopping_lines(v)[0]
     assert (pea["name"], pea["have"], pea["get"], pea["done"]) == (
         "Peacebloom", 4, pea["need"] - 4, False)
-    vial = v["shopping"][1]
+    vial = shopping_lines(v)[1]
     assert (vial["have"], vial["get"], vial["done"]) == (500, 0, True)
 
 
@@ -60,7 +61,7 @@ def test_the_window_shows_need_have_get_and_a_held_line_as_done():
     shown = [t for t in texts(a, "Shopping")]
     for head in ("Shopping List", "Item", "Need", "Have", "Get"):
         assert head in [re.sub(r"\|c[0-9a-fA-F]{8}|\|r", "", t) for t in shown], head
-    need = view(a, "Alchemy")["shopping"][0]["need"]
+    need = shopping_lines(view(a, "Alchemy"))[0]["need"]
     plain = body(a, "Shopping").split("\n")
     assert "Peacebloom" in plain and str(need) in plain and str(need - 4) in plain
     assert "Done" in plain
@@ -73,7 +74,7 @@ def test_a_reagent_made_by_a_route_step_is_listed_and_never_expanded():
     s0, s1 = step_crafts("Tailoring", 0, 1), step_crafts("Tailoring", 1, 25)
     v = view(boot(skills={TAILORING: 1}), "Tailoring")
     assert _needs(v) == [(2589, s0 * 2), (2996, s1 * 2), (2320, s1)]
-    assert v["shopping"][1]["name"] == "Bolt of Linen Cloth"
+    assert shopping_lines(v)[1]["name"] == "Bolt of Linen Cloth"
 
 
 # ── no price, no total, no badge (D5.3) ────────────────────────────────────────────────────
@@ -85,8 +86,9 @@ def test_no_line_heading_or_hover_is_a_price_a_total_or_a_badge():
     for s in said:
         assert not re.search(r"\b(total|cost|price|unit|buy|AH|DE|vendor|best|\[coin)", s,
                              re.IGNORECASE), s
-    line = view(a, "Tailoring")["shopping"][0]
-    assert set(line) == {"item_id", "name", "quality", "need", "have", "get", "done", "holders"}
+    line = shopping_lines(view(a, "Tailoring"))[0]
+    assert set(line) == {"item_id", "name", "quality", "need", "have", "get", "done", "holders",
+                         "counted"}
 
 
 def test_a_completed_route_shows_no_shopping_list():
@@ -108,7 +110,7 @@ def test_a_burst_of_bag_changes_redraws_a_shown_window_once():
     assert compute_calls(a) == 0
     a.advance(0)
     assert compute_calls(a) == 1
-    assert view(a, "Alchemy")["shopping"][0]["have"] == 9
+    assert shopping_lines(view(a, "Alchemy"))[0]["have"] == 9
     assert "9" in body(a, "Shopping").split("\n")
 
 

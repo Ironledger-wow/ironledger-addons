@@ -9,7 +9,7 @@ in a hover; "Can craft now" counts the logged-in character's bags alone.
 from __future__ import annotations
 
 from tests.addons.professions.support import (
-    ALCHEMY, GUID, body, boot, char_record, db, hovers, is_shown, put_bags, view,
+    ALCHEMY, GUID, body, boot, char_record, db, hovers, is_shown, put_bags, shopping_lines, view,
 )
 from tests.suite_defaults import FACTION, REALM_ID
 
@@ -20,7 +20,7 @@ HORDE_AMY = f"Player-{REALM_ID}-0000E"
 
 
 def _line(v, item_id):
-    return next(x for x in v["shopping"] if x["item_id"] == item_id)
+    return next(x for x in shopping_lines(v) if x["item_id"] == item_id)
 
 
 # ── the bags (D4.1) ────────────────────────────────────────────────────────────────────────

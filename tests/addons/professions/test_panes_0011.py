@@ -20,8 +20,8 @@ import pytest
 
 from tests import REPO_ROOT
 from tests.addons.professions.support import (
-    ALCHEMY, TAILORING, body, boot, click_row, hovers, py, routes_lua, select, set_skills, texts,
-    view,
+    ALCHEMY, TAILORING, body, boot, click_row, hovers, py, routes_lua, select, set_skills,
+    shopping_lines, texts, view,
 )
 
 MIN_SKILLS = {102: 50, 103: 125, 104: 150}
@@ -295,7 +295,7 @@ def test_the_shopping_lists_items_hover_their_item_tooltip_and_have_keeps_held_b
     hs = hovers(a, "Shopping")
     lines = [ln for ls in hs for ln in ls]
     v = view(a, "Alchemy")
-    for line in v["shopping"]:
+    for line in shopping_lines(v):
         assert f"item:{line['item_id']}" in lines
     assert any(ls[0] == "Held by" for ls in hs)
 

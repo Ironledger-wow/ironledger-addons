@@ -2,7 +2,8 @@
 -- window that follows a fixed profession route from 1 to 300, the one `Routes.lua` carries. It
 -- shows progress along the route from the client's own skill, each remaining step's expected
 -- crafts, colour ranges and how its recipe is learned, and a shopping list of the remaining
--- steps' reagents netted against every character's bags and bank.
+-- steps' reagents, grouped by the milestones 150 and 225, netted against every character's bags
+-- and bank.
 --
 -- It stands alone (D6): no other Ironledger addon is read, nothing is priced, and nothing is
 -- written into the addon by an ingest. The skill and the bag and bank counts are read only through
@@ -16,6 +17,7 @@ local CharacterState = LibStub("LibCharacterState-1.0")
 local GREEN_HEX = "|cff00ff00"
 local NO_ROUTES = "No routes in this copy of the addon."
 local ROUTE_MAX = 300                     -- D3.2: the skill is shown against 300
+local MILESTONES = { 150, 225 }           -- ADR 0014: the ranks a profession's trainers raise it past
 local ALTERNATIVES_SHOWN = 5              -- D1.2 (Ironledger ADR 0602's number)
 local CHAT_PREFIX = "Ironledger Professions: "
 -- Colour of each skill-up range (the dashboard's range colours).
@@ -432,8 +434,42 @@ function Ironledger_Professions.ComputeView(profession)
         }
     end
 
+    -- ADR 0014 D2: the shopping list's groups, one to each milestone the skill has not reached and
+    -- one to the route's end; each its items' needs, in route order of first need.
+    local routeEnd = route.steps[#route.steps].to
+    local groups = {}
+    for _, m in ipairs(MILESTONES) do
+        if skill < m and m < routeEnd then groups[#groups + 1] = { to = m, order = {}, need = {} } end
+    end
+    groups[#groups + 1] = { to = routeEnd, order = {}, need = {} }
+
+    -- Adds a remaining step's reagents to the groups its skills fall in. A step that crosses a
+    -- milestone is divided there, the later group taking the rest of its crafts, so that the
+    -- groups add up to the step's own number.
+    local function addToGroups(st, sp)
+        if st.expected_crafts == nil then return end
+        local counted = 0
+        for _, g in ipairs(groups) do
+            local crafts = 0
+            if g.to >= st.to then
+                crafts = st.expected_crafts - counted
+            elseif g.to > st["from"] then
+                crafts = expectedCrafts(st["from"], g.to, skill, sp.trivial_low, sp.trivial_high) - counted
+            end
+            counted = counted + crafts
+            if crafts > 0 then
+                for _, r in ipairs(st.reagents) do
+                    if g.need[r.item_id] == nil then
+                        g.order[#g.order + 1] = r.item_id
+                        g.need[r.item_id] = 0
+                    end
+                    g.need[r.item_id] = g.need[r.item_id] + r.per_craft * crafts
+                end
+            end
+        end
+    end
+
     local steps, current = {}, nil
-    local order, need = {}, {}
     for i, s in ipairs(route.steps) do
         local done = skill >= s.to
         local isCurrent = false
@@ -454,12 +490,7 @@ function Ironledger_Professions.ComputeView(profession)
         st.alternatives = alternatives
         -- D5.1: the remaining steps' reagents times their crafts, in route order (the step's own
         -- recipe only, ADR 0011 D4.5)
-        for _, r in ipairs(st.reagents) do
-            if r.total ~= nil then
-                if need[r.item_id] == nil then order[#order + 1] = r.item_id; need[r.item_id] = 0 end
-                need[r.item_id] = need[r.item_id] + r.total
-            end
-        end
+        addToGroups(st, tableOf(spells[s.spell_id]))
         -- D4.4: can craft now, for the current step, from the logged-in character's bags alone
         local craftable
         if isCurrent and #st.reagents > 0 then
@@ -472,18 +503,40 @@ function Ironledger_Professions.ComputeView(profession)
         steps[i] = st
     end
 
-    local shopping = {}
-    for _, id in ipairs(order) do
-        local h = held[id]
-        local have = h and h.total or 0
-        local get = math.max(0, need[id] - have)
-        shopping[#shopping + 1] = { item_id = id, name = itemName(id), quality = itemQuality(id),
-                                    need = need[id], have = have, get = get, done = get == 0,
-                                    holders = h and h.holders or {} }
+    -- ADR 0014 D2.3: what the account holds counts once, toward the earliest group that needs it.
+    -- A line's `have` is what the groups above it leave, `counted` what they already count.
+    local shopping, counted = {}, {}
+    for _, g in ipairs(groups) do
+        local lines = {}
+        for _, id in ipairs(g.order) do
+            local h, need = held[id], g.need[id]
+            local before = counted[id] or 0
+            local have = (h and h.total or 0) - before
+            local get = math.max(0, need - have)
+            counted[id] = before + math.min(need, have)
+            lines[#lines + 1] = { item_id = id, name = itemName(id), quality = itemQuality(id),
+                                  need = need, have = have, get = get, done = get == 0,
+                                  holders = h and h.holders or {}, counted = before }
+        end
+        if #lines > 0 then shopping[#shopping + 1] = { to = g.to, lines = lines } end
+    end
+
+    -- ADR 0014 D1: each milestone's marker stands before the first step that starts at or past it;
+    -- a route that starts past it has none.
+    local milestones = {}
+    for _, m in ipairs(MILESTONES) do
+        for i, s in ipairs(route.steps) do
+            if s["from"] >= m then
+                if i > 1 then
+                    milestones[#milestones + 1] = { skill = m, before = i, reached = skill >= m }
+                end
+                break
+            end
+        end
     end
 
     return { profession = profession, skill = rank, trained = rank ~= nil,
-             route_max = ROUTE_MAX, route_end = route.steps[#route.steps].to,
+             route_max = ROUTE_MAX, route_end = routeEnd, milestones = milestones,
              complete = current == nil, current = current, steps = steps, shopping = shopping }
 end
 
@@ -790,6 +843,7 @@ local function createFrame()
     list.Content:SetSize(LIST_CONTENT_W, 10)
     listScroll:SetScrollChild(list.Content)
     list.rows = {}
+    list.markers = {}
     list.note = list.Content:CreateFontString(nil, "OVERLAY")
     list.note:SetFontObject(GameFontNormal)
     list.note:SetPoint("TOPLEFT", list.Content, "TOPLEFT", 4, -4)
@@ -912,7 +966,7 @@ local function selectedStep(view)
 end
 
 -- ── the right pane's top half: the selected step's details (Ironledger ADR 0688 D4) ──────────
-local function drawStep(view, st)
+local function drawStep(st)
     local d = ui.details
     local pool = ui.detailsPool
     -- ADR 0011 D4.1: the recipe's icon, the product's icon, then the recipe's name in the
@@ -963,9 +1017,6 @@ local function drawStep(view, st)
     if #st.reagents > 0 then
         put(pool, GameFontNormal, 8, y, 200, "Reagents")
         y = y + LINE + 4
-        -- what the account holds of each reagent is the shopping list's Have, by item id
-        local have = {}
-        for _, line in ipairs(view.shopping) do have[line.item_id] = line.have end
         for i, r in ipairs(st.reagents) do
             local slot = d.slots[i]
             if not slot then
@@ -989,7 +1040,7 @@ local function drawStep(view, st)
             slot:SetPoint("TOPLEFT", d, "TOPLEFT", col == 0 and 8 or 246, -(y + row * 34))
             local pic = C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(r.item_id) or nil
             slot.icon:SetTexture(pic)
-            local held = have[r.item_id] or 0
+            local held = r.have
             slot.count:SetFontObject(GameFontHighlightSmall)
             if r.total ~= nil then
                 slot.count:SetText(string.format("%d/%d", held, r.total))
@@ -1052,7 +1103,7 @@ local function paintDetails(view)
         return
     end
     local st = selectedStep(view)
-    if st then drawStep(view, st) end
+    if st then drawStep(st) end
 end
 
 -- ── the left pane: the route's steps as recipes (Ironledger ADR 0688 D2) ─────────────────────
@@ -1104,6 +1155,22 @@ local function makeRow(list)
     return row
 end
 
+-- ADR 0014 D1: a milestone's marker, its skill between two rules; not a step, so it takes no click.
+local function makeMarker(list)
+    local marker = CreateFrame("Frame", nil, list.Content)
+    marker.label = marker:CreateFontString(nil, "OVERLAY")
+    marker.label:SetPoint("CENTER", marker, "CENTER", 0, 0)
+    for _, side in ipairs({ "LEFT", "RIGHT" }) do
+        local rule = marker:CreateTexture(nil, "ARTWORK")
+        rule:SetColorTexture(0.5, 0.5, 0.5, 0.5)
+        rule:SetHeight(1)
+        rule:SetPoint(side, marker, side, side == "LEFT" and 4 or -4, 0)
+        rule:SetPoint(side == "LEFT" and "RIGHT" or "LEFT", marker.label, side,
+                      side == "LEFT" and -8 or 8, 0)
+    end
+    return marker
+end
+
 local function paintList(view)
     local list = ui.list
     local y = 4
@@ -1116,7 +1183,25 @@ local function paintList(view)
         list.note:SetText("")
         list.note:Hide()
     end
+    local shownMarkers = 0
     for i, st in ipairs(steps) do
+        for _, m in ipairs(view.milestones) do
+            if m.before == i then
+                shownMarkers = shownMarkers + 1
+                local marker = list.markers[shownMarkers]
+                if not marker then
+                    marker = makeMarker(list)
+                    list.markers[shownMarkers] = marker
+                end
+                marker:ClearAllPoints()
+                marker:SetPoint("TOPLEFT", list.Content, "TOPLEFT", 0, -y)
+                marker:SetSize(LIST_CONTENT_W, ROW_H)
+                marker.label:SetFontObject(m.reached and GameFontDisable or GameFontNormal)
+                marker.label:SetText(tostring(m.skill))
+                marker:Show()
+                y = y + ROW_H
+            end
+        end
         local row = list.rows[i]
         if not row then
             row = makeRow(list)
@@ -1160,12 +1245,48 @@ local function paintList(view)
         row.selected:Hide()
         row:Hide()
     end
+    for i = shownMarkers + 1, #list.markers do list.markers[i]:Hide() end
     list.Content:SetSize(LIST_CONTENT_W, y + 4)
 end
 
 -- ── the right pane's bottom half: the shopping list (D5, Ironledger ADR 0688 D5) ─────────────
 local COLUMNS = { { "Item", 0, 200 }, { "Need", 220, 60, true }, { "Have", 290, 60, true },
                   { "Get", 360, 60, true } }
+
+local ITEM_W = COLUMNS[1][3]
+
+-- One line of a group at `y`: the item, need, have and get. Returns the line's height.
+local function drawShoppingLine(pool, y, line)
+    -- ADR 0011 D5: the item's own tooltip on its name; a name too long for the column wraps, and
+    -- its cell is as tall as its text
+    local cell = putHover(pool, GameFontHighlight, 0, y, ITEM_W, coloured(line.name, line.quality),
+                          itemTip(line.item_id))
+    cell.label:ClearAllPoints()
+    cell.label:SetPoint("TOPLEFT", cell, "TOPLEFT", 0, 0)
+    cell.label:SetWidth(ITEM_W)
+    local rowH = math.max(cell.label:GetStringHeight() or 0, LINE)
+    cell:SetHeight(rowH)
+    put(pool, GameFontHighlight, 220, y, 60, tostring(line.need), "RIGHT")
+    local tip
+    if #line.holders > 0 then
+        tip = { "Held by" }
+        for _, holder in ipairs(line.holders) do
+            tip[#tip + 1] = esc(holder.name) .. ": " .. holder.qty
+        end
+        if line.counted > 0 then tip[#tip + 1] = "Counted above: " .. line.counted end
+    end
+    if line.have > 0 then
+        putHover(pool, GameFontHighlight, 290, y, 60, GREEN_HEX .. line.have .. "|r", tip, "RIGHT")
+    else
+        putHover(pool, GameFontDisable, 290, y, 60, "0", tip, "RIGHT")
+    end
+    if line.done then
+        put(pool, GameFontHighlight, 360, y, 60, GREEN_HEX .. "Done|r", "RIGHT")
+    else
+        put(pool, GameFontNormal, 360, y, 60, tostring(line.get), "RIGHT")
+    end
+    return rowH
+end
 
 local function drawShopping(view)
     local pool = ui.shoppingPool
@@ -1177,31 +1298,12 @@ local function drawShopping(view)
         put(pool, GameFontNormal, c[2], y, c[3], c[1], c[4] and "RIGHT" or nil)
     end
     y = y + LINE + 2
-    for _, line in ipairs(view.shopping) do
-        -- ADR 0011 D5: the item's own tooltip on its name
-        local cell = putHover(pool, GameFontHighlight, 0, y, 200, coloured(line.name, line.quality),
-                              itemTip(line.item_id))
-        local rowH = cell.label:GetStringHeight()
-        if type(rowH) ~= "number" or rowH < LINE then rowH = LINE end
-        put(pool, GameFontHighlight, 220, y, 60, tostring(line.need), "RIGHT")
-        local tip
-        if #line.holders > 0 then
-            tip = { "Held by" }
-            for _, holder in ipairs(line.holders) do
-                tip[#tip + 1] = esc(holder.name) .. ": " .. holder.qty
-            end
-        end
-        if line.have > 0 then
-            putHover(pool, GameFontHighlight, 290, y, 60, GREEN_HEX .. line.have .. "|r", tip, "RIGHT")
-        else
-            putHover(pool, GameFontDisable, 290, y, 60, "0", tip, "RIGHT")
-        end
-        if line.done then
-            put(pool, GameFontHighlight, 360, y, 60, GREEN_HEX .. "Done|r", "RIGHT")
-        else
-            put(pool, GameFontNormal, 360, y, 60, tostring(line.get), "RIGHT")
-        end
-        y = y + math.max(rowH, LINE) + 2
+    -- ADR 0014 D2: a group to each milestone, headed by the skill it leads to
+    for i, group in ipairs(view.shopping) do
+        if i > 1 then y = y + 6 end
+        put(pool, GameFontNormal, 0, y, ITEM_W, "To " .. group.to)
+        y = y + LINE + 2
+        for _, line in ipairs(group.lines) do y = y + drawShoppingLine(pool, y, line) + 2 end
     end
     return y
 end
