@@ -857,6 +857,21 @@ local function placeLeftList(list)
     list:SetPoint("RIGHT", tab, "CENTER", 0, 0)
 end
 
+-- #15 -- the sum of the showing list's Total profit column, a number with no label right-aligned
+-- over that column, on the mini tabs' row. The column is the list's last on Flips and the one
+-- before Gold short on Can't afford. The list's header frame ends where its columns do, inside the
+-- scroll bar (`Blizzard_AuctionHouseItemList.xml`).
+local function paintTotalProfit()
+    local flips = leftPane == PANE_FLIPS
+    local list, rows = flipsList, flipRows()
+    if not flips then list, rows = unaffList, unaffordableRows() end
+    local sum = 0
+    for _, c in ipairs(rows) do sum = sum + (c.totalMargin or 0) end
+    tab.totalProfitText:SetPoint("BOTTOMRIGHT", list:GetHeaderContainer(), "TOPRIGHT",
+        -CELL_PADDING - (flips and 0 or MONEY_COLUMN_WIDTH), TAB_GAP)
+    tab.totalProfitText:SetText(#rows > 0 and GetMoneyString(sum, true) or "")
+end
+
 -- Show one of the left lists and select its mini tab (`PanelTemplates_SelectTab` and
 -- `PanelTemplates_DeselectTab`, `Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.lua`).
 -- Nothing but what is shown changes.
@@ -883,6 +898,7 @@ local function showLeftPane(which)
         tab.stateText:SetPoint("RIGHT", tab, "RIGHT", 0, 0)
         unaffList:Show()
     end
+    paintTotalProfit()
 end
 
 -- A mini tab, a `PanelTopTabButtonTemplate` button like Auctionator's own
@@ -995,6 +1011,9 @@ local function buildTab()
     unaffMiniTab:SetPoint("TOPLEFT", flipsMiniTab, "TOPRIGHT", 0, 0)
     tab.flipsMiniTab, tab.cantAffordMiniTab = flipsMiniTab, unaffMiniTab
 
+    tab.totalProfitText = tabText(tab, GameFontHighlight)
+    tab.totalProfitText:SetJustifyH("RIGHT")
+
     -- ADR 0472 -- the "Can't afford" list: display only (a list with no selection callback is
     -- one Blizzard disables the lines of).
     unaffList = CreateFrame("Frame", "AuctionFlipperCantAffordList", tab, "AuctionHouseItemListTemplate")
@@ -1086,6 +1105,7 @@ local function refreshTab()
     unaffMiniTab:SetText("Can't afford (" .. #unaffordableRows() .. ")")
     PanelTemplates_TabResize(flipsMiniTab, 0)
     PanelTemplates_TabResize(unaffMiniTab, 0)
+    paintTotalProfit()
 
     tab.stateText:SetText(computeModernStateLine())
     local enabled, label = computeModernBuyButton()
