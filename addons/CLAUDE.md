@@ -14,7 +14,7 @@ live in the documents linked here. The ADR numbers below are `ironledger`'s.
 | `Ironledger_Walk/` | What the game is at a build: walks of item tooltips, Legacy trees, challenges and items | 0377, 0382 |
 | `Ironledger_Loadouts/` | Keeps each character's macros so another character can load them | 0417 |
 | `Ironledger_Professions/` | A window that follows a fixed profession route from 1 to 300, with progress, each recipe coloured at the current skill, and a shopping list netted against every character's bags and bank | 0639, 0688, this repository's 0010 and 0011 |
-| `Ironledger_ProbeKit/` | Read-only listener for the in-game tests still pending, with a window listing them, and the home of every measuring tool (the XP-buff and encounter recorders); dev-only, never in a release (this repository's ADR 0008) | 0710 |
+| `Ironledger_ProbeKit/` | Read-only listener for the in-game tests still pending, with a window listing them, and the home of every measuring tool (the XP-buff and encounter recorders, and the quest-load probe that `/questprobe` runs); dev-only, never in a release (this repository's ADR 0008) | 0710 |
 | `Libs/` | Shared libraries (LibStub, LibMinimapButton, LibCaptureTooltip, LibCharacterState) | |
 
 Each addon's `.toc` names what it saves; some carry a `README.md`.

@@ -1,4 +1,4 @@
--- Ironledger_ProbeKit 2.5: a read-only measurement listener (ADR 0710), and the home of the "Pending tests"
+-- Ironledger_ProbeKit 2.6: a read-only measurement listener (ADR 0710), and the home of the "Pending tests"
 -- window (Window.lua, listing Tests.lua). It records for ADR 0402 (currency change payload),
 -- ADR 0378 (honorable kill), ADR 0464 Q1 (Hardcore pool) and ADR 0736 (a merchant's stock), and only
 -- what those need (0710 D2).
