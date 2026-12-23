@@ -16,8 +16,8 @@ and so does the daily play journal.
 on a worn item is unmeasured. The client's own character window also redraws on the player's
 `UNIT_INVENTORY_CHANGED`.
 
-An item's link also changes when the item doesn't. Of the worn items two copies of the operator's data
-share, 24 differed only in the link's level field, which follows the character.
+An item's link also changes when the item doesn't. Between two copies of the operator's data, 24 items still
+worn had a link with another level in it, which follows the character.
 
 Item swaps made before this ships can partly be rebuilt, from the item ids `durabilityLog` keeps for the slots
 that have durability. Enchants, rings, necklaces, trinkets and cloaks can't, so the capture ships before the
