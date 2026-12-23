@@ -1158,7 +1158,6 @@ local function paintList(view)
         row.label:SetText("")
         row.range:SetText("")
         row.selected:Hide()
-        row.now:Hide()
         row:Hide()
     end
     list.Content:SetSize(LIST_CONTENT_W, y + 4)
