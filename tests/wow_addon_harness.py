@@ -1351,6 +1351,14 @@ function MOCK_SET_SPELL_DATA_CACHED(id, cached) MOCK.spellDataCached[id] = cache
 MOCK.equippedLinks = {}
 function GetInventoryItemLink(unit, slot) return MOCK.equippedLinks[slot] end
 function MOCK_SET_EQUIPPED_LINK(slot, link) MOCK.equippedLinks[slot] = link end
+-- ADR 0013: a worn item's GUID, `C_Item.GetItemGUID(ItemLocation:CreateFromEquipmentSlot(slot))`
+-- (Blizzard_ObjectAPI/ItemLocation.lua; ItemDocumentation.lua, build 1.60.1.70338).
+MOCK.equippedGuids = {}
+function MOCK_SET_EQUIPPED_GUID(slot, guid) MOCK.equippedGuids[slot] = guid end
+ItemLocation = {
+    CreateFromEquipmentSlot = function(self, slot) return { equipmentSlotIndex = slot } end,
+}
+C_Item.GetItemGUID = function(itemLocation) return MOCK.equippedGuids[itemLocation.equipmentSlotIndex] end
 
 -- ADR 0374: the seven client strings the tooltip checks read, defined on the Forever boot.
 function MOCK_SET_CLIENT_STRING(name, value) _G[name] = value end
@@ -3736,7 +3744,11 @@ function MOCK_SET_HARDCORE(mode, value)
     MOCK.hardcoreMode = mode
     if mode == "answer" then MOCK.hardcore = value end
 end
+-- ADR 0013: the id of a worn item whose link the client can't give yet.
+MOCK.equippedIds = {}
+function MOCK_SET_EQUIPPED_ID(slot, id) MOCK.equippedIds[slot] = id end
 function GetInventoryItemID(unit, slot)
+    if MOCK.equippedIds[slot] ~= nil then return MOCK.equippedIds[slot] end
     local link = MOCK.equippedLinks[slot]
     if type(link) ~= "string" then return nil end
     return tonumber(link:match("item:(%d+)"))
@@ -8247,6 +8259,23 @@ class Addon:
         if isinstance(carried, dict):
             out["carried"] = [dict(carried[k]) for k in sorted(carried)]
         return out
+
+    # ADR 0013: worn gear history ------------------------------------------------------------
+    def wear(self, slot: int, link, guid=None, item_id=None) -> None:
+        """Put `link` in worn slot `slot` (None empties it), with the item's GUID. `item_id` answers
+        ``GetInventoryItemID`` for a slot whose link is not readable. No event."""
+        self.g.MOCK_SET_EQUIPPED_LINK(slot, link)
+        self.g.MOCK_SET_EQUIPPED_GUID(slot, guid)
+        self.g.MOCK_SET_EQUIPPED_ID(slot, item_id)
+
+    def gear_log(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
+        """The character's ``["gearLog"]`` ring as a list in key order; ``[]`` unwritten."""
+        raw = self.char(realm, name).get("gearLog")
+        return [raw[k] for k in sorted(raw)] if isinstance(raw, dict) else []
+
+    def gear_log_state(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> dict | None:
+        """The character's ``["gearLogState"]``: the last settled read and when recording began."""
+        return self.char(realm, name).get("gearLogState")
 
     def durability_log(self, realm: str = DEFAULT_REALM, name: str = "Bob") -> list[dict]:
         """The character's ``["durabilityLog"]`` ring as a list in key order; ``[]`` unwritten."""
