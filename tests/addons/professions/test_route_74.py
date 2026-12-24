@@ -12,7 +12,7 @@ import pytest
 
 from tests.addons.professions.support import (
     ALCHEMY, GUID, ROUTE_MAX, TAILORING, body, boot, click_row, expected_crafts, hovers, py,
-    rows, routes_lua, select, set_skills, show, step_crafts, view,
+    rows, routes_lua, select, set_skills, shopping_lines, show, step_crafts, view,
 )
 
 
@@ -258,6 +258,6 @@ def test_a_spell_or_item_missing_from_the_routes_reads_by_number():
     v = view(a, "Alchemy")
     assert v["steps"][1]["name"] == "Spell 102"
     assert v["steps"][1]["expected_crafts"] is None
-    assert v["shopping"][0]["name"] == "Item 2447"
+    assert shopping_lines(v)[0]["name"] == "Item 2447"
     show(a)
     assert "Spell 102" in body(a, "List")

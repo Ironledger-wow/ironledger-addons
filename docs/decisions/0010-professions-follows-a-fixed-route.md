@@ -1,6 +1,6 @@
 # 0010. Ironledger_Professions follows a fixed route it carries itself
 
-- **Status:** Accepted (D2.1, D2.2 and D3.2 amended by ADR 0011: each recipe carries its minimum skill, and the current step is shown by the selection, not an arrow)
+- **Status:** Accepted (D2.1, D2.2 and D3.2 amended by ADR 0011: each recipe carries its minimum skill, and the current step is shown by the selection, not an arrow; D5.1 amended by ADR 0014: the shopping list is grouped by milestone)
 - **Date:** 2026-12-16
 - **Deciders:** the operator (2026-12-16, "accept" in chat, in answer to "Do you accept ADR 0010 as written?"), Claude Code
 - **Amends:** Ironledger ADRs 0639 (the window plans by price) and 0688 D5 (the shopping list priced);

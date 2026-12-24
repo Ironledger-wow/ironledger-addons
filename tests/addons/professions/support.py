@@ -233,6 +233,11 @@ def view(a: Addon, profession: str):
     return py(a.g.Ironledger_Professions.ComputeView(profession))
 
 
+def shopping_lines(v) -> list[dict]:
+    """Every line of the view's shopping list, group by group (ADR 0014)."""
+    return [line for group in v["shopping"] for line in group["lines"]]
+
+
 def db(a: Addon):
     return py(a.g.Ironledger_ProfessionsDB)
 
@@ -333,6 +338,27 @@ function PROF_CLICK_ROW(i)
     end
     return false
 end
+-- The y offset of a shown frame's top edge in its parent, top down.
+local function topOf(f)
+    local p = f._points[1]
+    return -(p.y or 0)
+end
+-- The List pane top down: a step's name, or a milestone marker as { mark, font }.
+function PROF_LIST_ORDER()
+    local list, all, out = pane("List"), {}, {}
+    for _, pool in ipairs({ list.rows, rawget(list, "markers") or {} }) do
+        for i = 1, #pool do
+            local f = pool[i]
+            if rawget(f, "_shown") ~= false then
+                all[#all + 1] = { y = topOf(f), h = f._height, w = f._width, text = f.label._text,
+                                  mark = pool ~= list.rows,
+                                  font = f.label._fontObject and f.label._fontObject._fontObjectName or nil }
+            end
+        end
+    end
+    table.sort(all, function(x, y) return x.y < y.y end)
+    return all
+end
 PROF_COMPUTE_CALLS = 0
 function PROF_SPY_COMPUTE()
     PROF_COMPUTE_CALLS = 0
@@ -372,6 +398,11 @@ def hovers(a: Addon, pane: str | None = None) -> list[list[str]]:
 
 def rows(a: Addon) -> list[dict]:
     return py(a.g.PROF_ROWS()) or []
+
+
+def list_order(a: Addon) -> list[dict]:
+    """The List pane's steps and milestone markers, top down."""
+    return py(a.g.PROF_LIST_ORDER()) or []
 
 
 def click_row(a: Addon, i: int) -> None:

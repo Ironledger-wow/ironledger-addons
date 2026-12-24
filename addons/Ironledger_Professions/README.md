@@ -1,11 +1,12 @@
 # Ironledger_Professions
 
 A window (`/professions`, or its minimap button) that follows a fixed profession route from 1 to 300
-for every crafting profession (this repository's ADRs 0010 and 0011):
+for every crafting profession (this repository's ADRs 0010, 0011 and 0014):
 
 - **The route:** each profession's steps, in order, from the wow-professions guide. Each step is
   coloured as the client colours a recipe at your skill now, red while your skill is below what the
   recipe needs, with a star when you haven't learned it. Hovering a step shows the recipe's tooltip.
+  A line marks 150 and 225.
 - **Progress:** the skill is read from the client. Steps below it are done and muted, the window
   opens on the current step, and it shows the skill against 300.
 - **The selected step:** the recipe's icon and its product's, each with its tooltip; its expected
@@ -14,9 +15,10 @@ for every crafting profession (this repository's ADRs 0010 and 0011):
   Under it, up to five alternatives in order of preference, each with its details on hover, never
   picked for you.
 - **The shopping list:** the remaining steps' reagents times their expected crafts, less what every
-  character of this realm and faction holds in its bags and bank. Each item shows its tooltip on
-  hover, and each holder is named on the Have column's hover. "Can craft now" counts the logged-in
-  character's bags only.
+  character of this realm and faction holds in its bags and bank. It is grouped by what gets you to
+  150, to 225 and to 300; what you hold counts toward the earliest group first. Each item shows its
+  tooltip on hover, and each holder is named on the Have column's hover. "Can craft now" counts the
+  logged-in character's bags only.
 
 There are no prices: nothing is read from the auction house, and the route does not change with them.
 
