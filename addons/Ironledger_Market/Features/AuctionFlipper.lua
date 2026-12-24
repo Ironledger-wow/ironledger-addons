@@ -882,7 +882,7 @@ local function showLeftPane(which)
         PanelTemplates_DeselectTab(unaffMiniTab)
         unaffList:Hide()
         unaffList:SetPoint("RIGHT", tab, "CENTER", 0, 0)
-        tab.stateText:SetPoint("RIGHT", tab.buyButton, "LEFT", -TAB_GAP, 0)
+        tab.stateText:SetPoint("BOTTOMRIGHT", tab, "BOTTOM", 0, 0)
         flipsList:Show()
         auctionsList:Show()
         tab.buyButton:Show()
@@ -895,7 +895,7 @@ local function showLeftPane(which)
         auctionsList:Hide()
         tab.buyButton:Hide()
         unaffList:SetPoint("RIGHT", tab, "RIGHT", 0, 0)
-        tab.stateText:SetPoint("RIGHT", tab, "RIGHT", 0, 0)
+        tab.stateText:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", 0, 0)
         unaffList:Show()
     end
     paintTotalProfit()
@@ -997,11 +997,13 @@ local function buildTab()
     buy:SetScript("OnClick", function() AuctionFlipper.Execute() end)
     tab.buyButton = buy
 
-    -- ADR 0306 D6 -- the state line.
+    -- ADR 0306 D6 -- the state line, under the left list and above the auction house's money amount
+    -- (ADR 0615 D5 as amended 2026-12-22, #16). Both of its anchors are on the tab's bottom, so text
+    -- too long for one line wraps and grows upwards, and the list on top of it gives it room.
     tab.stateText = tabText(tab, GameFontNormalSmall)
     tab.stateText:SetPoint("BOTTOMLEFT", tab, "BOTTOMLEFT", STATE_INSET, 0)
-    tab.stateText:SetPoint("RIGHT", buy, "LEFT", -TAB_GAP, 0)
-    tab.stateText:SetJustifyH("RIGHT")
+    tab.stateText:SetPoint("BOTTOMRIGHT", tab, "BOTTOM", 0, 0)
+    tab.stateText:SetJustifyH("LEFT")
 
     -- ── the left pane: two small tabs on its top edge, hung from the top bar.
     flipsMiniTab = miniTab("AuctionFlipperFlipsMiniTab", 1, PANE_FLIPS)

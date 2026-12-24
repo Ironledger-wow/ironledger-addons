@@ -257,13 +257,12 @@ def test_the_top_bar_has_the_summary_at_the_left_and_the_age_beside_the_scan_but
                       rel_point="LEFT"), "scan age"
 
 
-def test_the_bottom_bar_has_the_state_line_beside_buy_and_buy_at_the_right():
-    """[RED] D5 (amended: the state line reads right-aligned against Buy, see
-    `test_auctionflipper_state_line_by_buy_0615.py`): the state line's RIGHT on Buy's LEFT, the
-    Buy button at the tab's bottom right (and no longer hanging from the top bar)."""
+def test_the_bottom_bar_has_the_state_line_at_the_left_and_buy_at_the_right():
+    """D5 (amended, see `test_state_line_at_the_left_16.py`): the state line at the tab's bottom
+    left, the Buy button at the tab's bottom right (and no longer hanging from the top bar)."""
     a = _board()
-    assert _has_point(_pts(a, "tab.stateText"), rel="AuctionFlipperBuyButton", rel_point="LEFT",
-                      point="RIGHT"), "state line"
+    assert _has_point(_pts(a, "tab.stateText"), rel=TAB, rel_point="BOTTOMLEFT",
+                      point="BOTTOMLEFT"), "state line"
     buy = _pts(a, "AuctionFlipperBuyButton")
     assert _has_point(buy, rel=TAB, rel_point="BOTTOMRIGHT", point="BOTTOMRIGHT"), "buy button"
     assert not any("TOP" in (p["point"] or "") for p in buy), "Buy left the top bar"
