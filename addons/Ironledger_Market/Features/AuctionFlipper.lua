@@ -857,6 +857,21 @@ local function placeLeftList(list)
     list:SetPoint("RIGHT", tab, "CENTER", 0, 0)
 end
 
+-- #15 -- the sum of the showing list's Total profit column, a number with no label right-aligned
+-- over that column, on the mini tabs' row. The column is the list's last on Flips and the one
+-- before Gold short on Can't afford. The list's header frame ends where its columns do, inside the
+-- scroll bar (`Blizzard_AuctionHouseItemList.xml`).
+local function paintTotalProfit()
+    local flips = leftPane == PANE_FLIPS
+    local list, rows = flipsList, flipRows()
+    if not flips then list, rows = unaffList, unaffordableRows() end
+    local sum = 0
+    for _, c in ipairs(rows) do sum = sum + (c.totalMargin or 0) end
+    tab.totalProfitText:SetPoint("BOTTOMRIGHT", list:GetHeaderContainer(), "TOPRIGHT",
+        -CELL_PADDING - (flips and 0 or MONEY_COLUMN_WIDTH), TAB_GAP)
+    tab.totalProfitText:SetText(#rows > 0 and GetMoneyString(sum, true) or "")
+end
+
 -- Show one of the left lists and select its mini tab (`PanelTemplates_SelectTab` and
 -- `PanelTemplates_DeselectTab`, `Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.lua`).
 -- Nothing but what is shown changes.
@@ -867,7 +882,7 @@ local function showLeftPane(which)
         PanelTemplates_DeselectTab(unaffMiniTab)
         unaffList:Hide()
         unaffList:SetPoint("RIGHT", tab, "CENTER", 0, 0)
-        tab.stateText:SetPoint("RIGHT", tab.buyButton, "LEFT", -TAB_GAP, 0)
+        tab.stateText:SetPoint("BOTTOMRIGHT", tab, "BOTTOM", 0, 0)
         flipsList:Show()
         auctionsList:Show()
         tab.buyButton:Show()
@@ -880,9 +895,10 @@ local function showLeftPane(which)
         auctionsList:Hide()
         tab.buyButton:Hide()
         unaffList:SetPoint("RIGHT", tab, "RIGHT", 0, 0)
-        tab.stateText:SetPoint("RIGHT", tab, "RIGHT", 0, 0)
+        tab.stateText:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", 0, 0)
         unaffList:Show()
     end
+    paintTotalProfit()
 end
 
 -- A mini tab, a `PanelTopTabButtonTemplate` button like Auctionator's own
@@ -981,11 +997,13 @@ local function buildTab()
     buy:SetScript("OnClick", function() AuctionFlipper.Execute() end)
     tab.buyButton = buy
 
-    -- ADR 0306 D6 -- the state line.
+    -- ADR 0306 D6 -- the state line, under the left list and above the auction house's money amount
+    -- (ADR 0615 D5 as amended 2026-12-22, #16). Both of its anchors are on the tab's bottom, so text
+    -- too long for one line wraps and grows upwards, and the list on top of it gives it room.
     tab.stateText = tabText(tab, GameFontNormalSmall)
     tab.stateText:SetPoint("BOTTOMLEFT", tab, "BOTTOMLEFT", STATE_INSET, 0)
-    tab.stateText:SetPoint("RIGHT", buy, "LEFT", -TAB_GAP, 0)
-    tab.stateText:SetJustifyH("RIGHT")
+    tab.stateText:SetPoint("BOTTOMRIGHT", tab, "BOTTOM", 0, 0)
+    tab.stateText:SetJustifyH("LEFT")
 
     -- ── the left pane: two small tabs on its top edge, hung from the top bar.
     flipsMiniTab = miniTab("AuctionFlipperFlipsMiniTab", 1, PANE_FLIPS)
@@ -994,6 +1012,9 @@ local function buildTab()
     unaffMiniTab = miniTab("AuctionFlipperCantAffordMiniTab", 2, PANE_UNAFFORDABLE)
     unaffMiniTab:SetPoint("TOPLEFT", flipsMiniTab, "TOPRIGHT", 0, 0)
     tab.flipsMiniTab, tab.cantAffordMiniTab = flipsMiniTab, unaffMiniTab
+
+    tab.totalProfitText = tabText(tab, GameFontHighlight)
+    tab.totalProfitText:SetJustifyH("RIGHT")
 
     -- ADR 0472 -- the "Can't afford" list: display only (a list with no selection callback is
     -- one Blizzard disables the lines of).
@@ -1086,6 +1107,7 @@ local function refreshTab()
     unaffMiniTab:SetText("Can't afford (" .. #unaffordableRows() .. ")")
     PanelTemplates_TabResize(flipsMiniTab, 0)
     PanelTemplates_TabResize(unaffMiniTab, 0)
+    paintTotalProfit()
 
     tab.stateText:SetText(computeModernStateLine())
     local enabled, label = computeModernBuyButton()

@@ -11,6 +11,7 @@ CurrencyCatalog.lua
 Ironledger_Capture.lua
 Photo.lua
 Durability.lua
+GearLedger.lua
 QuestLedger.lua
 LootLedger.lua
 TaxiLedger.lua

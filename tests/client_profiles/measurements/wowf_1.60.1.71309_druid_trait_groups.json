@@ -1,0 +1,24 @@
+{
+  "_provenance": "The launch client's own trait-group listing for the Druid's class tree (Ironledger ADR 0463 D8), as Ironledger_Capture captured it into character_talent on game 'wowf' (build 1.60.1.71309, scanned 2026-12-07): each tree's tab_index (1-based, the client's order), its tab name and its trait group id. Extracted 2026-12-22 from the one Druid captured on the launch client. The other eight classes are in wowf_1.60.1.71139_trait_groups.json, measured before a Druid was captured. The beta client answered the same three ids (forever_beta_1.60.1.70291_talents_probe.json).",
+  "client_build": "1.60.1.71309",
+  "trees": [
+    {
+      "class": "DRUID",
+      "tab_index": 1,
+      "tab_name": "Balance",
+      "trait_group_id": 11328
+    },
+    {
+      "class": "DRUID",
+      "tab_index": 2,
+      "tab_name": "Feral Combat",
+      "trait_group_id": 11347
+    },
+    {
+      "class": "DRUID",
+      "tab_index": 3,
+      "tab_name": "Restoration",
+      "trait_group_id": 11340
+    }
+  ]
+}
