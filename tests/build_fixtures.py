@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 from typing import Callable
 
-ADDONS = ("Ironledger_Capture", "Ironledger_Market", "Ironledger_Professions", "Ironledger_Walk")
+ADDONS = ("Ironledger_Capture", "Ironledger_Loadouts", "Ironledger_Market", "Ironledger_Professions")
 SHARED_LIBSTUB = "-- stub"
 MARKET_LIBSTUB = "-- own"
 
@@ -20,9 +20,9 @@ def toc_text(name: str, toc_version: str = "4.16.0") -> str:
     return f"## Interface: 16001\n## Title: {name}\n## Version: {toc_version}\n\n{name}.lua\n"
 
 
-def make_checkout(root: Path, *, addons=("Ironledger_Capture", "Ironledger_Walk",
+def make_checkout(root: Path, *, addons=("Ironledger_Capture", "Ironledger_Loadouts",
                                          "Ironledger_Professions", "Ironledger_Market"),
-                  libs_link=("Ironledger_Capture", "Ironledger_Walk"),
+                  libs_link=("Ironledger_Capture", "Ironledger_Loadouts"),
                   extra_files: dict[str, str | bytes] | None = None,
                   toc_version: str = "4.16.0") -> Path:
     """A checkout at `root`: `addons/Libs/LibStub/LibStub.lua` (the shared library), and per addon

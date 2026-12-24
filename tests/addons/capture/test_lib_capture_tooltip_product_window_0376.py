@@ -22,21 +22,7 @@ today and must stay green.
 """
 from __future__ import annotations
 
-from tests.addons.walk.test_recipe_tooltip_0376 import (
-    PENDING,
-    PRODUCT,
-    RECIPE,
-    WHOLE,
-    WHOLE_STORED,
-    flush,
-    line,
-    next_session,
-    skipped,
-    stage,
-    stored_entry,
-    walk,
-)
-from tests.addons.walk.test_lib_capture_tooltip_0381 import (
+from tests.addons.capture.test_lib_capture_tooltip_0381 import (
     attempt,
     boot,
     lib_minor_literal,
@@ -495,94 +481,3 @@ def test_cached_product_never_causes_second_request_across_many_hosts():
 def test_library_minor_is_bumped():
     """[RED] The library changed, so its LibStub MINOR moves past 1."""
     assert lib_minor_literal() >= 2
-
-
-# -- integration: the real Ironledger_Walk ticker --------------------------------------------------------
-def _recipe_waiting_on_evicted_product():
-    """PRODUCT walked and stored, then evicted; RECIPE (walked after it) becomes readable and
-    names it. Flushes until the recipe's product request is the third request in the log."""
-    a = walk([PRODUCT, RECIPE])
-    stage(a, PRODUCT, [line("Scarlet Soldier's Helmet"), line("Binds when equipped")], cached=True)
-    a.set_item_data_cached(RECIPE, False)
-    a.login()
-    flush(a, 4)
-    stored_entry(a, PRODUCT)
-    a.set_item_data_cached(PRODUCT, False)
-    stage(a, RECIPE, PENDING, cached=True)
-    for _ in range(6):
-        flush(a)
-        if a.item_load_requests().count(PRODUCT) >= 2:
-            break
-    return a
-
-
-def test_walk_evicted_product_before_recipe_read_recipe_stores_after_recache():
-    """[RED] The recipe is not failed instantly: it waits on a fresh product request and stores
-    whole once the product re-caches."""
-    a = _recipe_waiting_on_evicted_product()
-    assert a.item_load_requests() == [PRODUCT, RECIPE, PRODUCT]
-    flush(a, 5)
-    assert skipped(a) == {}
-    assert a.item_load_requests().count(PRODUCT) == 2
-    a.set_item_data_cached(PRODUCT, True)
-    a.set_tooltip_data(RECIPE, WHOLE)
-    flush(a, 3)
-    assert stored_entry(a, RECIPE)["lines"] == WHOLE_STORED
-    assert skipped(a) == {}
-    assert a.item_load_requests().count(PRODUCT) == 2
-
-
-def test_walk_never_recached_product_ends_recipe_not_loaded_exactly_25_ticks_after_fresh_request():
-    """[RED] Counted from the fresh request: nothing for 24 more ticks after the request tick
-    plus 24, not_loaded on the 25th."""
-    a = _recipe_waiting_on_evicted_product()
-    assert a.item_load_requests() == [PRODUCT, RECIPE, PRODUCT]
-    flush(a, NOT_LOADED_TICKS - 1)
-    assert skipped(a) == {}
-    flush(a)
-    assert skipped(a) == {RECIPE: "not_loaded"}
-    flush(a, 20)
-    assert skipped(a) == {RECIPE: "not_loaded"}
-    assert a.item_load_requests() == [PRODUCT, RECIPE, PRODUCT]
-    assert a.error_handler_calls() == []
-
-
-def test_walk_refusal_event_on_fresh_request_records_not_found_for_recipe():
-    """[RED] A refusal for the product's fresh request records not_found against the recipe."""
-    a = _recipe_waiting_on_evicted_product()
-    assert a.item_load_requests() == [PRODUCT, RECIPE, PRODUCT]
-    a.item_data_load_result(PRODUCT, False)
-    assert skipped(a) == {RECIPE: "not_found"}
-    flush(a, 40)
-    assert skipped(a) == {RECIPE: "not_found"}
-    assert a.item_load_requests().count(PRODUCT) == 2
-    assert a.error_handler_calls() == []
-
-
-def test_walk_product_window_does_not_age_in_combat():
-    """[RED] Combat ticks do not advance the fresh product window."""
-    a = _recipe_waiting_on_evicted_product()
-    assert a.item_load_requests() == [PRODUCT, RECIPE, PRODUCT]
-    a.set_in_combat(True)
-    flush(a, 40)
-    a.set_in_combat(False)
-    assert skipped(a) == {}
-    flush(a, NOT_LOADED_TICKS - 1)
-    assert skipped(a) == {}
-    flush(a)
-    assert skipped(a) == {RECIPE: "not_loaded"}
-
-
-def test_walk_not_loaded_recipe_is_retried_next_session_and_stores():
-    """[GUARD] A recipe that ended not_loaded is retried next session and stores whole."""
-    a = _recipe_waiting_on_evicted_product()
-    flush(a, 60)
-    assert skipped(a) == {RECIPE: "not_loaded"}
-    b = next_session(a, [PRODUCT, RECIPE])
-    stage(b, PRODUCT, [line("Scarlet Soldier's Helmet"), line("Binds when equipped")], cached=True)
-    stage(b, RECIPE, WHOLE, cached=True)
-    b.login()
-    flush(b, 6)
-    assert stored_entry(b, RECIPE)["lines"] == WHOLE_STORED
-    assert skipped(b) == {}
-    assert b.item_load_requests().count(PRODUCT) == 1

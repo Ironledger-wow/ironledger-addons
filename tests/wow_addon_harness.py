@@ -86,30 +86,13 @@ def addon_files_from_toc() -> list[Path]:
 
 _toc_addon_files = addon_files_from_toc
 
-_IRONLEDGER_WALK_DIR = Path(__file__).resolve().parent.parent / "addons" / "Ironledger_Walk"
-_IRONLEDGER_WALK_TOC = _IRONLEDGER_WALK_DIR / "Ironledger_Walk.toc"
-
-
-def ironledger_walk_files_from_toc() -> list[Path]:
-    """The Ironledger_Walk `.lua` files its toc lists, in toc order (ADR 0377), as paths.
-    A missing toc is NOT papered over:
-    reading it raises, so a spec booting `ironledger_walk=True` before the addon exists reds
-    on the missing file."""
-    out = []
-    for line in _IRONLEDGER_WALK_TOC.read_text().splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or not line.endswith(".lua"):
-            continue
-        out.append(toc_entry_path(_IRONLEDGER_WALK_DIR, line))
-    return out
-
 _LOADOUTS_DIR = Path(__file__).resolve().parent.parent / "addons" / "Ironledger_Loadouts"
 _LOADOUTS_TOC = _LOADOUTS_DIR / "Ironledger_Loadouts.toc"
 
 
 def loadouts_files_from_toc() -> list[Path]:
     """The Ironledger_Loadouts `.lua` files its toc lists, in toc order (ADR 0417), as paths. A missing
-    toc is NOT papered over (same posture as `ironledger_walk_files_from_toc`): reading it
+    toc is NOT papered over: reading it
     raises, so a spec booting `loadouts=True` reds on the missing addon."""
     out = []
     for line in _LOADOUTS_TOC.read_text().splitlines():
@@ -117,22 +100,6 @@ def loadouts_files_from_toc() -> list[Path]:
         if not line or line.startswith("#") or not line.endswith(".lua"):
             continue
         out.append(toc_entry_path(_LOADOUTS_DIR, line))
-    return out
-
-
-_PROBEKIT_DIR = Path(__file__).resolve().parent.parent / "addons" / "Ironledger_ProbeKit"
-_PROBEKIT_TOC = _PROBEKIT_DIR / "Ironledger_ProbeKit.toc"
-
-
-def probekit_files_from_toc() -> list[Path]:
-    """The Ironledger_ProbeKit `.lua` files its toc lists, in toc order (ADR 0710), as paths. A missing toc
-    is NOT papered over (same posture as `loadouts_files_from_toc`): reading it raises."""
-    out = []
-    for line in _PROBEKIT_TOC.read_text().splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or not line.endswith(".lua"):
-            continue
-        out.append(toc_entry_path(_PROBEKIT_DIR, line))
     return out
 
 
@@ -150,7 +117,7 @@ def ironledger_professions_files_from_toc(include_routes: bool = True) -> list[P
     repository's ADR 0010: the addon stands alone, so its toc is all a boot needs).
     `include_routes=False` skips `Routes.lua`, for a boot that stages the routes through
     `routes=`. A missing toc is NOT papered over (same posture as
-    `ironledger_walk_files_from_toc`): reading it raises, so a spec booting
+    `loadouts_files_from_toc`): reading it raises, so a spec booting
     `ironledger_professions=True` reds on the missing addon."""
     out = []
     for line in _IRONLEDGER_PROFESSIONS_TOC.read_text().splitlines():
@@ -6143,16 +6110,12 @@ class Addon:
     def __init__(self, client: str = DEFAULT_CLIENT,
                  addon_path: Path | list[Path] | None = None,
                  saved_vars: dict | None = None, cvars: dict | None = None,
-                 item_list: "list[int] | None" = None,
-                 item_list_receipt: "str | None" = "current",
                  absent_api: tuple = (), absent_events: tuple = (),
                  restricted_events: tuple = (), present_api: tuple = (),
-                 ironledger_walk: bool = False, start_walk: bool = False,
-                 known_events: tuple = (), ironledger_walk_only: bool = False,
+                 known_events: tuple = (),
                  defer_addon_loaded: bool = False,
                  currency_catalog: dict[str, "list[int] | str"] | None = None,
                  loadouts: bool = False, loadouts_only: bool = False,
-                 probekit_only: bool = False,
                  pre_lua: str | None = None,
                  ironledger_professions: bool = False, routes: str | None = None):
         """`pre_lua` (ADR 0613 harness addition): Lua source executed in the fresh runtime
@@ -6168,49 +6131,23 @@ class Addon:
         place of the committed `Routes.lua` (see `load_routes`); without it the committed file is
         booted. Both default off, so every other boot is byte-for-byte unaffected.
 
-        `probekit_only` (ADR 0710 harness addition): boot ONLY Ironledger_ProbeKit's toc files, called with
-        the addon name "Ironledger_ProbeKit" and their own shared addon table (the `Ironledger_Loadouts` pattern), so
-        `ADDON_LOADED("Ironledger_ProbeKit")` is what fires. Defaults off: every other boot is unaffected.
-
         `loadouts` / `loadouts_only` (ADR 0417 harness addition): boot the Ironledger_Loadouts toc files
-        beside Ironledger_Capture's (`loadouts`) or alone (`loadouts_only`), mirroring
-        `ironledger_walk` / `ironledger_walk_only`. Both default False.
-
-        `item_list` / `item_list_receipt` (ADR 0412 harness addition, replacing the retired
-        `item_catalog=`): the finished Item list walk the item tooltip walk reads. `item_list` is a
-        list of item ids staged as `Ironledger_WalkDB.walks.item_list = {build = <running
-        "<version>.<build>">, shape = 1, count = n, data = {[id] = {classId = 0, subClassId = 0,
-        equipLoc = "", icon = 1}}}` (merged into `saved_vars`, which still wins on a clash), and
-        `item_list_receipt` names the receipt staged beside it: `"current"` (default) the
-        receipt on the running build at the item_list kind's shape, `"old_build"` the same
-        receipt for build `1.60.1.60000`, `"old_shape"` the running build at shape 0, `None`
-        no receipt at all (a half-done walk). `item_list=None` stages nothing.
+        beside Ironledger_Capture's (`loadouts`) or alone (`loadouts_only`). Both default False.
 
         `currency_catalog` (ADR 0396 harness addition): the mechanism
         for the global `Ironledger_CaptureCurrencyCatalog = { ["<version>"] = "<csv>" }`, staged
         before the addon chunk runs (list -> comma-joined verbatim, str -> verbatim, `{}` ->
         an empty table, `None` -> the global left entirely undefined).
 
-        `ironledger_walk_only` (ADR 0382 D2): boot ONLY Ironledger_Walk's toc files, with no
-        Ironledger_Capture at all (Ironledger_Walk no longer depends on it). `defer_addon_loaded`
+        `defer_addon_loaded`
         (ADR 0382): skip the automatic ADDON_LOADED(s) after the files run and `saved_vars`
         staging; the spec delivers them itself with :meth:`fire_addon_loaded`, so a foreign
-        addon's ADDON_LOADED can arrive first (issue #72). `start_walk=True` (ADR 0382 D2)
-        implies the Ironledger_Capture + Ironledger_Walk pair when no other boot is named: the item
-        walk belongs to Ironledger_Walk now.
+        addon's ADDON_LOADED can arrive first (issue #72).
 
         `known_events` (ADR 0358 harness addition): event names REMOVED from the profile's
         own `unknown_events` for this boot, so a test can model a hypothetical client that
         knows an event the profile measures unknown (e.g. one that knows BOTH spell-learn
         events). Mirror of `absent_events`; default nothing.
-
-        `ironledger_walk` (ADR 0377): when True and no explicit `addon_path` is given, boot
-        Ironledger_Capture's toc files THEN Ironledger_Walk's toc files into the one runtime.
-        `start_walk` (ADR
-        0377): when True, `login()` also calls `start_walk()` right after PLAYER_LOGIN, so a
-        walk spec keeps its login-then-flush shape while the walk is started the way the
-        engine now requires (explicitly). Both default False: every existing caller is
-        unaffected.
 
         `present_api` (ADR 0352 H5): extra API names (dotted or bare) added to the profile's
         own `api` list, so the existence pass leaves them in place (mirror of `absent_api`;
@@ -6329,8 +6266,6 @@ class Addon:
         if cvars:
             for name, value in cvars.items():
                 self.lua.globals().MOCK_SET_CVAR(name, value)
-        if item_list is not None:
-            saved_vars = self._with_item_list(saved_vars, build, item_list, item_list_receipt)
         if currency_catalog is not None:
             entries = []
             for version, ids in currency_catalog.items():
@@ -6339,7 +6274,6 @@ class Addon:
             self.lua.execute(
                 "Ironledger_CaptureCurrencyCatalog = {%s}" % ", ".join(entries)
             )
-        self._start_walk_on_login = start_walk
         self._ironledger_professions = ironledger_professions
         if routes is not None:
             self.load_routes(routes)
@@ -6347,17 +6281,10 @@ class Addon:
             self._addon_path = addon_path
         elif ironledger_professions:
             self._addon_path = ironledger_professions_files_from_toc(include_routes=routes is None)
-        elif probekit_only:
-            self._addon_path = probekit_files_from_toc()
         elif loadouts_only:
             self._addon_path = loadouts_files_from_toc()
         elif loadouts:
-            self._addon_path = (_toc_addon_files() + loadouts_files_from_toc()
-                                + (ironledger_walk_files_from_toc() if (ironledger_walk or start_walk) else []))
-        elif ironledger_walk_only:
-            self._addon_path = ironledger_walk_files_from_toc()
-        elif ironledger_walk or start_walk:
-            self._addon_path = _toc_addon_files() + ironledger_walk_files_from_toc()
+            self._addon_path = _toc_addon_files() + loadouts_files_from_toc()
         else:
             self._addon_path = _toc_addon_files()
         if pre_lua:
@@ -6374,45 +6301,6 @@ class Addon:
                 self.lua.globals()[name] = self._py_to_lua(value)
         if not defer_addon_loaded:
             self._fire_addon_loaded()
-
-    # ADR 0412 harness addition: the finished Item list walk the tooltip walk reads ---------
-    ITEM_LIST_SHAPE = 1          # the item_list kind's shape (a receipt at another reads old)
-    ITEM_LIST_OLD_BUILD = "1.60.1.60000"
-
-    @staticmethod
-    def _item_list_record(running_build: str, ids, shape: int = 1) -> dict:
-        data = {i: {"classId": 0, "subClassId": 0, "equipLoc": "", "icon": 1} for i in ids}
-        return {"build": running_build, "shape": shape, "count": len(data), "data": data}
-
-    @staticmethod
-    def _item_list_receipt_record(build_key: str, shape: int, n: int) -> dict:
-        return {"build": build_key, "shape": shape, "total": n, "stored": n,
-                "finishedAt": 1000, "seconds": 9}
-
-    @classmethod
-    def _with_item_list(cls, saved_vars, profile_build: dict, ids, receipt) -> dict:
-        """`saved_vars` plus `Ironledger_WalkDB.walks.item_list` (and its receipt) for `ids`, merged
-        beneath the caller's own `Ironledger_WalkDB` entries (theirs win on a clash)."""
-        running = "%s.%s" % (profile_build.get("version"), profile_build.get("build"))
-        ids = list(ids)
-        walks = {"item_list": cls._item_list_record(running, ids, cls.ITEM_LIST_SHAPE)}
-        receipts = {}
-        if receipt == "current":
-            receipts["item_list"] = cls._item_list_receipt_record(
-                running, cls.ITEM_LIST_SHAPE, len(ids))
-        elif receipt == "old_build":
-            receipts["item_list"] = cls._item_list_receipt_record(
-                cls.ITEM_LIST_OLD_BUILD, cls.ITEM_LIST_SHAPE, len(ids))
-        elif receipt == "old_shape":
-            receipts["item_list"] = cls._item_list_receipt_record(running, 0, len(ids))
-        elif receipt is not None:
-            raise ValueError("item_list_receipt must be 'current', 'old_build', 'old_shape' or None")
-        merged = dict(saved_vars or {})
-        db = dict(merged.get("Ironledger_WalkDB") or {})
-        db["walks"] = {**walks, **(db.get("walks") or {})}
-        db["receipts"] = {**receipts, **(db.get("receipts") or {})}
-        merged["Ironledger_WalkDB"] = db
-        return merged
 
     # this repository's ADR 0010 harness addition ---------------------------------------------
     def load_routes(self, text: str) -> None:
@@ -6469,7 +6357,6 @@ class Addon:
         separate = {}
         if getattr(self, "_ironledger_professions", False):
             separate[_IRONLEDGER_PROFESSIONS_DIR] = ("Ironledger_Professions", self.lua.table())
-        self._ns_probekit = self.lua.table()   # ADR 0710: Ironledger_ProbeKit gets its own addon table
         run_named = self.lua.eval(
             "function(src, name, ns) local f = assert((loadstring or load)(src, '=addon')) "
             "return f(name, ns) end")
@@ -6479,7 +6366,7 @@ class Addon:
         # the real client's `strmatch` alias (the vendored LibStub calls it); defined here, not
         # in _PRELUDE, so `api_universe()` and the all-absent profiles never see it
         self.lua.execute("if strmatch == nil then strmatch = string.match end")
-        # ADR 0710: the client's `date` (a global the Ironledger_ProbeKit rows' wall stamp reads), defined
+        # ADR 0710: the client's `date`, defined
         # here, not in _PRELUDE, so `api_universe()` and the all-absent profiles never see it.
         # Like the client's it formats the time it is given (Ironledger_Chat stamps each card's
         # arrival with one), else now: the mock clock, `time()`.
@@ -6491,8 +6378,6 @@ class Addon:
                 run_named(p.read_text(), owner[0], owner[1])
             elif _LOADOUTS_DIR in p.parents:
                 run_lo(p.read_text(), self._ns_loadouts)
-            elif _PROBEKIT_DIR in p.parents:
-                run_named(p.read_text(), "Ironledger_ProbeKit", self._ns_probekit)
             else:
                 run(p.read_text(), self._ns)
 
@@ -6541,7 +6426,7 @@ class Addon:
 
     def _addon_dirs(self) -> list[Path]:
         """Every addon directory this boot's files belong to, in first-appearance order (ADR
-        0382: a combined Ironledger_Capture + Ironledger_Walk boot owns two tocs). A file's owner is
+        0382: a combined Ironledger_Capture + Ironledger_Loadouts boot owns two tocs). A file's owner is
         its nearest ancestor holding `<name>/<name>.toc` (the unresolved path, so an embedded
         `Libs` symlink belongs to the addon that lists it)."""
         out: list[Path] = []
@@ -6563,7 +6448,7 @@ class Addon:
         format) -- used by `reload()` (fix for issue #72) to nil them out while the addon's
         files re-execute, then restore them just before `ADDON_LOADED`, the same order
         `__init__` models on first boot. A combined boot preserves both `Ironledger_CaptureDB`
-        and `Ironledger_WalkDB` (ADR 0382)."""
+        and `Ironledger_LoadoutsDB` (ADR 0382)."""
         names: list[str] = []
         for d in self._addon_dirs():
             toc = d / f"{d.name}.toc"
@@ -6580,7 +6465,7 @@ class Addon:
         -- the real client's signal (fix for issue #72) that the addon's SavedVariables now
         hold their final, file-backed value. Dispatched through `FIRE`, so only a frame that
         actually registered for the event reacts. A combined boot fires one per addon (ADR
-        0382 D2: Ironledger_Walk no longer rides on Ironledger_Capture's event)."""
+        0382 D2)."""
         for d in self._addon_dirs():
             self.g.FIRE("ADDON_LOADED", d.name)
 
@@ -6671,27 +6556,16 @@ class Addon:
         """The booted `Ironledger_CaptureDB` serialized the way the client writes SavedVariables."""
         return self._serialize_saved_variable("Ironledger_CaptureDB", self.db())
 
-    def ironledger_walk_saved_variables_text(self) -> str:
-        """The booted `Ironledger_WalkDB` serialized the same way (ADR 0382: ingest reads
-        `Ironledger_Walk.lua`)."""
-        return self._serialize_saved_variable("Ironledger_WalkDB", self.ironledger_walk_db() or {})
-
     def saved_vars(self) -> dict:
         """Every SavedVariables global this boot holds, as a `saved_vars=` dict for the NEXT
-        boot (a new session on the same account): `Ironledger_CaptureDB` and/or `Ironledger_WalkDB`,
+        boot (a new session on the same account): `Ironledger_CaptureDB` and/or `Ironledger_LoadoutsDB`,
         whichever exist."""
         out = {}
         if lua_type(self.g.Ironledger_CaptureDB) == "table":
             out["Ironledger_CaptureDB"] = self.db()
-        cw = self.ironledger_walk_db()
-        if cw is not None:
-            out["Ironledger_WalkDB"] = cw
         lo = self.loadouts_db()
         if lo is not None:
             out["Ironledger_LoadoutsDB"] = lo
-        pk = self.probekit_db()
-        if pk is not None:
-            out["Ironledger_ProbeKitDB"] = pk
         return out
 
     # state setters ---------------------------------------------------------
@@ -7561,140 +7435,6 @@ class Addon:
         run first under the same event no-op under the harness stubs, so the quest capture at
         the tail executes. Mirrors `logout()` (the teardown anchor)."""
         self.fire("PLAYER_LOGIN")
-        if getattr(self, "_start_walk_on_login", False):
-            self.start_walk()
-
-    # ADR 0377 harness additions: the walk API, the status window and its settings --------
-    def _catalog_version(self) -> str | None:
-        """The running client version string (`GetBuildInfo()`'s first return)."""
-        info = self.g.GetBuildInfo()
-        return info[0] if isinstance(info, tuple) else info
-
-    def _item_list_ids(self) -> list[int] | None:
-        """The ids the Item list walk's stored record holds (positive integer keys of
-        `Ironledger_WalkDB.walks.item_list.data`, ascending), or None when there is no such record."""
-        db = self.g.Ironledger_WalkDB
-        walks = db["walks"] if db is not None else None
-        rec = walks["item_list"] if walks is not None else None
-        data = rec["data"] if rec is not None else None
-        if data is None or lua_type(data) != "table":
-            return None
-        out = []
-        for k in data.keys():
-            if isinstance(k, (int, float)) and not isinstance(k, bool) \
-                    and k > 0 and k == int(k):
-                out.append(int(k))
-        return sorted(set(out))
-
-    def set_item_list(self, ids, receipt: str | None = "current") -> None:
-        """Replace the finished Item list walk (ADR 0412 D1) with `ids` as the keys of
-        `Ironledger_WalkDB.walks.item_list.data` (junk keys reach the list reader as given), on the
-        CURRENTLY running build (so call it again after `set_build_info`). `receipt` is as for
-        `item_list_receipt=` (`"current"`, `"old_build"`, `"old_shape"` or None for none)."""
-        info = self.g.GetBuildInfo()
-        running = "%s.%s" % (info[0], info[1])
-        ids = list(ids)
-        self.lua.execute(
-            "Ironledger_WalkDB = Ironledger_WalkDB or {}\n"
-            "Ironledger_WalkDB.walks = Ironledger_WalkDB.walks or {}\n"
-            "Ironledger_WalkDB.receipts = Ironledger_WalkDB.receipts or {}")
-        data = self.lua.table()
-        for i in ids:
-            data[i] = True
-        rec = self.lua.table_from({"build": running, "shape": self.ITEM_LIST_SHAPE,
-                                   "count": len(ids)})
-        rec["data"] = data
-        db = self.g.Ironledger_WalkDB
-        db["walks"]["item_list"] = rec
-        staged = self._with_item_list({}, {"version": info[0], "build": info[1]}, [], receipt)
-        r = staged["Ironledger_WalkDB"]["receipts"].get("item_list")
-        if r is not None:
-            r = dict(r, total=len(ids), stored=len(ids))
-        db["receipts"]["item_list"] = self.lua.table_from(r) if r is not None else None
-
-    def start_walk(self, ids=None):
-        """Start the item tooltip walk the way Ironledger_Walk's Start button does (ADR 0382 D2: the
-        walk is Ironledger_Walk's own). With `ids`, the finished Item list walk is first REPLACED
-        by those ids (:meth:`set_item_list`, a current receipt); with `ids=None` the staged
-        list is walked as it stands. Returns nothing: the caller reads `walk_state()` /
-        `ironledger_walk_view()`."""
-        cw = self.g.Ironledger_Walk
-        assert cw is not None, "Ironledger_Walk is not booted (use ironledger_walk=True)"
-        if ids is not None:
-            self.set_item_list(ids)
-        cw.startKind("item_tooltips")
-
-    def pause_walk(self) -> None:
-        """The Pause button's action on the item walk (`Ironledger_Walk.pauseKind`): pauses a
-        running or combat-paused walk, resumes a paused one."""
-        self.g.Ironledger_Walk.pauseKind("item_tooltips")
-
-    def stop_walk(self) -> None:
-        """The Stop button's action on the item walk (`Ironledger_Walk.stopKind`)."""
-        self.g.Ironledger_Walk.stopKind("item_tooltips")
-
-    def catalog_ids(self) -> list[int] | None:
-        """The ids the Item list walk's record holds (ADR 0412 D1), ascending, or None."""
-        return self._item_list_ids()
-
-    def walk_state(self, kind_id: str = "item_tooltips") -> dict:
-        """`Ironledger_Walk.viewModel(kind_id)` as a Python dict: the engine counts (`state`,
-        `total`, `alreadyStored`, `captured`, `finished`, `remaining`, `elapsed`, `skipped`)
-        plus the view's own fields."""
-        return self.ironledger_walk_view(kind_id)
-
-    def ironledger_walk_view(self, kind_id: str = "item_tooltips") -> dict:
-        """`Ironledger_Walk.viewModel(kind_id)` as a Python dict (`skipText` is a 1-keyed dict of
-        `{label, count}` dicts, as every Lua array reads back)."""
-        view = _to_py(self.g.Ironledger_Walk.viewModel(kind_id))
-        assert view is not None, "Ironledger_Walk has no %r kind" % kind_id
-        return view
-
-    def ironledger_walk_db(self):
-        """The `Ironledger_WalkDB` SavedVariables global as plain Python (None if undefined)."""
-        raw = self.g.Ironledger_WalkDB
-        return None if raw is None else _to_py(raw)
-
-    def ironledger_walk_walk(self, kind_id: str = "item_tooltips"):
-        """`Ironledger_WalkDB.walks[kind_id]` as plain Python, or None when absent."""
-        db = self.ironledger_walk_db()
-        walks = db.get("walks") if isinstance(db, dict) else None
-        rec = walks.get(kind_id) if isinstance(walks, dict) else None
-        return rec if isinstance(rec, dict) else None
-
-    def ironledger_walk_receipt(self, kind_id: str = "item_tooltips"):
-        """`Ironledger_WalkDB.receipts[kind_id]` as plain Python, or None when absent."""
-        db = self.ironledger_walk_db()
-        rec = db.get("receipts") if isinstance(db, dict) else None
-        rec = rec.get(kind_id) if isinstance(rec, dict) else None
-        return rec if isinstance(rec, dict) else None
-
-    def ironledger_walk_tick(self, n: int = 1, dt: float | None = None) -> None:
-        """Deliver `n` engine steps to whatever drives Ironledger_Walk's walks: its runner frame's
-        `OnUpdate` (the native kinds) AND every repeating ticker (the item walk's 0.2 s
-        ticker), once each per step, so a spec does not depend on which one a kind rides."""
-        self.lua.execute("""
-            function CW_RUNNER_TICK(dt)
-                local runner
-                for i = 1, #_MOCK_FRAMES do
-                    local f = _MOCK_FRAMES[i]
-                    if f._kind == "Frame" and f._scripts and f._scripts.OnUpdate then runner = f end
-                end
-                if dt then MOCK_ADVANCE_FRAME(dt) end
-                if runner then runner._scripts.OnUpdate(runner) end
-            end""")
-        for _ in range(n):
-            self.g.CW_RUNNER_TICK(dt)
-            self.flush_tickers()
-
-    def ironledger_walk_drain(self, kind_id: str = "item_tooltips", limit: int = 200) -> None:
-        """Step the walk until its state is `done` or `stopped` (`ironledger_walk_tick` per step);
-        AssertionError past `limit` steps."""
-        for _ in range(limit):
-            if self.ironledger_walk_view(kind_id)["state"] in ("done", "stopped"):
-                return
-            self.ironledger_walk_tick()
-        raise AssertionError("walk %s did not finish: %r" % (kind_id, self.ironledger_walk_view(kind_id)))
 
     # ── ADR 0630 harness additions: the ButtonFrameTemplate stand-in's readers ───────────────
     def same(self, x, y) -> bool:
@@ -11948,39 +11688,6 @@ end
                 return
         raise AssertionError(f"no menu row {label!r}; rows: {self.menu_labels()}")
 
-    # ADR 0710 harness additions: Ironledger_ProbeKit's saved variable and its pending-test list ----------
-    def probekit_db(self) -> dict | None:
-        """The ``Ironledger_ProbeKitDB`` SavedVariables global as plain Python, None if undefined."""
-        raw = self.g.Ironledger_ProbeKitDB
-        return None if raw is None else _to_py(raw)
-
-    def probekit_rows(self, prefix: str = "") -> list[dict]:
-        """``Ironledger_ProbeKitDB.rows`` in order, those whose ``tag`` starts with `prefix`."""
-        raw = (self.probekit_db() or {}).get("rows")
-        rows = [raw[k] for k in sorted(raw)] if isinstance(raw, dict) else []
-        return [r for r in rows if str(r.get("tag", "")).startswith(prefix)]
-
-    def probekit_tests(self) -> list[dict]:
-        """Ironledger_ProbeKit's ordered ``ns.tests`` ({adr, name, who, steps (list), saves}) as plain
-        Python; ``[]`` when the addon table holds none (ADR 0710 D4)."""
-        raw = self._ns_probekit["tests"]
-        if raw is None:
-            return []
-        py = _to_py(raw)
-        out = []
-        for k in sorted(py):
-            e = dict(py[k])
-            st = e.get("steps")
-            if isinstance(st, dict):
-                e["steps"] = [st[i] for i in sorted(st)]
-            out.append(e)
-        return out
-
-    def probekit_set_tests(self, tests: list) -> None:
-        """Replace Ironledger_ProbeKit's ``ns.tests`` (an empty list models an empty pending list), before
-        the event that reads it. Test infrastructure only; the addon never calls this."""
-        self._ns_probekit["tests"] = self._py_to_lua(list(tests))
-
     def loadouts_db(self) -> dict | None:
         """The ``Ironledger_LoadoutsDB`` SavedVariables global as plain Python, None if undefined."""
         raw = self.g.Ironledger_LoadoutsDB
@@ -12243,49 +11950,9 @@ end
             return None
         return raw if build is None else raw.get(build)
 
-    # ADR 0382 D3/D8: the item walk's data, skips and client strings live in Ironledger_Walk's
-    # walk record. `build` is the bare build number ("69913"); the record is keyed by the full
-    # "<version>.<build>", so these accessors answer only when the held walk is on that build.
-    def _item_walk_part(self, part: str, build: str | None):
-        w = self.ironledger_walk_walk("item_tooltips")
-        if not isinstance(w, dict):
-            return None
-        if build is not None and not str(w.get("build", "")).endswith("." + str(build)):
-            return None
-        raw = w.get(part)
-        return raw if isinstance(raw, dict) and raw else None
-
-    def item_tooltip_skipped(self, build: str | None = None):
-        """The item walk's skipped table `{id: reason}` (ADR 0382 D8), `None` if empty or
-        absent, or if the held walk is on another build."""
-        return self._item_walk_part("skipped", build)
-
     def link_tooltips(self, build: str | None = None):
         """``Ironledger_CaptureDB.linkTooltips`` (or one build's sub-dict), ``None`` if absent."""
         return self._top_section("linkTooltips", build)
-
-    def item_tooltip_strings(self, build: str | None = None):
-        """The item walk's client-strings record `{values, missing}` (ADR 0382 D8); `missing`
-        is normalised to a Python list (an empty Lua table -> ``[]``). `None` if the walk or
-        record is absent or on another build."""
-        w = self.ironledger_walk_walk("item_tooltips")
-        if not isinstance(w, dict):
-            return None
-        if build is not None and not str(w.get("build", "")).endswith("." + str(build)):
-            return None
-        rec = w.get("strings")
-        if not isinstance(rec, dict):
-            return None
-        miss = rec.get("missing")
-        if isinstance(miss, dict):
-            rec = dict(rec, missing=[miss[k] for k in sorted(miss)])
-        return rec
-
-    def item_tooltips(self, build: str | None = None):
-        """The item walk's stored tooltips `{id: {lines, name, quality, icon}}` (ADR 0382 D3:
-        ``Ironledger_WalkDB.walks.item_tooltips.data``), `None` when nothing is stored or the held
-        walk is on another build (pass `build` as the bare build number)."""
-        return self._item_walk_part("data", build)
 
     def set_edit_mode_layouts(self, active_layout: int | None,
                               layouts: list[dict]) -> None:
@@ -12476,19 +12143,14 @@ def load_addon(player_guid: str = f"Player-{DEFAULT_REALM_ID}-0000A", player_nam
                player_surname: str | None = None,
                player_sex: int | None = None,
                player_race_id: int | None = None,
-               item_list: "list[int] | None" = None,
-               item_list_receipt: "str | None" = "current",
                saved_vars: dict | None = None,
                absent_api: tuple = (), absent_events: tuple = (),
                restricted_events: tuple = (), present_api: tuple = (),
-               ironledger_walk: bool = False, start_walk: bool = False,
                known_events: tuple = (),
                addon_path: "list[Path] | None" = None,
-               ironledger_walk_only: bool = False,
                defer_addon_loaded: bool = False,
                currency_catalog: dict[str, "list[int] | str"] | None = None,
                loadouts: bool = False, loadouts_only: bool = False,
-               probekit_only: bool = False,
                cvars: dict | None = None,
                ironledger_professions: bool = False, routes: str | None = None) -> Addon:
     """Boot the addon with a player unit already present (the minimum every capture path
@@ -12497,21 +12159,20 @@ def load_addon(player_guid: str = f"Player-{DEFAULT_REALM_ID}-0000A", player_nam
     entirely (ADR 0211 sync-fallback case) — see ``Addon.__init__`` (ADR 0321 D6;
     replaces the retired ``c_timer=False`` flag). `player_race` (ADR 0339 harness
     addition 4) forwards to the internal `add_unit`; defaults to `None`, so every
-    existing spec keeps capturing no race at all. `item_list` / `saved_vars` (ADR
-    0345 harness addition) forward verbatim to `Addon.__init__`, both defaulting to
-    `None` — every existing caller (neither kwarg given) is byte-for-byte unaffected;
+    existing spec keeps capturing no race at all. `saved_vars` (ADR
+    0345 harness addition) forwards verbatim to `Addon.__init__`, defaulting to
+    `None` — every existing caller is byte-for-byte unaffected;
     a test that needs one gets a player unit set up for free (login() otherwise fires
     unrelated captures — e.g. the periodic money ticker — that need `player` to
     resolve, independent of whatever this ADR's own facet is doing)."""
-    a = Addon(client=client, item_list=item_list, item_list_receipt=item_list_receipt,
+    a = Addon(client=client,
               saved_vars=saved_vars,
               absent_api=absent_api, absent_events=absent_events,
               restricted_events=restricted_events, present_api=present_api,
-              ironledger_walk=ironledger_walk, start_walk=start_walk,
               known_events=known_events, addon_path=addon_path,
-              ironledger_walk_only=ironledger_walk_only, defer_addon_loaded=defer_addon_loaded,
+              defer_addon_loaded=defer_addon_loaded,
               currency_catalog=currency_catalog, loadouts=loadouts,
-              loadouts_only=loadouts_only, probekit_only=probekit_only, cvars=cvars,
+              loadouts_only=loadouts_only, cvars=cvars,
               ironledger_professions=ironledger_professions, routes=routes)
     a.g.MOCK_SET_REALM(realm)   # wire the advertised realm kwarg to GetRealmName()
     a.add_unit("player", player_guid, player_name, player_class, player_level, player_race,

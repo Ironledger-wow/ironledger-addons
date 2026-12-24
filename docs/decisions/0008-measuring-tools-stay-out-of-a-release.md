@@ -1,6 +1,7 @@
 # 0008. Measuring tools stay out of a release
 
-- **Status:** Accepted (D2's dev build amended by PLAT-0023 D5 and D6)
+- **Status:** Superseded by PLAT-0039: the measuring tools are in `ironledger-game-data`, and no addon here is
+  dev-only (#113)
 - **Date:** 2026-12-16
 - **Deciders:** the operator (2026-12-16, on issue #49: "sure lets do 49"; on this ADR: "acept"), Claude Code
 - **Amends:** PLAT-0012 D4 (what the release zip holds)

@@ -36,9 +36,7 @@ LIBS = ADDONS / "Libs"
 LIBSTUB_SRC = LIBS / "LibStub" / "LibStub.lua"
 LIB_SRC = LIBS / "LibCaptureTooltip-1.0" / "LibCaptureTooltip-1.0.lua"
 CT_DIR = ADDONS / "Ironledger_Capture"
-CW_DIR = ADDONS / "Ironledger_Walk"
 CT_TOC = CT_DIR / "Ironledger_Capture.toc"
-CW_TOC = CW_DIR / "Ironledger_Walk.toc"
 MAJOR = "LibCaptureTooltip-1.0"
 TOC_LIBSTUB = "Libs\\LibStub\\LibStub.lua"
 TOC_LIB = "Libs\\LibCaptureTooltip-1.0\\LibCaptureTooltip-1.0.lua"
@@ -201,35 +199,25 @@ def test_library_source_exists_once_and_libstub_vendored():
     assert re.search(r'LIBSTUB_MAJOR\s*,\s*LIBSTUB_MINOR\s*=\s*"LibStub"\s*,\s*2', LIBSTUB_SRC.read_text())
 
 
-def test_each_addon_libs_is_a_relative_symlink_to_parent_libs():
-    """[RED] D4: both Libs entries are relative symlinks to `../Libs`, not dangling."""
-    for d in (CT_DIR, CW_DIR):
-        p = d / "Libs"
-        assert p.is_symlink(), f"{p} is not a symlink"
-        assert os.readlink(p) == "../Libs"
-        assert p.resolve() == LIBS.resolve()
-        through = p / "LibCaptureTooltip-1.0" / "LibCaptureTooltip-1.0.lua"
-        assert through.is_file()
-        assert through.read_bytes() == LIB_SRC.read_bytes()
+def test_the_addons_libs_is_a_relative_symlink_to_parent_libs():
+    """[RED] D4: the Libs entry is a relative symlink to `../Libs`, not dangling."""
+    p = CT_DIR / "Libs"
+    assert p.is_symlink(), f"{p} is not a symlink"
+    assert os.readlink(p) == "../Libs"
+    assert p.resolve() == LIBS.resolve()
+    through = p / "LibCaptureTooltip-1.0" / "LibCaptureTooltip-1.0.lua"
+    assert through.is_file()
+    assert through.read_bytes() == LIB_SRC.read_bytes()
 
 
-def test_both_tocs_list_libstub_then_library_before_own_files():
-    """[RED] D4/D6: the two Libs lines come first in both tocs, exact strings with
-    backslashes; Ironledger_Walk is otherwise unchanged and still depends on Ironledger_Capture."""
+def test_the_toc_lists_libstub_then_library_before_own_files():
+    """[RED] D4/D6: the two Libs lines come first in the toc, exact strings with backslashes."""
     _h, ct = _parse(CT_TOC)
     assert ct[:2] == [TOC_LIBSTUB, TOC_LIB]
     # Issue #74: the character-state library follows the tooltip library.
     assert ct[2] == "Libs\\LibCharacterState-1.0\\LibCharacterState-1.0.lua"
     assert ct[3:5] == ["CurrencyCatalog.lua", "Ironledger_Capture.lua"]   # ADR 0396 catalog first
     assert ct.count(TOC_LIBSTUB) == 1 and ct.count(TOC_LIB) == 1
-    headers, cw = _parse(CW_TOC)
-    assert cw[:2] == [TOC_LIBSTUB, TOC_LIB]
-    # ADR 0639 D6: the first-party minimap-button library follows the tooltip library.
-    assert cw[2:] == ["Libs\\LibMinimapButton-1.0\\LibMinimapButton-1.0.lua",
-                      "Ironledger_Walk.lua", "Walks.lua"]
-    assert cw.count(TOC_LIBSTUB) == 1 and cw.count(TOC_LIB) == 1
-    # ADR 0382 D2: Ironledger_Walk owns its walk and no longer depends on Ironledger_Capture.
-    assert "Dependencies" not in headers
 
 
 def test_guard_newlibrary_major_appears_only_in_the_single_source(tmp_path):
@@ -258,15 +246,14 @@ def test_guard_no_d1_helper_is_defined_in_an_addon_file():
         assert constant_hits(src, n), f"library does not define {n}"
     # no consumer file defines any of them
     offenders = []
-    for d in (CT_DIR, CW_DIR):
-        for p in sorted(d.glob("*.lua")):
-            text = p.read_text()
-            for n in D1_NAMES:
-                if definition_hits(text, n):
-                    offenders.append((p.name, n))
-            for n in D1_CONSTANTS:
-                if constant_hits(text, n):
-                    offenders.append((p.name, n))
+    for p in sorted(CT_DIR.glob("*.lua")):
+        text = p.read_text()
+        for n in D1_NAMES:
+            if definition_hits(text, n):
+                offenders.append((p.name, n))
+        for n in D1_CONSTANTS:
+            if constant_hits(text, n):
+                offenders.append((p.name, n))
     assert offenders == []
     # ns.buildTooltipLines is gone everywhere under addons/
     leftovers = []
@@ -294,37 +281,6 @@ def test_booting_ironledger_capture_registers_the_library_via_libstub():
     assert a.db().get("v") == SCHEMA_VERSION
 
 
-def test_ironledger_walk_libs_files_alone_register_the_library():
-    """[RED] D4/D6: Ironledger_Walk's two Libs toc entries register the library with no
-    Ironledger_Capture present."""
-    _h, files = _parse(CW_TOC)
-    paths = [CW_DIR.joinpath(*f.split("\\")) for f in files[:2]]
-    lua = bare()
-    for p in paths:
-        run_file(lua, p, "Ironledger_Walk")
-    assert lua.globals()["Ironledger_Capture"] is None
-    lib = lua.eval("(LibStub('LibCaptureTooltip-1.0', true))")
-    assert lib is not None
-    assert lua.eval("type(LibStub('LibCaptureTooltip-1.0').buildTooltipLines)") == "function"
-
-
-def test_one_instance_serves_both_addons_when_booted_together():
-    """[RED] D2/D7: ironledger_walk boot (the library file runs twice) leaves one registered
-    table, the first copy's minor, and a working mapping."""
-    solo = boot()
-    minor0 = solo.lib_minor()
-    assert lib_of(solo) is not None
-    a = boot(ironledger_walk=True)
-    lib = lib_of(a)
-    assert a.lib_minor() == minor0
-    assert rawequal(a, lib, a.lib())
-    assert a.lua.eval("(function() local n = 0 for k in pairs(LibStub.libs) do "
-                      "if k == 'LibCaptureTooltip-1.0' then n = n + 1 end end return n end)()") == 1
-    lines, secret = lib.buildTooltipLines(a._py_to_lua([line("ok", rightText="r")]))
-    assert secret is False
-    assert _to_py(lines) == {1: {"left": "ok", "right": "r"}}
-
-
 def test_library_load_registers_no_frame_event_or_saved_variables():
     """[RED] D1: loading LibStub and the library creates no frame, registers no event, adds
     no SavedVariables; the only new global is LibStub."""
@@ -337,7 +293,7 @@ def test_library_load_registers_no_frame_event_or_saved_variables():
     after = set(lua.globals().keys())
     assert after - before == {"LibStub"}
     assert lua.globals()["CF"] == 0 and lua.globals()["RE"] == 0
-    assert lua.globals()["Ironledger_CaptureDB"] is None and lua.globals()["Ironledger_WalkDB"] is None
+    assert lua.globals()["Ironledger_CaptureDB"] is None
 
 
 def test_libstub_answers_nil_silently_and_errors_when_not_silent():
@@ -365,7 +321,6 @@ def test_ironledger_capture_without_the_library_keeps_its_other_captures():
     flush(a, 4)
     assert a.db().get("v") == SCHEMA_VERSION
     assert a.char()
-    assert a.g.Ironledger_WalkAPI is None   # ADR 0382 D2: Ironledger_Capture never walks
     assert a.link_tooltips() is None
 
 
@@ -421,7 +376,7 @@ def test_higher_minor_upgrades_in_place_keeping_the_request_set():
 # Request set
 # ══════════════════════════════════════════════════════════════════════════════
 def _link_boot(product):
-    a = boot(ironledger_walk=True)
+    a = boot()
     a.set_item_data_cached(4566, True)
     a.set_item_data_cached(product, False)
     a.put_in_bag_link(0, 1, 4566, LINK)
@@ -675,88 +630,3 @@ def test_strings_report_and_client_string():
     for n in names:
         a.set_client_string(n, None)
     assert lib.hasPlaceholder(a._py_to_lua([{"left": "Copper Ore"}, {"left": "Mining"}])) is False
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# Consumers through the library
-# ══════════════════════════════════════════════════════════════════════════════
-def _legacy_boot(lines):
-    a = boot()
-    a.set_legacy_constants()
-    a.set_legacy_config(6714372)
-    a.set_legacy_pool(6714372, 11, 16, 5)
-    a.set_legacy_nodes(1188, [{"node_id": 110298, "active_rank": 5, "max_ranks": 5,
-                              "entry_id": 137371, "spell_id": 12345}])
-    a.set_legacy_nodes(1187, [])
-    a.set_legacy_nodes(1189, [])
-    a.set_trait_entry_tooltip(137371, 5, lines)
-    return a
-
-
-LEGACY_TREES_STAGE = """
-    Constants.LegacyConsts = { LEGACY_TREE_PROFESSIONS_ID = 1187,
-        LEGACY_TREE_ADVENTURE_ID = 1188, LEGACY_TREE_PROGRESSION_ID = 1189,
-        LEGACY_POINTS_TRAIT_CURRENCY_ID = 4225 }
-    C_Traits.GetConfigIDByTreeID = function(t) return t + 1000 end
-    C_Traits.GetTreeNodes = function(t) if t == 1187 then return { 10 } end return {} end
-    C_Traits.GetNodeInfo = function(cfg, n)
-        if n == 10 then return { ID = 10, maxRanks = 2, entryIDs = { 20 } } end
-    end
-    C_Traits.GetEntryInfo = function(cfg, e)
-        if e == 20 then return { definitionID = 30, maxRanks = 2 } end
-    end
-    C_Traits.GetDefinitionInfo = function(d) if d == 30 then return { spellID = 40 } end end
-    C_Spell.GetSpellName = function(s) if s == 40 then return "Legacy Spell" end end
-    C_Spell.GetSpellTexture = function(s) if s == 40 then return 999 end end
-    C_TooltipInfo.GetTraitEntry = function(e, r)
-        return { lines = { { leftText = "Passive" } } }
-    end
-"""
-
-
-def _run_legacy_trees(a):
-    a.lua.execute(LEGACY_TREES_STAGE)
-    a.g.Ironledger_Walk.Refresh()
-    a.g.Ironledger_Walk.startKind("legacy_trees")
-    a.ironledger_walk_drain("legacy_trees")
-
-
-def test_legacy_walk_resolves_the_mapping_through_the_library():
-    """[RED] 0379/D1 x 0382 D8: Ironledger_Walk's legacy_trees walk maps every rank's text through
-    the library at call time (patching the shared table changes its output); unpatched output
-    is the library's own mapped lines. (Legacy.lua no longer captures node text: D10.)"""
-    plain = boot(ironledger_walk=True)
-    _run_legacy_trees(plain)
-    assert plain.ironledger_walk_walk("legacy_trees")["data"]["entry:20"]["texts"][2] == {
-        1: {"left": "Passive"}}
-
-    a = boot(ironledger_walk=True)
-    lib = lib_of(a)
-    a.lua.execute("MARK_CALLS = 0")
-    lib["buildTooltipLines"] = a.lua.eval(
-        "function(raw) MARK_CALLS = MARK_CALLS + 1 return {{left='MARK'}}, false end")
-    _run_legacy_trees(a)
-    texts = a.ironledger_walk_walk("legacy_trees")["data"]["entry:20"]["texts"]
-    assert texts == {1: {1: {"left": "MARK"}}, 2: {1: {"left": "MARK"}}, 3: {1: {"left": "MARK"}}}
-    assert a.g.MARK_CALLS == 3   # ranks 0..2 of the one entry
-
-
-def test_two_addon_boot_ironledger_walk_walk_still_completes():
-    """[RED] 0381 D6 x 0382 D2: with both addons loaded (two library copies) Ironledger_Walk's item
-    walk captures two cached stable items into its own walk record with no duplicate request."""
-    a = load_addon(client="forever", item_list=[1001, 1002],
-                   ironledger_walk=True, start_walk=True)
-    lib_of(a)
-    for i in (1001, 1002):
-        a.set_item_data_cached(i, True)
-        a.set_tooltip_data(i, [line("Item %d" % i)])
-    a.login()
-    flush(a, 4)
-    tt = a.item_tooltips(BUILD)
-    assert tt is not None and set(tt) == {1001, 1002}
-    assert "itemTooltips" not in a.db()
-    assert tt[1001]["lines"] == {1: {"left": "Item 1001"}}
-    assert tt[1002]["lines"] == {1: {"left": "Item 1002"}}
-    reqs = a.item_load_requests()
-    assert len(reqs) == len(set(reqs))
-    assert lib_of(a).requested(1001) is True

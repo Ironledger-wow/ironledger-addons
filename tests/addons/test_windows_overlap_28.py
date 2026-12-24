@@ -17,26 +17,17 @@ import pytest
 from tests.wow_addon_harness import load_addon
 
 
-def _probekit(a):
-    a.fire("PLAYER_ENTERING_WORLD", True, False)
-
-
 WINDOWS = {
-    "walk": (dict(client="forever", ironledger_walk=True), "/walk", "Ironledger_WalkFrame"),
     "professions": (dict(client="forever", ironledger_professions=True), "/professions",
                     "Ironledger_ProfessionsFrame"),
     "capture": (dict(), "/capture setup", "Ironledger_CaptureSetupFrame"),
-    "probekit": (dict(probekit_only=True), _probekit, "Ironledger_ProbeKitTestsFrame"),
 }
 
 
 def opened(name):
-    kw, how, frame_name = WINDOWS[name]
+    kw, slash, frame_name = WINDOWS[name]
     a = load_addon(**kw)
-    if callable(how):
-        how(a)
-    else:
-        assert a.g.MOCK_RUN_SLASH(how), f"{how} was not handled"
+    assert a.g.MOCK_RUN_SLASH(slash), f"{slash} was not handled"
     w = a.g[frame_name]
     assert w is not None and w.IsShown(w), f"{frame_name} was not shown"
     return a, w

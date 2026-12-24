@@ -13,7 +13,7 @@ Tags: [RED] fails today because the feature is missing; [GUARD] passes today and
 """
 from __future__ import annotations
 
-from tests.addons.walk.test_lib_capture_tooltip_0381 import (
+from tests.addons.capture.test_lib_capture_tooltip_0381 import (
     LIB_SRC,
     STABLE,
     attempt,

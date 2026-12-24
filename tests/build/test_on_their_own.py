@@ -79,7 +79,7 @@ def test_build_zips_each_addon_at_the_root_stamped_with_the_release_version(tmp_
             toc = z.read(f"{addon}/{addon}.toc").decode()
             assert _toc_build(toc) == "0.1.0+abcdef12"
         # a link in the checkout is a real file in the zip
-        assert z.read("Ironledger_Walk/Libs/LibStub/LibStub.lua").decode() == "-- stub"
+        assert z.read("Ironledger_Loadouts/Libs/LibStub/LibStub.lua").decode() == "-- stub"
     assert "0.1.0+abcdef12" in capsys.readouterr().out
 
 
