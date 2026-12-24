@@ -6903,22 +6903,6 @@ class Addon:
         """How many `C_TooltipInfo.GetTrainerService` calls were made."""
         return int(self.g.MOCK.tsvcTipReads)
 
-    def trainer_filter_calls(self) -> int:
-        """How many times `SetTrainerServiceTypeFilter` was called (the capture never may)."""
-        return int(self.g.MOCK.tsvcFilterCalls)
-
-    def trainer_recipes_present(self) -> bool:
-        """Whether the account-wide ``["trainerRecipes"]`` section exists at all."""
-        return "trainerRecipes" in self.db()
-
-    def trainer_recipes(self) -> dict:
-        """The account-wide ``["trainerRecipes"]`` section as ``{spell_id: entry}`` (``{}`` when
-        absent). Keys are returned as the parser yields them (ints for integer keys)."""
-        raw = self.db().get("trainerRecipes")
-        if not isinstance(raw, dict):
-            return {}
-        return {(int(k) if isinstance(k, (int, float)) else k): v for k, v in raw.items()}
-
     def trainer_buy_calls(self) -> list[int]:
         """The indices the BASE `BuyTrainerService` saw, in order (proves the ledger is a post-hook)."""
         t = self.g.MOCK.trainerBuyCalls

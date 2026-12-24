@@ -17,7 +17,6 @@ LootLedger.lua
 TaxiLedger.lua
 RepairLedger.lua
 TrainerLedger.lua
-TrainerCatalog.lua
 TradeLedger.lua
 VendorLedger.lua
 MailSentLedger.lua
