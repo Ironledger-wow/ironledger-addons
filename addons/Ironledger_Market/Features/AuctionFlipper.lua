@@ -958,6 +958,10 @@ local function buildTab()
     tab:SetPoint("TOP", AuctionHouseFrame, "TOP", 0, -40)
     tab:SetPoint("LEFT", AuctionHouseFrame, "LEFT", 0, 0)
     tab:SetPoint("BOTTOMRIGHT", AuctionHouseFrame, "BOTTOMRIGHT", -4, 27)
+    -- #123: the auction house frame takes the clicks but not the wheel, which over the tab's bars and
+    -- gaps would run what the player bound to it. The lists' own scrolling takes it first.
+    tab:EnableMouseWheel(true)
+    tab:SetScript("OnMouseWheel", function() end)
     -- The auction house frame, for Blizzard's own cells (they ask their owner for it).
     tab.GetAuctionHouseFrame = function() return AuctionHouseFrame end
 

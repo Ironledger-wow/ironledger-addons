@@ -231,6 +231,11 @@ local function ensureFrame()
     -- (StartMoving :248, StopMovingOrSizing :252) use
     f:SetMovable(true)
     f:EnableMouse(true)
+    -- #123: the wheel stays in the window. A frame takes it apart from the clicks; one that does not
+    -- lets it run what the player bound to it. Blizzard's menus do the same
+    -- (<OnMouseWheel function="nop"/>, Blizzard_Menu/Menu.xml:17).
+    f:EnableMouseWheel(true)
+    f:SetScript("OnMouseWheel", function() end)
     f:RegisterForDrag("LeftButton")
     f:SetClampedToScreen(true)
     f:SetScript("OnDragStart", function(self) self:StartMoving() end)
