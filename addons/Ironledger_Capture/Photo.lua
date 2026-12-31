@@ -103,6 +103,9 @@ local function ensureOverlay()
     o:SetAllPoints(UIParent)
     o:SetFrameStrata("FULLSCREEN_DIALOG")
     o:EnableMouse(true)
+    -- #123: the wheel stays here too, or it runs what the player bound to it
+    o:EnableMouseWheel(true)
+    o:SetScript("OnMouseWheel", function() end)
     o:SetScript("OnMouseDown", function() endPress() end)   -- a click ends the press at once
     o.Backdrop = o:CreateTexture(nil, "BACKGROUND")
     o.Backdrop:SetAllPoints(o)

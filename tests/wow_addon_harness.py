@@ -3063,6 +3063,11 @@ function CreateFrame(kind, name, parent, template)
         IsClampedToScreen = function(self) return self._clamped end,
         EnableMouse = function(self, v) self._mouse = v and true or false end,
         IsMouseEnabled = function(self) return self._mouse end,
+        -- #123 harness addition: the client enables the wheel apart from the mouse
+        -- (SimpleScriptRegionAPIDocumentation.lua: EnableMouse, EnableMouseWheel).
+        _wheel = false,
+        EnableMouseWheel = function(self, v) self._wheel = v and true or false end,
+        IsMouseWheelEnabled = function(self) return self._wheel end,
         StartMoving = function(self) self._moveStarts = self._moveStarts + 1 end,
         StopMovingOrSizing = function(self) self._moveStops = self._moveStops + 1 end,
         SetChecked = function(self, v) self._checked = v and true or false end,
@@ -3134,6 +3139,10 @@ function CreateFrame(kind, name, parent, template)
     if template == "UIPanelScrollFrameTemplate" then
         f.SetScrollChild = function(self, child) self._scrollChild = child end
         f.GetScrollChild = function(self) return self._scrollChild end
+        -- #123: the template takes the wheel itself, at either end of its range and with nothing
+        -- to scroll too (SecureScrollTemplates.xml:41, SecureScrollTemplates.lua:54). Recorded.
+        f._wheel, f._wheeled = true, 0
+        f._scripts.OnMouseWheel = function(self) self._wheeled = self._wheeled + 1 end
     end
     if template == "PortraitFrameTemplate" then MOCK_INIT_PORTRAIT_FRAME(f, name) end
     if template == "ColoredProgressBarTemplate" then MOCK_INIT_COLORED_BAR(f) end
@@ -3332,6 +3341,20 @@ function MOCK_RUN_SCRIPT(frame, which, ...)
     local fn = frame._scripts[which]
     if not fn then error("no " .. tostring(which) .. " script on " .. tostring(frame._name), 2) end
     return fn(frame, ...)
+end
+-- #123 harness addition: turn the wheel with the cursor on `frame`. The nearest frame that takes the
+-- wheel gets it, `frame` or one it lies in; with none it goes to the game's key bindings. Returns
+-- the frame that took it, or nil.
+function MOCK_WHEEL(frame, delta)
+    local f = frame
+    while type(f) == "table" do
+        if rawget(f, "_wheel") == true then
+            if f._scripts.OnMouseWheel then f._scripts.OnMouseWheel(f, delta) end
+            return f
+        end
+        f = rawget(f, "_parent")
+    end
+    return nil
 end
 MOCK.mouse = { 0, 0 }   -- the screen pointer (MOCK.cursor is the item held on the cursor)
 function GetCursorPosition() return MOCK.mouse[1], MOCK.mouse[2] end
