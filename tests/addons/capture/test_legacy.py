@@ -38,8 +38,8 @@ Binding shapes (ADR 0375 Stage A plan section 1, ratified):
     Ironledger_Capture keeps PROGRESS only (`{ts, challenges={[id]={completed, wasEarnedByMe,
     month?, day?, year?, criteria=[{completed, quantity}]}}}`) and the DEFINITIONS
     (categories with `order`, and each challenge's category, index, name, description,
-    flags, icon, points, criteria text/type/required) live in Ironledger_Walk's
-    `legacy_challenges` walk, so the challenge specs below boot both addons.
+    flags, icon, points, criteria text/type/required) are not
+    Ironledger_Capture's: Ironledger_Walk records them, in `ironledger-game-data`.
   * The shared trait-node read `ns.readTraitNodes(configId, treeId)`, published on `ns`
     beside `ns.entry`/`ns.guarded` for ADR 0356 to reuse: emits a row
     `{nodeId, entryId, definitionId, spellId, name=?, rank, maxRanks}` per node whose
@@ -76,36 +76,11 @@ def _stage_empty_build(a, config_id: int = 6714372) -> None:
         a.set_legacy_nodes(tree_id, [])
 
 
-def _boot_both():
-    """ADR 0382 D8/D10/D11: challenge DEFINITIONS live in Ironledger_Walk's `legacy_challenges`
-    walk, PROGRESS stays on Ironledger_Capture's `legacyChallenges`, so a spec that pins both
-    boots the pair into one runtime."""
-    return load_addon(client="forever", ironledger_walk=True)
-
-
 def _flat(arr):
     """A Lua 1-keyed array read back as a Python list (an empty table reads back as [])."""
     if isinstance(arr, dict):
         return [arr[k] for k in sorted(arr)]
     return arr
-
-
-def _walk_challenge_definitions(a) -> dict:
-    """Run Ironledger_Walk's `legacy_challenges` walk to done over the staged client answers and
-    return `Ironledger_WalkDB.walks.legacy_challenges.data` (shape 2), criteria flattened."""
-    a.set_legacy_constants()
-    a.g.Ironledger_Walk.startKind("legacy_challenges")
-    a.ironledger_walk_drain("legacy_challenges")
-    assert a.ironledger_walk_view("legacy_challenges")["state"] == "done"
-    walk = a.ironledger_walk_walk("legacy_challenges")
-    assert walk is not None and walk["shape"] == 3
-    out = {}
-    for k, v in (walk.get("data") or {}).items():
-        v = dict(v)
-        if "criteria" in v:
-            v["criteria"] = _flat(v["criteria"])
-        out[k] = v
-    return out
 
 
 # ═══ L1-contract ══════════════════════════════════════════════════════════════════
@@ -306,8 +281,8 @@ def test_challenge_set_pins_the_measured_category_and_challenge_shapes():
     pinned against the measured beta grant (achievement 64283, 16 points). PROGRESS lands at
     the CHARACTER's `legacyChallenges` (completed, month/day/year, wasEarnedByMe,
     criteria; ADR 0418 D1 moved it off the root); the category and challenge DEFINITIONS (name, parent, order; category, index,
-    name, description, flags, icon, points, criteria) land in Ironledger_Walk's walk."""
-    a = _boot_both()
+    name, description, flags, icon, points, criteria) are Ironledger_Walk's, not here."""
+    a = load_addon(client="forever")
     a.set_legacy_categories([{"id": 1, "name": "Adventure", "parent": -1},
                              {"id": 11, "name": "Explorer", "parent": 1}])
     a.set_legacy_challenges(1, [{"id": 64283, "name": "Played in the WoW: Forever Beta",
@@ -320,20 +295,13 @@ def test_challenge_set_pins_the_measured_category_and_challenge_shapes():
         "completed": True, "month": 10, "day": 8, "year": 26, "wasEarnedByMe": True,
         "criteria": [],
     }
-    data = _walk_challenge_definitions(a)
-    assert data["category:1"] == {"name": "Adventure", "parent": -1, "order": 1}
-    assert data["category:11"] == {"name": "Explorer", "parent": 1, "order": 2}
-    assert data["challenge:64283"] == {
-        "category": 1, "index": 1, "name": "Played in the WoW: Forever Beta",
-        "description": "...", "flags": 0, "icon": 123456, "points": 16, "criteria": [],
-    }
 
 
 def test_challenge_criteria_pin_text_completed_quantity_required():
     """[RED] D5, migrated by ADR 0382 D8/D11: the measured zero-point, completed exploration
     challenge. A criterion's progress (completed, quantity) stays on Ironledger_Capture; its
-    definition (text, type, required) and the challenge's points move to the walk."""
-    a = _boot_both()
+    definition (text, type, required) and the challenge's points are Ironledger_Walk's."""
+    a = load_addon(client="forever")
     a.set_legacy_categories([{"id": 1, "name": "Adventure", "parent": -1}])
     a.set_legacy_challenges(1, [{"id": 64400, "name": "Explore Durotar", "description": "...",
                                  "icon": 1, "completed": True, "was_earned_by_me": True,
@@ -343,16 +311,13 @@ def test_challenge_criteria_pin_text_completed_quantity_required():
     a.login()
     challenge = a.legacy_challenges()["challenges"][64400]
     assert challenge["criteria"] == [{"completed": True, "quantity": 1, "text": "Explore Durotar"}]
-    definition = _walk_challenge_definitions(a)["challenge:64400"]
-    assert definition["criteria"] == [{"text": "Explore Durotar", "type": 0, "required": 1}]
-    assert definition["points"] == 0
 
 
 def test_challenges_refresh_on_achievement_earned_and_criteria_update_debounced():
     """[RED] D5: challenge PROGRESS refreshes on CRITERIA_UPDATE, DEBOUNCED -- the write
     settles only after `flush_timers()`, not synchronously on the firing event. (ADR 0382:
-    the criterion's text and required are definitions, pinned on the walk below.)"""
-    a = _boot_both()
+    the criterion's text and required are definitions, Ironledger_Walk's.)"""
+    a = load_addon(client="forever")
     a.set_legacy_categories([{"id": 1, "name": "Adventure", "parent": -1}])
     a.set_legacy_challenges(1, [{"id": 70000, "name": "Kill 10 boars", "completed": False,
                                  "was_earned_by_me": False, "points": 1,
@@ -371,8 +336,6 @@ def test_challenges_refresh_on_achievement_earned_and_criteria_update_debounced(
     assert a.legacy_challenges()["challenges"][70000]["completed"] is True
     assert a.legacy_challenges()["challenges"][70000]["criteria"] == [
         {"completed": True, "quantity": 10, "text": "Kill 10 boars"}]
-    assert _walk_challenge_definitions(a)["challenge:70000"]["criteria"] == [
-        {"text": "Kill 10 boars", "type": 0, "required": 10}]
 
 
 def test_schema_version_bumped_past_74_and_toc_lists_the_file():
@@ -629,39 +592,6 @@ def test_committed_respec_refund_rewrites_the_whole_pool_and_empties_every_tree(
     assert build["trees"][1189]["nodes"] == []
 
 
-def test_zero_point_challenge_is_a_real_zero_not_omitted():
-    """[RED] A genuine zero-point challenge (measured: all 46 zone-exploration
-    challenges) must not be coerced away -- the `points` key is present with value 0.
-    (ADR 0382 D8/D11: points are a definition, recorded by the walk.)"""
-    a = _boot_both()
-    a.set_legacy_categories([{"id": 1, "name": "Explorer", "parent": -1}])
-    a.set_legacy_challenges(1, [{"id": 64401, "name": "Explore Westfall", "completed": False,
-                                 "was_earned_by_me": False, "points": 0, "criteria": []}])
-    a.login()
-    definition = _walk_challenge_definitions(a)["challenge:64401"]
-    assert "points" in definition
-    assert definition["points"] == 0
-
-
-def test_points_omitted_when_trait_currency_accessor_fails_for_one_achievement():
-    """[RED] D5: points come ONLY from GetTraitCurrencyForAchievement -- a per-achievement
-    failure OMITS the key (never fabricated), and never cascades to a healthy sibling.
-    (ADR 0382 D8/D11: points are a definition, recorded by the walk.)"""
-    a = _boot_both()
-    a.set_legacy_categories([{"id": 1, "name": "Adventure", "parent": -1}])
-    a.set_legacy_challenges(1, [
-        {"id": 64402, "name": "Broken", "completed": False, "was_earned_by_me": False,
-         "points": "error", "criteria": []},
-        {"id": 64403, "name": "Healthy", "completed": False, "was_earned_by_me": False,
-         "points": 1, "criteria": []},
-    ])
-    a.login()
-    data = _walk_challenge_definitions(a)
-    assert "points" not in data["challenge:64402"]
-    assert data["challenge:64402"]["name"] == "Broken"
-    assert data["challenge:64403"]["points"] == 1
-
-
 def test_empty_category_list_writes_nothing_treated_as_not_loaded():
     """[RED] D5: GetCategoryList() empty/nil is treated as "not loaded yet" -- writes
     nothing (prior kept), the project's standing "empty list = not loaded" convention. The
@@ -675,20 +605,6 @@ def test_empty_category_list_writes_nothing_treated_as_not_loaded():
     assert len(a.legacy_points()) == 1
     assert a.db().get("legacyChallenges") is None
     assert "legacyChallenges" not in a.char()   # ADR 0418: and not on the character either
-
-
-def test_category_with_zero_achievements_is_still_recorded():
-    """[RED] A present category with zero achievements must not be conflated with the
-    whole list never loading -- ALL categories are recorded, including 0-challenge
-    ones. (ADR 0382 D8/D11: categories are definitions, recorded by the walk.)"""
-    a = _boot_both()
-    a.set_legacy_categories([{"id": 20, "name": "Ranks", "parent": -1}])
-    a.set_legacy_challenges(20, [])
-    a.login()
-    data = _walk_challenge_definitions(a)
-    assert data["category:20"] == {"name": "Ranks", "parent": -1, "order": 1}
-    assert not any(k.startswith("challenge:") and v.get("category") == 20
-                   for k, v in data.items())
 
 
 def test_unreadable_achievement_index_is_skipped_mid_walk():
@@ -711,9 +627,8 @@ def test_unreadable_achievement_index_is_skipped_mid_walk():
 
 def test_criteria_read_error_yields_empty_list_not_abort():
     """[RED] A criteria-read error yields `criteria = []`, never aborts the achievement's
-    other fields and never affects a sibling -- on BOTH halves after ADR 0382: the
-    progress row on Ironledger_Capture and the definition on the walk."""
-    a = _boot_both()
+    other fields and never affects a sibling."""
+    a = load_addon(client="forever")
     a.set_legacy_categories([{"id": 1, "name": "Adventure", "parent": -1}])
     a.set_legacy_challenges(1, [
         {"id": 64407, "name": "Broken criteria", "completed": False,
@@ -727,10 +642,6 @@ def test_criteria_read_error_yields_empty_list_not_abort():
     assert out[64407]["criteria"] == []
     assert out[64407]["completed"] is False
     assert out[64408]["criteria"] == [{"completed": False, "quantity": 0, "text": "x"}]
-    data = _walk_challenge_definitions(a)
-    assert data["challenge:64407"]["criteria"] == []
-    assert data["challenge:64407"]["name"] == "Broken criteria"
-    assert data["challenge:64408"]["criteria"] == [{"text": "x", "type": 0, "required": 1}]
 
 
 def test_zero_criteria_achievement_records_an_empty_list_not_an_absent_key():
@@ -748,9 +659,8 @@ def test_zero_criteria_achievement_records_an_empty_list_not_an_absent_key():
 
 def test_duplicate_achievement_id_across_two_categories_collapses_to_one_latest_row():
     """[RED] D8: a duplicate achievement id across categories keeps ONE row -- the LATER
-    category in GetCategoryList walk order wins. After ADR 0382 that holds for the progress
-    row on Ironledger_Capture and for the walk's one `challenge:<id>` definition."""
-    a = _boot_both()
+    category in GetCategoryList walk order wins."""
+    a = load_addon(client="forever")
     a.set_legacy_categories([{"id": 10, "name": "Classes", "parent": -1},
                              {"id": 11, "name": "Tradeskills", "parent": -1}])
     a.set_legacy_challenges(10, [{"id": 7000, "name": "Old", "completed": False,
@@ -761,25 +671,18 @@ def test_duplicate_achievement_id_across_two_categories_collapses_to_one_latest_
     out = a.legacy_challenges()
     assert len(out["challenges"]) == 1
     assert 7000 in out["challenges"]
-    data = _walk_challenge_definitions(a)
-    assert [k for k in data if k.startswith("challenge:")] == ["challenge:7000"]
-    assert data["challenge:7000"]["category"] == 11
-    assert data["challenge:7000"]["name"] == "New"
 
 
 def test_do_not_display_category_is_captured_not_filtered_by_the_addon():
     """[RED] D9's hide rule is a DASHBOARD/query-layer concern -- the addons capture
     EVERYTHING GetCategoryList returns, including "Do Not Display": its definitions in the
     walk (ADR 0382) and its challenge's progress on Ironledger_Capture."""
-    a = _boot_both()
+    a = load_addon(client="forever")
     a.set_legacy_categories([{"id": 99, "name": "Do Not Display", "parent": -1}])
     a.set_legacy_challenges(99, [{"id": 64410, "name": "Hidden", "completed": False,
                                   "was_earned_by_me": False, "points": 1, "criteria": []}])
     a.login()
     assert 64410 in a.legacy_challenges()["challenges"]
-    data = _walk_challenge_definitions(a)
-    assert data["category:99"] == {"name": "Do Not Display", "parent": -1, "order": 1}
-    assert data["challenge:64410"]["category"] == 99
 
 
 def test_achievement_earned_event_resnapshots_challenges_only_not_the_build():

@@ -92,7 +92,7 @@ def boot_ironledger_market(client: str = CLIENT, *, with_flipper: bool = False,
 # ADR 0491 H3: on a Ironledger_Market boot, an item id whose tooltip was NEVER explicitly staged
 # answers a sellable tooltip (one SellPrice line), so every spec that predates the rule keeps
 # its meaning. Any explicit stage, an explicit nil included, wins. The harness-wide default
-# (nil for an unstaged id) is untouched: Ironledger_Walk specs rely on it.
+# (nil for an unstaged id) is untouched: other specs rely on it.
 _SELLABLE_BY_DEFAULT_LUA = """
 if C_TooltipInfo and C_TooltipInfo.GetItemByID then
     MOCK_EXPLICIT_TIP = {}

@@ -2,7 +2,7 @@
 # ironledger-platform.version pins. The specs run on every pull request and a push to dev or master; on master, a release
 # is published and the built addons attached to it as one zip, with its SHA-256 beside it (PLAT-0023 D2), and
 # beside them the repository's source archive and its SHA-256, which the repositories that pin this one
-# download (#92). On the release pull request, dev into master, a dev build, dev-only addons included, is
+# download (#92). On the release pull request, dev into master, a dev build is
 # published the same way as a prerelease the desktop app's Developer mode lists (PLAT-0019, PLAT-0023 D5).
 
 name: test
@@ -42,7 +42,7 @@ jobs:
     uses: Ironledger-wow/ironledger-platform/.forgejo/workflows/prerelease.yml@v0.21.0
     with:
       build: >-
-        python3 -m ironledger_addons build --dev --version "$VERSION" --zip "dist/Ironledger-addons-$VERSION.zip"
+        python3 -m ironledger_addons build --version "$VERSION" --zip "dist/Ironledger-addons-$VERSION.zip"
         --src "dist/ironledger-addons-$VERSION-src.tar.gz"
       files: |
         dist/Ironledger-addons-*.zip

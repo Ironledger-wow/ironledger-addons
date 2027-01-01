@@ -1,10 +1,8 @@
 """Build the first-party addons for a release (PLAT-0012 D4, PLAT-0023).
 
 `ironledger-addons build` builds every `addons/Ironledger_<Job>/` into `build/addons/`: links
-resolved to real files, `*.md` left out, one `## X-Ironledger-Build` line in each root `.toc`, and
-the dev-only addons left out (ADR 0008); `--dev` keeps them, for the dev build CI publishes from the
-release pull request (PLAT-0019, PLAT-0023 D5). With `--zip FILE` it also zips them, each addon folder at
-the zip's root and nothing else, and writes `FILE.sha256` beside it as `sha256sum` does (PLAT-0023
+resolved to real files, `*.md` left out, and one `## X-Ironledger-Build` line in each root `.toc`. With
+`--zip FILE` it also zips them, each addon folder at the zip's root and nothing else, and writes `FILE.sha256` beside it as `sha256sum` does (PLAT-0023
 D2). The desktop app is the one installer (PLAT-0023 D1): it downloads that zip, checks it against
 the `.sha256` and swaps the addons in; a checkout is linked in by its Developer mode (D6). With
 `--src FILE` it also writes the repository's source archive, `git archive --format=tar.gz
@@ -25,7 +23,6 @@ from typing import Callable
 
 
 TOC_KEY = "X-Ironledger-Build"
-DEV_KEY = "X-Ironledger-Dev"     # ADR 0008 D1: `## X-Ironledger-Dev: true` marks a dev-only addon
 PREFIX = "Ironledger_"
 UNKNOWN_COMMIT = "unknown"
 SOURCE_PREFIX = "ironledger-addons/"   # every path of the source archive sits under it (#92)
@@ -95,19 +92,6 @@ def discover_addons(checkout: Path) -> list[str]:
                   and (base / name / f"{name}.toc").is_file())
 
 
-def is_dev_only(checkout: Path, name: str) -> bool:
-    """ADR 0008 D1: the addon's root `.toc` carries the header line `## X-Ironledger-Dev: true`."""
-    toc = Path(checkout) / "addons" / name / f"{name}.toc"
-    want = f"## {DEV_KEY}: true"
-    text = toc.read_bytes().decode("utf-8", "replace").lstrip("\ufeff")
-    return any(line.strip() == want for line in text.splitlines())
-
-
-def release_addons(checkout: Path) -> list[str]:
-    """The addons a release holds: every addon but the dev-only ones (ADR 0008 D2)."""
-    return [n for n in discover_addons(checkout) if not is_dev_only(checkout, n)]
-
-
 def _require_addons(checkout: Path) -> list[str]:
     names = discover_addons(checkout)
     if not names:
@@ -171,17 +155,13 @@ def _copy_resolved(src: Path, dst: Path, addon: str, root: Path, ancestors: froz
             shutil.copy2(path, dst / name)
 
 
-def build_addons(checkout: Path, build: str, out: Path | None = None, *,
-                 release: bool = False) -> Path:
+def build_addons(checkout: Path, build: str, out: Path | None = None) -> Path:
     """Build every addon of `checkout` into `out` (default `build/addons/`), rebuilt from scratch:
     links resolved, `*.md` left out, each root `.toc` stamped with
-    `build`. With `release`, the dev-only addons are left out (ADR 0008 D2). Never writes under
-    the checkout's `addons/`. Returns `out`."""
+    `build`. Never writes under the checkout's `addons/`. Returns `out`."""
     checkout = Path(checkout)
     out = Path(out) if out is not None else checkout / "build" / "addons"
     names = _require_addons(checkout)
-    if release:
-        names = [n for n in names if not is_dev_only(checkout, n)]
     if os.path.lexists(out):
         _remove(out)
     out.mkdir(parents=True)
@@ -267,16 +247,13 @@ def _remove(path: Path) -> None:
 def main(argv: list[str] | None = None, *, checkout: Path | None = None,
          revision: Callable[[Path], tuple[str, str | None, bool]] | None = None,
          archive: Callable[[Path], bytes] | None = None) -> int:
-    """`ironledger-addons build [--dev] [--version VERSION] [--zip FILE] [--src FILE]`.
+    """`ironledger-addons build [--version VERSION] [--zip FILE] [--src FILE]`.
     Exit 0 when built, 1 on a refusal, 2 on a usage error."""
     parser = argparse.ArgumentParser(
         prog="ironledger-addons",
         description="Build the Ironledger addons for a release; the desktop app installs them.")
     sub = parser.add_subparsers(dest="command", required=True)
-    build_p = sub.add_parser("build", help="Build the addons into build/addons, for a release "
-                                           "(dev-only addons left out unless --dev).")
-    build_p.add_argument("--dev", action="store_true",
-                         help="A dev build: keep the dev-only addons (PLAT-0023 D5).")
+    build_p = sub.add_parser("build", help="Build the addons into build/addons.")
     build_p.add_argument("--version", metavar="VERSION",
                          help="The release's version, without its v (default: the newest tag).")
     build_p.add_argument("--zip", type=Path, metavar="FILE",
@@ -290,8 +267,8 @@ def main(argv: list[str] | None = None, *, checkout: Path | None = None,
     version, commit, dirty = (revision or _git_revision)(checkout)
     build = build_id(args.version or version, commit, dirty)
     try:
-        built = build_addons(checkout, build, release=not args.dev)
-        names = discover_addons(checkout) if args.dev else release_addons(checkout)
+        built = build_addons(checkout, build)
+        names = discover_addons(checkout)
         print(f"{built}: built {', '.join(names)} (build {build})")
         if args.zip is not None:
             dest = zip_addons(built, args.zip)

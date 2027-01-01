@@ -60,7 +60,7 @@ def test_discover_addons_excludes_libs_and_non_addons(tmp_path):
     """D3: an addon is addons/Ironledger_<Job>/ holding Ironledger_<Job>.toc; Libs, a toc of
     another name, an empty folder, a third-party folder, a plain file and a lower-case lookalike
     are not."""
-    co = make_checkout(tmp_path / "co", addons=("Ironledger_Walk", "Ironledger_Capture"))
+    co = make_checkout(tmp_path / "co", addons=("Ironledger_Loadouts", "Ironledger_Capture"))
     base = co / "addons"
     (base / "Ironledger_Broken").mkdir()
     (base / "Ironledger_Broken" / "Other.toc").write_text("## Title: x\n")
@@ -70,7 +70,7 @@ def test_discover_addons_excludes_libs_and_non_addons(tmp_path):
     (base / "Ironledger_File").write_text("not a folder")
     (base / "ironledger_lower").mkdir()
     (base / "ironledger_lower" / "ironledger_lower.toc").write_text("## Title: l\n")
-    assert _a().discover_addons(co) == ["Ironledger_Capture", "Ironledger_Walk"]
+    assert _a().discover_addons(co) == ["Ironledger_Capture", "Ironledger_Loadouts"]
 
 
 def test_discover_addons_missing_addons_dir_raises(tmp_path):
@@ -93,7 +93,7 @@ def test_build_resolves_links_drops_md_and_adds_exactly_one_toc_line(tmp_path):
     out = _a().build_addons(co, B, tmp_path / "build")
     assert out == tmp_path / "build"
     assert sorted(p.name for p in out.iterdir()) == list(ADDONS)
-    for name in ("Ironledger_Capture", "Ironledger_Walk"):
+    for name in ("Ironledger_Capture", "Ironledger_Loadouts"):
         libs = out / name / "Libs"
         assert not libs.is_symlink() and libs.is_dir()
         assert (libs / "LibStub" / "LibStub.lua").read_bytes() == (
@@ -120,16 +120,16 @@ def test_build_does_not_modify_the_checkout(tmp_path):
     stale = co / "build" / "addons"
     (stale / "Ironledger_Gone").mkdir(parents=True)
     (stale / "Ironledger_Gone" / "x.lua").write_text("x")
-    (stale / "Ironledger_Walk").mkdir(parents=True)
-    (stale / "Ironledger_Walk" / "stale.txt").write_text("s")
+    (stale / "Ironledger_Loadouts").mkdir(parents=True)
+    (stale / "Ironledger_Loadouts" / "stale.txt").write_text("s")
     out = _a().build_addons(co, B)
     assert out == co / "build" / "addons"
     assert snapshot_tree(co / "addons") == before
     assert os.readlink(co / "addons" / "Ironledger_Capture" / "Libs") == "../Libs"
-    assert _build_lines((co / "addons" / "Ironledger_Walk" / "Ironledger_Walk.toc").read_text()) == []
+    assert _build_lines((co / "addons" / "Ironledger_Loadouts" / "Ironledger_Loadouts.toc").read_text()) == []
     assert not (out / "Ironledger_Gone").exists()
-    assert not (out / "Ironledger_Walk" / "stale.txt").exists()
-    assert (out / "Ironledger_Walk" / "Ironledger_Walk.toc").is_file()
+    assert not (out / "Ironledger_Loadouts" / "stale.txt").exists()
+    assert (out / "Ironledger_Loadouts" / "Ironledger_Loadouts.toc").is_file()
 
 
 def test_build_twice_is_idempotent_and_does_not_stack_toc_lines(tmp_path):
@@ -140,17 +140,17 @@ def test_build_twice_is_idempotent_and_does_not_stack_toc_lines(tmp_path):
     co = make_checkout(tmp_path / "co")
     build = tmp_path / "build"
     a.build_addons(co, "0.1.0+aaa1111", build)
-    walk = co / "addons" / "Ironledger_Walk"
-    (walk / "Extra.lua").write_text("-- extra")
-    (walk / "Ironledger_Walk.lua").unlink()
+    loadouts = co / "addons" / "Ironledger_Loadouts"
+    (loadouts / "Extra.lua").write_text("-- extra")
+    (loadouts / "Ironledger_Loadouts.lua").unlink()
     cap_toc = co / "addons" / "Ironledger_Capture" / "Ironledger_Capture.toc"
     cap_toc.write_text("## Interface: 16001\n## X-Ironledger-Build: 0.0.1+old\n"
                        "## Title: Ironledger_Capture\n## Version: 4.16.0\n\nIronledger_Capture.lua\n")
     a.build_addons(co, "0.1.0+bbb2222", build)
-    assert _build_lines((build / "Ironledger_Walk" / "Ironledger_Walk.toc").read_text()) == [
+    assert _build_lines((build / "Ironledger_Loadouts" / "Ironledger_Loadouts.toc").read_text()) == [
         f"{LINE}0.1.0+bbb2222"]
-    assert (build / "Ironledger_Walk" / "Extra.lua").is_file()
-    assert not (build / "Ironledger_Walk" / "Ironledger_Walk.lua").exists()
+    assert (build / "Ironledger_Loadouts" / "Extra.lua").is_file()
+    assert not (build / "Ironledger_Loadouts" / "Ironledger_Loadouts.lua").exists()
     cap = (build / "Ironledger_Capture" / "Ironledger_Capture.toc").read_text()
     assert _build_lines(cap) == [f"{LINE}0.1.0+bbb2222"]
     assert [ln for ln in cap.splitlines() if not ln.startswith("## X-Ironledger-Build")] == [
@@ -163,12 +163,12 @@ def test_build_fails_naming_the_addon_and_the_link_when_a_link_is_broken(tmp_pat
     addon and the link, and writes no zip."""
     a = _a()
     co = make_checkout(tmp_path / "co")
-    libs = co / "addons" / "Ironledger_Walk" / "Libs"
+    libs = co / "addons" / "Ironledger_Loadouts" / "Libs"
     libs.unlink()
     os.symlink("../NoSuchLibs", libs)
     with pytest.raises(a.PackagingError) as e:
         a.build_addons(co, B)
-    assert "Ironledger_Walk" in str(e.value) and "Libs" in str(e.value)
+    assert "Ironledger_Loadouts" in str(e.value) and "Libs" in str(e.value)
     dest = tmp_path / "x.zip"
     assert a.main(["build", "--zip", str(dest)], checkout=co,
                   revision=lambda c: ("0.1.0", "abc1234", False)) == 1
@@ -179,44 +179,44 @@ def test_build_drops_md_files_at_any_depth_keeps_lookalikes(tmp_path):
     """D4: *.md is dropped at any depth (also inside a linked library); a name that merely
     contains 'md' is kept."""
     co = make_checkout(tmp_path / "co")
-    walk = co / "addons" / "Ironledger_Walk"
-    (walk / "docs").mkdir()
-    (walk / "docs" / "NOTES.md").write_text("n")
+    loadouts = co / "addons" / "Ironledger_Loadouts"
+    (loadouts / "docs").mkdir()
+    (loadouts / "docs" / "NOTES.md").write_text("n")
     (co / "addons" / "Libs" / "LibStub" / "README.md").write_text("r")
     for keep in ("notes.mdx", "readme.md.bak", "md", "Walks.lua"):
-        (walk / keep).write_text(keep)
+        (loadouts / keep).write_text(keep)
     out = _a().build_addons(co, B, tmp_path / "build")
     assert [p for p in _all_paths(out) if p.endswith(".md")] == []
     for keep in ("notes.mdx", "readme.md.bak", "md", "Walks.lua"):
-        assert (out / "Ironledger_Walk" / keep).is_file(), keep
-    assert (out / "Ironledger_Walk" / "Libs" / "LibStub" / "LibStub.lua").is_file()
+        assert (out / "Ironledger_Loadouts" / keep).is_file(), keep
+    assert (out / "Ironledger_Loadouts" / "Libs" / "LibStub" / "LibStub.lua").is_file()
 
 
 def test_drops_uppercase_md(tmp_path):
     """R15: the *.md drop is case-insensitive."""
     co = make_checkout(tmp_path / "co")
-    walk = co / "addons" / "Ironledger_Walk"
-    (walk / "README.md").unlink()
-    (walk / "README.MD").write_text("upper")
-    (walk / "docs").mkdir()
-    (walk / "docs" / "Guide.Md").write_text("mixed")
+    loadouts = co / "addons" / "Ironledger_Loadouts"
+    (loadouts / "README.md").unlink()
+    (loadouts / "README.MD").write_text("upper")
+    (loadouts / "docs").mkdir()
+    (loadouts / "docs" / "Guide.Md").write_text("mixed")
     out = _a().build_addons(co, B, tmp_path / "build")
-    assert not (out / "Ironledger_Walk" / "README.MD").exists()
-    assert not (out / "Ironledger_Walk" / "docs" / "Guide.Md").exists()
-    assert (out / "Ironledger_Walk" / "Ironledger_Walk.lua").is_file()
+    assert not (out / "Ironledger_Loadouts" / "README.MD").exists()
+    assert not (out / "Ironledger_Loadouts" / "docs" / "Guide.Md").exists()
+    assert (out / "Ironledger_Loadouts" / "Ironledger_Loadouts.lua").is_file()
 
 
 def test_build_symlink_cycle_raises_not_hangs(tmp_path):
     """R4: a link cycle in an addon is a PackagingError naming the addon, promptly."""
     a = _a()
     co = make_checkout(tmp_path / "co")
-    libs = co / "addons" / "Ironledger_Walk" / "Libs"
+    libs = co / "addons" / "Ironledger_Loadouts" / "Libs"
     libs.unlink()
     os.symlink(".", libs)
     start = time.monotonic()
     with pytest.raises(a.PackagingError) as e:
         a.build_addons(co, "x", tmp_path / "build")
-    assert "Ironledger_Walk" in str(e.value)
+    assert "Ironledger_Loadouts" in str(e.value)
     assert time.monotonic() - start < 5
 
 
@@ -228,8 +228,8 @@ def test_build_toc_crlf_no_trailing_newline_bom_latin1_survive(tmp_path):
     (base / "Ironledger_Capture" / "Ironledger_Capture.toc").write_bytes(
         b"## Interface: 16001\r\n## Title: Ironledger_Capture\r\n## Version: 4.16.0\r\n\r\n"
         b"Ironledger_Capture.lua\r\n")
-    (base / "Ironledger_Walk" / "Ironledger_Walk.toc").write_bytes(
-        b"## Interface: 16001\n## Title: Ironledger_Walk\n## Version: 4.16.0\n\nIronledger_Walk.lua")
+    (base / "Ironledger_Loadouts" / "Ironledger_Loadouts.toc").write_bytes(
+        b"## Interface: 16001\n## Title: Ironledger_Loadouts\n## Version: 4.16.0\n\nIronledger_Loadouts.lua")
     (base / "Ironledger_Professions" / "Ironledger_Professions.toc").write_bytes(
         b"\xef\xbb\xbf## Interface: 16001\n## Title: Ironledger_Professions\n## Notes: caf\xe9\n"
         b"## Version: 4.16.0\n\nIronledger_Professions.lua\n")
@@ -238,9 +238,9 @@ def test_build_toc_crlf_no_trailing_newline_bom_latin1_survive(tmp_path):
     assert (out / "Ironledger_Capture" / "Ironledger_Capture.toc").read_bytes() == (
         b"## Interface: 16001\r\n## Title: Ironledger_Capture\r\n## Version: 4.16.0\r\n"
         + line + b"\r\n\r\nIronledger_Capture.lua\r\n")
-    assert (out / "Ironledger_Walk" / "Ironledger_Walk.toc").read_bytes() == (
-        b"## Interface: 16001\n## Title: Ironledger_Walk\n## Version: 4.16.0\n"
-        + line + b"\n\nIronledger_Walk.lua")
+    assert (out / "Ironledger_Loadouts" / "Ironledger_Loadouts.toc").read_bytes() == (
+        b"## Interface: 16001\n## Title: Ironledger_Loadouts\n## Version: 4.16.0\n"
+        + line + b"\n\nIronledger_Loadouts.lua")
     assert (out / "Ironledger_Professions" / "Ironledger_Professions.toc").read_bytes() == (
         b"\xef\xbb\xbf## Interface: 16001\n## Title: Ironledger_Professions\n## Notes: caf\xe9\n"
         b"## Version: 4.16.0\n" + line + b"\n\nIronledger_Professions.lua\n")
@@ -250,27 +250,27 @@ def test_build_toc_every_toc_in_addon_root_gets_the_line(tmp_path):
     """R5: every *.toc directly in the addon root gets the line; a nested library toc does
     not."""
     co = make_checkout(tmp_path / "co")
-    (co / "addons" / "Ironledger_Walk" / "Ironledger_Walk_Mainline.toc").write_text(
-        toc_text("Ironledger_Walk"))
+    (co / "addons" / "Ironledger_Loadouts" / "Ironledger_Loadouts_Mainline.toc").write_text(
+        toc_text("Ironledger_Loadouts"))
     (co / "addons" / "Libs" / "LibStub" / "LibStub.toc").write_text("## Title: LibStub\n\nLibStub.lua\n")
     out = _a().build_addons(co, B, tmp_path / "build")
-    walk = out / "Ironledger_Walk"
-    assert _build_lines((walk / "Ironledger_Walk.toc").read_text()) == [f"{LINE}{B}"]
-    assert _build_lines((walk / "Ironledger_Walk_Mainline.toc").read_text()) == [f"{LINE}{B}"]
-    assert _build_lines((walk / "Libs" / "LibStub" / "LibStub.toc").read_text()) == []
+    loadouts = out / "Ironledger_Loadouts"
+    assert _build_lines((loadouts / "Ironledger_Loadouts.toc").read_text()) == [f"{LINE}{B}"]
+    assert _build_lines((loadouts / "Ironledger_Loadouts_Mainline.toc").read_text()) == [f"{LINE}{B}"]
+    assert _build_lines((loadouts / "Libs" / "LibStub" / "LibStub.toc").read_text()) == []
 
 
 def test_build_binary_and_zero_byte_files_preserved(tmp_path):
     """D4: a zero-byte file, a binary file and a non-UTF-8 Lua file are copied byte for
     byte."""
     co = make_checkout(tmp_path / "co")
-    walk = co / "addons" / "Ironledger_Walk"
+    loadouts = co / "addons" / "Ironledger_Loadouts"
     files = {"empty.lua": b"", "blob.tga": bytes(range(256)), "Walks.lua": b"-- caf\xe9 \xff\n"}
     for name, body in files.items():
-        (walk / name).write_bytes(body)
+        (loadouts / name).write_bytes(body)
     out = _a().build_addons(co, B, tmp_path / "build")
     for name, body in files.items():
-        built = (out / "Ironledger_Walk" / name).read_bytes()
+        built = (out / "Ironledger_Loadouts" / name).read_bytes()
         assert hashlib.sha256(built).hexdigest() == hashlib.sha256(body).hexdigest(), name
 
 

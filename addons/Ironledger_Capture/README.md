@@ -243,7 +243,7 @@ A character contributes skills/bags after it logs in since install; bank content
 after it next visits a bank; a profession's recipes after that window is opened.
 
 The addon embeds the shared tooltip library (`LibCaptureTooltip-1.0`, with LibStub) through
-`Libs`, a relative symlink to `addons/Libs`; Ironledger_Walk embeds it the same way. The
+`Libs`, a relative symlink to `addons/Libs`. The
 installer's build resolves that link, so each installed addon carries its own copy.
 
 ## Ingest

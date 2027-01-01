@@ -211,5 +211,5 @@ def test_what_a_pin_reads_is_in_the_repository():
     for rel in ("addons", "tests/wow_addon_harness.py", "tests/suite_defaults.py",
                 "tests/client_profiles/measurements", "data/professions/guides"):
         assert (REPO / rel).exists(), rel
-    for addon in ("Ironledger_Capture", "Ironledger_Professions", "Ironledger_Walk"):
+    for addon in ("Ironledger_Capture", "Ironledger_Professions"):
         assert (REPO / "addons" / addon / "Libs").is_symlink(), addon
