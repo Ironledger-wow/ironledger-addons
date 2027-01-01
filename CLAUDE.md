@@ -7,6 +7,9 @@ which kind of work; the rules live in the documents it points to.
 
 ## Read before you…
 
+- **…any work, first and every time:** [the product page](https://clio.tail136c01.ts.net/Ironledger-wow/ironledger-platform/src/branch/dev/docs/product.md),
+  what Ironledger is. It is `docs/product.md` in `ironledger-platform`, checked out beside this repository, on `dev`. It
+  outranks every ADR.
 - **…any work here:** [`README.md`](README.md): what is here, how to install, develop, test and release it.
 - **…any work in any Ironledger repository:** `ironledger-platform`'s `docs/reference/` (the ground rules,
   the decision process, the git and release workflows), at the tag
